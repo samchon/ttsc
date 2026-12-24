@@ -2,14 +2,9 @@ package evidence
 
 import (
   "fmt"
-  "os"
   "path/filepath"
   "testing"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimcore "github.com/microsoft/typescript-go/shim/core"
-  shimparser "github.com/microsoft/typescript-go/shim/parser"
-  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
@@ -30,43 +25,48 @@ func (c *countingSymlinks) EvalSymlinks(name string) (string, error) {
 // Module identity asked EvalSymlinks for every file on every evaluation, even
 // after the host had already resolved those files.
 //
-//  1. Check a Program of many files in one directory, supplying each physical path.
-//  2. Count EvalSymlinks.
-//  3. Require fewer resolutions than files.
+//  1. Check a Program of one file, supplying its physical path, and one of
+//     twelve files in the same directory.
+//  2. Require the obligation of the claim, and no more resolutions for twelve
+//     files than for one.
+//  3. Move one physical path, and require another fingerprint of the Program.
 //
-// @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over temporary sources and a reader that counts native symlink resolution.
-// @evidence contracts/testing.md#independent-expectations The file count is the fixture's; the resolution count is the reader's.
-// @evidence contracts/testing.md#distinguishing-cases One directory of many files makes a per-file walk larger than a per-directory walk.
-// @evidence contracts/testing.md#execution-ownership In-process rule over t.TempDir.
+// @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over sources in memory and a reader that counts symlink resolution.
+// @evidence contracts/testing.md#independent-expectations One directory holds the files of both Programs, so its cost is the same. The reported obligation shows that the rule ran.
+// @evidence contracts/testing.md#distinguishing-cases A walk per file costs eleven more resolutions for the larger Program. Equal sources with one other physical path differ from the same Program asked twice.
+// @evidence contracts/testing.md#execution-ownership In-process rule over memory.
 func TestGraphResolvesProgramFilesFromTheHost(t *testing.T) {
-  root := linkedPopulationWorkspace(t)
-  const count = 12
-  sources := make([]*shimast.SourceFile, 0, count)
-  names := map[string]string{}
-  for i := range count {
-    relative := fmt.Sprintf("src/file%d.ts", i)
-    path := filepath.Join(root, filepath.FromSlash(relative))
-    if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-      t.Fatal(err)
+  resolve := func(count int) (memoryProject, int) {
+    files := map[string]string{"docs/spec.md": "## Alpha\n"}
+    for i := range count {
+      files[fmt.Sprintf("src/file%d.ts", i)] = "export const value = 1;\n"
     }
-    if err := os.WriteFile(path, []byte("export const value = 1;\n"), 0o644); err != nil {
-      t.Fatal(err)
+    project := newMemoryProject("", files)
+    counter := &countingSymlinks{ProjectInputReader: project.inputs}
+    project.reader = counter
+    reporter := project.check(`{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"property","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`, rule.SeverityError)
+    assertReported(t, reporter.messages, "Missing acknowledgement for 'docs/spec.md#alpha'")
+    return project, counter.evals
+  }
+  _, one := resolve(1)
+  project, many := resolve(12)
+  if many > one {
+    t.Fatalf("resolved %d paths for 12 files and %d for one", many, one)
+  }
+
+  sources := project.sources
+  physical := func(name string) (string, bool) { return name, true }
+  fingerprint := programModulesFingerprint(sources, physical)
+  if programModulesFingerprint(sources, physical) != fingerprint {
+    t.Fatal("one Program has two fingerprints")
+  }
+  moved := func(name string) (string, bool) {
+    if name == string(sources[0].FileName()) {
+      return filepath.Join(project.root, "elsewhere.ts"), true
     }
-    name := shimtspath.RootedFilePathFromAbsolute(path)
-    file := shimparser.ParseSourceFile(shimast.SourceFileParseOptions{FileName: name}, "export const value = 1;\n", shimcore.ScriptKindTS)
-    sources = append(sources, file)
-    names[string(file.FileName())] = path
+    return physical(name)
   }
-  counter := &countingSymlinks{ProjectInputReader: rule.NewProjectInputTrace(nil)}
-  reporter := &capturedProjectReporter{}
-  context := rule.NewProjectContext(rule.ProjectIdentity{PhysicalProjectRoot: root}, sources, nil, rule.SeverityError, []byte(`{"claims":[{"type":"typescript","files":["src/**/*.ts"],"symbol":"const"}]}`), reporter)
-  context.Inputs = counter
-  context.PhysicalSource = func(name string) (string, bool) {
-    path, ok := names[name]
-    return path, ok
-  }
-  graphRule{}.Check(context)
-  if counter.evals >= count {
-    t.Fatalf("resolved %d paths for %d files", counter.evals, count)
+  if programModulesFingerprint(sources, moved) == fingerprint {
+    t.Fatal("a source that became a link to another file left the fingerprint alone")
   }
 }

@@ -4,7 +4,7 @@
 // `build/compiler.cjs`). The worker boots the `playground.wasm` binary the
 // website ships under `public/compiler/`, which is a `@ttsc/wasm`-style
 // consumer wasm produced from `website/compiler/cmd/playground/main_wasm.go`
-// with the banner / paths / strip / lint / typia plugins linked in.
+// with the lint and typia plugins linked in.
 //
 // All meaningful logic lives in `@ttsc/playground`; this file just wires the
 // website's URL conventions and typia pack into `createWorkerCompiler`.

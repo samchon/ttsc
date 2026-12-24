@@ -8,15 +8,22 @@ class Foo {
   // Already readonly — never fires.
   private readonly c = 3;
 
-  // No initializer — the AST-only baseline cannot prove it is only
-  // assigned in the constructor, so the rule stays silent.
+  // Only the constructor assigns it.
+  // expect: typescript/prefer-readonly error
   private d: number;
+
+  // Written after construction.
+  private f = 6;
 
   // Not private — outside callers may write to it.
   e = 5;
 
   constructor() {
     this.d = 4;
+  }
+
+  update(): void {
+    this.f = 7;
   }
 }
 

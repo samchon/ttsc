@@ -1,13 +1,8 @@
 package evidence
 
 import (
-  "bytes"
-  "context"
-  "encoding/json"
-  "errors"
   "io/fs"
   "os"
-  "os/exec"
   "path/filepath"
   "sort"
   "strings"
@@ -16,9 +11,15 @@ import (
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-const prismaBridgeTimeout = 60 * time.Second
-const prismaBridgeOutputLimit = 64 * 1024 * 1024
-const prismaBridgeErrorLimit = 64 * 1024
+// prismaBridge parses a schema set with Prisma's own parser.
+var prismaBridge = evidenceBridge{
+  kind:        "prisma",
+  label:       "Prisma schema loader",
+  loader:      "loadPrismaModels",
+  timeout:     60 * time.Second,
+  outputLimit: 64 * 1024 * 1024,
+  errorLimit:  64 * 1024,
+}
 
 // prismaSetID names the one schema set this graph parses.
 //
@@ -30,32 +31,6 @@ const prismaBridgeErrorLimit = 64 * 1024
 // identity round-trips through the bridge so a contract drift is caught rather
 // than silently reassigned.
 const prismaSetID = "schema"
-
-const prismaBridgeScript = `
-const path = require("node:path");
-const { createRequire } = require("node:module");
-
-const root = process.argv[1];
-const projectRequire = createRequire(path.join(root, "package.json"));
-const manifest = projectRequire.resolve("@ttsc/evidence/package.json");
-const pluginRequire = createRequire(manifest);
-const loader = pluginRequire(
-  path.join(path.dirname(manifest), "lib", "internal", "loadPrismaModels.js"),
-);
-
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => { input += chunk; });
-process.stdin.on("end", async () => {
-  try {
-    const result = await loader.loadPrismaModels(JSON.parse(input));
-    process.stdout.write(JSON.stringify(result));
-  } catch (error) {
-    process.stderr.write(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  }
-});
-`
 
 type prismaNormalizationRequest struct {
   Root string             `json:"root"`
@@ -70,6 +45,7 @@ type prismaSetRequest struct {
 type prismaNormalizationResult struct {
   Documents []prismaSetInventory `json:"documents"`
   Problems  []prismaSetProblem   `json:"problems"`
+  Observed  bridgeObservation    `json:"observed"`
 }
 
 // prismaSetInventory is one parsed schema set.
@@ -129,6 +105,7 @@ type prismaField struct {
 func loadPrismaInventories(
   root string,
   config graphConfig,
+  captures ...*prismaCapture,
 ) (map[string]*artifactInventory, graphDiagnostics) {
   // A graph that names no Prisma glob never pays for one. The walk below is
   // cheap on such a project — every directory fails the descendant test and is
@@ -137,7 +114,8 @@ func loadPrismaInventories(
   if !configuresPrisma(config) {
     return map[string]*artifactInventory{}, nil
   }
-  addresses, failedBases, problems := configuredPrismaAddressesWithHealth(config)
+  capture := prismaCaptureOf(captures, config.inputs)
+  addresses, failedBases, problems := configuredPrismaAddressesWithHealth(config, capture)
   inventories := map[string]*artifactInventory{}
   for _, base := range failedBases {
     recordPopulationFailure(inventories, artifactPrisma, base)
@@ -166,7 +144,16 @@ func loadPrismaInventories(
   // The bridge owns additional module/file reads outside this native reader.
   // Neither a memo hit nor a later disk hash proves those producer inputs.
   config.inputs.Unavailable()
-  digest := prismaContentDigest(root, set.Sources, config.inputs)
+  if capture.failure != "" {
+    return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
+  }
+  if capture.covers(set.Sources) {
+    return inventories, append(
+      problems,
+      prismaUnitsFromOutcome(root, set, inventories, capture.outcome, config, capture)...,
+    )
+  }
+  digest := prismaContentDigest(root, set.Sources, capture)
   // Two paths of one file count once, and a path can turn into a link to
   // another while its text stays.
   for _, spellings := range set.Spellings {
@@ -182,39 +169,60 @@ func loadPrismaInventories(
       "sources": set.Sources, "nativeDigest": digest, "nativeLookup": true,
     })
   }
-  if outcome, hit := prismaSchemas.lookup(digest); hit {
+  outcome, hit := prismaSchemas.lookup(digest)
+  var kept *bridgeAnswers
+  if !hit {
+    kept = openBridgeAnswers(config.bridge, prismaBridge, root)
+    if hit = kept.find(digest, &outcome); hit {
+      outcome.digest = digest
+      rememberPrismaSchema(digest, outcome)
+    }
+  }
+  if hit {
     if outcome.Rejected && len(set.Sources) != 1 {
       config.inputs.unrepeatable()
     }
     if trace != nil {
       trace.record("bridge-cache-hit", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
     }
+    capture.accept(set.Sources, outcome)
     return inventories, append(
       problems,
-      prismaUnitsFromOutcome(root, set, inventories, outcome, config)...,
+      prismaUnitsFromOutcome(root, set, inventories, outcome, config, capture)...,
     )
   }
 
   if trace != nil {
     trace.record("bridge-cache-miss", os.Getpid(), map[string]any{"bridge": "prisma", "nativeDigest": digest})
   }
-  result, err := normalizePrismaSet(root, set.Sources, trace)
+  result, err := normalizePrismaSet(config.bridge, root, set.Sources, trace)
   if err != nil {
     config.inputs.unrepeatable()
-    message := "Evidence graph could not run its Prisma schema loader: " + causeText(err) + ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm."
-    return inventories, problems.add(severity, failPrismaSet(inventories, set, message))
+    capture.failure = "Evidence graph could not run its Prisma schema loader: " + causeText(err) + ". Prisma references require Node.js and a resolvable @prisma/prisma-schema-wasm."
+    return inventories, problems.add(severity, failPrismaSet(inventories, set, capture.failure))
   }
 
-  outcome, problem := prismaOutcomeOf(result)
+  var problem string
+  outcome, problem = prismaOutcomeOf(result)
   if problem != "" {
     config.inputs.unrepeatable()
+    capture.failure = problem
     return inventories, problems.add(severity, failPrismaSet(inventories, set, problem))
   }
+  if outcome.digest != digest {
+    // The loader read other bytes, and the models have to be located in those.
+    capture.files = nil
+  }
+  capture.accept(set.Sources, outcome)
   problems = append(
     problems,
-    prismaUnitsFromOutcome(root, set, inventories, outcome, config)...,
+    prismaUnitsFromOutcome(root, set, inventories, outcome, config, capture)...,
   )
   rememberPrismaSchema(outcome.digest, outcome)
+  // A refusal is not kept: one that came from a failing parser would outlive it.
+  if !outcome.Rejected && outcome.digest != "" {
+    kept.keep(result.Observed, map[string]any{outcome.digest: outcome})
+  }
   if outcome.digest != digest || outcome.Rejected && len(set.Sources) != 1 {
     config.inputs.unrepeatable()
   }
@@ -271,74 +279,29 @@ func configuredPrismaAddresses(
 // failed rather than as healthy and empty.
 func configuredPrismaAddressesWithHealth(
   config graphConfig,
+  captures ...*prismaCapture,
 ) ([]artifactAddress, []populationBase, graphDiagnostics) {
+  capture := prismaCaptureOf(captures, config.inputs)
   addresses := []artifactAddress{}
   failedBases := []populationBase{}
   problems := graphDiagnostics{}
   for _, base := range configuredBases(config, artifactPrisma) {
-    severity := populationSeverity(config, artifactPrisma, base, "", "*", false)
-    if problem := baseDirectoryProblem(base, artifactPrisma); problem != "" {
-      problems = problems.add(severity, problem)
-      failedBases = append(failedBases, base)
-      continue
+    globs := configuredGlobs(config, artifactPrisma, base)
+    listing := capture.list(base, globs)
+    baseFailed := listing.refusal != ""
+    for _, relative := range listing.files {
+      if globs.matches(relative) {
+        addresses = append(addresses, base.addressOf(relative))
+      }
     }
-    baseFailed := false
-    from, resolved := resolvedBaseDirectory(base)
-    if !resolved {
-      problems = problems.add(severity, unresolvedBaseProblem(base, artifactPrisma))
-      failedBases = append(failedBases, base)
-      continue
+    for _, entry := range listing.unreadable {
+      if globs.matches(entry.relative) || globs.couldMatchDescendant(entry.relative) {
+        baseFailed = true
+        problems = problems.add(populationSeverity(config, artifactPrisma, base, entry.relative, "*", true), entry.problem)
+      }
     }
-    err := base.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
-      if walkErr != nil {
-        // The walk root belongs to its population by construction, so a
-        // failure to list it is a failure of the population. The relevance test
-        // below is written for an entry inside the base and reached the base
-        // itself only by accident, on a decision the glob shape made;
-        // `loadMarkdownBase` records that history in full. Leaving this
-        // exemption in one walker would decide an identical filesystem state by
-        // artifact kind.
-        if current == from {
-          return walkErr
-        }
-        problem, relevant := unreadableEntryProblem(
-          base,
-          from,
-          "Prisma",
-          current,
-          walkErr,
-          func(relative string) bool {
-            return matchesConfiguredPrismaFile(config, base, relative) ||
-              couldContainConfiguredPrisma(config, base, relative)
-          },
-        )
-        if relevant {
-          baseFailed = true
-          relative, _ := relativeProjectPath(from, current)
-          problems = problems.add(populationSeverity(config, artifactPrisma, base, relative, "*", true), problem)
-        }
-        return filepath.SkipDir
-      }
-      if entry.IsDir() {
-        if current == from {
-          return nil
-        }
-        relative, ok := relativeProjectPath(from, current)
-        if !ok || !couldContainConfiguredPrisma(config, base, relative) {
-          return filepath.SkipDir
-        }
-        return nil
-      }
-      relative, ok := relativeProjectPath(from, current)
-      if !ok || !matchesConfiguredPrismaFile(config, base, relative) {
-        return nil
-      }
-      addresses = append(addresses, base.addressOf(relative))
-      return nil
-    })
-    if err != nil {
-      baseFailed = true
-      problems = problems.add(severity, unlistableBaseProblem(base, "Prisma", err))
+    if listing.refusal != "" {
+      problems = problems.add(populationSeverity(config, artifactPrisma, base, "", "*", false), listing.refusal)
     }
     if baseFailed {
       failedBases = append(failedBases, base)
@@ -348,6 +311,76 @@ func configuredPrismaAddressesWithHealth(
     return addresses[left].Key < addresses[right].Key
   })
   return addresses, failedBases, problems
+}
+
+// prismaListing is what one walk of a base found under the globs it was made
+// for.
+type prismaListing struct {
+  files      []string
+  unreadable []unreadablePrismaEntry
+  // refusal is why the base itself could not be walked, or not to its end.
+  refusal string
+}
+
+type unreadablePrismaEntry struct {
+  relative string
+  problem  string
+}
+
+func listPrismaBase(base populationBase, globs populationGlobs) prismaListing {
+  listing := prismaListing{}
+  if listing.refusal = baseDirectoryProblem(base, artifactPrisma); listing.refusal != "" {
+    return listing
+  }
+  from, resolved := resolvedBaseDirectory(base)
+  if !resolved {
+    listing.refusal = unresolvedBaseProblem(base, artifactPrisma)
+    return listing
+  }
+  err := base.inputs.WalkDir(from, func(current string, entry fs.DirEntry, walkErr error) error {
+    if walkErr != nil {
+      // The walk root belongs to its population by construction, so a
+      // failure to list it is a failure of the population. The relevance test
+      // below is written for an entry inside the base and reached the base
+      // itself only by accident, on a decision the glob shape made;
+      // `loadMarkdownBase` records that history in full. Leaving this
+      // exemption in one walker would decide an identical filesystem state by
+      // artifact kind.
+      if current == from {
+        return walkErr
+      }
+      problem, relevant := unreadableEntryProblem(
+        base,
+        from,
+        "Prisma",
+        current,
+        walkErr,
+        func(relative string) bool {
+          return globs.matches(relative) || globs.couldMatchDescendant(relative)
+        },
+      )
+      if relevant {
+        relative, _ := relativeProjectPath(from, current)
+        listing.unreadable = append(listing.unreadable, unreadablePrismaEntry{relative: relative, problem: problem})
+      }
+      return filepath.SkipDir
+    }
+    relative, ok := relativeProjectPath(from, current)
+    if entry.IsDir() {
+      if current != from && (!ok || !globs.couldMatchDescendant(relative)) {
+        return filepath.SkipDir
+      }
+      return nil
+    }
+    if ok && globs.matches(relative) {
+      listing.files = append(listing.files, relative)
+    }
+    return nil
+  })
+  if err != nil {
+    listing.refusal = unlistableBaseProblem(base, "Prisma", err)
+  }
+  return listing
 }
 
 // prismaSourceSet is the parser's input: one spelling per physical schema file,
@@ -390,9 +423,8 @@ type prismaSourceSet struct {
 // rather than from the stat — once per result, since the id is cached on it.
 // Against that, the digest now reads one file per physical file rather than one
 // per address, so in the very layout this exists for the reads go down as the
-// stats go up. Both are per load of this artifact kind, of which a pass
-// performs two — the claim-side populations and then the whole configuration —
-// over a set an adopter counts in files.
+// stats go up. A Check loads this artifact kind once, and again only when a
+// load reported a problem or left a claim inactive.
 func distinctPrismaSources(root string, addresses []artifactAddress) prismaSourceSet {
   type physicalSchema struct {
     identity  os.FileInfo
@@ -535,133 +567,35 @@ func configuresPrisma(config graphConfig) bool {
   return false
 }
 
-func matchesConfiguredPrismaFile(
-  config graphConfig,
-  base populationBase,
-  path string,
-) bool {
-  for _, claim := range config.Claims {
-    if claim.Type == artifactPrisma &&
-      claim.Base.Absolute == base.Absolute &&
-      claim.Files.matches(path) {
-      return true
-    }
-    for _, reference := range claim.References {
-      if reference.Type == artifactPrisma &&
-        reference.Base.Absolute == base.Absolute &&
-        reference.Files.matches(path) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-func couldContainConfiguredPrisma(
-  config graphConfig,
-  base populationBase,
-  directory string,
-) bool {
-  for _, claim := range config.Claims {
-    if claim.Type == artifactPrisma &&
-      claim.Base.Absolute == base.Absolute &&
-      claim.Files.couldMatchDescendant(directory) {
-      return true
-    }
-    for _, reference := range claim.References {
-      if reference.Type == artifactPrisma &&
-        reference.Base.Absolute == base.Absolute &&
-        reference.Files.couldMatchDescendant(directory) {
-        return true
-      }
-    }
-  }
-  return false
-}
-
-// normalizePrismaSet retains the real Node request/Run/unmarshal boundary.
-// Optional private trace context pairs a caller's already used lookup digest;
-// direct calls allocate an explicitly unpaired observation. Neither context nor
-// observer outcome is added to the request, result or cache identity.
+// normalizePrismaSet asks the Prisma bridge for the models of one schema set.
 func normalizePrismaSet(
+  edge evidenceBridgeEdge,
   root string,
   sources []string,
-  traces ...*evidenceBridgeTrace,
+  trace *evidenceBridgeTrace,
 ) (prismaNormalizationResult, error) {
-  var trace *evidenceBridgeTrace
-  if len(traces) != 0 {
-    trace = traces[0]
-  } else {
-    trace = newEvidenceBridgeTrace("prisma")
-  }
-  request, err := json.Marshal(prismaNormalizationRequest{
-    Root: root,
-    Sets: []prismaSetRequest{{ID: prismaSetID, Files: sources}},
-  })
-  if err != nil {
-    trace.preparationFailure(err)
-    return prismaNormalizationResult{}, err
-  }
-  if trace != nil {
-    trace.record("bridge-request", os.Getpid(), map[string]any{
-      "bridge": "prisma", "root": root, "requestId": prismaSetID,
-      "sources": sources, "nativeLookup": trace.nativeLookup,
-    })
-  }
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node, err = exec.LookPath("node")
-    if err != nil {
-      failure := errors.New("Node.js executable was not found")
-      trace.preparationFailure(failure)
-      return prismaNormalizationResult{}, failure
-    }
-  }
-  ctx, cancel := context.WithTimeout(context.Background(), prismaBridgeTimeout)
-  defer cancel()
-  command := exec.CommandContext(ctx, node, "-e", prismaBridgeScript, root)
-  command.Dir = root
-  command.Stdin = bytes.NewReader(request)
-  stdout := &limitedBuffer{Limit: prismaBridgeOutputLimit}
-  stderr := &limitedBuffer{Limit: prismaBridgeErrorLimit}
-  command.Stdout = stdout
-  command.Stderr = stderr
-  start := trace.attempt(command)
-  runErr := command.Run()
-  deadlineExceeded := false
-  if runErr != nil {
-    deadlineExceeded = ctx.Err() == context.DeadlineExceeded
-  }
-  end := time.Time{}
-  if trace != nil {
-    end = time.Now().UTC()
-  }
-  if runErr != nil {
-    trace.result(command, stdout, stderr, start, end, runErr, "not-attempted", nil, nil, nil)
-    if deadlineExceeded {
-      return prismaNormalizationResult{}, errors.New("Prisma schema loader exceeded its 60 second timeout")
-    }
-    detail := strings.TrimSpace(stderr.String())
-    if detail == "" {
-      detail = runErr.Error()
-    }
-    return prismaNormalizationResult{}, errors.New(detail)
-  }
   var result prismaNormalizationResult
-  if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-    trace.result(command, stdout, stderr, start, end, nil, "failed", err, nil, nil)
-    return prismaNormalizationResult{}, errors.New("Prisma schema loader returned invalid JSON: " + err.Error())
-  }
-  if trace != nil {
-    documents := make([]string, 0, len(result.Documents))
-    problems := make([]string, 0, len(result.Problems))
-    for _, document := range result.Documents {
-      documents = append(documents, document.ID)
-    }
-    for _, problem := range result.Problems {
-      problems = append(problems, problem.ID)
-    }
-    trace.result(command, stdout, stderr, start, end, nil, "succeeded", nil, documents, problems)
+  err := prismaBridge.ask(
+    edge, root,
+    prismaNormalizationRequest{
+      Root: root,
+      Sets: []prismaSetRequest{{ID: prismaSetID, Files: sources}},
+    },
+    &result, trace,
+    map[string]any{"requestId": prismaSetID, "sources": sources},
+    func() (documents []string, problems []string) {
+      documents, problems = []string{}, []string{}
+      for _, document := range result.Documents {
+        documents = append(documents, document.ID)
+      }
+      for _, problem := range result.Problems {
+        problems = append(problems, problem.ID)
+      }
+      return documents, problems
+    },
+  )
+  if err != nil {
+    return prismaNormalizationResult{}, err
   }
   return result, nil
 }

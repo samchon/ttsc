@@ -14,7 +14,7 @@ import (
 // original config directory and silently disable the rule set.
 //
 // 1. Seed a project with a non-discovered absolute lint config path.
-// 2. Scope that config to `src/**/*.ts` and enable `no-var`.
+// 2. Scope that config to `src/**/*.ts` and enable `no-var` beside a rule that needs the copy.
 // 3. Execute `ttsc.lint.fixAll` through the LSP command path.
 // 4. Assert the rule still applies and the source file remains unchanged.
 //
@@ -24,9 +24,10 @@ import (
 // @evidence contracts/testing.md#execution-ownership The native Go config loader, fresh Program and private temp copy execute in process with JSON config. The no-var engine requests no type checker; no executable config evaluator or installed compiler runs.
 func TestLSPExecuteCommandMapsAbsoluteConfigFileIntoTempWorkspace(t *testing.T) {
   source := "var legacy = 1;\nJSON.stringify(legacy);\nexport {};\n"
+  unscoped := useLSPCommandCopyForTest(t)
   root := seedLintProject(t, source)
   configFile := filepath.Join(root, "custom-lint.config.json")
-  writeFile(t, configFile, `{"files":["src/**/*.ts"],"rules":{"no-var":"error"}}`)
+  writeFile(t, configFile, `{"files":["src/**/*.ts"],"rules":{"no-var":"error","`+unscoped+`":"error"}}`)
   file := filepath.Join(root, "src", "main.ts")
   uri := lintTestFileURI(t, file)
   pluginsJSON := lintManifestWithConfig(t, map[string]any{"configFile": configFile})

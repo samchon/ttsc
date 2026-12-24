@@ -13,13 +13,13 @@ import (
 // functions, read getters or throw. The rule-wide Unnecessary classification
 // cannot establish safe deletion for all of those reported expressions.
 //
-//  1. Report a `createEffect` dependency array and assert no tags.
-//  2. Assert the reported range is the array literal alone, not the whole call.
-//  3. Prove aliased and namespace Solid imports retain the same classification.
-//  4. Keep a same-named local helper, shadowed named and namespace imports, and
+//  1. Report a `createEffect` dependency array and assert no tags. The reported
+//     range is the array literal alone, not the whole call.
+//  2. Prove aliased and namespace Solid imports retain the same classification.
+//  3. Keep a same-named local helper, shadowed named and namespace imports, and
 //     a similarly named custom module silent, so only the exact Solid binding
-//     inherits the tag.
-//  5. Assert the negative twin `solid/no-react-specific-props` reports both
+//     is reported.
+//  4. Assert the negative twin `solid/no-react-specific-props` reports both
 //     `className` and `key` with no tags at all.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual engine reports the exact dependency-array span with no tags. Calls, getter reads, spread calls and throwing expressions retain that untagged range; React-specific prop reports also remain untagged.
@@ -53,6 +53,7 @@ func TestSolidNoReactDepsTagsDependencyArrayUnnecessary(t *testing.T) {
     "import { createMemo as memo } from \"solid-js\";\n\nmemo(() => 1, [first]);\n",
     "import * as Solid from \"solid-js\";\n\nSolid.createEffect(() => {}, [first]);\n",
     "import * as Solid from \"solid-js/universal\";\n\nSolid.createEffect(() => {}, [first]);\n",
+    "import { createEffect } from \"solid-js\";\n\nconst run = () => {}, dependencies = [first];\ncreateEffect(run, dependencies);\n",
   } {
     _, _, importedFindings := runRuleFindingsSnapshot(t, "solid/no-react-deps", imported, nil)
     if len(importedFindings) != 1 ||
@@ -83,6 +84,9 @@ func TestSolidNoReactDepsTagsDependencyArrayUnnecessary(t *testing.T) {
     "import { createEffect } from \"solid-js\";\n\nfunction run(createEffect: (callback: () => void, deps: unknown[]) => void) {\n  createEffect(() => {}, [first]);\n}\nconsole.log(run);\n",
     "import * as Solid from \"solid-js\";\n\nfunction run(Solid: { createEffect(callback: () => void, deps: unknown[]): void }) {\n  Solid.createEffect(() => {}, [first]);\n}\nconsole.log(run);\n",
     "import { createEffect } from \"solid-js-testing\";\n\ncreateEffect(() => {}, [first]);\n",
+    // The second argument seeds the value the callback receives, and another
+    // primitive takes an array of its own.
+    "import { createEffect, createMemo, on } from \"solid-js\";\n\ncreateMemo((previous) => previous, []);\ncreateEffect(function (previous) {}, [first]);\ncreateEffect(on, [first]);\ncreateEffect(() => {}, first);\ncreateEffect(() => {});\ncreateEffect(() => {}, [first], {});\non(() => {}, [first]);\n",
   } {
     assertRuleSkipsSource(t, "solid/no-react-deps", unrelated)
   }

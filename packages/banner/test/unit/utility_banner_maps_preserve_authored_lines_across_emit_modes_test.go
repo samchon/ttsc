@@ -22,12 +22,12 @@ import (
 // The JSON banner deliberately supplies the original four authored text lines
 // directly to the native plugin. The fixture tsconfigs declare no plugins: the
 // registration and its configFile arrive through --plugins-json, so a tsconfig
-// entry would be dead data naming a config the fixture does not contain. Main and
-// shebang source bytes come from the original utilities/workspace/banner/shared
-// fixtures. Installed CJS discovery remains in the shared E2E boundary; these
-// units do not evaluate CJS or start Node.
+// entry would be dead data naming a config the fixture does not contain. The
+// sources need only the ES5 library, so shebang.ts declares its own console.
+// Installed CJS discovery remains in the shared E2E boundary; these units do not
+// evaluate CJS or start Node.
 //
-//  1. Copy the static original source/base/mode inputs and JSON text equivalent.
+//  1. Copy the static source/base/mode inputs and JSON text equivalent.
 //  2. Emit the three compiler profiles with the actual banner registration.
 //  3. Inspect original mapping bounds, embedded source bytes, JS/DTS banner
 //     presence, shebang order and removeComments banner absence.
@@ -35,7 +35,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification RunBuildWithIO loads and emits actual compiler Programs with the registered banner. Inline JS and external JS/DTS contain each authored banner marker exactly once. External JS embeds the exact original main.ts bytes, both main sidecar maps preserve original line bounds and zero anchoring, and the compatible shebang source emits its hashbang before its single banner. removeComments outputs omit the preamble.
 // @evidence contracts/testing.md#independent-expectations The source-map v3 VLQ format, original authored source line count, minimum zero and literal banner markers define expectations. The test decoder is independent of the production source-map corrector and rejects invalid encoding rather than inventing mappings.
 // @evidence contracts/testing.md#distinguishing-cases Inline maps, external maps and removeComments require incompatible emit profiles. External ordinary and executable sources share one Program; source identity, banner multiplicity, URL termination and shebang-first checks distinguish defects that mapping bounds alone cannot detect. Installed CJS loading remains in the shared E2E boundary.
-// @evidence contracts/testing.md#execution-ownership This owning Go unit calls the actual banner plugin and compiler utility in one process, with three temporary roots and Programs closed by RunBuildWithIO. Ordinary and shebang external outputs share one compilation; native JSON supplies the authored banner text. No artifact producer, consumer installation or child process executes, and CJS authority is not certified here.
+// @evidence contracts/testing.md#execution-ownership This owning Go unit calls the actual banner plugin and compiler utility in one process, with one temporary root and three Programs closed by RunBuildWithIO. Ordinary and shebang external outputs share one compilation; native JSON supplies the authored banner text. No artifact producer, consumer installation or child process executes, and CJS authority is not certified here.
 func TestUtilityBannerMapsPreserveAuthoredLinesAcrossEmitModes(t *testing.T) {
   data, err := os.ReadFile("../testdata/utility-map-matrix.json")
   if err != nil {
@@ -45,12 +45,13 @@ func TestUtilityBannerMapsPreserveAuthoredLinesAcrossEmitModes(t *testing.T) {
   if err := json.Unmarshal(data, &inputs); err != nil {
     t.Fatal(err)
   }
+  // Each mode reads the same sources and emits below its own directory.
+  root := t.TempDir()
+  for name, text := range inputs {
+    shared.WriteFile(t, filepath.Join(root, filepath.FromSlash(name)), text)
+  }
   for _, mode := range []string{"inline-map", "external-maps", "remove-comments"} {
     t.Run(mode, func(t *testing.T) {
-      root := t.TempDir()
-      for name, text := range inputs {
-        shared.WriteFile(t, filepath.Join(root, filepath.FromSlash(name)), text)
-      }
       cwd := filepath.Join(root, mode)
       manifest, err := json.Marshal([]map[string]any{{"name": "@ttsc/banner", "stage": "transform", "config": map[string]any{"transform": "@ttsc/banner", "configFile": filepath.Join(root, "shared", "banner.config.json")}}})
       if err != nil {

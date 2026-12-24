@@ -23,8 +23,9 @@ import (
 // @evidence contracts/testing.md#behavioral-verification A real Session loads, applies and answers; the checked-file count comes from the state that answered, and the report is compared with a cold load.
 // @evidence contracts/testing.md#independent-expectations Each count is the number of modules whose own text or imported declarations changed, read from the fixture's import chain.
 // @evidence contracts/testing.md#distinguishing-cases Comment, body and unchanged-signature edits separate from exported, inferred, const enum and augmentation changes, and a batch mixes both.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects with in-process Sessions that each case closes; no native binary starts.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over in-memory projects with in-process Sessions that each case closes; no native binary starts.
 func TestSessionDiagnosticsCheckOnlyWhatAnEditAffects(t *testing.T) {
+  t.Parallel()
   const root = "export function root(): number {\n  return 1;\n}\nexport const enum Level { Low = 1 }\nexport const inferred = () => 1;\n"
   first := "import { inferred, root, Level } from \"./root\";\nexport const first = root() + Level.Low + inferred();\n"
   base := map[string]string{
@@ -56,9 +57,10 @@ func TestSessionDiagnosticsCheckOnlyWhatAnEditAffects(t *testing.T) {
     {"unchanged save", []edit{{"src/root.ts", root}}, 0},
   } {
     t.Run(c.name, func(t *testing.T) {
-      directory := t.TempDir()
+      t.Parallel()
+      directory := newMemoryProject(t)
       write := residentFixtureWriter(t, directory)
-      write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+      write("tsconfig.json", memoryConfig)
       for name, text := range base {
         write(name, text)
       }
@@ -79,9 +81,10 @@ func TestSessionDiagnosticsCheckOnlyWhatAnEditAffects(t *testing.T) {
   }
 
   t.Run("every later body edit", func(t *testing.T) {
-    directory := t.TempDir()
+    t.Parallel()
+    directory := newMemoryProject(t)
     write := residentFixtureWriter(t, directory)
-    write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+    write("tsconfig.json", memoryConfig)
     for name, text := range base {
       write(name, text)
     }

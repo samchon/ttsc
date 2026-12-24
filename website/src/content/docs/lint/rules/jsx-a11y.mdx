@@ -8,6 +8,8 @@ Runtime accessibility issues require live audits; this family catches the static
 
 A JSX spread attribute (`<Comp {...props} />`) makes the element's prop set unknown at lint time. Rules that report on the _absence_ of an attribute (a missing `alt`, `lang`, `title`, required ARIA prop, keyboard handler, …) stay quiet on elements that carry a spread, because the spread may provide it. Rules that report on an attribute _explicitly present_ next to the spread (a literal `href="#"`, a redundant `alt`, a `role` on an unsupported element) still fire.
 
+A computed value (`title={title}`), a component child and an expression child count as present, because the file does not show what they hold. `null`, `undefined` and an empty string count as missing. Rules about events, focus and roles judge page elements only, not components such as `<Card onClick={open} />`.
+
 Source: [`eslint-plugin-jsx-a11y`](https://github.com/jsx-eslint/eslint-plugin-jsx-a11y) (MIT).
 
 ## Rule index
@@ -27,7 +29,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`jsx-a11y/no-noninteractive-element-to-interactive-role`](#rule-jsx-a11y-no-noninteractive-element-to-interactive-role): Reject interactive ARIA roles applied to non-interactive elements.
 - [`jsx-a11y/no-noninteractive-tabindex`](#rule-jsx-a11y-no-noninteractive-tabindex): Reject `tabIndex` on non-interactive JSX elements.
 - [`jsx-a11y/no-redundant-roles`](#rule-jsx-a11y-no-redundant-roles): Reject explicit `role` attributes that duplicate the native semantics of the element.
-- [`jsx-a11y/no-static-element-interactions`](#rule-jsx-a11y-no-static-element-interactions): Require static elements with interaction handlers to declare an interactive `role`.
+- [`jsx-a11y/no-static-element-interactions`](#rule-jsx-a11y-no-static-element-interactions): Require static elements with interaction handlers to declare a `role`.
 
 ### Prefer
 
@@ -39,7 +41,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`jsx-a11y/anchor-ambiguous-text`](#rule-jsx-a11y-anchor-ambiguous-text): Reject `<a>` elements whose visible text is one of a small set of phrases.
 - [`jsx-a11y/anchor-has-content`](#rule-jsx-a11y-anchor-has-content): Reject empty JSX anchors with no accessible content.
 - [`jsx-a11y/anchor-is-valid`](#rule-jsx-a11y-anchor-is-valid): Reject anchors with missing, `#`-only, empty, or `javascript:` `href` values, all.
-- [`jsx-a11y/aria-activedescendant-has-tabindex`](#rule-jsx-a11y-aria-activedescendant-has-tabindex): Require `tabIndex` on any element carrying `aria-activedescendant`.
+- [`jsx-a11y/aria-activedescendant-has-tabindex`](#rule-jsx-a11y-aria-activedescendant-has-tabindex): Require `tabIndex` on an unfocusable element carrying `aria-activedescendant`.
 - [`jsx-a11y/aria-props`](#rule-jsx-a11y-aria-props): Reject `aria-*` JSX attribute names.
 - [`jsx-a11y/aria-proptypes`](#rule-jsx-a11y-aria-proptypes): Validate literal values supplied to ARIA properties against the type the spec declares for them.
 - [`jsx-a11y/aria-role`](#rule-jsx-a11y-aria-role): Require `role` values to be a concrete, non-abstract WAI-ARIA role.
@@ -49,7 +51,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`jsx-a11y/control-has-associated-label`](#rule-jsx-a11y-control-has-associated-label): Require interactive controls to have an accessible label.
 - [`jsx-a11y/heading-has-content`](#rule-jsx-a11y-heading-has-content): Reject empty JSX headings , assistive technology cannot announce content.
 - [`jsx-a11y/html-has-lang`](#rule-jsx-a11y-html-has-lang): Require `<html>` JSX elements to declare a non-empty `lang` attribute.
-- [`jsx-a11y/iframe-has-title`](#rule-jsx-a11y-iframe-has-title): Require every `<iframe>` JSX element to declare a non-empty, unique `title`.
+- [`jsx-a11y/iframe-has-title`](#rule-jsx-a11y-iframe-has-title): Require every `<iframe>` JSX element to declare a non-empty `title`.
 - [`jsx-a11y/img-redundant-alt`](#rule-jsx-a11y-img-redundant-alt): Reject redundant words such as _image_, _photo_, or _picture_ inside the `alt` attribute of an `<img>`.
 - [`jsx-a11y/interactive-supports-focus`](#rule-jsx-a11y-interactive-supports-focus): Require elements with interactive ARIA roles.
 - [`jsx-a11y/label-has-associated-control`](#rule-jsx-a11y-label-has-associated-control): Require `<label>` elements to either wrap a form control or reference one via `htmlFor`.
@@ -253,6 +255,8 @@ export const X = () => <div onClick={() => {}} />;
 
 Require interactive controls to have an accessible label (visible text, `aria-label`, or `aria-labelledby`).
 
+A field inside a `<label>` or a component passes, and so does a field with an `id`, which a label elsewhere can reference. The options of a `<select>` and the text of a `<textarea>` are values, not names.
+
 Example:
 
 ```tsx
@@ -290,9 +294,9 @@ export const X = () => <html />;
 
 ### `jsx-a11y/iframe-has-title`
 
-Require every `<iframe>` JSX element to declare a non-empty, unique `title` so assistive tech can announce the embedded content.
+Require every `<iframe>` JSX element to declare a non-empty `title` so assistive tech can announce the embedded content.
 
-Empty strings, booleans, numbers, and `{...spread}` without a literal title are all flagged.
+Empty strings, booleans, `null` and `undefined` are flagged. The rule does not compare the titles of two frames.
 
 Example:
 
@@ -344,7 +348,7 @@ export const X = () => <label>Name</label>;
 
 ### `jsx-a11y/label-has-for`
 
-Deprecated predecessor of `label-has-associated-control`. Checks the same nesting / `htmlFor` association requirement and supports configuring which custom components count as labels.
+Deprecated predecessor of `label-has-associated-control`. Checks the same nesting / `htmlFor` association requirement and takes no options.
 
 Off in `recommended`; kept only for legacy configs.
 
@@ -372,7 +376,7 @@ export const X = () => <html lang="not-a-language" />;
 
 ### `jsx-a11y/media-has-caption`
 
-Require `<audio>` and `<video>` elements to provide a `<track kind="captions">` child.
+Require `<audio>` and `<video>` elements to provide a `<track kind="captions">` child. A track of kind `subtitles`, or of no kind, does not count, because subtitles tell no sound and no speaker. A `muted` element needs no track.
 
 Example:
 
@@ -424,7 +428,7 @@ export const X = () => <button aria-hidden="true">Save</button>;
 
 ### `jsx-a11y/no-autofocus`
 
-Reject `autoFocus` / `autofocus` JSX attributes, they steal focus on page load and disorient keyboard users.
+Reject `autoFocus` / `autofocus` JSX attributes, they steal focus on page load and disorient keyboard users. `autoFocus={false}` passes.
 
 Example:
 
@@ -463,7 +467,7 @@ export const X = () => <button role="presentation">Save</button>;
 
 ### `jsx-a11y/no-noninteractive-element-interactions`
 
-Reject interaction event handlers (`onClick`, `onKeyDown`) placed on known non-interactive elements without a role override.
+Reject interaction event handlers (`onClick`, `onKeyDown`) placed on known non-interactive elements, unless their `role` is interactive, presentational or computed.
 
 Example:
 
@@ -476,7 +480,7 @@ export const X = () => <li onClick={() => {}}>row</li>;
 
 ### `jsx-a11y/no-noninteractive-element-to-interactive-role`
 
-Reject interactive ARIA roles applied to non-interactive elements (e.g. `<li role="button">`); use the matching interactive tag.
+Reject interactive ARIA roles applied to non-interactive elements (e.g. `<li role="button">`); use the matching interactive tag. The list patterns of WAI-ARIA pass: `<ul role="listbox">`, `<li role="option">` and the other item roles.
 
 Example:
 
@@ -489,7 +493,7 @@ export const X = () => <li role="button">click</li>;
 
 ### `jsx-a11y/no-noninteractive-tabindex`
 
-Reject `tabIndex` on non-interactive JSX elements that have no interactive role.
+Reject `tabIndex` on non-interactive JSX elements that have no interactive role. A negative value passes, because it keeps the element out of the tab order.
 
 Example:
 
@@ -502,7 +506,9 @@ export const X = () => <div tabIndex={0} />;
 
 ### `jsx-a11y/no-redundant-roles`
 
-Reject explicit `role` attributes that duplicate the native semantics of the element (e.g. `<button role="button">`).
+Reject explicit `role` attributes that duplicate the native semantics of the element (e.g. `<button role="button">`). `<nav role="navigation">` passes, and so does `role="img"` on an image with an empty `alt` or an SVG source.
+
+The native roles are those of HTML-AAM. The table of upstream differs from it, for instance by taking a number input for a `textbox`.
 
 Example:
 
@@ -515,7 +521,7 @@ export const X = () => <button role="button">Save</button>;
 
 ### `jsx-a11y/no-static-element-interactions`
 
-Require static elements with interaction handlers to declare an interactive `role`.
+Require static elements with interaction handlers to declare a `role`. The rule does not judge which role it is.
 
 Example:
 

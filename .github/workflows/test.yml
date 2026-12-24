@@ -11,8 +11,52 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whatever does not compile or lacks its Evidence fails here within minutes, and
+  # the jobs below then take no runner. Go comes last, because it alone needs the
+  # Go cache.
+  compile:
+    name: test (compile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+        id: install
+      # The test projects read the declarations of the packages, and Metro reads
+      # both forms of the adapters'. The jobs below only transpile.
+      - name: Type-check every package and test project
+        shell: bash
+        run: |
+          pnpm --filter "./packages/*" --filter "!./packages/ttsc-*" --filter "!./packages/graph-*" --filter "!@ttsc/metro" -r --no-bail exec tsc
+          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
+          pnpm --filter @ttsc/metro exec tsc
+          pnpm --filter "./tests/*" -r --no-bail exec tsc --noEmit -p tsconfig.json
+      # One failed check must not hide what the next one finds.
+      - run: pnpm run evidence
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        env:
+          EVID_CACHE_DIR: ${{ runner.temp }}/evidence-cache
+      - name: Restore Go modules and objects
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm run test:go:vet
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+
   test:
     name: test (${{ matrix.platform }})
+    needs: compile
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -29,7 +73,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
-          cache: pnpm
       - uses: actions/setup-go@v7
         id: go
         with:
@@ -41,65 +84,74 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
-      - name: Prepare native and JavaScript artifacts
-        id: native-build
-        shell: pwsh
-        env:
-          TTSC_CI_PLATFORM: ${{ matrix.platform }}
+      # Units run no native program, so they need only the JavaScript they import.
+      # The job `compile` has checked its types.
+      - name: Prepare the JavaScript artifacts of the units
+        id: unit-build
         run: |
-          if ($env:TTSC_CI_PLATFORM -eq 'win32-x64') {
-            pnpm run build --host-graph
-            exit $LASTEXITCODE
-          }
-          pnpm --filter @ttsc/lint run build
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter @ttsc/evidence run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter ttsc run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter "@ttsc/$env:TTSC_CI_PLATFORM" run build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter @ttsc/graph run build
+          pnpm --filter ttsc exec node build/pack.cjs
+          exit $LASTEXITCODE
+      # The units write thousands of small files. The work drive of the Windows
+      # runner takes them in half the time of its system drive, but creates no
+      # 8.3 names, which some units resolve.
+      - name: Let the work drive create short names
+        if: ${{ runner.os == 'Windows' }}
+        run: |
+          fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0
           exit $LASTEXITCODE
       - name: Run pnpm run test:go
         id: go-tests
         env:
           # Go's event stream feeds the receipt gate; the console stays plain.
           TTSC_CI_GO_JSON: ${{ runner.temp }}/go-7.1.jsonl
-        run: pnpm run test:go
-      # Distinct Programs emitting at once must share no unsynchronized driver
-      # state. The race detector needs cgo, which the Linux runner provides.
+          # The other systems still vet the files that only they build.
+          TTSC_CI_GO_VETTED: ${{ runner.os == 'Linux' && '1' || '' }}
+        run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          pnpm run test:go
+          exit $LASTEXITCODE
+      # config/test-go-race.mjs lists the code that shares state between goroutines.
+      # The race detector needs cgo, which the Linux runner provides.
       - run: pnpm run test:go:race
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os == 'Linux' }}
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' && runner.os == 'Linux' }}
         env:
           CGO_ENABLED: "1"
-      - name: Prepare a second Go SDK for the delegation regression
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
-        shell: pwsh
-        run: |
-          $env:GOTOOLCHAIN = 'local'
-          $installed = go env GOVERSION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:GOTOOLCHAIN = if ($installed -eq 'go1.27.4') { 'go1.27.3' } else { 'go1.27.4' }
-          $second = go env GOVERSION
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
-          "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
+      # The compiled test and product sources of an earlier run. Each entry holds
+      # digests of its source and content, so a stale one is compiled again
+      # (config/transpile-store.mjs).
+      - name: Restore the compiled sources of the units
+        id: unit-sources
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: node_modules/.cache/ttsc-test-modules
+          key: ttsc-test-modules-v1-${{ matrix.platform }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ttsc-test-modules-v1-${{ matrix.platform }}-
       - name: Run pnpm run test:units
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        id: units
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
         timeout-minutes: 30
         env:
-          TTSC_TEST_REQUIRE_GO_DELEGATION: "1"
           TTSC_UNIT_TRACE: ${{ runner.temp }}/test-unit-traces
         run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           [IO.Directory]::CreateDirectory($env:TTSC_UNIT_TRACE) | Out-Null
           pnpm run test:units
           exit $LASTEXITCODE
+      # A red case leaves the compiled sources as valid as a green one.
+      - name: Save the compiled sources of the units
+        if: ${{ !cancelled() && (steps.units.outcome == 'success' || steps.units.outcome == 'failure') }}
+        uses: actions/cache/save@v4
+        with:
+          path: node_modules/.cache/ttsc-test-modules
+          key: ${{ steps.unit-sources.outputs.cache-primary-key }}
       - name: Require migrated unit outcomes
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
         run: node .github/workflows/scripts/verify-test-transfers.mjs
       - name: Preserve migrated unit observations
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' }}
         uses: actions/upload-artifact@v7
         with:
           name: unit-observations-${{ matrix.platform }}-${{ github.run_attempt }}
@@ -110,14 +162,33 @@ jobs:
             ${{ runner.temp }}/test-unit-transfers.json
           if-no-files-found: error
           retention-days: 7
+      # The boundary cell of Windows runs below. The cells of the other systems
+      # restore the snapshot saved below, and an exact hit is never saved again,
+      # so a miss compiles what only they build. A red test leaves the compiled
+      # packages as valid as a green one, and its next run needs them as much.
+      - name: Build what the boundary cells run
+        id: native-build
+        if: ${{ !cancelled() && steps.unit-build.outcome == 'success' && (runner.os == 'Windows' || steps.go-objects.outputs.hit != 'true') }}
+        run: pnpm run build --host
       - name: Save Completed Native Go Caches
-        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-tests.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && steps.go-objects.outputs.primary-key != '' && steps.go-objects.outputs.hit != 'true' }}
         uses: actions/cache/save@v4
         with:
           path: |
             ${{ steps.go-objects.outputs.modules }}
             ${{ steps.go-objects.outputs.objects }}
           key: ${{ steps.go-objects.outputs.primary-key }}
+      - name: Prepare a second Go SDK for the delegation regression
+        if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os == 'Windows' }}
+        run: |
+          $env:GOTOOLCHAIN = 'local'
+          $installed = go env GOVERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:GOTOOLCHAIN = if ($installed -eq 'go1.27.4') { 'go1.27.3' } else { 'go1.27.4' }
+          $second = go env GOVERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
+          "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
       - name: Run compatibility boundaries
         if: ${{ !cancelled() && steps.native-build.outcome == 'success' && runner.os == 'Windows' }}
         uses: ./.github/actions/run-test-boundaries
@@ -129,8 +200,38 @@ jobs:
           TTSC_CI_GO_VERSION: ${{ steps.go.outputs.go-version }}
           TTSC_GO_CACHE_DIR: ${{ steps.go-objects.outputs.objects }}
 
+  # The native units of the programs that link the rule engine. In the job above
+  # they would compile the engine a second time, and typia with it, before the
+  # longest tests of the suite could start (config/test-go.mjs).
+  programs:
+    name: test (programs)
+    needs: compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - name: Restore Go modules and objects
+        uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:go:programs
+        env:
+          TTSC_CI_GO_VETTED: "1"
+
   boundaries:
     name: boundaries (${{ matrix.cell }})
+    needs: compile
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -147,7 +248,6 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24.x
-          cache: pnpm
       - uses: actions/setup-go@v7
         id: go
         with:
@@ -177,7 +277,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($second -ne $env:GOTOOLCHAIN) { throw "Expected Go $env:GOTOOLCHAIN, observed $second" }
           "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
-      - run: pnpm run build --host-graph
+      - run: pnpm run build --host
         shell: pwsh
       - name: Run compatibility boundaries
         id: compatibility
@@ -202,27 +302,34 @@ jobs:
 
   boundary-receipts:
     name: verify boundary receipts
-    needs: [test, boundaries]
+    needs: [compile, test, programs, boundaries]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          pattern: boundary-observations-*-${{ github.run_attempt }}
+          pattern: boundary-observations-*
           path: boundary-observations
+      # No cell runs after a failed `compile`, which the last step reports.
       - name: Require all compatibility cells
+        if: ${{ needs.compile.result == 'success' }}
         shell: pwsh
         env:
           TTSC_CI_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           . ./.github/workflows/scripts/test-ci-observations.ps1
           $coverage = Get-TestCiCoverage
+          $attempts = node .github/workflows/scripts/select-boundary-attempts.mjs boundary-observations $env:GITHUB_RUN_ATTEMPT
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $attempts = $attempts | ConvertFrom-Json
           $failures = @()
           foreach ($entry in $coverage.boundary.PSObject.Properties) {
             $cell = $entry.Name
             try {
-              $folder = Join-Path 'boundary-observations' "boundary-observations-$cell-$env:GITHUB_RUN_ATTEMPT"
+              $attempt = $attempts.$cell
+              if (-not $attempt) { throw 'No attempt left receipts' }
+              $folder = Join-Path 'boundary-observations' "boundary-observations-$cell-$attempt"
               $profile = Read-TestCiProfile $folder @{
                 suite = 'boundary'
                 cell = $cell
@@ -230,10 +337,10 @@ jobs:
                 checkout = $env:GITHUB_SHA
                 run = $env:GITHUB_RUN_ID
                 event = $env:GITHUB_EVENT_NAME
-                attempt = $env:GITHUB_RUN_ATTEMPT
+                attempt = $attempt
               }
               $cases = (Read-TestCiBoundaryReceipts $folder $profile $entry.Value).Cases
-              Write-Host "Verified boundary cell $cell with $($cases.Count) receipts"
+              Write-Host "Verified boundary cell $cell of attempt $attempt with $($cases.Count) receipts"
             } catch {
               $failures += "${cell}: $($_.Exception.Message)"
             }

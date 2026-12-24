@@ -144,7 +144,7 @@ func writeMinimalBatchTestProject(t *testing.T) string {
     t.Fatal(err)
   }
   for name, text := range map[string]string{
-    "tsconfig.json": `{"compilerOptions":{"target":"es2022","module":"commonjs","types":[]},"include":["src"]}`,
+    "tsconfig.json": `{"compilerOptions":{"target":"es2022","module":"commonjs","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"include":["src"]}`,
     "src/main.ts":   "export const value: number = 1;\n",
   } {
     if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(name)), []byte(text), 0o600); err != nil {

@@ -3,7 +3,6 @@
 package linthost
 
 import (
-  "os/exec"
   "testing"
 )
 
@@ -22,12 +21,12 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The shared scenario returns the literal prefer-as-const rewrite under the junction URI, preserves physical bytes, rejects the junction to an outside source with status 2 and returns null for the dependency junction.
 // @evidence contracts/testing.md#independent-expectations The authored rewritten/original source strings and explicit logical URI establish edit content and identity independently of path resolution; literal error/null expectations define the two protected boundaries.
 // @evidence contracts/testing.md#distinguishing-cases Project, outside-root and node_modules junctions distinguish allowed alias resolution from accidental guard bypass. The portable sibling runs the same assertions with filesystem symlinks.
-// @evidence contracts/testing.md#execution-ownership This Windows-constrained Go unit directly invokes the maintained package operation in the owning linthost process over disposable filesystem inputs. Windows supplies aliases and junction fixtures; no installed SDK, source overlay, product build or product host child is required. Fixture-only mklink preparation does not execute the behavior under test.
+// @evidence contracts/testing.md#execution-ownership This Windows-constrained Go unit directly invokes the maintained package operation in the owning linthost process over disposable filesystem inputs. Windows supplies aliases and junction fixtures; no installed SDK, source overlay, product build or product host child is required. The product's own junction call prepares the fixture.
 func TestLSPApplySuggestionResolvesJunctionProjectLink(t *testing.T) {
   assertLSPLogicalProjectLink(t, func(t *testing.T, target string, link string) {
     t.Helper()
-    if output, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
-      t.Fatalf("create directory junction: %v: %s", err, output)
+    if err := createWindowsJunction(link, target); err != nil {
+      t.Fatalf("create directory junction: %v", err)
     }
   })
 }

@@ -15,21 +15,27 @@ import (
 //  1. Load one project per declaration form beside a helper the global never uses.
 //  2. Require the exact list for a written, aliased, re-exported, inherited,
 //     merged and UMD type.
-//  3. Require the whole import closure where the type is inferred or unresolved.
+//  3. Require the whole import closure where the type is inferred or unresolved,
+//     comes from JavaScript or names a whole module, and where every file of it
+//     is a declaration file.
 //
 // @evidence contracts/testing.md#behavioral-verification Each case loads a real Program and reads the published list of NewTransformGraph.
 // @evidence contracts/testing.md#independent-expectations Each expected list names the authored files that the declaration's text leads to.
 // @evidence contracts/testing.md#distinguishing-cases The helper every project imports separates a declared dependency from a mere import, and the re-export chain separates direct names from the files between.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects. It starts no host.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over projects in memory. It starts no host.
 func TestTransformGraphGlobalsFollowDeclaredTypes(t *testing.T) {
+  t.Parallel()
   shared := map[string]string{
-    "helper.ts":  "export const helper = (): number => 1;\n",
-    "value.ts":   "import { helper } from \"./helper\";\nexport const value: number = helper();\n",
-    "shape.ts":   "import { helper } from \"./helper\";\nimport type { Inner } from \"./inner\";\nexport interface Shape extends Inner { id: number }\nexport const use = helper;\n",
-    "inner.ts":   "export interface Inner { inner: string }\n",
-    "barrel.ts":  "export * from \"./shape\";\n",
-    "guess.ts":   "import { helper } from \"./helper\";\nexport const guess = helper();\n",
-    "augment.ts": "import type { Inner } from \"./inner\";\nimport { helper } from \"./helper\";\ndeclare global { interface Shared { inner: Inner } }\nexport const augment = helper;\n",
+    "helper.ts":     "export const helper = (): number => 1;\n",
+    "value.ts":      "import { helper } from \"./helper\";\nexport const value: number = helper();\n",
+    "legacy.js":     "import { helper } from \"./helper\";\nexport const legacy = 1;\nexport const use = helper;\n",
+    "declared.d.ts": "export interface Declared { own: number }\n",
+    "shape.ts":      "import { helper } from \"./helper\";\nimport type { Inner } from \"./inner\";\nexport interface Shape extends Inner { id: number }\nexport const use = helper;\n",
+    "inner.ts":      "export interface Inner { inner: string }\n",
+    "barrel.ts":     "export * from \"./shape\";\n",
+    "box.ts":        "export interface Box<T> { boxed: T }\n",
+    "guess.ts":      "import { helper } from \"./helper\";\nexport const guess = helper();\n",
+    "augment.ts":    "import type { Inner } from \"./inner\";\nimport { helper } from \"./helper\";\ndeclare global { interface Shared { inner: Inner } }\nexport const augment = helper;\n",
   }
   cases := []struct {
     name, file, text string
@@ -40,17 +46,32 @@ func TestTransformGraphGlobalsFollowDeclaredTypes(t *testing.T) {
     {"re-exported alias", "global.ts", "import type { Shape as Renamed } from \"./barrel\";\ndeclare global { var answer: Renamed[] }\n", []string{"barrel.ts", "global.ts", "helper.ts", "inner.ts", "shape.ts"}},
     {"inherited interface", "global.ts", "import type { Inner } from \"./inner\";\nimport { value } from \"./value\";\ndeclare global { interface Answer extends Inner { own: number } }\nexport const keep = value;\n", []string{"global.ts", "inner.ts"}},
     {"import type", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: import(\"./inner\").Inner }\nexport const keep = value;\n", []string{"global.ts", "inner.ts"}},
+    {"re-exported import type", "global.ts", "export {};\ndeclare global { var answer: import(\"./barrel\").Shape }\n", []string{"barrel.ts", "global.ts", "helper.ts", "inner.ts", "shape.ts"}},
+    {"import type argument", "global.ts", "export {};\ndeclare global { var answer: import(\"./box\").Box<import(\"./inner\").Inner> }\n", []string{"box.ts", "global.ts", "inner.ts"}},
+    {"body behind a written return type", "global.ts", "declare function make(value: () => number): { new (): object };\nclass Answer extends make((): number => (null as unknown as import(\"./inner\").Inner).inner.length) {}\n", []string{"global.ts"}},
     {"written typeof", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: typeof value }\n", []string{"global.ts", "value.ts"}},
     {"inferred typeof", "global.ts", "import { guess } from \"./guess\";\ndeclare global { var answer: typeof guess }\n", []string{"global.ts", "guess.ts", "helper.ts"}},
     {"unresolved name", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: Missing }\nexport const keep = value;\n", []string{"global.ts", "helper.ts", "value.ts"}},
     {"merged global", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: Shared }\nexport const keep = value;\n", []string{"augment.ts", "global.ts", "inner.ts"}},
     {"UMD export", "global.d.ts", "import { Inner } from \"./inner\";\nimport { value } from \"./value\";\nexport declare const answer: Inner;\nexport as namespace Answer;\n", []string{"global.d.ts", "inner.ts"}},
+    {"UMD export assignment", "global.d.ts", "import { value } from \"./value\";\nexport = value;\nexport as namespace Answer;\n", []string{"global.d.ts", "value.ts"}},
+    {"written return type", "global.ts", "/// <reference path=\"./helper.ts\" />\nfunction answer(): number { return 1; }\n", []string{"global.ts"}},
+    {"inferred return type", "global.ts", "/// <reference path=\"./helper.ts\" />\nfunction answer() { return 1; }\n", []string{"global.ts", "helper.ts"}},
+    {"literal initializer", "global.ts", "/// <reference path=\"./helper.ts\" />\nvar answer = 1;\n", []string{"global.ts"}},
+    {"computed initializer", "global.ts", "/// <reference path=\"./helper.ts\" />\nvar answer = Number(\"1\");\n", []string{"global.ts", "helper.ts"}},
+    {"namespace alias", "global.ts", "import { value } from \"./value\";\ndeclare namespace Types { export interface Own { own: number } }\nimport Own = Types.Own;\ndeclare global { var answer: Own }\nexport const keep = value;\n", []string{"global.ts"}},
+    {"whole import type", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: typeof import(\"./inner\") }\nexport const keep = value;\n", []string{"global.ts", "helper.ts", "inner.ts", "value.ts"}},
+    {"JavaScript declaration", "global.ts", "import { legacy } from \"./legacy\";\ndeclare global { var answer: typeof legacy }\n", []string{"global.ts", "helper.ts", "legacy.js"}},
+    {"tuple label", "global.ts", "import { value } from \"./value\";\ndeclare global { var answer: [first: number] }\nexport const keep = value;\n", []string{"global.ts"}},
+    {"annotated initializer", "global.ts", "var answer: number = (null as unknown as import(\"./inner\").Inner).inner.length;\n", []string{"global.ts"}},
+    {"module augmentation beside a global", "global.ts", "import type { Inner } from \"./inner\";\nimport { value } from \"./value\";\ndeclare global { var answer: number }\ndeclare module \"./value\" { interface Extra { inner: Inner } }\nexport const keep = value;\n", []string{"global.ts", "inner.ts"}},
+    {"declaration files alone", "global.d.ts", "import { Declared } from \"./declared\";\ndeclare global { var answer: number }\n", []string{"declared.d.ts", "global.d.ts"}},
   }
   for _, c := range cases {
     t.Run(c.name, func(t *testing.T) {
-      root := t.TempDir()
+      root := newMemoryProject(t)
       write := residentFixtureWriter(t, root)
-      write("tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","types":[]},"files":["src/`+c.file+`","src/extra.ts"]}`)
+      write("tsconfig.json", `{"compilerOptions":{"strict":true,"allowJs":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/`+c.file+`","src/extra.ts"]}`)
       for name, text := range shared {
         write("src/"+name, text)
       }
@@ -60,7 +81,7 @@ func TestTransformGraphGlobalsFollowDeclaredTypes(t *testing.T) {
       }
       write("src/extra.ts", extra)
       write("src/"+c.file, c.text)
-      prog, diags, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{ForceNoEmit: true})
+      prog, diags, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{FS: residentDisk(root), ForceNoEmit: true, LinkedPlugins: &[]PluginEntry{}})
       if err != nil || prog == nil || len(diags) != 0 {
         t.Fatalf("load: %v %v", err, diags)
       }

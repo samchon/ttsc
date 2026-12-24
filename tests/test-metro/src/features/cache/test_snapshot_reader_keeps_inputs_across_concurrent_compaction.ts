@@ -1,27 +1,214 @@
-import { assertSnapshotReaderKeepsInputsAcrossConcurrentCompaction } from "../../internal/metro-cache";
+import { TestProject } from "@ttsc/testing";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { createBareProject } from "../../internal/metro-cache";
+import { TestMetroRuntime } from "../../internal/metro-runtime";
 
 /**
- * Verifies a snapshot reader never loses a recorded input while another process
- * compacts the snapshot.
+ * Verifies a snapshot reader never loses a recorded input, whichever way a
+ * compaction in another process interleaves with its reads.
  *
  * A compaction renames each worker file to a claimed name, publishes the merged
- * main file, and only then removes the claimed copy. A reader that listed a
- * worker file just before its rename and then skipped the vanished name would
- * hold the input in neither place it looks, and Metro would reuse a cached
- * transform whose input changed. The reader lists again instead, and reports
- * untrusted state when the directory never settles.
+ * main file, and only then removes the claimed copy. A listing taken during a
+ * rename may return the file under neither name. A reader that trusted such a
+ * pass would hold the input in neither place it looks, and Metro would reuse a
+ * cached transform whose input changed.
  *
- * 1. Start a second process that records one new input per round and compacts.
- * 2. Read the snapshot state concurrently from this process until it exits.
- * 3. Require each trusted state to retain the inputs counted by the prior progress
- *    observation.
+ * 1. Record one input, compact it, and keep the directory after each change.
+ * 2. Replay the reader over those directories under every schedule: each read may
+ *    find the compaction at the same step or any later one, and a listing may
+ *    span several steps.
+ * 3. Require the complete state or `undefined` from every schedule, and
+ *    `undefined` after eight lock checks and eight pauses of 5 ms when the
+ *    compaction never finishes.
+ * 4. Hold the lock on disk and require the same from the default reads, whose
+ *    pauses really block.
  *
- * @evidence contracts/testing.md#behavioral-verification A real second process alternates createSnapshotRecorder().record of a distinct external path with prepareSnapshot for 150 rounds while this process loops readSnapshotState; any trusted state lacking a path whose progress marker was read before the snapshot read began fails the list of lost rounds. The child must exit 0, the completion marker must report all 150 rounds, and at least one trusted state must be observed.
- * @evidence contracts/testing.md#independent-expectations The expected set follows from the authored progress marker: a round counted by the marker was recorded before the reader started, so its path must be present whichever file it currently lives in; the marker is written by the child, not derived from the reader.
- * @evidence contracts/testing.md#distinguishing-cases Trusted reads must retain the inputs counted by the prior progress observation; undefined is permitted fail-closed state. The interleaving is nondeterministic and the exhausted-retry branch is not reached deliberately. The trusted count can be satisfied by the initial empty snapshot, and no trusted post-exit state containing all 150 inputs is required here, so productive final coverage remains a survivor requirement rather than an assertion of this original.
- * @evidence contracts/testing.md#execution-ownership Actual E2E process boundary: a real second Node process uses the source loader to record and compact while the parent reads persisted state; no native compile, installed consumer or Metro host starts. This original remains discoverable by the source-unit runner during migration, which does not make its execution unit-owned. It is retained until the matching E2E survivor is implemented and actually validated. The original helper joins child exit after a kill but does not separately await child close; a joined close is a survivor requirement.
+ * @evidence contracts/testing.md#behavioral-verification The real prepareSnapshot compacts a real project through recording write operations. The real readSnapshotState then reads the recorded directories, and every schedule must return the recorded state or undefined. The default reads and pauses then meet a lock directory on disk.
+ * @evidence contracts/testing.md#independent-expectations The input was recorded before the first read, so a trusted state that lacks it is wrong in every schedule. The epoch and flags come from the uncompacted directory. The six steps, eight lock checks, eight pauses and zero listings are authored from the documented protocol.
+ * @evidence contracts/testing.md#distinguishing-cases Every ordering of the reads with the six steps runs, including listings that lose a renamed file and a compaction that stops while it holds the lock. Dropping either check after the pass, the lock or the main text, accepts a schedule that lost the input. On disk, a held lock gives undefined no sooner than half of the eight pauses, which a default that does not wait fails, and a released lock gives the recorded state.
+ * @evidence contracts/testing.md#execution-ownership Unit layer: one real compaction in a temporary project, then in-memory reads and one lock directory on disk. No second process runs; the recorded steps stand for the concurrent compactor.
  */
 export const test_snapshot_reader_keeps_inputs_across_concurrent_compaction =
   async () => {
-    await assertSnapshotReaderKeepsInputsAcrossConcurrentCompaction();
+    const fingerprint = await TestMetroRuntime.loadFingerprint();
+    const root = createBareProject();
+    const input = path.join(
+      TestProject.tmpdir("ttsc-metro-interleaving-"),
+      "recorded.d.ts",
+    );
+    fingerprint.prepareSnapshot(root);
+    fingerprint.createSnapshotRecorder().record({
+      input,
+      project: fingerprint.resolveProjectView({ projectRoot: root }),
+    });
+
+    // 1. One image per step another process could observe. Names no reader
+    // opens, temporary documents and unpublished or retired locks, are left out.
+    const cache = path.join(root, "node_modules/.cache/ttsc/metro");
+    const directory = path.join(cache, "snapshot");
+    const lock = path.join(directory, "snapshot-compaction.lock");
+    const image = (): Map<string, string | null> =>
+      new Map(
+        [cache, directory]
+          .flatMap((parent) =>
+            fs.readdirSync(parent, { withFileTypes: true }).map((entry) => {
+              const file = path.join(parent, entry.name);
+              return [
+                file,
+                entry.isDirectory() ? null : fs.readFileSync(file, "utf8"),
+              ] as const;
+            }),
+          )
+          .filter(
+            ([file]) =>
+              !file.endsWith(".tmp") &&
+              !path.basename(file).startsWith(".snapshot-compaction-"),
+          )
+          .sort(([left], [right]) => (left < right ? -1 : 1)),
+      );
+    const steps = [image()];
+    const recording =
+      <Args extends unknown[], Result>(change: (...args: Args) => Result) =>
+      (...args: Args): Result => {
+        const result = change(...args);
+        const next = image();
+        if (JSON.stringify([...next]) !== JSON.stringify([...steps.at(-1)!]))
+          steps.push(next);
+        return result;
+      };
+    const expected = fingerprint.readSnapshotState(root);
+    assert.deepEqual(expected.files, [input]);
+    fingerprint.prepareSnapshot(root, {
+      mkdirSync: recording(fs.mkdirSync),
+      renameSync: recording(fs.renameSync),
+      rmSync: recording(fs.rmSync),
+      writeFileSync: recording(fs.writeFileSync),
+    });
+    assert.equal(
+      steps.length,
+      6,
+      "pending, locked, claimed, published, removed, released",
+    );
+    assert.deepEqual(fingerprint.readSnapshotState(root), expected);
+
+    // The reads of one reader over the recorded steps. `advance` moves the
+    // compaction on before each read, and once more while a listing runs.
+    // `attempt` hears the step at which the reader starts over.
+    const read = (
+      advance: (step: number) => number,
+      attempt: (step: number) => void = () => undefined,
+    ) => {
+      let step = 0;
+      let locks = 0;
+      let listings = 0;
+      let starting = false;
+      const pauses: number[] = [];
+      const state = fingerprint.readSnapshotState(root, {
+        existsSync: (file: string) => {
+          step = advance(step);
+          if (starting) attempt(step);
+          starting = false;
+          if (file === lock) locks += 1;
+          return steps[step]!.has(file);
+        },
+        pause: (milliseconds: number) => {
+          pauses.push(milliseconds);
+          starting = true;
+        },
+        readFileSync: (file: string) => {
+          step = advance(step);
+          const text = steps[step]!.get(file);
+          if (typeof text === "string") return text;
+          throw Object.assign(new Error(file), { code: "ENOENT" });
+        },
+        readdirSync: (parent: string) => {
+          const from = (step = advance(step));
+          step = advance(step);
+          listings += 1;
+          const spanned = steps.slice(from, step + 1);
+          return [...spanned[0]!.keys()]
+            .filter((file) => path.dirname(file) === parent)
+            .filter((file) => spanned.every((names) => names.has(file)))
+            .map((file) => path.basename(file));
+        },
+      });
+      return { listings, locks, pauses, state };
+    };
+
+    // 2. Depth-first over every choice the reads offer. The reader keeps
+    // nothing between attempts, so a later attempt that starts at a step another
+    // schedule already explored with as many attempts left ends there.
+    const chosen: number[] = [];
+    const explored = new Map<string, string>();
+    const known = new Error("explored");
+    let trusted = 0;
+    let schedules = 0;
+    do {
+      const offered: number[] = [];
+      let attempts = 0;
+      const outcome = (() => {
+        try {
+          return read(
+            (step) => {
+              const choice = (chosen[offered.length] ??= 0);
+              offered.push(steps.length - step);
+              return step + choice;
+            },
+            (step) => {
+              const key = `${++attempts} ${step}`;
+              const history = chosen.slice(0, offered.length).join(" ");
+              if (!explored.has(key)) explored.set(key, history);
+              if (explored.get(key) !== history) throw known;
+            },
+          );
+        } catch (error) {
+          if (error === known) return undefined;
+          throw error;
+        }
+      })();
+      schedules += 1;
+      if (outcome?.state !== undefined) {
+        trusted += 1;
+        assert.deepEqual(
+          outcome.state,
+          expected,
+          `schedule ${chosen.join(" ")}`,
+        );
+      }
+      chosen.length = offered.length;
+      while (chosen.length !== 0) {
+        const last = chosen.pop()! + 1;
+        if (last < offered[chosen.length]!) {
+          chosen.push(last);
+          break;
+        }
+      }
+    } while (chosen.length !== 0);
+    assert.ok(schedules > 1_000, `${schedules} schedules`);
+    assert.ok(trusted > 0);
+
+    // 3. A compaction that stopped with the lock held.
+    assert.deepEqual(
+      read(() => 1),
+      {
+        listings: 0,
+        locks: 8,
+        pauses: [5, 5, 5, 5, 5, 5, 5, 5],
+        state: undefined,
+      },
+    );
+
+    // 4. The default reads and pauses meet the same lock, and end without it.
+    // The unit guard shortens each of the eight pauses to a millisecond, and a
+    // system may end one early, so half of it is what tells a wait from none. A
+    // slow machine only adds to it.
+    fs.mkdirSync(lock);
+    const started = performance.now();
+    assert.equal(fingerprint.readSnapshotState(root), undefined);
+    assert.ok(performance.now() - started >= 4, "the default pause blocks");
+    fs.rmdirSync(lock);
+    assert.deepEqual(fingerprint.readSnapshotState(root), expected);
   };

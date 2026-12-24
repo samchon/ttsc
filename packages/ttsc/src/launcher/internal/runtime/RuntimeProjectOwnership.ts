@@ -5,8 +5,8 @@ import path from "node:path";
 import { observeWorkspaceInput } from "../../../compiler/internal/build/observeWorkspaceInput";
 import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { PnpmWorkspace } from "../../../internal/PnpmWorkspace";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
-import { realPath } from "./realPath";
 
 /**
  * Physical installed-source and owning-project authority for runtime loading.
@@ -49,13 +49,22 @@ export namespace RuntimeProjectOwnership {
     observe?: Observe;
   }
   const runtimeScopes: Scopes = { directories: new Map() };
-  const preparedScopes = new Map<string, WorkspaceScope | null>();
+  const preparedScopes = new Map<
+    string,
+    {
+      scope: WorkspaceScope | null;
+
+      /** Whether the package of a source directory has a config of its own. */
+      answers: Map<string, boolean>;
+    }
+  >();
 
   /**
    * Whether a checked build from `tsconfig` crosses into another local package
    * with its own compiler config. `real` is the physical source path. Package
-   * and workspace boundaries are stable for the runtime process. Package
-   * membership uses workspace-relative patterns.
+   * and workspace boundaries are stable for the runtime process, so a directory
+   * is answered once (samchon/ttsc#2499). Package membership uses
+   * workspace-relative patterns.
    *
    * @evidence contracts/common.md#principled-implementation The prepared project's workspace must discover the source package, including through a link. The nearest compiler config is within that package. An installed target or a rooted pattern leaves the existing entry selection in place.
    * @evidence contracts/common.md#clear-and-simple-design This predicate owns the exception to checked build selection. The ordinary dependency lane still resolves project references and builds its own output.
@@ -63,8 +72,8 @@ export namespace RuntimeProjectOwnership {
    * @evidence contracts/common.md#meaningful-documentation Native prose states the physical path and stable process premises.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and path traversal preserve case and alias behavior. Relative containment uses the shared native path predicate.
    * @evidence contracts/performance.md#efficient-algorithms The scope walk shares visited suffixes. The first cross-package candidate with its own config scans the selected glob roots. It resolves each matching directory spelling once, even when it contains multiple manifest files. Later candidates use the same membership set.
-   * @evidence contracts/performance.md#reuse-equivalent-work Cached directories, prepared config scopes and discovered membership share stable runtime package observations. Nearest config selection retains its own validation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains a scope entry per visited directory and selected config, plus each reached workspace's glob patterns and observed package roots. Reads leave no open handle.
+   * @evidence contracts/performance.md#reuse-equivalent-work Cached directories, prepared config scopes, their answers per source directory and discovered membership share stable runtime package observations.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains a scope entry per visited directory and selected config, one answer per source directory under each config, plus each reached workspace's glob patterns and observed package roots. Reads leave no open handle.
    */
   export function hasWorkspaceDependencyConfig(
     real: string,
@@ -72,21 +81,41 @@ export namespace RuntimeProjectOwnership {
   ): boolean {
     let prepared = preparedScopes.get(tsconfig);
     if (prepared === undefined) {
-      prepared = workspaceScope(
-        realPath(path.dirname(tsconfig)),
-        runtimeScopes,
-        true,
-      );
+      prepared = {
+        scope: workspaceScope(
+          realPath(path.dirname(tsconfig)),
+          runtimeScopes,
+          true,
+        ),
+        answers: new Map(),
+      };
       preparedScopes.set(tsconfig, prepared);
     }
-    if (prepared?.workspace == null) return false;
-    const root = dependencyRoot(path.dirname(real), prepared, runtimeScopes);
+    const { scope, answers } = prepared;
+    if (scope?.workspace == null) return false;
+    const directory = path.dirname(real);
+    let answer = answers.get(directory);
+    if (answer === undefined) {
+      answer = dependencyHasConfig(real, directory, scope, scope.workspace);
+      answers.set(directory, answer);
+    }
+    return answer;
+  }
+
+  /** {@link hasWorkspaceDependencyConfig} for one directory of sources. */
+  function dependencyHasConfig(
+    real: string,
+    directory: string,
+    prepared: WorkspaceScope,
+    workspace: Workspace,
+  ): boolean {
+    const root = dependencyRoot(directory, prepared, runtimeScopes);
     if (root === null) return false;
     const config = nearestTsconfig(real);
     return (
       config !== null &&
       !isOutsideRelativePath(path.relative(root, config)) &&
-      prepared.workspace.members().has(root)
+      workspace.members().has(root)
     );
   }
 

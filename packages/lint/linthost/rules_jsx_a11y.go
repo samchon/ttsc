@@ -1,8 +1,11 @@
 package linthost
 
 import (
+  "math"
+  "slices"
   "strconv"
   "strings"
+  "unicode"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   "golang.org/x/text/language"
@@ -13,6 +16,9 @@ type jsxAttr struct {
   value   string
   known   bool
   boolean bool
+  // absent is true for `null`, `undefined` and an empty `{}`, which leave the
+  // element as if the attribute were not written.
+  absent bool
 }
 
 type jsxElementInfo struct {
@@ -110,9 +116,19 @@ func jsxAttrs(node *shimast.Node) (map[string]jsxAttr, bool) {
       value:   jsxAttrValue(attr.Initializer),
       known:   jsxAttrValueKnown(attr.Initializer),
       boolean: attr.Initializer == nil,
+      absent:  jsxAttrValueIsAbsent(attr.Initializer),
     }
   }
   return out, spread
+}
+
+// jsxAttrValueIsAbsent reports whether the value leaves the attribute unset.
+func jsxAttrValueIsAbsent(node *shimast.Node) bool {
+  if node == nil || node.Kind != shimast.KindJsxExpression {
+    return false
+  }
+  expression := unwrapReferenceExpression(node.AsJsxExpression().Expression)
+  return expression == nil || expression.Kind == shimast.KindNullKeyword || readsUndefined(expression)
 }
 
 func jsxAttrName(node *shimast.Node) string {
@@ -143,24 +159,45 @@ func jsxAttrValue(node *shimast.Node) string {
     return text
   }
   if node.Kind == shimast.KindJsxExpression {
-    expr := node.AsJsxExpression()
-    if expr == nil || expr.Expression == nil {
+    expression := unwrapReferenceExpression(node.AsJsxExpression().Expression)
+    if expression == nil {
       return ""
     }
-    if text := stringLiteralText(expr.Expression); text != "" || expr.Expression.Kind == shimast.KindStringLiteral || expr.Expression.Kind == shimast.KindNoSubstitutionTemplateLiteral {
+    if text := stringLiteralText(expression); text != "" {
       return text
     }
-    if value, ok := isLiteralBoolean(expr.Expression); ok {
+    if value, ok := isLiteralBoolean(expression); ok {
       if value {
         return "true"
       }
       return "false"
     }
-    if expr.Expression.Kind == shimast.KindNumericLiteral {
-      return numericLiteralText(expr.Expression)
-    }
+    text, _ := jsxNumberText(expression)
+    return text
   }
   return ""
+}
+
+// jsxNumberText reads a number literal with its sign.
+func jsxNumberText(expression *shimast.Node) (string, bool) {
+  if expression.Kind == shimast.KindNumericLiteral {
+    return numericLiteralText(expression), true
+  }
+  if expression.Kind != shimast.KindPrefixUnaryExpression {
+    return "", false
+  }
+  unary := expression.AsPrefixUnaryExpression()
+  operand := unwrapReferenceExpression(unary.Operand)
+  if operand == nil || operand.Kind != shimast.KindNumericLiteral {
+    return "", false
+  }
+  switch unary.Operator {
+  case shimast.KindMinusToken:
+    return "-" + numericLiteralText(operand), true
+  case shimast.KindPlusToken:
+    return numericLiteralText(operand), true
+  }
+  return "", false
 }
 
 func jsxAttrValueKnown(node *shimast.Node) bool {
@@ -171,21 +208,57 @@ func jsxAttrValueKnown(node *shimast.Node) bool {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
     return true
   case shimast.KindJsxExpression:
-    expr := node.AsJsxExpression()
-    if expr == nil || expr.Expression == nil {
+    expression := unwrapReferenceExpression(node.AsJsxExpression().Expression)
+    if expression == nil {
       return true
     }
-    switch expr.Expression.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTrueKeyword, shimast.KindFalseKeyword, shimast.KindNumericLiteral:
+    switch expression.Kind {
+    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTrueKeyword, shimast.KindFalseKeyword:
       return true
     }
+    _, number := jsxNumberText(expression)
+    return number
   }
   return false
 }
 
+// jsxAttrRenders reports whether the attribute can reach the rendered element.
+// React leaves out `null` and `undefined`, and a boolean of any attribute but
+// an ARIA one.
+func jsxAttrRenders(attrs map[string]jsxAttr, name string) bool {
+  attr, ok := attrs[name]
+  if !ok || attr.absent {
+    return false
+  }
+  aria := strings.HasPrefix(name, "aria-")
+  if attr.boolean {
+    return aria
+  }
+  initializer := attr.node.AsJsxAttribute().Initializer
+  if initializer.Kind != shimast.KindJsxExpression {
+    return true
+  }
+  _, boolean := isLiteralBoolean(unwrapReferenceExpression(initializer.AsJsxExpression().Expression))
+  return aria || !boolean
+}
+
+// jsxAttrMayHoldText reports whether the attribute renders and is not known to
+// be blank. A value the file does not show counts as text.
+func jsxAttrMayHoldText(attrs map[string]jsxAttr, name string) bool {
+  attr := attrs[name]
+  return jsxAttrRenders(attrs, name) && (!attr.known || strings.TrimSpace(attr.value) != "")
+}
+
+// jsxIsDOMElement reports whether the tag names an element of the page. What a
+// component renders is not known where it is used.
+func jsxIsDOMElement(info jsxElementInfo) bool {
+  return info.tag != "" && info.tag[0] >= 'a' && info.tag[0] <= 'z'
+}
+
+// jsxHasAttr reports whether one of the attributes is set to something.
 func jsxHasAttr(attrs map[string]jsxAttr, names ...string) bool {
   for _, name := range names {
-    if _, ok := attrs[name]; ok {
+    if attr, ok := attrs[name]; ok && !attr.absent {
       return true
     }
   }
@@ -231,20 +304,20 @@ func jsxNumericAttr(attrs map[string]jsxAttr, names ...string) (int, bool) {
   return 0, false
 }
 
+// jsxHasAccessibleLabel reports whether an element can have a name: from an
+// attribute, or from content.
 func jsxHasAccessibleLabel(info jsxElementInfo) bool {
-  if attr, ok := jsxKnownAttr(info.attrs, "aria-label"); ok && strings.TrimSpace(attr.value) != "" {
-    return true
+  return jsxHasLabelAttribute(info) ||
+    jsxHasAttr(info.attrs, "children", "dangerouslySetInnerHTML") || jsxChildrenHaveAccessibleContent(info.children)
+}
+
+func jsxHasLabelAttribute(info jsxElementInfo) bool {
+  for _, name := range []string{"aria-label", "aria-labelledby", "alt", "title"} {
+    if jsxAttrMayHoldText(info.attrs, name) {
+      return true
+    }
   }
-  if attr, ok := jsxKnownAttr(info.attrs, "aria-labelledby"); ok && strings.TrimSpace(attr.value) != "" {
-    return true
-  }
-  if attr, ok := jsxKnownAttr(info.attrs, "alt"); ok && strings.TrimSpace(attr.value) != "" {
-    return true
-  }
-  if attr, ok := jsxKnownAttr(info.attrs, "title"); ok && strings.TrimSpace(attr.value) != "" {
-    return true
-  }
-  return jsxChildrenHaveAccessibleContent(info.children)
+  return false
 }
 
 func jsxChildrenHaveAccessibleContent(children *shimast.NodeList) bool {
@@ -262,18 +335,19 @@ func jsxChildrenHaveAccessibleContent(children *shimast.NodeList) bool {
         return true
       }
     case shimast.KindJsxExpression:
-      expr := child.AsJsxExpression()
-      if expr != nil && expr.Expression != nil {
-        if text := stringLiteralText(expr.Expression); strings.TrimSpace(text) != "" {
-          return true
-        }
-        if expr.Expression.Kind != shimast.KindNullKeyword && identifierText(expr.Expression) != "undefined" {
-          return true
-        }
+      if jsxExpressionMayRender(child) {
+        return true
+      }
+    case shimast.KindJsxFragment:
+      if jsxChildrenHaveAccessibleContent(child.AsJsxFragment().Children) {
+        return true
       }
     case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement:
       nested := jsxElementFromNode(child)
-      if jsxHasAccessibleLabel(nested) {
+      if jsxIsKnownHidden(nested) {
+        continue
+      }
+      if !jsxIsDOMElement(nested) || nested.spread || jsxHasAccessibleLabel(nested) {
         return true
       }
     }
@@ -281,7 +355,25 @@ func jsxChildrenHaveAccessibleContent(children *shimast.NodeList) bool {
   return false
 }
 
-func jsxHasDescendantControl(children *shimast.NodeList) bool {
+// jsxExpressionMayRender reports whether a `{…}` child can render something.
+// React renders nothing for a comment, `null`, `undefined` and a boolean.
+func jsxExpressionMayRender(container *shimast.Node) bool {
+  expression := unwrapReferenceExpression(container.AsJsxExpression().Expression)
+  if expression == nil {
+    return false
+  }
+  switch expression.Kind {
+  case shimast.KindNullKeyword, shimast.KindTrueKeyword, shimast.KindFalseKeyword:
+    return false
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
+    return strings.TrimSpace(stringLiteralText(expression)) != ""
+  }
+  return !readsUndefined(expression)
+}
+
+// jsxMayHaveDescendantControl reports whether the children hold a control a
+// label can name, or render something the file does not show.
+func jsxMayHaveDescendantControl(children *shimast.NodeList) bool {
   if children == nil {
     return false
   }
@@ -290,12 +382,23 @@ func jsxHasDescendantControl(children *shimast.NodeList) bool {
       continue
     }
     switch child.Kind {
-    case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement:
-      info := jsxElementFromNode(child)
-      if jsxIsFormControl(info) {
+    case shimast.KindJsxExpression:
+      expression := unwrapReferenceExpression(child.AsJsxExpression().Expression)
+      if jsxExpressionMayRender(child) && stringLiteralText(expression) == "" && numericLiteralText(expression) == "" {
         return true
       }
-      if jsxHasDescendantControl(info.children) {
+    case shimast.KindJsxFragment:
+      if jsxMayHaveDescendantControl(child.AsJsxFragment().Children) {
+        return true
+      }
+    case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement:
+      info := jsxElementFromNode(child)
+      switch {
+      case !jsxIsDOMElement(info), jsxIsFormControl(info),
+        info.tag == "meter", info.tag == "output", info.tag == "progress":
+        return true
+      }
+      if jsxMayHaveDescendantControl(info.children) {
         return true
       }
     }
@@ -303,21 +406,41 @@ func jsxHasDescendantControl(children *shimast.NodeList) bool {
   return false
 }
 
-func jsxHasTrackCaption(children *shimast.NodeList) bool {
+// jsxMayHaveTrackCaption reports whether the children hold a caption track, or
+// render something the file does not show.
+func jsxMayHaveTrackCaption(children *shimast.NodeList) bool {
   if children == nil {
     return false
   }
   for _, child := range children.Nodes {
+    if child == nil {
+      continue
+    }
+    switch child.Kind {
+    case shimast.KindJsxExpression:
+      if jsxExpressionMayRender(child) {
+        return true
+      }
+      continue
+    case shimast.KindJsxFragment:
+      if jsxMayHaveTrackCaption(child.AsJsxFragment().Children) {
+        return true
+      }
+      continue
+    case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement:
+    default:
+      continue
+    }
     info := jsxElementFromNode(child)
+    if !jsxIsDOMElement(info) {
+      return true
+    }
     if info.tag != "track" {
       continue
     }
-    attr, ok := jsxKnownAttr(info.attrs, "kind")
-    if !ok {
-      return true
-    }
-    kind := strings.ToLower(strings.TrimSpace(attr.value))
-    if kind == "captions" || kind == "subtitles" {
+    // A track without a kind holds subtitles, which tell no sound and no speaker.
+    kind := info.attrs["kind"]
+    if info.spread || jsxAttrMayHoldText(info.attrs, "kind") && (!kind.known || strings.EqualFold(kind.value, "captions")) {
       return true
     }
   }
@@ -338,11 +461,19 @@ func jsxIsFormControl(info jsxElementInfo) bool {
 }
 
 func jsxIsHidden(info jsxElementInfo) bool {
-  if value, ok := jsxBoolAttr(info.attrs, "aria-hidden"); ok && value {
+  if value, _ := jsxBoolAttr(info.attrs, "aria-hidden"); value {
     return true
   }
-  _, hidden := info.attrs["hidden"]
-  return hidden
+  hidden, known := jsxBoolAttr(info.attrs, "hidden")
+  return hidden || !known && jsxHasAttr(info.attrs, "hidden")
+}
+
+// jsxIsKnownHidden reports whether an element is hidden for certain, so that
+// its content names nothing.
+func jsxIsKnownHidden(info jsxElementInfo) bool {
+  aria, _ := jsxBoolAttr(info.attrs, "aria-hidden")
+  hidden, _ := jsxBoolAttr(info.attrs, "hidden")
+  return aria || hidden
 }
 
 func jsxHasKeyboardHandler(attrs map[string]jsxAttr) bool {
@@ -361,66 +492,139 @@ func jsxHasMouseOrKeyboardInteraction(attrs map[string]jsxAttr) bool {
   )
 }
 
+// jsxRole returns the role a browser gives the element: the first token that
+// names one. The second result is false when the file does not show the value.
 func jsxRole(attrs map[string]jsxAttr) (string, bool) {
   attr, ok := jsxKnownAttr(attrs, "role")
   if !ok {
     return "", false
   }
-  for _, token := range strings.Fields(strings.ToLower(attr.value)) {
-    if token != "" {
-      return token, true
-    }
-  }
-  return "", true
+  return jsxFirstValidRole(attr.value), true
 }
 
+func jsxFirstValidRole(value string) string {
+  for _, token := range strings.Fields(strings.ToLower(value)) {
+    if jsxA11yRoles[token] || jsxModuleRoles[token] {
+      return token
+    }
+  }
+  return ""
+}
+
+// jsxNamesSVG reports whether the text written in the value of an attribute
+// names an SVG file. A template or a concatenation shows the extension even when
+// the folder comes from elsewhere.
+func jsxNamesSVG(node *shimast.Node) bool {
+  if node == nil {
+    return false
+  }
+  switch node.Kind {
+  case shimast.KindJsxExpression:
+    return jsxNamesSVG(unwrapReferenceExpression(node.AsJsxExpression().Expression))
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
+    return strings.Contains(stringLiteralText(node), ".svg")
+  case shimast.KindTemplateExpression:
+    template := node.AsTemplateExpression()
+    if strings.Contains(template.Head.Text(), ".svg") {
+      return true
+    }
+    for _, span := range template.TemplateSpans.Nodes {
+      if strings.Contains(span.AsTemplateSpan().Literal.Text(), ".svg") {
+        return true
+      }
+    }
+  case shimast.KindBinaryExpression:
+    binary := node.AsBinaryExpression()
+    return binary.OperatorToken.Kind == shimast.KindPlusToken &&
+      (jsxNamesSVG(unwrapReferenceExpression(binary.Left)) || jsxNamesSVG(unwrapReferenceExpression(binary.Right)))
+  }
+  return false
+}
+
+// jsxImplicitRole returns the role that HTML-AAM gives the element, or "" when
+// it gives none or this table does not hold the element.
 func jsxImplicitRole(info jsxElementInfo) string {
   switch info.tag {
   case "a", "area":
     if jsxHasAttr(info.attrs, "href") {
       return "link"
     }
-  case "article":
-    return "article"
-  case "button":
-    return "button"
+  case "article", "button", "dialog", "form", "main", "meter", "option", "table":
+    return info.tag
+  case "section":
+    // A section without a name is no landmark.
+    if jsxHasLabelAttribute(info) {
+      return "region"
+    }
   case "img":
+    // An empty alt takes the image out of the accessibility tree. VoiceOver
+    // needs the role on an SVG file.
+    alt, hasAlt := jsxKnownAttr(info.attrs, "alt")
+    if hasAlt && !alt.absent && alt.value == "" {
+      return ""
+    }
+    if src := info.attrs["src"]; src.node != nil && jsxNamesSVG(src.node.AsJsxAttribute().Initializer) {
+      return ""
+    }
     return "img"
+  case "aside":
+    return "complementary"
+  case "datalist":
+    return "listbox"
+  case "details":
+    return "group"
+  case "hr":
+    return "separator"
+  case "output":
+    return "status"
+  case "progress":
+    return "progressbar"
+  case "tbody", "tfoot", "thead":
+    return "rowgroup"
   case "input":
     if attr, ok := jsxKnownAttr(info.attrs, "type"); ok {
-      switch strings.ToLower(attr.value) {
-      case "button", "submit", "reset":
+      switch strings.ToLower(strings.TrimSpace(attr.value)) {
+      case "button", "image", "submit", "reset":
         return "button"
       case "checkbox":
         return "checkbox"
+      case "number":
+        return "spinbutton"
       case "radio":
         return "radio"
       case "range":
         return "slider"
-      case "email", "password", "search", "tel", "text", "url":
-        return "textbox"
+      case "search":
+        return "searchbox"
+      case "color", "date", "datetime-local", "file", "hidden", "month", "password", "time", "week":
+        return ""
       }
+    }
+    if jsxHasAttr(info.attrs, "list") {
+      return "combobox"
     }
     return "textbox"
   case "select":
+    if size, _ := jsxNumericAttr(info.attrs, "size"); size > 1 || jsxHasAttr(info.attrs, "multiple") {
+      return "listbox"
+    }
     return "combobox"
   case "textarea":
     return "textbox"
   case "nav":
     return "navigation"
-  case "main":
-    return "main"
-  case "ul", "ol":
+  case "menu", "ul", "ol":
     return "list"
   case "li":
     return "listitem"
-  case "table":
-    return "table"
   case "tr":
     return "row"
   case "td":
     return "cell"
   case "th":
+    if scope, _ := jsxKnownAttr(info.attrs, "scope"); scope.value == "row" || scope.value == "rowgroup" {
+      return "rowheader"
+    }
     return "columnheader"
   case "h1", "h2", "h3", "h4", "h5", "h6":
     return "heading"
@@ -432,23 +636,54 @@ func jsxIsInteractive(info jsxElementInfo) bool {
   if role, ok := jsxRole(info.attrs); ok && jsxInteractiveRoles[role] {
     return true
   }
-  switch jsxImplicitRole(info) {
-  case "button", "checkbox", "combobox", "link", "radio", "slider", "textbox":
-    return true
+  switch info.tag {
+  case "a", "area":
+    return jsxHasAttr(info.attrs, "href")
+  case "button", "input", "select", "textarea":
+    return jsxIsFormControl(info)
   }
   return false
 }
 
-func jsxIsFocusable(info jsxElementInfo) bool {
-  if disabled, ok := jsxBoolAttr(info.attrs, "disabled"); ok && disabled {
-    return false
-  }
-  if value, ok := jsxNumericAttr(info.attrs, "tabIndex", "tabindex"); ok && value >= 0 {
+// jsxMayBeInteractive reports whether the page can already operate an element:
+// it is interactive, its role takes the focus for the items inside, the browser
+// gives it controls, or the file does not show its role.
+func jsxMayBeInteractive(info jsxElementInfo) bool {
+  if jsxIsInteractive(info) {
     return true
   }
   switch info.tag {
-  case "button", "input", "select", "textarea":
+  case "audio", "details", "embed", "iframe", "object", "option", "summary", "video":
     return true
+  }
+  role, known := jsxRole(info.attrs)
+  return known && jsxFocusHostRoles[role] || !known && jsxHasAttr(info.attrs, "role")
+}
+
+// jsxIsPresentational reports whether the role takes the element out of the
+// accessibility tree.
+func jsxIsPresentational(info jsxElementInfo) bool {
+  role, _ := jsxRole(info.attrs)
+  return role == "none" || role == "presentation"
+}
+
+// jsxIsKnownFocusable reports whether the element is in the tab order for
+// certain. A computed `disabled` or `tabIndex`, or a spread, can take it out.
+func jsxIsKnownFocusable(info jsxElementInfo) bool {
+  if disabled, known := jsxBoolAttr(info.attrs, "disabled"); disabled || !known && jsxHasAttr(info.attrs, "disabled") {
+    return false
+  }
+  if value, ok := jsxNumericAttr(info.attrs, "tabIndex", "tabindex"); ok {
+    return value >= 0
+  }
+  return !info.spread && !jsxHasAttr(info.attrs, "tabIndex", "tabindex") && jsxTakesFocus(info)
+}
+
+// jsxTakesFocus reports whether the tag takes the focus without a tabIndex.
+func jsxTakesFocus(info jsxElementInfo) bool {
+  switch info.tag {
+  case "button", "input", "select", "textarea":
+    return jsxIsFormControl(info)
   case "a", "area":
     return jsxHasAttr(info.attrs, "href")
   }
@@ -478,6 +713,42 @@ var jsxA11yRoles = map[string]bool{
   "separator": true, "slider": true, "spinbutton": true, "status": true, "switch": true,
   "tab": true, "table": true, "tablist": true, "tabpanel": true, "term": true, "textbox": true,
   "timer": true, "toolbar": true, "tooltip": true, "tree": true, "treegrid": true, "treeitem": true,
+  "blockquote": true, "caption": true, "code": true, "comment": true, "deletion": true, "emphasis": true,
+  "generic": true, "insertion": true, "mark": true, "paragraph": true, "strong": true, "subscript": true,
+  "suggestion": true, "superscript": true, "time": true,
+}
+
+// jsxModuleRoles holds the roles of the digital publishing and graphics
+// modules, whose properties the family does not check.
+var jsxModuleRoles = map[string]bool{
+  "doc-abstract": true, "doc-acknowledgments": true, "doc-afterword": true, "doc-appendix": true,
+  "doc-backlink": true, "doc-biblioentry": true, "doc-bibliography": true, "doc-biblioref": true,
+  "doc-chapter": true, "doc-colophon": true, "doc-conclusion": true, "doc-cover": true, "doc-credit": true,
+  "doc-credits": true, "doc-dedication": true, "doc-endnote": true, "doc-endnotes": true,
+  "doc-epigraph": true, "doc-epilogue": true, "doc-errata": true, "doc-example": true,
+  "doc-footnote": true, "doc-foreword": true, "doc-glossary": true, "doc-glossref": true,
+  "doc-index": true, "doc-introduction": true, "doc-noteref": true, "doc-notice": true,
+  "doc-pagebreak": true, "doc-pagefooter": true, "doc-pageheader": true, "doc-pagelist": true,
+  "doc-part": true, "doc-preface": true, "doc-prologue": true, "doc-pullquote": true, "doc-qna": true,
+  "doc-subtitle": true, "doc-tip": true, "doc-toc": true, "graphics-document": true,
+  "graphics-object": true, "graphics-symbol": true,
+}
+
+// jsxFocusHostRoles holds the roles that take the focus without being a control
+// of their own.
+var jsxFocusHostRoles = map[string]bool{
+  "application": true, "grid": true, "menu": true, "menubar": true, "radiogroup": true, "separator": true,
+  "tablist": true, "tabpanel": true, "toolbar": true, "tree": true, "treegrid": true,
+}
+
+// jsxListRoles holds the interactive roles a list and its items take in the
+// patterns of WAI-ARIA.
+var jsxListRoles = map[string]map[string]bool{
+  "ol": {"listbox": true},
+  "ul": {"listbox": true},
+  "li": {
+    "menuitem": true, "menuitemcheckbox": true, "menuitemradio": true, "option": true, "tab": true, "treeitem": true,
+  },
 }
 
 var jsxInteractiveRoles = map[string]bool{
@@ -513,7 +784,7 @@ var jsxAriaProps = map[string]bool{
 }
 
 var jsxGlobalAriaProps = map[string]bool{
-  "aria-atomic": true, "aria-busy": true, "aria-controls": true, "aria-current": true,
+  "aria-atomic": true, "aria-braillelabel": true, "aria-brailleroledescription": true, "aria-busy": true, "aria-controls": true, "aria-current": true,
   "aria-describedby": true, "aria-description": true, "aria-details": true, "aria-disabled": true,
   "aria-dropeffect": true, "aria-errormessage": true, "aria-flowto": true, "aria-grabbed": true,
   "aria-haspopup": true, "aria-hidden": true, "aria-invalid": true, "aria-keyshortcuts": true,
@@ -535,24 +806,74 @@ var jsxRoleRequiredProps = map[string][]string{
   "switch":           {"aria-checked"},
 }
 
-var jsxRoleSupportedProps = map[string]map[string]bool{
-  "button":     {"aria-expanded": true, "aria-pressed": true},
-  "checkbox":   {"aria-checked": true, "aria-readonly": true},
-  "combobox":   {"aria-activedescendant": true, "aria-autocomplete": true, "aria-controls": true, "aria-expanded": true, "aria-readonly": true, "aria-required": true},
-  "heading":    {"aria-level": true},
-  "img":        {"aria-label": true, "aria-labelledby": true},
-  "link":       {"aria-expanded": true},
-  "radio":      {"aria-checked": true},
-  "slider":     {"aria-orientation": true, "aria-valuemax": true, "aria-valuemin": true, "aria-valuenow": true, "aria-valuetext": true},
-  "spinbutton": {"aria-valuemax": true, "aria-valuemin": true, "aria-valuenow": true, "aria-valuetext": true},
-  "switch":     {"aria-checked": true},
-  "tab":        {"aria-controls": true, "aria-selected": true},
-  "textbox":    {"aria-activedescendant": true, "aria-autocomplete": true, "aria-multiline": true, "aria-placeholder": true, "aria-readonly": true, "aria-required": true},
+// jsxRoleSupportedProps lists, without the `aria-` prefix, the properties WAI-ARIA
+// 1.2 gives a role beside the global ones. A role that is not listed has none.
+var jsxRoleSupportedProps = map[string]string{
+  "alertdialog":      "modal",
+  "application":      "activedescendant expanded",
+  "article":          "posinset setsize",
+  "button":           "expanded pressed",
+  "cell":             "colindex colindextext colspan rowindex rowindextext rowspan",
+  "checkbox":         "checked expanded readonly required",
+  "columnheader":     "colindex colindextext colspan expanded readonly required rowindex rowindextext rowspan selected sort",
+  "combobox":         "activedescendant autocomplete expanded readonly required",
+  "comment":          "level posinset setsize",
+  "dialog":           "modal",
+  "grid":             "activedescendant colcount multiselectable readonly rowcount",
+  "gridcell":         "colindex colindextext colspan expanded readonly required rowindex rowindextext rowspan selected",
+  "group":            "activedescendant",
+  "heading":          "level",
+  "link":             "expanded",
+  "listbox":          "activedescendant expanded multiselectable orientation readonly required",
+  "listitem":         "level posinset setsize",
+  "menu":             "activedescendant orientation",
+  "menubar":          "activedescendant orientation",
+  "menuitem":         "expanded posinset setsize",
+  "menuitemcheckbox": "checked expanded posinset setsize",
+  "menuitemradio":    "checked expanded posinset setsize",
+  "meter":            "valuemax valuemin valuenow valuetext",
+  "option":           "checked posinset selected setsize",
+  "progressbar":      "valuemax valuemin valuenow valuetext",
+  "radio":            "checked posinset setsize",
+  "radiogroup":       "activedescendant orientation readonly required",
+  "row":              "activedescendant colindex expanded level posinset rowindex rowindextext selected setsize",
+  "rowheader":        "colindex colindextext colspan expanded readonly required rowindex rowindextext rowspan selected sort",
+  "scrollbar":        "orientation valuemax valuemin valuenow valuetext",
+  "searchbox":        "activedescendant autocomplete multiline placeholder readonly required",
+  "separator":        "orientation valuemax valuemin valuenow valuetext",
+  "slider":           "orientation readonly valuemax valuemin valuenow valuetext",
+  "spinbutton":       "activedescendant readonly required valuemax valuemin valuenow valuetext",
+  "switch":           "checked expanded readonly required",
+  "tab":              "expanded posinset selected setsize",
+  "table":            "colcount rowcount",
+  "tablist":          "activedescendant multiselectable orientation",
+  "textbox":          "activedescendant autocomplete multiline placeholder readonly required",
+  "toolbar":          "activedescendant orientation",
+  "tree":             "activedescendant multiselectable orientation required",
+  "treegrid":         "activedescendant colcount multiselectable orientation readonly required rowcount",
+  "treeitem":         "checked expanded level posinset selected setsize",
 }
 
-var jsxRedundantRoles = map[string]string{
-  "button": "button", "img": "img", "main": "main", "nav": "navigation", "ul": "list", "ol": "list",
-  "li": "listitem", "table": "table", "tr": "row", "td": "cell",
+func jsxRoleSupportsProp(role, prop string) bool {
+  return jsxGlobalAriaProps[prop] || slices.Contains(strings.Fields(jsxRoleSupportedProps[role]), strings.TrimPrefix(prop, "aria-"))
+}
+
+// jsxHasNativeState reports whether the element holds the state an ARIA
+// property would tell.
+func jsxHasNativeState(info jsxElementInfo, property string) bool {
+  switch jsxImplicitRole(info) {
+  case "checkbox", "radio":
+    return property == "aria-checked"
+  case "combobox":
+    return property == "aria-controls" || property == "aria-expanded"
+  case "heading":
+    return property == "aria-level"
+  case "option":
+    return property == "aria-selected"
+  case "slider", "spinbutton":
+    return property == "aria-valuenow"
+  }
+  return false
 }
 
 var jsxRolePreferredTag = map[string]string{
@@ -609,14 +930,18 @@ func (jsxA11yAltText) Check(ctx *Context, node *shimast.Node) {
   if info.spread {
     return
   }
+  // An empty alt marks a decoration, so only a missing one is reported.
+  described := jsxAttrRenders(info.attrs, "alt") ||
+    jsxAttrMayHoldText(info.attrs, "aria-label") ||
+    jsxAttrMayHoldText(info.attrs, "aria-labelledby")
   switch info.tag {
   case "img", "area":
-    if !jsxHasAttr(info.attrs, "alt", "aria-label", "aria-labelledby") {
+    if !described {
       ctx.Report(info.opening, "Image-like elements must have alt text.")
     }
   case "input":
     attr, ok := jsxKnownAttr(info.attrs, "type")
-    if ok && strings.EqualFold(attr.value, "image") && !jsxHasAttr(info.attrs, "alt", "aria-label", "aria-labelledby") {
+    if ok && strings.EqualFold(attr.value, "image") && !described {
       ctx.Report(info.opening, "Image input elements must have alt text.")
     }
   case "object":
@@ -650,13 +975,16 @@ func (jsxA11yAnchorIsValid) Check(ctx *Context, node *shimast.Node) {
   if info.tag != "a" {
     return
   }
-  href, ok := jsxKnownAttr(info.attrs, "href")
-  if !ok {
-    // The href may be provided (or statically unknowable) through a
-    // spread; only its outright absence is reportable.
+  if !jsxAttrRenders(info.attrs, "href") {
+    // The href may be provided through a spread; only its outright absence is
+    // reportable.
     if !info.spread {
       ctx.Report(info.opening, "Anchor elements must have a valid href.")
     }
+    return
+  }
+  href, ok := jsxKnownAttr(info.attrs, "href")
+  if !ok {
     return
   }
   value := strings.TrimSpace(strings.ToLower(href.value))
@@ -675,7 +1003,8 @@ func (jsxA11yAriaActivedescendantHasTabindex) Visits() []shimast.Kind {
 }
 func (jsxA11yAriaActivedescendantHasTabindex) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if jsxHasAttr(info.attrs, "aria-activedescendant") && !info.spread && !jsxHasAttr(info.attrs, "tabIndex", "tabindex") {
+  if jsxHasAttr(info.attrs, "aria-activedescendant") && jsxIsDOMElement(info) && !info.spread &&
+    !jsxHasAttr(info.attrs, "tabIndex", "tabindex") && !jsxTakesFocus(info) {
     ctx.Report(info.opening, "Elements with aria-activedescendant must define tabIndex.")
   }
 }
@@ -718,7 +1047,11 @@ func (jsxA11yAriaProptypes) Check(ctx *Context, node *shimast.Node) {
     if value != "true" && value != "false" && value != "mixed" {
       ctx.Report(node, name+" must be true, false, or mixed.")
     }
-  case "aria-level", "aria-valuemax", "aria-valuemin", "aria-valuenow", "aria-posinset", "aria-setsize", "aria-colcount", "aria-colindex", "aria-colspan", "aria-rowcount", "aria-rowindex", "aria-rowspan":
+  case "aria-valuemax", "aria-valuemin", "aria-valuenow":
+    if number, err := strconv.ParseFloat(value, 64); err != nil || math.IsNaN(number) || math.IsInf(number, 0) {
+      ctx.Report(node, name+" must be numeric.")
+    }
+  case "aria-level", "aria-posinset", "aria-setsize", "aria-colcount", "aria-colindex", "aria-colspan", "aria-rowcount", "aria-rowindex", "aria-rowspan":
     if _, err := strconv.Atoi(value); err != nil {
       ctx.Report(node, name+" must be numeric.")
     }
@@ -734,17 +1067,13 @@ func (jsxA11yAriaRole) Check(ctx *Context, node *shimast.Node) {
   if attr == nil || attr.Name() == nil || jsxAttrName(attr.Name()) != "role" || !jsxAttrValueKnown(attr.Initializer) {
     return
   }
-  tokens := strings.Fields(strings.ToLower(jsxAttrValue(attr.Initializer)))
-  if len(tokens) == 0 {
+  value := jsxAttrValue(attr.Initializer)
+  switch {
+  case strings.TrimSpace(value) == "":
     ctx.Report(node, "Role must not be empty.")
-    return
+  case jsxFirstValidRole(value) == "":
+    ctx.Report(node, "Role must be a valid ARIA role.")
   }
-  for _, token := range tokens {
-    if jsxA11yRoles[token] {
-      return
-    }
-  }
-  ctx.Report(node, "Role must be a valid ARIA role.")
 }
 
 type jsxA11yAriaUnsupportedElements struct{}
@@ -756,13 +1085,13 @@ func (jsxA11yAriaUnsupportedElements) Visits() []shimast.Kind {
 func (jsxA11yAriaUnsupportedElements) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   switch info.tag {
-  case "meta", "html", "script", "style":
+  case "base", "col", "colgroup", "head", "html", "link", "meta", "noscript", "param", "picture", "script", "source", "style", "title", "track":
     if jsxHasAttr(info.attrs, "role") {
       ctx.Report(info.opening, "This element does not support ARIA roles.")
       return
     }
-    for name := range info.attrs {
-      if strings.HasPrefix(strings.ToLower(name), "aria-") {
+    for name, attr := range info.attrs {
+      if !attr.absent && strings.HasPrefix(strings.ToLower(name), "aria-") {
         ctx.Report(info.opening, "This element does not support ARIA attributes.")
         return
       }
@@ -909,7 +1238,8 @@ func (jsxA11yClickEventsHaveKeyEvents) Visits() []shimast.Kind {
 func (jsxA11yClickEventsHaveKeyEvents) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   // A spread may provide the keyboard handler (or a role/hidden state).
-  if info.spread || !jsxHasAttr(info.attrs, "onClick", "onclick") || jsxIsHidden(info) || jsxIsInteractive(info) || jsxHasKeyboardHandler(info.attrs) {
+  if info.spread || !jsxIsDOMElement(info) || !jsxHasAttr(info.attrs, "onClick", "onclick") || jsxIsHidden(info) ||
+    jsxMayBeInteractive(info) || jsxIsPresentational(info) || jsxHasKeyboardHandler(info.attrs) {
     return
   }
   ctx.Report(info.opening, "Clickable non-interactive elements must also handle keyboard events.")
@@ -923,9 +1253,45 @@ func (jsxA11yControlHasAssociatedLabel) Visits() []shimast.Kind {
 }
 func (jsxA11yControlHasAssociatedLabel) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if (jsxIsFormControl(info) || jsxIsInteractive(info)) && !info.spread && !jsxHasAccessibleLabel(info) {
+  named := jsxHasLabelAttribute(info)
+  // The content of a select or a textarea is its value, not its name.
+  if info.tag != "select" && info.tag != "textarea" {
+    named = jsxHasAccessibleLabel(info)
+  }
+  if jsxIsDOMElement(info) && jsxIsInteractive(info) && !info.spread && !named && !jsxMayHaveLabelElement(info, node) {
     ctx.Report(info.opening, "Interactive controls must have an accessible label.")
   }
+}
+
+// jsxMayHaveLabelElement reports whether something other than its attributes
+// and content can name a field: a label around it, a label that points to its
+// id, or the text the browser gives the button.
+func jsxMayHaveLabelElement(info jsxElementInfo, node *shimast.Node) bool {
+  switch info.tag {
+  case "input":
+    attr, _ := jsxKnownAttr(info.attrs, "type")
+    switch strings.ToLower(strings.TrimSpace(attr.value)) {
+    case "submit", "reset":
+      return true
+    case "button":
+      return jsxAttrMayHoldText(info.attrs, "value")
+    }
+  case "select", "textarea":
+  default:
+    return false
+  }
+  if jsxAttrMayHoldText(info.attrs, "id") {
+    return true
+  }
+  for parent := node.Parent; parent != nil; parent = parent.Parent {
+    if parent.Kind != shimast.KindJsxElement {
+      continue
+    }
+    if outer := jsxElementFromNode(parent); outer.tag == "label" || !jsxIsDOMElement(outer) {
+      return true
+    }
+  }
+  return false
 }
 
 type jsxA11yHeadingHasContent struct{}
@@ -955,13 +1321,14 @@ func (jsxA11yHtmlHasLang) Check(ctx *Context, node *shimast.Node) {
   if info.tag != "html" {
     return
   }
-  if !jsxHasAttr(info.attrs, "lang") {
+  attr, ok := info.attrs["lang"]
+  if !ok {
     if !info.spread {
       ctx.Report(info.opening, "The html element must have a lang attribute.")
     }
     return
   }
-  if attr := info.attrs["lang"]; jsxA11yHtmlLangIsStaticallyFalsy(attr) {
+  if jsxA11yHtmlLangIsStaticallyFalsy(attr) {
     ctx.Report(attr.node, "The html element must have a non-empty lang attribute.")
   }
 }
@@ -1000,7 +1367,7 @@ func jsxA11yHtmlLangIsStaticallyFalsy(attr jsxAttr) bool {
     number, err := strconv.ParseFloat(value, 64)
     return err == nil && number == 0
   default:
-    return identifierText(expression.Expression) == "undefined"
+    return readsUndefined(expression.Expression)
   }
 }
 
@@ -1012,11 +1379,8 @@ func (jsxA11yIframeHasTitle) Visits() []shimast.Kind {
 }
 func (jsxA11yIframeHasTitle) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if info.tag == "iframe" && !info.spread {
-    attr, ok := jsxKnownAttr(info.attrs, "title")
-    if !ok || strings.TrimSpace(attr.value) == "" {
-      ctx.Report(info.opening, "Iframes must have a non-empty title.")
-    }
+  if info.tag == "iframe" && !info.spread && !jsxAttrMayHoldText(info.attrs, "title") {
+    ctx.Report(info.opening, "Iframes must have a non-empty title.")
   }
 }
 
@@ -1028,15 +1392,16 @@ func (jsxA11yImgRedundantAlt) Visits() []shimast.Kind {
 }
 func (jsxA11yImgRedundantAlt) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if info.tag != "img" {
+  if info.tag != "img" || jsxIsKnownHidden(info) {
     return
   }
   attr, ok := jsxKnownAttr(info.attrs, "alt")
   if !ok {
     return
   }
-  value := strings.ToLower(attr.value)
-  if strings.Contains(value, "image") || strings.Contains(value, "photo") || strings.Contains(value, "picture") {
+  // A word such as `photographer` names something else.
+  words := strings.FieldsFunc(strings.ToLower(attr.value), func(r rune) bool { return !unicode.IsLetter(r) })
+  if slices.Contains(words, "image") || slices.Contains(words, "photo") || slices.Contains(words, "picture") {
     ctx.Report(attr.node, "Image alt text should not contain redundant words like image, photo, or picture.")
   }
 }
@@ -1049,7 +1414,10 @@ func (jsxA11yInteractiveSupportsFocus) Visits() []shimast.Kind {
 }
 func (jsxA11yInteractiveSupportsFocus) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if role, ok := jsxRole(info.attrs); ok && jsxInteractiveRoles[role] && !info.spread && !jsxIsFocusable(info) {
+  if !jsxIsDOMElement(info) || info.spread || jsxHasAttr(info.attrs, "tabIndex", "tabindex", "disabled", "aria-disabled") {
+    return
+  }
+  if role, ok := jsxRole(info.attrs); ok && jsxInteractiveRoles[role] && !jsxTakesFocus(info) {
     ctx.Report(info.opening, "Elements with interactive roles must be focusable.")
   }
 }
@@ -1062,7 +1430,7 @@ func (jsxA11yLabelHasAssociatedControl) Visits() []shimast.Kind {
 }
 func (jsxA11yLabelHasAssociatedControl) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if info.tag == "label" && !info.spread && !jsxHasAttr(info.attrs, "htmlFor", "for") && !jsxHasDescendantControl(info.children) {
+  if info.tag == "label" && !info.spread && !jsxHasAttr(info.attrs, "htmlFor", "for") && !jsxMayHaveDescendantControl(info.children) {
     ctx.Report(info.opening, "Labels must be associated with a control.")
   }
 }
@@ -1124,7 +1492,7 @@ func jsxA11yLangIsInvalid(attr jsxAttr) bool {
     case shimast.KindTrueKeyword, shimast.KindFalseKeyword, shimast.KindNumericLiteral:
       return true
     default:
-      return identifierText(expression.Expression) == "undefined"
+      return readsUndefined(expression.Expression)
     }
   default:
     return false
@@ -1139,7 +1507,14 @@ func (jsxA11yMediaHasCaption) Visits() []shimast.Kind {
 }
 func (jsxA11yMediaHasCaption) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if (info.tag == "audio" || info.tag == "video") && !info.spread && !jsxHasTrackCaption(info.children) {
+  if info.tag != "audio" && info.tag != "video" || info.spread || jsxHasAttr(info.attrs, "children") {
+    return
+  }
+  // A muted element plays no speech to caption.
+  if muted, known := jsxBoolAttr(info.attrs, "muted"); muted || !known && jsxHasAttr(info.attrs, "muted") {
+    return
+  }
+  if !jsxMayHaveTrackCaption(info.children) {
     ctx.Report(info.opening, "Media elements must provide caption tracks.")
   }
 }
@@ -1153,7 +1528,7 @@ func (jsxA11yMouseEventsHaveKeyEvents) Visits() []shimast.Kind {
 func (jsxA11yMouseEventsHaveKeyEvents) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   // The paired focus handler may arrive through a spread.
-  if info.spread {
+  if info.spread || !jsxIsDOMElement(info) {
     return
   }
   if jsxHasAttr(info.attrs, "onMouseOver", "onmouseover") && !jsxHasAttr(info.attrs, "onFocus", "onfocus") {
@@ -1171,7 +1546,7 @@ func (jsxA11yNoAccessKey) Name() string           { return "jsx-a11y/no-access-k
 func (jsxA11yNoAccessKey) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindJsxAttribute} }
 func (jsxA11yNoAccessKey) Check(ctx *Context, node *shimast.Node) {
   attr := node.AsJsxAttribute()
-  if attr != nil && attr.Name() != nil && jsxAttrName(attr.Name()) == "accessKey" {
+  if attr != nil && attr.Name() != nil && jsxAttrName(attr.Name()) == "accessKey" && !jsxAttrValueIsAbsent(attr.Initializer) {
     ctx.Report(node, "Do not use accessKey.")
   }
 }
@@ -1184,7 +1559,7 @@ func (jsxA11yNoAriaHiddenOnFocusable) Visits() []shimast.Kind {
 }
 func (jsxA11yNoAriaHiddenOnFocusable) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if hidden, ok := jsxBoolAttr(info.attrs, "aria-hidden"); ok && hidden && jsxIsFocusable(info) {
+  if hidden, ok := jsxBoolAttr(info.attrs, "aria-hidden"); ok && hidden && jsxIsKnownFocusable(info) {
     ctx.Report(info.opening, "Focusable elements must not be aria-hidden.")
   }
 }
@@ -1198,10 +1573,17 @@ func (jsxA11yNoAutofocus) Check(ctx *Context, node *shimast.Node) {
   if attr == nil || attr.Name() == nil {
     return
   }
-  name := jsxAttrName(attr.Name())
-  if name == "autoFocus" || name == "autofocus" {
-    ctx.Report(node, "Do not use autoFocus.")
+  if name := jsxAttrName(attr.Name()); name != "autoFocus" && name != "autofocus" || jsxAttrValueIsAbsent(attr.Initializer) {
+    return
   }
+  if attr.Initializer != nil && attr.Initializer.Kind == shimast.KindJsxExpression {
+    // React compares no text here, so only the boolean turns it off.
+    expression := unwrapReferenceExpression(attr.Initializer.AsJsxExpression().Expression)
+    if value, ok := isLiteralBoolean(expression); ok && !value {
+      return
+    }
+  }
+  ctx.Report(node, "Do not use autoFocus.")
 }
 
 type jsxA11yNoDistractingElements struct{}
@@ -1243,6 +1625,10 @@ func (jsxA11yNoNoninteractiveElementInteractions) Visits() []shimast.Kind {
 }
 func (jsxA11yNoNoninteractiveElementInteractions) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
+  // An interactive role, or one a spread may bring, takes over the element.
+  if info.spread || jsxIsHidden(info) || jsxMayBeInteractive(info) || jsxIsPresentational(info) {
+    return
+  }
   if jsxIsNonInteractiveElement(info.tag) && jsxHasMouseOrKeyboardInteraction(info.attrs) {
     ctx.Report(info.opening, "Non-interactive elements must not have interaction handlers.")
   }
@@ -1259,7 +1645,7 @@ func (jsxA11yNoNoninteractiveElementToInteractiveRole) Visits() []shimast.Kind {
 func (jsxA11yNoNoninteractiveElementToInteractiveRole) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   role, ok := jsxRole(info.attrs)
-  if ok && jsxIsNonInteractiveElement(info.tag) && jsxInteractiveRoles[role] {
+  if ok && jsxIsNonInteractiveElement(info.tag) && jsxInteractiveRoles[role] && !jsxListRoles[info.tag][role] {
     ctx.Report(info.opening, "Non-interactive elements must not use interactive roles.")
   }
 }
@@ -1272,8 +1658,9 @@ func (jsxA11yNoNoninteractiveTabindex) Visits() []shimast.Kind {
 }
 func (jsxA11yNoNoninteractiveTabindex) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  // A spread may provide an interactive role that legitimizes the tabIndex.
-  if _, ok := jsxNumericAttr(info.attrs, "tabIndex", "tabindex"); ok && !info.spread && !jsxIsInteractive(info) {
+  // A spread may provide an interactive role that legitimizes the tabIndex. A
+  // negative one keeps the element out of the tab order.
+  if value, ok := jsxNumericAttr(info.attrs, "tabIndex", "tabindex"); ok && value >= 0 && jsxIsDOMElement(info) && !info.spread && !jsxMayBeInteractive(info) {
     ctx.Report(info.opening, "Non-interactive elements must not be focusable with tabIndex.")
   }
 }
@@ -1287,14 +1674,11 @@ func (jsxA11yNoRedundantRoles) Visits() []shimast.Kind {
 func (jsxA11yNoRedundantRoles) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   role, ok := jsxRole(info.attrs)
-  if !ok {
+  // The default of upstream accepts the role on `nav`, for older browsers.
+  if !ok || info.tag == "nav" && role == "navigation" {
     return
   }
-  implicit := jsxImplicitRole(info)
-  if implicit == "" {
-    implicit = jsxRedundantRoles[info.tag]
-  }
-  if implicit == role {
+  if role != "" && jsxImplicitRole(info) == role {
     ctx.Report(info.opening, "This role is redundant on the element.")
   }
 }
@@ -1310,7 +1694,8 @@ func (jsxA11yNoStaticElementInteractions) Visits() []shimast.Kind {
 func (jsxA11yNoStaticElementInteractions) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
   // A spread may provide the required ARIA role.
-  if info.tag == "" || info.spread || jsxIsInteractive(info) || jsxIsNonInteractiveElement(info.tag) || jsxHasAttr(info.attrs, "role") || !jsxHasMouseOrKeyboardInteraction(info.attrs) {
+  if !jsxIsDOMElement(info) || info.spread || jsxIsHidden(info) || jsxMayBeInteractive(info) || jsxIsNonInteractiveElement(info.tag) ||
+    jsxHasAttr(info.attrs, "role") || !jsxHasMouseOrKeyboardInteraction(info.attrs) {
     return
   }
   ctx.Report(info.opening, "Static elements with interaction handlers must have an ARIA role.")
@@ -1352,7 +1737,7 @@ func (jsxA11yRoleHasRequiredAriaProps) Check(ctx *Context, node *shimast.Node) {
     return
   }
   for _, required := range jsxRoleRequiredProps[role] {
-    if !jsxHasAttr(info.attrs, required) {
+    if !jsxHasAttr(info.attrs, required) && !jsxHasNativeState(info, required) {
       ctx.Report(info.opening, "Role "+role+" requires "+required+".")
       return
     }
@@ -1371,19 +1756,23 @@ func (jsxA11yRoleSupportsAriaProps) Check(ctx *Context, node *shimast.Node) {
   if !ok {
     return
   }
-  if role == "" {
+  // `aria-role` reports a role that does not exist.
+  if !jsxA11yRoles[role] {
     return
   }
-  supported := jsxRoleSupportedProps[role]
+  // The attributes are a map, so the first unsupported one is found by position.
+  property, first := "", (*shimast.Node)(nil)
   for name, attr := range info.attrs {
     lower := strings.ToLower(name)
-    if !strings.HasPrefix(lower, "aria-") || !jsxAriaProps[lower] || jsxGlobalAriaProps[lower] {
+    if attr.absent || !jsxAriaProps[lower] || jsxRoleSupportsProp(role, lower) {
       continue
     }
-    if supported == nil || !supported[lower] {
-      ctx.Report(attr.node, "ARIA property "+lower+" is not supported by role "+role+".")
-      return
+    if first == nil || attr.node.Pos() < first.Pos() {
+      property, first = lower, attr.node
     }
+  }
+  if first != nil {
+    ctx.Report(first, "ARIA property "+property+" is not supported by role "+role+".")
   }
 }
 
@@ -1395,7 +1784,7 @@ func (jsxA11yScope) Visits() []shimast.Kind {
 }
 func (jsxA11yScope) Check(ctx *Context, node *shimast.Node) {
   info := jsxElementFromNode(node)
-  if jsxHasAttr(info.attrs, "scope") && info.tag != "th" {
+  if jsxHasAttr(info.attrs, "scope") && jsxIsDOMElement(info) && info.tag != "th" {
     ctx.Report(info.opening, "The scope attribute is only valid on th elements.")
   }
 }
@@ -1430,24 +1819,38 @@ func (jsxA11yAnchorAmbiguousText) Check(ctx *Context, node *shimast.Node) {
   if info.tag != "a" {
     return
   }
-  text := strings.ToLower(strings.TrimSpace(jsxAnchorText(info.children)))
-  if text == "" {
+  var text string
+  switch {
+  case info.spread, jsxAttrMayHoldText(info.attrs, "aria-labelledby"):
     return
+  case jsxAttrMayHoldText(info.attrs, "aria-label"):
+    // The label replaces the text for a screen reader.
+    label, known := jsxKnownAttr(info.attrs, "aria-label")
+    if !known {
+      return
+    }
+    text = label.value
+  default:
+    var known bool
+    if text, known = jsxAnchorText(info.children); !known {
+      return
+    }
   }
+  text = strings.Join(strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
+    return unicode.IsSpace(r) || strings.ContainsRune(",.?¿!‽¡;:", r)
+  }), " ")
   switch text {
   case "click here", "here", "link", "a link", "click", "more", "read more":
     ctx.Report(info.opening, "Anchor text \""+text+"\" is too ambiguous out of context; describe the destination.")
   }
 }
 
-// jsxAnchorText concatenates the visible text content of a JSX
-// element's children. Nested JSX is recursively concatenated. JSX
-// expressions that wrap a plain string literal contribute their literal
-// text; other expression shapes are skipped because their runtime value
-// is not known at lint time.
-func jsxAnchorText(children *shimast.NodeList) string {
+// jsxAnchorText concatenates the text a screen reader finds in the children of
+// an element, with the alt text of its images. The second result is false when
+// a component or an expression adds text the file does not show.
+func jsxAnchorText(children *shimast.NodeList) (string, bool) {
   if children == nil {
-    return ""
+    return "", true
   }
   var b strings.Builder
   for _, child := range children.Nodes {
@@ -1456,23 +1859,43 @@ func jsxAnchorText(children *shimast.NodeList) string {
     }
     switch child.Kind {
     case shimast.KindJsxText:
-      t := child.AsJsxText()
-      if t != nil && !t.ContainsOnlyTriviaWhiteSpaces {
-        b.WriteString(t.Text)
-      }
+      b.WriteString(child.AsJsxText().Text)
     case shimast.KindJsxExpression:
-      expr := child.AsJsxExpression()
-      if expr != nil && expr.Expression != nil {
-        if s := stringLiteralText(expr.Expression); s != "" {
-          b.WriteString(s)
-        }
+      expression := unwrapReferenceExpression(child.AsJsxExpression().Expression)
+      text := stringLiteralText(expression)
+      if text == "" && jsxExpressionMayRender(child) {
+        return "", false
       }
-    case shimast.KindJsxElement:
+      b.WriteString(text)
+    case shimast.KindJsxFragment:
+      text, known := jsxAnchorText(child.AsJsxFragment().Children)
+      if !known {
+        return "", false
+      }
+      b.WriteString(text)
+    case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement:
       inner := jsxElementFromNode(child)
-      b.WriteString(jsxAnchorText(inner.children))
+      if jsxIsKnownHidden(inner) {
+        continue
+      }
+      if !jsxIsDOMElement(inner) || inner.spread || jsxHasAttr(inner.attrs, "aria-label", "aria-labelledby", "children", "dangerouslySetInnerHTML") {
+        return "", false
+      }
+      if inner.tag == "img" && jsxAttrMayHoldText(inner.attrs, "alt") {
+        alt, known := jsxKnownAttr(inner.attrs, "alt")
+        if !known {
+          return "", false
+        }
+        b.WriteString(" " + alt.value + " ")
+      }
+      text, known := jsxAnchorText(inner.children)
+      if !known {
+        return "", false
+      }
+      b.WriteString(text)
     }
   }
-  return b.String()
+  return b.String(), true
 }
 
 func init() {

@@ -41,7 +41,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification selectReferencedProject selects the admitting referenced config and returns every earlier routing candidate, including content changes whose size/mtime remain fixed. Actual resolveProjectSelection rejects a directory-shaped nearest tsconfig candidate, selects its ancestor, and contrasts default empty plugins with explicit absolute/relative alternate config selection. Actual findDeclaredCompilerOption reads each selected plugins declaration.
  * @evidence contracts/testing.md#independent-expectations Literal tsconfig references/include/files/exclude and expected consulted arrays independently define depth-first routing, rather than replaying resolver output. Native directory kind and independent realpath identify supported candidates. Literal empty versus SELECTED plugin lists and consulted arrays distinguish config routing without certifying plugin execution.
  * @evidence contracts/testing.md#distinguishing-cases Own-admission, nested solutions, a missing directory reference, a missing .json reference that appears and is then rewritten with unchanged size and modification time, a reference cycle, the nearest-config fallback for a file no project admits, and a files entry overriding exclude are each asserted with an expected selected config and consulted list. Additional default discovery skips an existing directory named src/tsconfig.json, while explicit absolute and cwd-relative alternate names keep empty consulted lists and select the alternate declaration over the empty baseline.
- * @evidence contracts/testing.md#execution-ownership The named source unit calls authored selectReferencedProject on private config/source files; no CLI, native compiler or consumer install runs. The added config rows call actual selection/declaration operations synchronously; their authored cjs path is not loaded. Saved cwd is restored in finally before the entry continues, and native plugin effects remain outside this unit.
+ * @evidence contracts/testing.md#execution-ownership The named source unit calls authored selectReferencedProject on private config/source files; no CLI, native compiler or consumer install runs. The added config rows call actual selection/declaration operations synchronously; their authored cjs path is not loaded. The current directory of the relative row is an argument, and native plugin effects remain outside this unit.
  */
 export async function test_default_project_follows_solution_references(): Promise<void> {
   const root = fs.realpathSync.native(TestProject.tmpdir("ttsc-solution-"));
@@ -275,24 +275,14 @@ export async function test_default_project_follows_solution_references(): Promis
     findDeclaredCompilerOption(absoluteSelection.tsconfig, "plugins"),
     { baseDir: selectionRoot, value: plugins },
   );
-  const priorCwd = process.cwd();
-  try {
-    process.chdir(selectionRoot);
-    const relativeSelection = resolveProjectSelection(
+  assert.deepEqual(
+    resolveProjectSelection(
       selectionFile,
       "tsconfig.unplugin.json",
-    );
-    assert.deepEqual(relativeSelection, { consulted: [], tsconfig: alternate });
-    assert.equal(
-      fs.realpathSync.native(relativeSelection.tsconfig),
-      fs.realpathSync.native(alternate),
-    );
-    assert.deepEqual(
-      findDeclaredCompilerOption(relativeSelection.tsconfig, "plugins"),
-      { baseDir: selectionRoot, value: plugins },
-    );
-  } finally {
-    process.chdir(priorCwd);
-  }
-  assert.equal(process.cwd(), priorCwd);
+      undefined,
+      undefined,
+      () => selectionRoot,
+    ),
+    { consulted: [], tsconfig: alternate },
+  );
 }

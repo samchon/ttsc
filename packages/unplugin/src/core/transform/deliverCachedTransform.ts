@@ -5,6 +5,7 @@ import { selectOrEvict } from "./cache/selectOrEvict";
 import { reportMissingProgramOutput } from "./diagnostics/reportMissingProgramOutput";
 import { reportSuccessDiagnostics } from "./diagnostics/reportSuccessDiagnostics";
 import { TtscMissingProgramOutputError } from "./errors/TtscMissingProgramOutputError";
+import { TtscSharedPayloadError } from "./errors/TtscSharedPayloadError";
 import { createTransformResult } from "./utils/createTransformResult";
 import { TtscGenerationProof } from "./validation/TtscGenerationProof";
 import { markCachedSourceServed } from "./validation/markCachedSourceServed";
@@ -24,7 +25,10 @@ import { notifyWatchInputs } from "./watch/notifyWatchInputs";
  *
  * A missing program output is an admitted absence: notify the same selection
  * inputs and return control to the host. Compile failure retains its existing
- * terminal policy through selectOrEvict and reports repair inputs.
+ * terminal policy through selectOrEvict and reports repair inputs. An adopted
+ * generation whose shared payload is gone throws `TtscSharedPayloadError` after
+ * its eviction, and the caller delivers from a replacement
+ * (samchon/ttsc#2313).
  *
  * @evidence contracts/common.md#principled-implementation Captured and reused results share lifecycle admission, output selection, diagnostics and host handoff; incomplete ownership is evicted on any failed delivery effect, while missing output remains a host fallthrough.
  * @evidence contracts/common.md#clear-and-simple-design One synchronous boundary removes duplicate initial/cache-hit delivery paths and their divergent callback and cleanup rules.
@@ -67,7 +71,7 @@ export function deliverCachedTransform(props: {
       hooks,
     );
     if (cached.snapshotDeliveryOnly === true) hooks?.markVolatile?.();
-    reportSuccessDiagnostics(cached, epoch);
+    reportSuccessDiagnostics(cached, epoch, hooks?.notice);
     let output;
     try {
       output = selectOrEvict(cache, key, generation, epoch, {
@@ -77,11 +81,13 @@ export function deliverCachedTransform(props: {
         tsconfig: cached.tsconfig,
       });
     } catch (error) {
+      // Not a verdict: the caller delivers from a replacement generation.
+      if (error instanceof TtscSharedPayloadError) throw error;
       if (!(error instanceof TtscMissingProgramOutputError)) {
         notifyFailedGenerationInputs(hooks, cached, file, selection);
         throw error;
       }
-      reportMissingProgramOutput(cached, error, epoch);
+      reportMissingProgramOutput(cached, error, epoch, hooks?.notice);
       notifyWatchInputs(hooks, cached, file, selection);
       markCachedSourceServed(cached, file);
       notifyVolatileDelivery(hooks, cached, file);

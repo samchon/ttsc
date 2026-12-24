@@ -20,6 +20,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Different sources each require an update. Repeated path, URI and available case-alias notifications share one update per source. An empty request adds no update, and an absent alternate-case path remains an unknown source.
 // @evidence contracts/testing.md#execution-ownership Drives the Go resident request operations in process with a temporary compiler project. The real Program supplies source identity and update telemetry.
 func TestCheckServeUpdatesEachChangedSourceOnce(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "import \"./dependency\";\nvar main = 1;\n")
   source := filepath.Join(root, "src", "main.ts")
   dependency := filepath.Join(root, "src", "dependency.ts")

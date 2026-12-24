@@ -12,16 +12,16 @@ import (
 // Malformed options must produce a configuration error and leave the rule out of
 // the dispatch table.
 //
-//  1. Build fourteen invalid inputs: malformed JSON, wrong or null fields, unknown,
-//     empty and duplicate entries, and malformed attribute, regex and class
-//     selectors.
+//  1. Build invalid inputs: malformed JSON, wrong or null fields, unknown, empty
+//     and duplicate entries, and malformed list, attribute, operator, regex and
+//     class selectors.
 //  2. Bind each through the engine.
 //  3. Assert the expected error and that no dispatch entry exists.
 //
-// @evidence contracts/testing.md#behavioral-verification Fourteen named invalid inputs require their expected configuration errors and an absent rule dispatch entry.
+// @evidence contracts/testing.md#behavioral-verification The named invalid inputs require their expected configuration errors and an absent rule dispatch entry.
 // @evidence contracts/testing.md#independent-expectations Hand-authored malformed/type/field/duplicate/selector/regexp/class errors follow the public schema and grammar; validation errors are not inferred from findings.
-// @evidence contracts/testing.md#distinguishing-cases Malformed JSON, wrong/null fields, unknown/empty/duplicate entries and malformed attribute/regex/class selectors reject; configured-entry and command-success cases supply accepted counterparts.
-// @evidence contracts/testing.md#execution-ownership TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch is selected in the shared Go unit population. Its fourteen named subtests call noRestrictedSyntaxValidationEngine, ConfigError and EnabledRules directly, retaining each failure identity. No installed consumer, native artifact build or real product host runs.
+// @evidence contracts/testing.md#distinguishing-cases Malformed JSON, wrong/null fields, unknown/empty/duplicate entries and malformed list/attribute/operator/regex/class selectors reject; configured-entry and command-success cases supply accepted counterparts.
+// @evidence contracts/testing.md#execution-ownership TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch is selected in the shared Go unit population. Its named subtests call noRestrictedSyntaxValidationEngine, ConfigError and EnabledRules directly, retaining each failure identity. No installed consumer, native artifact build or real product host runs.
 func TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch(t *testing.T) {
   cases := []struct {
     name    string
@@ -42,6 +42,11 @@ func TestNoRestrictedSyntaxRejectsInvalidConfigurationBeforeDispatch(t *testing.
     {name: "empty regexp", options: json.RawMessage(`"Identifier[name=//]"`), want: "regular expression must not be empty"},
     {name: "invalid unquoted path", options: json.RawMessage(`"Identifier[name==value]"`), want: "expected attribute value"},
     {name: "unknown class", options: json.RawMessage(`":mystery"`), want: "unknown AST class"},
+    {name: "trailing comma", options: json.RawMessage(`"Identifier,"`), want: "expected selector after ','"},
+    {name: "bare exclamation", options: json.RawMessage(`"Identifier[name!'x']"`), want: "expected '=' after '!'"},
+    {name: "ordered regexp", options: json.RawMessage(`"Identifier[name</a/]"`), want: "regular expressions require '=' or '!='"},
+    {name: "ordered type", options: json.RawMessage(`"Identifier[name>=type(string)]"`), want: "type() requires '=' or '!='"},
+    {name: "repeated regexp flag", options: json.RawMessage(`"Identifier[name=/a/ii]"`), want: "duplicate regular-expression flag"},
   }
   for _, tc := range cases {
     t.Run(tc.name, func(t *testing.T) {

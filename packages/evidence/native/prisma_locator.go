@@ -46,6 +46,8 @@ type prismaCommentRun struct {
 type prismaFileScan struct {
   Locations map[string]prismaLocation
   Comments  []prismaCommentRun
+  // Models is set when the file opens a model or a view.
+  Models bool
 }
 
 // prismaByteOrderMark is the UTF-8 encoding of U+FEFF, spelled as bytes so the
@@ -106,17 +108,22 @@ var prismaMemberBlocks = map[string]bool{
 func locatePrismaDeclarations(
   root string,
   sources []string,
-  readers ...evidenceInputReader,
+  captures ...*prismaCapture,
 ) (map[string]prismaLocation, []prismaCommentRun) {
-  inputs := inputReader(readers)
+  capture := prismaCaptureOf(captures, evidenceInputReader{})
   locations := map[string]prismaLocation{}
   comments := []prismaCommentRun{}
   for _, source := range sources {
-    content, err := inputs.ReadFile(resolveProjectPath(root, source))
-    if err != nil {
+    file := capture.read(root, source)
+    if file.err != nil {
       continue
     }
-    scan := scanPrismaFile(source, string(content), locations)
+    scan := prismaScans.scan(source, file)
+    for key, location := range scan.Locations {
+      if _, exists := locations[key]; !exists {
+        locations[key] = location
+      }
+    }
     comments = append(comments, scan.Comments...)
   }
   return locations, comments
@@ -218,6 +225,7 @@ func scanPrismaFile(
       }
       block = name
       addressable = prismaMemberBlocks[keyword]
+      scan.Models = scan.Models || keyword == "model" || keyword == "view"
       if addressable {
         record(name, index+1)
       }

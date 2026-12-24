@@ -224,25 +224,32 @@ func (fs *inputObservationFS) FileExists(file shimtspath.RootedFilePath) bool {
 }
 
 func (fs *inputObservationFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
-  contents, ok := fs.FS.ReadFile(file)
-  path := shimtspath.RootedPath(file)
-  if ok {
-    digest := sha256.Sum256([]byte(contents))
-    hash := hex.EncodeToString(digest[:])
-    fs.observe(path, observedInput{
-      proof: TransformInputObservation{
-        ReadFile: &TransformInputReadObservation{OK: true, Hash: hash},
-        Realpath: fs.currentRealpath(path),
-      },
-    })
+  var contents string
+  var read *TransformInputReadObservation
+  if texts, shared := fs.FS.(*replayedTexts); shared {
+    contents, read = texts.read(file)
   } else {
-    fs.observe(path, observedInput{
-      proof: TransformInputObservation{
-        ReadFile: &TransformInputReadObservation{OK: false},
-      },
-    })
+    contents, read = readObserved(fs.FS, file)
   }
-  return contents, ok
+  path := shimtspath.RootedPath(file)
+  proof := TransformInputObservation{ReadFile: read}
+  if read.OK {
+    proof.Realpath = fs.currentRealpath(path)
+  }
+  fs.observe(path, observedInput{proof: proof})
+  return contents, read.OK
+}
+
+// readObserved reads file and digests its text. observe records absolute paths
+// only, so the text of a bundled library gets no digest (samchon/ttsc#2782).
+func readObserved(disk vfs.FS, file shimtspath.RootedFilePath) (string, *TransformInputReadObservation) {
+  contents, ok := disk.ReadFile(file)
+  read := &TransformInputReadObservation{OK: ok}
+  if ok && filepath.IsAbs(string(file)) {
+    digest := sha256.Sum256([]byte(contents))
+    read.Hash = hex.EncodeToString(digest[:])
+  }
+  return contents, read
 }
 
 func (fs *inputObservationFS) DirectoryExists(directory shimtspath.RootedDirectoryPath) bool {
@@ -375,6 +382,58 @@ func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
   fs.mu.Unlock()
   for _, file := range spellings {
     fs.ReadFile(file)
+  }
+}
+
+// renew forgets every answer except those about the first kept paths, which the
+// config parse asked and a rebuilt Program does not ask again. It returns the
+// answers held until now. A Program built over the new disk state would
+// contradict them.
+func (fs *inputObservationFS) renew(kept int) *inputObservationFS {
+  fs.mu.Lock()
+  defer fs.mu.Unlock()
+  replaced := &inputObservationFS{
+    FS:                   fs.FS,
+    caseSensitivity:      fs.caseSensitivity,
+    observations:         fs.observations,
+    observationOrder:     fs.observationOrder,
+    observationSpellings: fs.observationSpellings,
+  }
+  fs.observations, fs.observationOrder, fs.observationSpellings = map[string]observedInput{}, nil, map[string]string{}
+  for _, key := range replaced.observationOrder[:kept] {
+    fs.take(key, replaced)
+  }
+  return replaced
+}
+
+// adopt joins the answers replaced holds about paths, as mergeFrom does.
+func (fs *inputObservationFS) adopt(paths []string, replaced *inputObservationFS) {
+  fs.mu.Lock()
+  defer fs.mu.Unlock()
+  for _, path := range paths {
+    fs.take(fs.observationKey(path), replaced)
+  }
+}
+
+// take joins replaced's answers about key while the caller holds fs.mu. The
+// text of a linked file is recorded under its physical path as well.
+func (fs *inputObservationFS) take(key string, replaced *inputObservationFS) {
+  observed, found := replaced.observations[key]
+  if !found {
+    return
+  }
+  if spelling, spelled := replaced.observationSpellings[key]; spelled {
+    if _, known := fs.observationSpellings[key]; !known {
+      fs.observationSpellings[key] = spelling
+      fs.observationOrder = append(fs.observationOrder, key)
+    }
+  }
+  fs.mergeObservation(key, observed)
+  if realpath := observed.proof.Realpath; realpath != nil && realpath.OK {
+    physical := fs.observationKey(realpath.Path)
+    if target, found := replaced.observations[physical]; found && physical != key {
+      fs.mergeObservation(physical, target)
+    }
   }
 }
 

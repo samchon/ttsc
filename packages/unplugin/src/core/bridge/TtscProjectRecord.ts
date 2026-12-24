@@ -73,6 +73,14 @@ export interface TtscProjectRecord {
   environmentInputs?: Record<string, string | null>;
 
   /**
+   * The files whose global declarations every module could use, as the
+   * generation's graph listed them; absent when it gave no list. A module names
+   * no import for a global, so once such a file declares none, only this list
+   * still says that it reached the module (`restoredModules`).
+   */
+  globals?: readonly string[];
+
+  /**
    * Evidenced delivery inputs, keyed by absolute path, with the state the
    * generation recorded for them. An input whose generation recorded no state,
    * a failed compile's recovery input among them, carries the state the adapter
@@ -96,6 +104,13 @@ export interface TtscProjectRecord {
   /** Source observation taken before the failed compiler invocation. */
   recoveryTree?: { file: string; digest: string | null };
 
+  /**
+   * The {@link inputs} that only routed a module to the project. The compiler
+   * never read them, so a later generation names them only once it delivers a
+   * module they route. Its record keeps the ones that still hold.
+   */
+  routed?: readonly string[];
+
   /** A restoring host must request delivery under a newly resolved workspace. */
   workspaceReplayRequired?: true;
 
@@ -109,6 +124,14 @@ export interface TtscProjectRecord {
    * bytes for a host that compares them.
    */
   signal: number;
+
+  /**
+   * Every module of the project was told to run since this state was written,
+   * and none has been delivered from it since. Whoever writes the next state
+   * need not tell them again (`restoredModules`). The project's signal sets it
+   * (`signalProjectRecordFile`), and a delivery writes the record without it.
+   */
+  told?: true;
 
   /** The tsconfig the record belongs to, as the adapter names it. */
   tsconfig: string;

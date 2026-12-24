@@ -2,6 +2,8 @@ package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcore "github.com/microsoft/typescript-go/shim/core"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // formatTrailingComma normalizes trailing commas on governed lists. It adds a
@@ -49,7 +51,7 @@ import (
 //
 // Unparenthesized arrow parameters (`a => …`) are also skipped: there is
 // no parameter-list paren to anchor the comma against, and ECMAScript has
-// no place to insert one. `findCloseTokenAfter` bails on the first
+// no place to insert one. `findTokenAfter` bails on the first
 // non-trivia byte after the parameter's `End()` (the `=>` token), so the
 // rule abstains without emitting an edit.
 type formatTrailingComma struct{ optionsRule }
@@ -235,7 +237,9 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
     }
     normalizeFunctionParameterComma(ctx, ct.Parameters, mode == "all")
   case shimast.KindTypeParameter:
-    if node.Parent == nil {
+    // `infer U` and `[K in T]` hold one type parameter outside a list.
+    if node.Parent == nil || node.Parent.Kind == shimast.KindInferType ||
+      node.Parent.Kind == shimast.KindMappedType {
       return
     }
     list := node.Parent.TypeParameterList()
@@ -243,12 +247,25 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
       return
     }
     src := ctx.File.Text()
-    closePos := findCloseTokenAfter(src, list.End(), '>')
+    closePos := findTokenAfter(src, list.End(), '>')
     if closePos < 0 {
       return
     }
-    normalizeTrailingComma(ctx, list, closePos, mode != "none")
+    normalizeTrailingComma(ctx, list, closePos, mode != "none" || typeParameterNeedsComma(ctx.File, node))
   }
+}
+
+// typeParameterNeedsComma reports the one type parameter whose trailing comma
+// is part of the grammar: without it, `<T,>(x: T) => x` in a TSX file opens a
+// JSX element. A constraint tells the parser the same, so Prettier drops the
+// comma behind one. The caller has the last parameter of a list, which stands
+// alone when it is also the first.
+func typeParameterNeedsComma(file *shimast.SourceFile, node *shimast.Node) bool {
+  if file.ScriptKind != shimcore.ScriptKindTSX || node.Parent.Kind != shimast.KindArrowFunction ||
+    node.Parent.TypeParameterList().Nodes[0] != node {
+    return false
+  }
+  return node.AsTypeParameterDeclaration().Constraint == nil
 }
 
 // isDynamicImportCall reports whether a CallExpression is a dynamic
@@ -281,14 +298,15 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
     return
   }
   last := list.Nodes[len(list.Nodes)-1]
-  if last == nil {
+  // The comma behind a hole (`[a, ,]`) makes the hole, so it is no trailing one.
+  if last == nil || last.Kind == shimast.KindOmittedExpression {
     return
   }
   src := ctx.File.Text()
   if closeBracketPos < 0 || closeBracketPos >= len(src) {
     return
   }
-  comma := trailingCommaPos(src, last.End(), closeBracketPos)
+  comma := findTokenAfter(src, last.End(), ',')
   if comma >= 0 {
     if want {
       return
@@ -301,7 +319,7 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
     )
     return
   }
-  if !want || !rangeSpansMultipleLines(src, last.End(), closeBracketPos) {
+  if !want || !sliceContainsNewline(src, last.End(), closeBracketPos) {
     return
   }
   ctx.ReportRangeFix(
@@ -312,7 +330,7 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
   )
 }
 
-// considerFunctionParameterComma reuses the same trailing-comma logic for
+// normalizeFunctionParameterComma reuses the same trailing-comma logic for
 // a parameter list. The closing `)` lives between the parameter list's
 // End() and the next non-trivia byte; rather than carry token positions
 // around, the scanner walks forward in source until it finds the close
@@ -322,15 +340,18 @@ func normalizeTrailingComma(ctx *Context, list *shimast.NodeList, closeBracketPo
 // a TS1013 syntax error. The rule peeks the last element's
 // DotDotDotToken and bails when set, since the rest must remain the
 // terminal element with no following comma.
+//
+// The `this` parameter that `@this` declares comes first, so a list that ends
+// with it is `()` in the code.
 func normalizeFunctionParameterComma(ctx *Context, list *shimast.NodeList, want bool) {
-  if list == nil || len(list.Nodes) == 0 {
+  if list == nil || len(list.Nodes) == 0 || isJSDocGraft(list.Nodes[len(list.Nodes)-1]) {
     return
   }
   if want && lastParameterIsRest(list) {
     return
   }
   src := ctx.File.Text()
-  closePos := findCloseTokenAfter(src, list.End(), ')')
+  closePos := findTokenAfter(src, list.End(), ')')
   if closePos < 0 {
     return
   }
@@ -399,109 +420,20 @@ func lastParameterIsRest(list *shimast.NodeList) bool {
   return param.DotDotDotToken != nil
 }
 
-// findCloseTokenAfter returns the byte offset of the first `target`
-// punctuation byte immediately after `start`, allowing only whitespace
-// and comments in between. Any other byte means the caller's expected
-// close token is not the next non-trivia token, and the function returns
-// -1.
+// findTokenAfter returns the byte offset of the `target` punctuation byte
+// that is the next token after `start`, behind whitespace and comments alone,
+// or -1 when another token stands there.
 //
-// The strict "trivia-only" contract is load-bearing for the sole caller
-// `considerFunctionParameterComma`. An unparenthesized arrow parameter
+// The strict "trivia-only" contract is load-bearing for
+// `normalizeFunctionParameterComma`. An unparenthesized arrow parameter
 // `a => …` has no opening paren, so a looser scanner would walk past
 // `=>` and the body and land on some unrelated `)` (e.g. the close of
 // an outer call), causing the rule to insert a spurious `,` after the
 // parameter and produce a syntax error like `a, =>`. Bailing on any
 // non-trivia byte cleanly suppresses the rule in those cases.
-func findCloseTokenAfter(src string, start int, target byte) int {
-  for i := start; i < len(src); i++ {
-    c := src[i]
-    if c == target {
-      return i
-    }
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      continue
-    }
-    if c == '/' && i+1 < len(src) {
-      if src[i+1] == '/' {
-        for i < len(src) && src[i] != '\n' {
-          i++
-        }
-        continue
-      }
-      if src[i+1] == '*' {
-        i += 2
-        for i+1 < len(src) && !(src[i] == '*' && src[i+1] == '/') {
-          i++
-        }
-        if i+1 < len(src) {
-          i++ // step past '*/'
-        }
-        continue
-      }
-    }
-    return -1
-  }
-  return -1
-}
-
-// rangeSpansMultipleLines reports whether the source between two byte
-// offsets contains at least one `\n`.
-func rangeSpansMultipleLines(src string, a, b int) bool {
-  if a > b {
-    a, b = b, a
-  }
-  if a < 0 {
-    a = 0
-  }
-  if b > len(src) {
-    b = len(src)
-  }
-  for i := a; i < b; i++ {
-    if src[i] == '\n' {
-      return true
-    }
-  }
-  return false
-}
-
-// trailingCommaPos returns the offset of the comma immediately following a
-// list's final item, skipping whitespace and comments. It deliberately does
-// not scan through another token, so it cannot remove an item separator.
-func trailingCommaPos(src string, start, end int) int {
-  if start < 0 {
-    start = 0
-  }
-  if end > len(src) {
-    end = len(src)
-  }
-  for i := start; i < end; {
-    c := src[i]
-    if c == ',' {
-      return i
-    }
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      i++
-      continue
-    }
-    if c == '/' && i+1 < end {
-      if src[i+1] == '/' {
-        for i < end && src[i] != '\n' {
-          i++
-        }
-        continue
-      }
-      if src[i+1] == '*' {
-        i += 2
-        for i+1 < end && !(src[i] == '*' && src[i+1] == '/') {
-          i++
-        }
-        if i+1 < end {
-          i += 2
-        }
-        continue
-      }
-    }
-    return -1
+func findTokenAfter(src string, start int, target byte) int {
+  if pos := shimscanner.SkipTrivia(src, start); pos < len(src) && src[pos] == target {
+    return pos
   }
   return -1
 }

@@ -3,8 +3,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { collectPluginSourceFiles } from "../../../../../packages/ttsc/src/plugin/internal/source/collectPluginSourceFiles";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a plugin source record keeps the listing its walk read and replays
@@ -16,22 +18,22 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * directory's stamps move when an entry is created, removed or renamed in it,
  * so while they hold the population is the recorded one and only file metadata
  * remains to compare. Corrupting the recorded digest distinguishes reuse from a
- * fresh reading, and counting directory listings below the module distinguishes
- * a replay from a walk.
+ * fresh reading, and counting the walks the proof asked for distinguishes a
+ * replay from a walk.
  *
  * 1. Prepare the identity directory, then open a store after the filesystem clock
  *    has had time to advance. The real probe must move both stamps.
- * 2. A hit records the listing its walk read.
- * 3. A held listing returns the record without listing any directory.
- * 4. A store that has not admitted the device walks, and still reuses by
+ * 2. A hit records the listing its walk read. A held listing returns the record
+ *    without listing any directory.
+ * 3. A store that has not admitted the device walks, and still reuses by
  *    signature.
- * 5. A file added in a nested directory moves that directory's stamps; the proof
- *    walks and reads the content again.
- * 6. Removing that file and setting the directory's modification time back still
- *    leaves its change stamp moved; the proof walks and reads again.
+ * 4. A file added in a nested directory moves that directory's stamps; the proof
+ *    walks and reads the content again. Removing that file and setting the
+ *    directory's modification time back still leaves its change stamp moved;
+ *    the proof walks and reads again.
  *
- * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open and sourceDirectory run against a real module tree and a real cache root; the returned digest, the record on disk and the native listings the proof issued are the observed behavior.
- * @evidence contracts/testing.md#independent-expectations pluginSourceDigest called with no store is the oracle for every fresh reading, the corrupted literal for a reused record, and a zero listing count for a replay.
+ * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open and sourceDirectory run against a real module tree and a real cache root; the returned digest, the record on disk and the walks the proof asked for are the observed behavior.
+ * @evidence contracts/testing.md#independent-expectations pluginSourceDigest called with no store is the oracle for every fresh reading, the corrupted literal for a reused record, and the walk count is none for a replay and one whenever a directory's stamps cannot stand for its entries.
  * @evidence contracts/testing.md#distinguishing-cases An unchanged tree replays; an unadmitted device walks yet reuses; a nested addition and a removal whose directory modification time was set back each walk and read again.
  * @evidence contracts/testing.md#execution-ownership The named unit calls the owning source operations directly over a copied package fixture and a private cache root; no Go process or product host runs.
  */
@@ -59,11 +61,10 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
     fs.renameSync(`${file}.txt`, file);
   }
   const device = fs.statSync(module, { bigint: true }).dev;
-  const sleeper = new Int32Array(new SharedArrayBuffer(4));
   const settle = (): void => {
     const past = new Date(Date.now() - 3_600_000);
     for (const file of listFiles(module)) fs.utimesSync(file, past, past);
-    Atomics.wait(sleeper, 0, 0, 30);
+    nextFilesystemTick();
   };
   const open = (): PluginContentIdentities.Store => {
     const store = PluginContentIdentities.open({
@@ -94,27 +95,19 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
     entry.digest = corrupted;
     fs.writeFileSync(file, JSON.stringify(entry));
   };
-  /** The proof's digest and how many directories below the module it listed. */
+  /** The proof's digest and how many times it walked the module. */
   const prove = (store: PluginContentIdentities.Store): [string, number] => {
-    const original = fs.readdirSync;
-    let listings = 0;
-    (fs as { readdirSync: unknown }).readdirSync = function (
-      this: unknown,
-      ...args: unknown[]
-    ) {
-      const argument = args[0];
-      if (typeof argument === "string" || Buffer.isBuffer(argument)) {
-        const listed = path.resolve(argument.toString());
-        if (listed === module || listed.startsWith(module + path.sep))
-          listings += 1;
-      }
-      return (original as (...args: unknown[]) => unknown).apply(this, args);
-    };
-    try {
-      return [PluginContentIdentities.sourceDirectory(store, module), listings];
-    } finally {
-      fs.readdirSync = original;
-    }
+    let walks = 0;
+    const digest = PluginContentIdentities.sourceDirectory(
+      store,
+      module,
+      (root, visit) => {
+        assert.equal(root, module);
+        walks += 1;
+        return collectPluginSourceFiles(root, visit);
+      },
+    );
+    return [digest, walks];
   };
 
   // The store can only qualify timestamps on a pre-existing directory. Allow
@@ -123,7 +116,7 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
   settle();
   let shown = false;
   for (let attempt = 0; attempt < 10 && !shown; attempt += 1) {
-    if (attempt > 0) Atomics.wait(sleeper, 0, 0, 30);
+    if (attempt > 0) nextFilesystemTick();
     shown = open().listings.has(device);
   }
   assert.ok(shown, "a device that moves directory stamps is admitted");
@@ -149,16 +142,21 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
   );
 
   const unadmitted = { ...open(), listings: new Set<bigint>() };
-  const [walked, walkedListings] = prove(unadmitted);
-  assert.equal(walked, corrupted, "an unadmitted device still reuses");
-  assert.ok(walkedListings > 0, "an unadmitted device walks");
+  assert.deepEqual(
+    prove(unadmitted),
+    [corrupted, 1],
+    "an unadmitted device walks once and still reuses",
+  );
 
   const added = path.join(module, "internal", "mark", "added.go");
   fs.writeFileSync(added, "package mark\n");
   settle();
-  const [fresh, freshListings] = prove(admitted());
-  assert.equal(fresh, pluginSourceDigest(module), "an addition reads again");
-  assert.ok(freshListings > 0, "an addition walks");
+  // The second observation around the content read replays the first one's walk.
+  assert.deepEqual(
+    prove(admitted()),
+    [pluginSourceDigest(module), 1],
+    "an addition walks once and reads again",
+  );
 
   corrupt();
   const mark = path.join(module, "internal", "mark");
@@ -166,13 +164,11 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
   fs.unlinkSync(added);
   fs.utimesSync(mark, stamps.atime, stamps.mtime);
   settle();
-  const [restored, restoredListings] = prove(admitted());
-  assert.equal(
-    restored,
-    pluginSourceDigest(module),
+  assert.deepEqual(
+    prove(admitted()),
+    [pluginSourceDigest(module), 1],
     "a modification time set back does not hide a removal",
   );
-  assert.ok(restoredListings > 0, "a modification time set back walks");
 }
 
 function listFiles(directory: string): string[] {

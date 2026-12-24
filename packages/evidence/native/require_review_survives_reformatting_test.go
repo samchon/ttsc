@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule accepts the review seeded from LF content against equivalent CRLF content with trailing spaces.
  * @evidence contracts/testing.md#independent-expectations Line-ending and trailing-space normalization must preserve cited Markdown meaning, independent of the implementation-produced initial token.
  * @evidence contracts/testing.md#distinguishing-cases LF-to-CRLF plus trailing blanks challenges raw-byte fingerprints; semantic prose mutation belongs to RequireReviewExpiresOnCitedContent.
- * @evidence contracts/testing.md#execution-ownership TestRequireReviewSurvivesReformatting is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestRequireReviewSurvivesReformatting is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestRequireReviewSurvivesReformatting(t *testing.T) {
   before := "## Pricing\n\nThe rate is capped at 30%.\n"

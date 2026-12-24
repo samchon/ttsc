@@ -65,6 +65,11 @@ type NativePluginSelectionInputs struct {
   // WorkspaceFiles retain external Go toolchain metadata for native polling.
   WorkspaceFiles []NativePluginWorkspaceFile `json:"workspaceFiles,omitempty"`
 
+  // CompilerFiles are the installed files, and the absent places, that decided
+  // which TypeScript compiler the session runs. They are polled alone, because
+  // a package manager removes them before it writes their successors.
+  CompilerFiles []NativePluginWorkspaceFile `json:"compilerFiles,omitempty"`
+
   // SourceFiles maps every plugin source directory to the name of every file
   // directly inside it that the build keys on, with its digest. A directory
   // with no such file is present with an empty map.
@@ -87,6 +92,7 @@ type pluginSelectionInputs struct {
   rawDirectories  []*pluginSelectionDirectory
   rawFiles        map[string]string
   workspaceFiles  []pluginWorkspaceFile
+  compilerFiles   []pluginWorkspaceFile
   omittedNames    []string
   omittedSuffixes []string
   prunedNames     []string
@@ -195,6 +201,13 @@ func newPluginSelectionInputs(
     }
     out.workspaceFiles = append(out.workspaceFiles, file)
   }
+  for _, wire := range inputs.CompilerFiles {
+    file, err := newPluginWorkspaceFile(wire)
+    if err != nil {
+      return pluginSelectionInputs{}, err
+    }
+    out.compilerFiles = append(out.compilerFiles, file)
+  }
   return out, nil
 }
 
@@ -211,7 +224,9 @@ func (inputs pluginSelectionInputs) watchDirectories() []string {
 }
 
 // current reports whether every directory still holds what the selection was
-// loaded from.
+// loaded from. The compiler files are left to compilerReplacement: refusing a
+// session over them at its start would leave the editor without a server in the
+// middle of an install.
 func (inputs pluginSelectionInputs) current() bool {
   for _, directory := range inputs.directories {
     if !inputs.directoryCurrent(directory) {
@@ -255,19 +270,22 @@ func (inputs pluginSelectionInputs) rawFilesCurrent() bool {
 // loaded from. A change affects the directory holding location, and every
 // directory at or below location, which a client may report as one change
 // when a tree appears or disappears at once.
-func (inputs pluginSelectionInputs) matchesChange(location string) bool {
+//
+// probes holds each directory's verdict, so changes to one directory read it
+// once.
+func (inputs pluginSelectionInputs) matchesChange(probes *projectInputProbes, location string) bool {
   if len(inputs.directories) == 0 {
     return false
   }
   native := projectInputFilesystemPath(location)
-  changed := projectInputPathKey(realProjectInputPath(native))
-  parent := projectInputPathKey(realProjectInputPath(filepath.Dir(native)))
+  changed := probes.pathKey(probes.realPath(native))
+  parent := probes.pathKey(probes.realPath(filepath.Dir(native)))
   within := strings.TrimRight(changed, "/") + "/"
   for key, directory := range inputs.directories {
     if key != parent && key != changed && !strings.HasPrefix(key, within) {
       continue
     }
-    if !inputs.directoryCurrent(directory) {
+    if !probeOnce(probes, probes.directories, directory, func() bool { return inputs.directoryCurrent(directory) }) {
       return true
     }
   }

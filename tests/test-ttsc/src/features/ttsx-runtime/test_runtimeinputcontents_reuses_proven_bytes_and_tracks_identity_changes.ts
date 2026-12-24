@@ -31,9 +31,8 @@ export function test_runtimeinputcontents_reuses_proven_bytes_and_tracks_identit
     const old = new Date(1000);
     fs.utimesSync(source, old, old);
     fs.utimesSync(subject, old, old);
-    const capture = () =>
-      RuntimeInputContents.capture(
-        [source, absent],
+    const capture = () => {
+      const session = RuntimeInputContents.open(
         subject,
         PluginContentIdentities.open({
           projectRoot: root,
@@ -41,6 +40,10 @@ export function test_runtimeinputcontents_reuses_proven_bytes_and_tracks_identit
           env: process.env,
         }),
       );
+      const rows = session.observe([source, absent]);
+      session.close(true);
+      return rows;
+    };
     const digest = (value: string) =>
       crypto.createHash("sha256").update(value).digest("hex");
     const expected = (value: string) => [

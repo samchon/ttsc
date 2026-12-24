@@ -38,8 +38,9 @@ export namespace SidecarEnvironment {
   export function replace(
     target: NodeJS.ProcessEnv,
     snapshot: NodeJS.ProcessEnv,
+    platform: NodeJS.Platform = process.platform,
   ): void {
-    const selected = merge(snapshot);
+    const selected = mergeOn(platform, snapshot);
     for (const key of Object.keys(target)) delete target[key];
     for (const [key, value] of Object.entries(selected))
       if (value !== undefined) target[key] = value;
@@ -67,10 +68,32 @@ export namespace SidecarEnvironment {
   export function merge(
     ...layers: readonly (NodeJS.ProcessEnv | undefined)[]
   ): NodeJS.ProcessEnv {
+    return mergeOn(process.platform, ...layers);
+  }
+
+  /**
+   * Merge environment layers as {@link merge} does, under the name rule of a
+   * given system.
+   *
+   * @param platform The system whose name rule applies.
+   * @param layers The environments, each overriding the ones before it.
+   * @evidence contracts/common.md#principled-implementation Later layers win by native name identity, and one layer's duplicates resolve to the lexicographically first spelling, as Node's spawn does.
+   * @evidence contracts/common.md#clear-and-simple-design The host's merge and an explicit system share one implementation.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The caller names the system; no global platform value is replaced to select a branch.
+   * @evidence contracts/common.md#meaningful-documentation The prose refers to the merge contract and the parameters state what differs.
+   * @evidence contracts/portability.md#os-neutral-implementation The Windows rule applies only to Windows; other systems keep exact spellings.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over each layer's names with one index per layer.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The layers are mutable invocation data, so no earlier result stands for them.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The result belongs to the caller and nothing else is kept.
+   */
+  export function mergeOn(
+    platform: NodeJS.Platform,
+    ...layers: readonly (NodeJS.ProcessEnv | undefined)[]
+  ): NodeJS.ProcessEnv {
     const result: NodeJS.ProcessEnv = Object.create(null);
     for (const layer of layers) {
       if (layer === undefined) continue;
-      if (process.platform !== "win32") {
+      if (platform !== "win32") {
         Object.assign(result, layer);
         continue;
       }
@@ -103,9 +126,10 @@ export namespace SidecarEnvironment {
   export function read(
     env: NodeJS.ProcessEnv | undefined,
     name: string,
+    platform: NodeJS.Platform = process.platform,
   ): string | undefined {
     if (env === undefined) return undefined;
-    if (process.platform !== "win32") return env[name];
+    if (platform !== "win32") return env[name];
     const identity = name.toUpperCase();
     let selected: string | undefined;
     for (const key of Object.keys(env)) {
@@ -137,9 +161,10 @@ export namespace SidecarEnvironment {
     env: NodeJS.ProcessEnv,
     name: string,
     value: string | undefined,
+    platform: NodeJS.Platform = process.platform,
   ): void {
-    const identity = process.platform === "win32" ? name.toUpperCase() : name;
-    if (process.platform === "win32") {
+    const identity = platform === "win32" ? name.toUpperCase() : name;
+    if (platform === "win32") {
       for (const key of Object.keys(env)) {
         if (key.toUpperCase() === identity) delete env[key];
       }

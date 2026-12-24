@@ -1,20 +1,20 @@
 // typescript/no-useless-constructor: TS-aware extension of the core
-// `no-useless-constructor` rule. A class constructor with an empty body
-// and no parameter properties is noise — the engine generates the same
-// default constructor anyway.
+// `no-useless-constructor` rule. A base-class constructor with an empty body
+// is noise, because the engine generates the same default constructor anyway.
 //
-// The TS variant differs from the core rule in one detail: a
-// parameter-property declaration (`constructor(public foo: number) {}`)
-// carries a semantic side effect — it implicitly declares the class
-// field and assigns the argument to it. Removing the constructor would
-// remove the field. So an otherwise-empty body is NOT useless when at
-// least one parameter is a parameter property.
+// The TS variant differs from the core rule in one detail: an empty base
+// constructor that only names plain parameters is reported as well.
+//
+// Several things give an empty constructor a purpose, and each keeps it:
+//
+//   - a parameter property (`constructor(public foo: number) {}`) declares and
+//     assigns the class field;
+//   - `private` and `protected` restrict who can create an instance;
+//   - `public` beside `extends` reopens a constructor that the base restricts;
+//   - a parameter decorator registers the parameter for injection.
+//
 // typescript-eslint strict:
 // https://typescript-eslint.io/rules/no-useless-constructor/
-//
-// AST-only. The trigger is a `KindConstructor` whose body is an empty
-// block and whose parameter list contains no `public` / `private` /
-// `protected` / `readonly` / `override` parameter property.
 package linthost
 
 import (
@@ -28,23 +28,35 @@ func (tsNoUselessConstructor) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindConstructor}
 }
 func (tsNoUselessConstructor) Check(ctx *Context, node *shimast.Node) {
-  ctor := node.AsConstructorDeclaration()
-  if ctor == nil || ctor.Body == nil {
+  body := node.Body()
+  if body == nil {
     return
   }
-  body := ctor.Body.AsBlock()
-  if body == nil || body.Statements == nil || len(body.Statements.Nodes) != 0 {
+  statements := body.Statements()
+  derived := classExtendsAnother(node.Parent)
+  modifiers := node.ModifierFlags()
+  if modifiers&(shimast.ModifierFlagsPrivate|shimast.ModifierFlagsProtected) != 0 ||
+    derived && modifiers&shimast.ModifierFlagsPublic != 0 ||
+    len(node.Decorators()) != 0 {
     return
   }
-  // Any parameter property keeps the constructor meaningful: the
-  // shorthand IS the field declaration. Removing the constructor
-  // would silently delete the field, so this is not "useless".
-  for _, param := range node.Parameters() {
-    if isParameterProperty(param) {
+  params := node.Parameters()
+  for _, param := range params {
+    if isParameterProperty(param) || len(param.Decorators()) != 0 {
       return
     }
   }
-  ctx.Report(node, "Useless constructor with no parameter properties.")
+  if derived {
+    // The default constructor of a derived class passes every argument on. An
+    // empty body does not, so only the plain forwarder repeats it.
+    if len(statements) == 1 && isPlainSuperForwarder(params, statements[0]) {
+      ctx.Report(node, "Useless constructor: forwards arguments to `super` unchanged.")
+    }
+    return
+  }
+  if len(statements) == 0 {
+    ctx.Report(node, "Useless constructor with no parameter properties.")
+  }
 }
 
 func init() {

@@ -1,8 +1,8 @@
 /**
  * A directory watched on behalf of the pattern that named it.
  *
- * @evidence contracts/common.md#principled-implementation The absolute root and descent flag identify the conservative tree population needed to notice a declared pattern changing.
- * @evidence contracts/common.md#clear-and-simple-design A directory watch contains only its native root and traversal choice; resolved files remain in the separate file list.
+ * @evidence contracts/common.md#principled-implementation The absolute root, the descent flag and the fixed ends of the patterns identify the conservative tree population needed to notice a declared pattern changing.
+ * @evidence contracts/common.md#clear-and-simple-design A directory watch contains only its native root, its traversal choice and the names that count; resolved files remain in the separate file list.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The depth decision follows wildcard path structure rather than an arbitrary maximum documentation depth.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains the recursive distinction and why a bare filename wildcard does not require a repository-wide scan.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources data shape only: it holds no handle, task or retained state.
@@ -24,4 +24,10 @@ export interface IArtifactDirectory {
    * request.
    */
   recursive: boolean;
+
+  /**
+   * The ends of the paths that count, in upper case. Absent when every entry
+   * does. A counted path can still be one that no pattern matches.
+   */
+  ends?: readonly string[];
 }

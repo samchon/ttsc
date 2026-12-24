@@ -6,7 +6,10 @@ import {
   loadProjectPlugins,
   path,
 } from "../../../internal/ttsc/internal/project";
-import { createFakeGoBinary } from "../../../internal/ttsc/internal/source-build";
+import {
+  createFakeGoBinary,
+  fakeLocalGoEnvironment,
+} from "../../../internal/ttsc/internal/source-build";
 
 /**
  * Verifies a cold CommonJS descriptor evaluation preloads runtime hooks without
@@ -91,6 +94,7 @@ export const test_loadprojectplugins_cjs_descriptor_defers_runtime_build_modules
     fs.mkdirSync(fakeGo, { recursive: true });
     const env: NodeJS.ProcessEnv = {
       ...process.env,
+      ...fakeLocalGoEnvironment(fakeGo),
       TTSC_GO_BINARY: createFakeGoBinary(fakeGo),
       TTSC_GO_CACHE_DIR: path.join(root, "go-cache"),
       TTSC_NODE_BINARY: process.execPath,

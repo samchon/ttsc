@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeBuildCache } from "../../../compiler/internal/build/RuntimeBuildCache";
+import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { RuntimeTrash } from "../../../internal/RuntimeTrash";
 import { SourceBuildCacheLayout } from "../../../plugin/internal/source/SourceBuildCacheLayout";
 import { ProcessOwnedDirectory } from "./ProcessOwnedDirectory";
@@ -63,7 +64,7 @@ export function claimRuntimeProjectDirectory(
     // outside the run index, and deleted while this run's program executes,
     // not before it starts (samchon/ttsc#1859). The builds its processes asked
     // to keep, such as those of a launcher that was killed, are parked first.
-    ProcessOwnedDirectory.sweep(runsDir, undefined, false, (abandoned) => {
+    ProcessOwnedDirectory.sweep(runsDir, (abandoned) => {
       const tree = systemRuntimeRunTree(abandoned, canChange);
       if (tree === "protected") return;
       RuntimeBuildCache.parkRequested(
@@ -103,9 +104,7 @@ function pinRuntimeProjectIndex(
   const relative = path.relative(runtimeRoot, target);
   if (
     relative === "" ||
-    relative === ".." ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative) ||
+    isOutsideRelativePath(relative) ||
     !fs.lstatSync(target).isDirectory()
   )
     throw new Error(

@@ -13,7 +13,7 @@ import path from "node:path";
  *
  * @evidence contracts/common.md#principled-implementation Option tokenization reproduces Node's ParseNodeOptionsEnvVar rules, `-r` resolution anchors `createRequire` at the target cwd while refusing bare specifiers on `NODE_PATH` mismatch, trust requires exact physical paths in the trust list, and `module.children` reachability isolates the preload graph from ttsc's own modules.
  * @evidence contracts/common.md#clear-and-simple-design One Node-builtin-only namespace owns `NODE_OPTIONS` tokenization, trusted-root resolution, and `require.cache` graph walking for both the CJS descriptor evaluator and `TrustedNodeOptions`.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts `--import`, unknown flags, globs, untrusted paths, missing cache roots, unreadable graph files, and empty graphs refuse caching rather than assuming an empty or safe graph.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts `--import`, options outside a closed list of inert ones, globs, untrusted paths, missing cache roots, unreadable graph files, and empty graphs refuse caching rather than assuming an empty or safe graph.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains the builtin-only boundary, why callers supply pre-read environment strings, and the exact refusal rules on each member.
  * @evidence contracts/portability.md#os-neutral-implementation Callers supply environment strings with native variable-name identity, `path.delimiter` separates trusted physical paths, and native realpath/stat/access observe regular files without platform-specific shell rules.
  * @evidenceExclude contracts/performance.md#efficient-algorithms Members document tokenization, root resolution, and graph traversal complexity.
@@ -24,9 +24,11 @@ export namespace TrustedPreloadGraph {
   /**
    * Resolve trusted `--require`/`-r` preload root physical paths from
    * `props.cwd` using caller-read environment values. Returns `[]` when
-   * `props.rawOptions` is empty or whitespace, `null` on refusal (`--import`,
-   * other flags, malformed quoting, untrusted or unresolvable target, or
-   * `NODE_PATH` mismatch on a bare specifier), or the ordered physical paths.
+   * `props.rawOptions` names no preload, being empty or holding only inert
+   * options (`INERT_OPTIONS`), whatever the trust list says; `null` on refusal
+   * (`--import`, any other option, malformed quoting, untrusted or unresolvable
+   * target, or `NODE_PATH` mismatch on a bare specifier); or the ordered
+   * physical paths.
    *
    * @param props.cwd Working directory to resolve `-r` specifiers from.
    * @param props.rawOptions Raw `NODE_OPTIONS` text for the target process.
@@ -36,7 +38,7 @@ export namespace TrustedPreloadGraph {
    *   differs from this process's `NODE_PATH`.
    * @evidence contracts/common.md#principled-implementation Anchors `createRequire` at `cwd` so package, relative, and absolute `-r` specifiers resolve as Node resolves them; refuses bare specifiers when `nodePathDiffers` is true, and requires `realpath`, `isFile`, and exact membership in `rawTrusted`.
    * @evidence contracts/common.md#clear-and-simple-design Shared by `TrustedNodeOptions` and the CJS descriptor evaluator shim so every boundary enforces identical flag and trust rules without pulling `SidecarEnvironment` into the shim.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts `--import`, non-preload flags, globs, builtins, directories, and untrusted files return null.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts `--import`, options outside the closed inert list, globs, builtins, directories, and untrusted files return null.
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes the empty-array, null, and physical-path outcomes and documents each input field.
    * @evidence contracts/portability.md#os-neutral-implementation Accepts caller-read native environment values, splits trusted paths with `path.delimiter`, recognizes Windows relative specifiers only on `win32`, and resolves regular files through native realpath and stat.
    * @evidence contracts/performance.md#efficient-algorithms Linear tokenization and one CJS resolution plus realpath/stat per `-r` option; no file bytes are read.
@@ -56,19 +58,12 @@ export namespace TrustedPreloadGraph {
     /** Whether the target process's `NODE_PATH` differs from this process's. */
     nodePathDiffers: boolean;
   }): string[] | null {
-    if (props.rawOptions === undefined || props.rawOptions.trim() === "")
-      return [];
-
-    if (props.rawTrusted === undefined || props.rawTrusted === "") return null;
-
-    const tokens = parse(props.rawOptions);
-    if (tokens === null || tokens.length === 0) return null;
-
-    const targets = extractRequireTargets(tokens);
-    if (targets === null || targets.length === 0) return null;
+    const tokens = parse(props.rawOptions ?? "");
+    const targets = tokens === null ? null : extractRequireTargets(tokens);
+    if (targets === null || targets.length === 0) return targets;
 
     const trusted = new Set(
-      props.rawTrusted
+      (props.rawTrusted ?? "")
         .split(path.delimiter)
         .filter((entry) => entry.length > 0),
     );
@@ -157,17 +152,17 @@ export namespace TrustedPreloadGraph {
   }
 
   /**
-   * Tokenize a `NODE_OPTIONS` string using Node's `ParseNodeOptionsEnvVar`
-   * rules, returning `null` on an unterminated double quote or trailing
-   * escape.
+   * Tokenize a `NODE_OPTIONS` string as `ParseNodeOptionsEnvVar` of Node's
+   * `src/node_options.cc` does, returning `null` on an unterminated double
+   * quote or trailing escape.
    *
-   * ASCII whitespace outside double quotes separates tokens. Double quotes
-   * group characters and are stripped; single quotes are ordinary characters.
-   * Backslash escapes the next character only inside double quotes and stays
-   * literal outside quotes.
+   * A space outside double quotes separates tokens; a tab or a line break is an
+   * ordinary character. Double quotes group characters and are stripped; single
+   * quotes are ordinary characters. Backslash escapes the next character only
+   * inside double quotes and stays literal outside quotes.
    *
    * @param text Raw `NODE_OPTIONS` value.
-   * @evidence contracts/common.md#principled-implementation Follows Node's ParseNodeOptionsEnvVar state machine for ASCII whitespace, double quotes, and in-string backslash escapes.
+   * @evidence contracts/common.md#principled-implementation Follows Node's ParseNodeOptionsEnvVar state machine for spaces, double quotes, and in-string backslash escapes.
    * @evidence contracts/common.md#clear-and-simple-design Single linear pass with two booleans and no regex backtracking.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unterminated quotes and trailing escapes return null rather than repairing malformed options.
    * @evidence contracts/common.md#meaningful-documentation Native prose states whitespace, quoting, single-quote, and backslash rules and the null return condition.
@@ -185,7 +180,7 @@ export namespace TrustedPreloadGraph {
       if (ch === "\\" && inString) {
         if (index + 1 === text.length) return null;
         ch = text[++index]!;
-      } else if (!inString && isAsciiWhitespace(ch)) {
+      } else if (!inString && ch === " ") {
         startNew = true;
         continue;
       } else if (ch === '"') {
@@ -202,25 +197,64 @@ export namespace TrustedPreloadGraph {
     return inString ? null : args;
   }
 
-  function isAsciiWhitespace(ch: string): boolean {
-    return (
-      ch === " " ||
-      ch === "\t" ||
-      ch === "\n" ||
-      ch === "\r" ||
-      ch === "\f" ||
-      ch === "\v"
-    );
+  /**
+   * Node options that load no code and change no module resolution, each with
+   * whether it takes a value.
+   *
+   * WARNING: the list is closed on purpose. A startup file runs before ttsc's
+   * recorder, and a resolution option such as `--conditions` or
+   * `--preserve-symlinks` changes what a recorded path means, so an option
+   * enters only when Node reads no JavaScript and selects no module for it.
+   * Whatever else it changes is covered by the cache keys, which hold the
+   * option text.
+   */
+  const INERT_OPTIONS: ReadonlyMap<string, boolean> = new Map([
+    ["--disable-warning", true],
+    ["--dns-result-order", true],
+    ["--enable-source-maps", false],
+    ["--experimental-vm-modules", false],
+    ["--expose-gc", false],
+    ["--max-http-header-size", true],
+    ["--max-old-space-size", true],
+    ["--max-semi-space-size", true],
+    ["--no-deprecation", false],
+    ["--no-warnings", false],
+    ["--openssl-legacy-provider", false],
+    ["--stack-trace-limit", true],
+    ["--trace-deprecation", false],
+    ["--trace-uncaught", false],
+    ["--trace-warnings", false],
+  ]);
+
+  /**
+   * Whether `token` is one complete inert option. A value must be joined by
+   * `=`, the only form V8's own options take in `NODE_OPTIONS`, so no following
+   * token is ever read as a value here and as an option by Node. Node accepts
+   * `_` for `-` in an option name.
+   */
+  function isInertOption(token: string): boolean {
+    const equals = token.indexOf("=");
+    const name = equals === -1 ? token : token.slice(0, equals);
+    const takesValue = INERT_OPTIONS.get(name.replace(/_/g, "-"));
+    return takesValue === true
+      ? equals !== -1 && equals + 1 < token.length
+      : takesValue === false && equals === -1;
   }
 
   /**
-   * Extract `--require`/`-r` targets from parsed `NODE_OPTIONS` tokens;
-   * `--import`, any other flag, or a missing/empty target refuses.
+   * Extract `--require`/`-r` targets from parsed `NODE_OPTIONS` tokens, passing
+   * over inert options; `--import`, any other option, or a missing/empty target
+   * refuses.
+   *
+   * Node's `OptionsParser::Parse` (`src/node_options-inl.h`) ends at the first
+   * token that is no option and ignores whatever follows. A line break after
+   * the last space of the value is such a token.
    */
   function extractRequireTargets(tokens: readonly string[]): string[] | null {
     const targets: string[] = [];
     for (let index = 0; index < tokens.length; ++index) {
       const token = tokens[index]!;
+      if (token.length <= 1 || !token.startsWith("-")) break;
       if (token === "--require" || token === "-r") {
         const target = tokens[++index];
         if (target === undefined || target.length === 0) return null;
@@ -229,7 +263,7 @@ export namespace TrustedPreloadGraph {
         const target = token.slice("--require=".length);
         if (target.length === 0) return null;
         targets.push(target);
-      } else {
+      } else if (!isInertOption(token)) {
         return null;
       }
     }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import { readCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/readCapabilityResolution";
 import { writeCapabilityResolution } from "../../../../../packages/ttsc/src/plugin/internal/writeCapabilityResolution";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -23,6 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    returns the answer, and a new load records the same discovery projection.
  * 3. Edit `devDependencies`, then `exports`: the reader refuses the answer, and a
  *    new load records another projection.
+ * 4. Extend a config of a package, then the manifest itself: only the first keeps
+ *    a projection (samchon/ttsc#2602).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual loader, cache writer and cache reader judge real edits of a real manifest.
  * @evidence contracts/testing.md#independent-expectations Which members discovery reads is written literally from the discovery code: dependency maps and the members Node's package resolution reads; every expectation is a literal hit, miss or equality.
@@ -48,9 +51,12 @@ export function test_capabilityresolutioncache_holds_across_manifest_members_dis
       JSON.stringify({ ...manifest, ...change }, null, 2),
     );
   write();
+  // The key hashes the Node runtime, so a small file stands for it.
+  const runtime = path.join(cwd, "authored-node");
+  fs.writeFileSync(runtime, "node");
   const key = {
     cwd,
-    env: { TTSC_CACHE_DIR: path.join(cwd, "cache") },
+    env: { TTSC_CACHE_DIR: path.join(cwd, "cache"), TTSC_NODE_BINARY: runtime },
     tsconfig: "tsconfig.json",
     version: "1.2.3",
   };
@@ -72,31 +78,44 @@ export function test_capabilityresolutioncache_holds_across_manifest_members_dis
   const projection = (value: ReturnType<typeof load>) =>
     value.discoveryManifestProjections?.[manifestFile];
 
+  const ledger = new TestFailureLedger();
   for (const change of [
     { description: "edited" },
     { scripts: { build: "ttsc --watch" } },
-  ]) {
-    write(change);
-    const label = Object.keys(change)[0]!;
-    assert.notEqual(
-      readCapabilityResolution(key),
-      null,
-      `discovery never reads ${label}`,
-    );
-    assert.equal(projection(load()), projection(loaded), label);
-  }
+  ])
+    ledger.row(`discovery never reads ${Object.keys(change)[0]}`, () => {
+      write(change);
+      assert.notEqual(readCapabilityResolution(key), null);
+      assert.equal(projection(load()), projection(loaded));
+    });
   for (const change of [
     { devDependencies: { "@ttsc/lint": "1.0.0" } },
     { exports: "./lib/index.js" },
-  ]) {
-    write(change);
-    const label = Object.keys(change)[0]!;
-    assert.equal(
-      readCapabilityResolution(key),
-      null,
-      `discovery reads ${label}`,
-    );
-    const moved = projection(load());
-    assert.ok(moved !== undefined && moved !== projection(loaded), label);
-  }
+  ])
+    ledger.row(`discovery reads ${Object.keys(change)[0]}`, () => {
+      write(change);
+      assert.equal(readCapabilityResolution(key), null);
+      const moved = projection(load());
+      assert.ok(moved !== undefined && moved !== projection(loaded));
+    });
+
+  // A package lookup passes through the manifest around the config and reads
+  // only members of discovery's set; a chain that extends the manifest itself
+  // reads all of it.
+  const preset = path.join(cwd, "node_modules", "preset", "tsconfig.json");
+  fs.mkdirSync(path.dirname(preset), { recursive: true });
+  fs.writeFileSync(preset, "{}");
+  for (const [base, held] of [
+    ["preset/tsconfig.json", true],
+    ["./package.json", false],
+  ] as const)
+    ledger.row(`extends ${base}`, () => {
+      fs.writeFileSync(tsconfig, JSON.stringify({ extends: base }));
+      write();
+      const before = projection(load());
+      assert.equal(before !== undefined, held);
+      write({ scripts: { build: "ttsc --watch" } });
+      assert.equal(projection(load()), before);
+    });
+  ledger.throwIfFailed("a manifest edit was judged wrong");
 }

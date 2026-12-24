@@ -37,7 +37,7 @@ func (plugin environmentAliasPlugin) SourcePreamble(ctx driver.PluginContext) (s
 // @evidence contracts/testing.md#execution-ownership This Go unit calls the utility host in-process over a temporary project; t.Setenv and registry cleanup own all mutable process state.
 func TestUtilityEnvironmentReadsShareNativeNameIdentity(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", "export const value = 1;\n")
   name := "TTSC_TEST_ENVIRONMENT_ALIAS"
   alias := strings.ToLower(name)
@@ -72,9 +72,7 @@ func TestUtilityEnvironmentReadsShareNativeNameIdentity(t *testing.T) {
       }
     }
   }})
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunTransform([]string{"--cwd", root, "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`})
-  })
+  code, out, errOut := runRegistered(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`)
   if code != 0 || errOut != "" {
     t.Fatalf("transform = %d, %s", code, errOut)
   }

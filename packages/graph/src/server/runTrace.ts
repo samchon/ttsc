@@ -5,6 +5,7 @@ import { ITtscGraphEvidence } from "../structures/ITtscGraphEvidence";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
 import { isDeclarationFile, isExternalNode, isTestPath } from "./pathPolicy";
+import { compareEvidence } from "./referenceOrder";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
 import { edgeEvidenceOf, signatureOf } from "./runDetails";
@@ -726,14 +727,14 @@ function orderedEdges(
         edgeKindRank(a.kind) - edgeKindRank(b.kind) ||
         traceEndpointRank(graph, reverse ? a.from : a.to) -
           traceEndpointRank(graph, reverse ? b.from : b.to) ||
-        evidenceRank(a) - evidenceRank(b),
+        compareEvidence(a.evidence, b.evidence),
     );
   return [...edges].sort(
     (a, b) =>
       impactEndpointRank(graph, reverse ? a.from : a.to) -
         impactEndpointRank(graph, reverse ? b.from : b.to) ||
       edgeKindRank(a.kind) - edgeKindRank(b.kind) ||
-      evidenceRank(a) - evidenceRank(b),
+      compareEvidence(a.evidence, b.evidence),
   );
 }
 
@@ -1068,12 +1069,6 @@ function edgeKindRank(kind: string): number {
     default:
       return 10;
   }
-}
-
-function evidenceRank(edge: ITtscGraphEdge): number {
-  const line = edge.evidence?.startLine ?? 9_999;
-  const col = edge.evidence?.startCol ?? 999;
-  return line * 100 + col;
 }
 
 function bound(value: number | undefined, fallback: number): number {

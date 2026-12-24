@@ -24,15 +24,8 @@ func (storybookAwaitInteractions) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (storybookAwaitInteractions) Check(ctx *Context, node *shimast.Node) {
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression || storybookCallIsAwaited(child) || storybookCallIsReturned(child) {
-      return
-    }
-    call := child.AsCallExpression()
-    if call == nil {
-      return
-    }
-    if method := storybookAwaitedMethodName(call); method != "" {
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
+    if method := storybookAwaitedMethodName(child.AsCallExpression()); method != "" && !isPromiseHandled(ctx, child) {
       ctx.Report(child, "Interaction should be awaited: "+method+".")
     }
   })
@@ -45,18 +38,18 @@ func (storybookContextInPlayFunction) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (storybookContextInPlayFunction) Check(ctx *Context, node *shimast.Node) {
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if call == nil || !storybookIsPlayCall(call.Expression) {
       return
     }
-    contextName := storybookEnclosingFunctionContextName(child)
-    if contextName == "" || !storybookCallPassesContext(call, contextName) {
-      ctx.Report(child, "Pass a context when invoking play function of another story.")
+    // The context stays in reach inside a step, whose function has no parameter.
+    for owner := nearestFunction(child); owner != nil; owner = nearestFunction(owner) {
+      if contextName := storybookFunctionContextName(owner); contextName != "" && storybookCallPassesContext(call, contextName) {
+        return
+      }
     }
+    ctx.Report(child, "Pass a context when invoking play function of another story.")
   })
 }
 
@@ -244,10 +237,7 @@ func (storybookNoRedundantStoryName) Check(ctx *Context, node *shimast.Node) {
       }
     }
   }
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindBinaryExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindBinaryExpression, func(child *shimast.Node) {
     expr := child.AsBinaryExpression()
     if expr == nil || expr.OperatorToken == nil || expr.OperatorToken.Kind != shimast.KindEqualsToken {
       return
@@ -441,11 +431,15 @@ type storybookInstalledPackagesCycleKey struct {
 // it reads package.json from disk to determine installed Storybook addons.
 func (storybookNoUninstalledAddons) ReadsExternalState() bool { return true }
 func (storybookNoUninstalledAddons) Check(ctx *Context, node *shimast.Node) {
-  addons := storybookAddonEntries(ctx.File)
+  addons := storybookAddonEntries(ctx)
   if len(addons) == 0 {
     return
   }
   opts, _ := storybookNoUninstalledAddonsOptionsCache.getForContext(ctx)
+  if opts.PackageJSONLocation != "" && !filepath.IsAbs(opts.PackageJSONLocation) {
+    // The host may run in another folder than the project.
+    opts.PackageJSONLocation = filepath.Join(ctx.CurrentDirectory, opts.PackageJSONLocation)
+  }
   key := storybookInstalledPackagesCycleKey{
     dir:      filepath.Dir(string(ctx.File.FileName())),
     explicit: opts.PackageJSONLocation,
@@ -489,12 +483,17 @@ func (storybookPreferPascalCase) Check(ctx *Context, node *shimast.Node) {
   if storybookHasStoriesOfImport(ctx.File) {
     return
   }
-  filters := storybookStoryFilters(storybookDefaultMeta(ctx.File))
+  filters := storybookStoryFilters(ctx, storybookDefaultMeta(ctx.File))
+  if filters.Unread {
+    return
+  }
   for _, story := range storybookNamedExports(ctx.File) {
-    if story.Name == "" || strings.HasPrefix(story.Name, "_") || !storybookIsStoryExport(story.Name, filters) {
+    // Only a variable declares the name here that a report can ask to change.
+    if story.Node.Parent.Kind != shimast.KindVariableDeclaration ||
+      strings.HasPrefix(story.Name, "_") || !storybookIsStoryExport(story.Name, filters) {
       continue
     }
-    if !storybookIsPascalCase(story.Name) {
+    if first := story.Name[0]; first < 'A' || first > 'Z' {
       ctx.Report(story.Node, "The story should use PascalCase notation: "+story.Name+".")
     }
   }
@@ -511,7 +510,10 @@ func (storybookStoryExports) Check(ctx *Context, node *shimast.Node) {
   if meta == nil || storybookHasStoriesOfImport(ctx.File) {
     return
   }
-  filters := storybookStoryFilters(meta)
+  filters := storybookStoryFilters(ctx, meta)
+  if filters.Unread {
+    return
+  }
   for _, story := range storybookNamedExports(ctx.File) {
     if storybookIsStoryExport(story.Name, filters) {
       return
@@ -530,10 +532,7 @@ func (storybookUseStorybookExpect) Check(ctx *Context, node *shimast.Node) {
   if storybookHasNamedImport(ctx.File, "expect", "@storybook/test", "storybook/test", "@storybook/jest") {
     return
   }
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if call != nil && identifierText(call.Expression) == "expect" {
       ctx.Report(call.Expression, "Do not use global expect directly in the story. Import it from @storybook/test instead.")
@@ -574,8 +573,12 @@ type storybookNamedExport struct {
 }
 
 type storybookStoryFiltersInfo struct {
+  // Include is nil when the meta does not name the stories.
   Include []storybookDescriptor
   Exclude []storybookDescriptor
+  // Unread marks a filter whose value the syntax does not tell, so that no
+  // export can be called a story or not.
+  Unread bool
 }
 
 type storybookDescriptor struct {
@@ -788,7 +791,7 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
       continue
     }
     assignment := prop.AsPropertyAssignment()
-    if assignment == nil || storybookPropertyName(assignment.Name()) != name {
+    if assignment == nil || !namesKey(assignment.Name(), name) {
       continue
     }
     return prop, assignment.Initializer, true
@@ -798,18 +801,11 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
       continue
     }
     assignment := prop.AsShorthandPropertyAssignment()
-    if assignment != nil && storybookPropertyName(assignment.Name()) == name {
+    if assignment != nil && namesKey(assignment.Name(), name) {
       return prop, nil, true
     }
   }
   return nil, nil, false
-}
-
-func storybookPropertyName(node *shimast.Node) string {
-  if text := identifierText(node); text != "" {
-    return text
-  }
-  return storybookLiteralString(node)
 }
 
 func storybookLiteralString(node *shimast.Node) string {
@@ -888,7 +884,7 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
       }
     case shimast.KindExportDeclaration:
       decl := stmt.AsExportDeclaration()
-      if decl == nil || decl.ModuleSpecifier != nil || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
+      if decl == nil || decl.IsTypeOnly || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
         continue
       }
       named := decl.ExportClause.AsNamedExports()
@@ -909,70 +905,80 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
   return exports
 }
 
-func storybookStoryFilters(meta *storybookMetaInfo) storybookStoryFiltersInfo {
+func storybookStoryFilters(ctx *Context, meta *storybookMetaInfo) storybookStoryFiltersInfo {
   filters := storybookStoryFiltersInfo{}
   if meta == nil || meta.Object == nil {
     return filters
   }
-  if _, value, ok := storybookObjectProperty(meta.Object, "includeStories"); ok {
-    filters.Include = storybookDescriptors(meta.File, value)
+  read := func(property string) []storybookDescriptor {
+    _, value, ok := storybookObjectProperty(meta.Object, property)
+    if !ok {
+      return nil
+    }
+    descriptors, ok := storybookDescriptors(ctx, meta.File, value)
+    filters.Unread = filters.Unread || !ok
+    return descriptors
   }
-  if _, value, ok := storybookObjectProperty(meta.Object, "excludeStories"); ok {
-    filters.Exclude = storybookDescriptors(meta.File, value)
-  }
+  filters.Include = read("includeStories")
+  filters.Exclude = read("excludeStories")
   return filters
 }
 
-func storybookDescriptors(file *shimast.SourceFile, node *shimast.Node) []storybookDescriptor {
-  node = stripParens(node)
+// storybookDescriptors reads a story filter: one text or pattern, or a list of
+// them. It returns false for a value written in another way.
+func storybookDescriptors(ctx *Context, file *shimast.SourceFile, node *shimast.Node) ([]storybookDescriptor, bool) {
+  node = unwrapReferenceExpression(node)
   if node == nil {
-    return nil
+    return nil, false
   }
+  items := []*shimast.Node{node}
   if node.Kind == shimast.KindArrayLiteralExpression {
-    arr := node.AsArrayLiteralExpression()
-    if arr == nil || arr.Elements == nil {
-      return nil
-    }
-    out := []storybookDescriptor{}
-    for _, item := range arr.Elements.Nodes {
-      out = append(out, storybookDescriptorFromNode(file, item)...)
-    }
-    return out
+    items = node.AsArrayLiteralExpression().Elements.Nodes
   }
-  return storybookDescriptorFromNode(file, node)
+  descriptors := make([]storybookDescriptor, 0, len(items))
+  for _, item := range items {
+    item = unwrapReferenceExpression(item)
+    if text := storybookLiteralString(item); text != "" {
+      descriptors = append(descriptors, storybookDescriptor{Text: text})
+      continue
+    }
+    if item.Kind != shimast.KindRegularExpressionLiteral {
+      return nil, false
+    }
+    pattern, err := ctx.compileUserPattern(storybookRegexpPattern(nodeText(file, item)))
+    if err != nil {
+      return nil, false
+    }
+    descriptors = append(descriptors, storybookDescriptor{Pattern: pattern})
+  }
+  return descriptors, true
 }
 
-func storybookDescriptorFromNode(file *shimast.SourceFile, node *shimast.Node) []storybookDescriptor {
-  if text := storybookLiteralString(node); text != "" {
-    return []storybookDescriptor{{Text: text}}
-  }
-  if node != nil && node.Kind == shimast.KindRegularExpressionLiteral {
-    text := nodeText(file, node)
-    if pattern, ok := storybookRegexpPattern(text); ok {
-      if compiled, err := regexp.Compile(pattern); err == nil {
-        return []storybookDescriptor{{Pattern: compiled}}
-      }
+// storybookRegexpPattern spells a regular expression literal for Go. The other
+// flags do not change which name matches.
+func storybookRegexpPattern(literal string) string {
+  last := strings.LastIndexByte(literal, '/')
+  pattern, flags := literal[1:last], ""
+  for _, flag := range literal[last+1:] {
+    switch flag {
+    case 'i', 'm', 's':
+      flags += string(flag)
+    case 'y':
+      // A sticky pattern starts to match at the first character only.
+      pattern = `\A(?:` + pattern + `)`
     }
   }
-  return nil
-}
-
-func storybookRegexpPattern(text string) (string, bool) {
-  if !strings.HasPrefix(text, "/") {
-    return "", false
+  if flags == "" {
+    return pattern
   }
-  last := strings.LastIndex(text, "/")
-  if last <= 0 {
-    return "", false
-  }
-  return text[1:last], true
+  return "(?" + flags + ")" + pattern
 }
 
 func storybookIsStoryExport(name string, filters storybookStoryFiltersInfo) bool {
-  if name == "" || name == "__namedExportsOrder" || strings.HasPrefix(name, "_") {
+  if name == "" || name == "__namedExportsOrder" {
     return false
   }
-  if len(filters.Include) > 0 && !storybookDescriptorsMatch(filters.Include, name) {
+  if filters.Include != nil && !storybookDescriptorsMatch(filters.Include, name) {
     return false
   }
   if len(filters.Exclude) > 0 && storybookDescriptorsMatch(filters.Exclude, name) {
@@ -1072,7 +1078,7 @@ func storybookImportSpecifierImportedName(spec *shimast.ImportSpecifier) string 
     return ""
   }
   if spec.PropertyName != nil {
-    return storybookPropertyName(spec.PropertyName)
+    return moduleExportNameText(spec.PropertyName)
   }
   return identifierText(spec.Name())
 }
@@ -1143,22 +1149,14 @@ func storybookIsPlayCall(node *shimast.Node) bool {
   return false
 }
 
-func storybookEnclosingFunctionContextName(node *shimast.Node) string {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if !isFunctionLikeKind(cur) {
-      continue
-    }
-    params := cur.Parameters()
-    if len(params) == 0 {
-      return ""
-    }
-    param := params[0].AsParameterDeclaration()
-    if param == nil {
-      return ""
-    }
-    return storybookContextNameFromBinding(param.Name())
+// storybookFunctionContextName returns the variable that holds the story context
+// a function takes as its first parameter, or "" without one.
+func storybookFunctionContextName(fn *shimast.Node) string {
+  params := fn.Parameters()
+  if len(params) == 0 {
+    return ""
   }
-  return ""
+  return storybookContextNameFromBinding(params[0].Name())
 }
 
 func storybookContextNameFromBinding(node *shimast.Node) string {
@@ -1168,22 +1166,13 @@ func storybookContextNameFromBinding(node *shimast.Node) string {
   if node == nil || node.Kind != shimast.KindObjectBindingPattern {
     return ""
   }
-  children := node.Children()
-  if children == nil {
-    return ""
-  }
-  for _, child := range children.Nodes {
-    if child == nil || child.Kind != shimast.KindBindingElement {
-      continue
+  for _, element := range node.AsBindingPattern().Elements.Nodes {
+    binding := element.AsBindingElement()
+    property := binding.PropertyName
+    if property == nil {
+      property = binding.Name()
     }
-    binding := child.AsBindingElement()
-    if binding == nil {
-      continue
-    }
-    if identifierText(binding.Name()) == "context" || storybookPropertyName(binding.PropertyName) == "context" {
-      return "context"
-    }
-    if binding.DotDotDotToken != nil {
+    if binding.DotDotDotToken != nil || namesKey(property, "context") {
       return identifierText(binding.Name())
     }
   }
@@ -1224,19 +1213,16 @@ func storybookAwaitedMethodName(call *shimast.CallExpression) string {
   if name := identifierText(callee); storybookShouldAwaitName(name) {
     return name
   }
-  if object, prop := storybookPropertyAccessParts(callee); storybookShouldAwaitName(object) {
+  if object, prop := storybookPropertyAccessParts(callee); object == "userEvent" && prop == "setup" {
+    // It returns the object whose methods return the promises.
+    return ""
+  } else if storybookShouldAwaitName(object) {
     return object
   } else if storybookShouldAwaitName(prop) {
     return prop
   }
-  if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
-    access := callee.AsPropertyAccessExpression()
-    if access != nil && access.Expression != nil && access.Expression.Kind == shimast.KindCallExpression {
-      nested := access.Expression.AsCallExpression()
-      if nested != nil && identifierText(nested.Expression) == "expect" {
-        return identifierText(access.Name())
-      }
-    }
+  if matchedExpectCall(callee, isJestExpectCallNode) != nil {
+    return identifierText(callee.Name())
   }
   return ""
 }
@@ -1252,36 +1238,24 @@ func storybookShouldAwaitName(name string) bool {
   return false
 }
 
-func storybookCallIsAwaited(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  return parent != nil && parent.Kind == shimast.KindAwaitExpression
-}
-
-func storybookCallIsReturned(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  return parent != nil && (parent.Kind == shimast.KindReturnStatement || parent.Kind == shimast.KindArrowFunction)
-}
-
+// storybookNameFromExport returns the name that Storybook shows for a story
+// without one: `someName1234` is `Some Name 1234` and `HTMLPage` is `HTML Page`.
 func storybookNameFromExport(name string) string {
-  if name == "" {
-    return ""
-  }
   name = strings.ReplaceAll(name, "_", " ")
   name = strings.ReplaceAll(name, "-", " ")
   var out []rune
-  prev := rune(0)
-  for i, r := range name {
-    if i > 0 && unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsDigit(prev)) {
-      out = append(out, ' ')
+  letters := []rune(name)
+  for i, r := range letters {
+    if i > 0 {
+      prev := letters[i-1]
+      if unicode.IsLower(prev) && unicode.IsUpper(r) ||
+        unicode.IsLetter(prev) && unicode.IsDigit(r) ||
+        unicode.IsDigit(prev) && unicode.IsLetter(r) ||
+        unicode.IsUpper(prev) && unicode.IsUpper(r) && i+1 < len(letters) && unicode.IsLower(letters[i+1]) {
+        out = append(out, ' ')
+      }
     }
     out = append(out, r)
-    prev = r
   }
   fields := strings.Fields(string(out))
   for i, field := range fields {
@@ -1295,30 +1269,19 @@ func storybookNameFromExport(name string) string {
   return strings.Join(fields, " ")
 }
 
-func storybookIsPascalCase(name string) bool {
-  if name == "" {
-    return false
-  }
-  first := rune(name[0])
-  return first >= 'A' && first <= 'Z' && !strings.ContainsAny(name, "-_ ")
-}
-
-func storybookAddonEntries(file *shimast.SourceFile) []storybookAddonEntry {
-  if file == nil {
+func storybookAddonEntries(ctx *Context) []storybookAddonEntry {
+  if ctx.File == nil {
     return nil
   }
   entries := []storybookAddonEntry{}
-  walkDescendants(file.AsNode(), func(node *shimast.Node) {
-    if node == nil || node.Kind != shimast.KindPropertyAssignment {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindPropertyAssignment, func(node *shimast.Node) {
     prop := node.AsPropertyAssignment()
-    if prop == nil || storybookPropertyName(prop.Name()) != "addons" {
+    if prop == nil || !namesKey(prop.Name(), "addons") {
       return
     }
     entries = append(entries, storybookAddonEntriesFromArray(prop.Initializer)...)
   })
-  for _, story := range storybookNamedExports(file) {
+  for _, story := range storybookNamedExports(ctx.File) {
     if story.Name == "addons" {
       entries = append(entries, storybookAddonEntriesFromArray(story.Init)...)
     }

@@ -14,10 +14,11 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  * - Ttsc and its first-party plugins read their own `TTSC_` and `TTSX_` names,
  *   which select the compiler, the plugin set, their configuration directory
  *   and their helper runtimes. Two kinds of that namespace are left out: the
- *   per-run `TTSX_RUNTIME_` channels, which name this run's directories, and
- *   the reporting switches `TTSC_EXPLAIN_CACHE` and `TTSC_E2E_TRACE`, which
- *   only make a build describe itself, so asking why a run missed does not
- *   itself cause a miss.
+ *   per-run channels, `TTSX_RUNTIME_` for this run's directories and
+ *   `TTSC_TRANSFORM_POOL` for the process that keeps its hosts, and the
+ *   reporting switches `TTSC_EXPLAIN_CACHE` and `TTSC_E2E_TRACE`, which only
+ *   make a build describe itself, so asking why a run missed does not itself
+ *   cause a miss.
  * - A JavaScript helper a plugin starts loads its modules under `NODE_OPTIONS`
  *   and `NODE_PATH`.
  * - The upstream compiler reads variables only to decide how diagnostics are
@@ -37,6 +38,7 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  * --no-cache` is its opt-out.
  *
  * @param env Complete merged environment the build spawns its processes under.
+ * @param platform The system whose rule for variable names applies.
  * @returns Name-ordered rows; equal projections spawn equal compiles.
  * @evidence contracts/common.md#principled-implementation Each row belongs to a consumer that reads it: ttsc's control namespace by name, Node's module-loading variables for helper processes, and the upstream compiler's color decision reproduced from its own predicate order. Linked plugins declare further reads at their read site, which admission replays, so no variable enters by being merely present.
  * @evidence contracts/common.md#clear-and-simple-design One function owns which variables a runtime build is keyed by, so the snapshot builder and its test share a single rule.
@@ -49,22 +51,23 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  */
 export function runtimeBuildEnvironment(
   env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
 ): [string, string | boolean][] {
   const rows: [string, string | boolean][] = [];
-  const control = process.platform === "win32" ? /^TTS[CX]_/i : /^TTS[CX]_/;
+  const control = platform === "win32" ? /^TTS[CX]_/i : /^TTS[CX]_/;
   for (const [name, value] of Object.entries(env))
     if (
       value !== undefined &&
       control.test(name) &&
-      !runtimeBuildEnvironment.unkeyed(name)
+      !runtimeBuildEnvironment.unkeyed(name, platform)
     )
       rows.push([name, value]);
   for (const name of ["NODE_OPTIONS", "NODE_PATH"]) {
-    const value = SidecarEnvironment.read(env, name);
+    const value = SidecarEnvironment.read(env, name, platform);
     if (value !== undefined) rows.push([name, value]);
   }
   const read = (name: string): string =>
-    SidecarEnvironment.read(env, name) ?? "";
+    SidecarEnvironment.read(env, name, platform) ?? "";
   // Upstream `defaultIsPretty` and `createColors`, for an output that is not a
   // terminal: no color unless forced, and capabilities only under color.
   if (read("NO_COLOR") === "" && read("FORCE_COLOR") !== "") {
@@ -98,19 +101,22 @@ export function runtimeBuildEnvironment(
  */
 export namespace runtimeBuildEnvironment {
   /**
-   * Whether `name` is one of ttsc's own variables that no build reads: a
-   * per-run `TTSX_RUNTIME_` channel, which names one run's directories, or a
+   * Whether `name` is one of ttsc's own variables that select nothing a build
+   * produces: a per-run channel, `TTSX_RUNTIME_` for one run's directories or
+   * `TTSC_TRANSFORM_POOL` for the process that keeps the hosts of a pool, or a
    * reporting switch, `TTSC_EXPLAIN_CACHE` or `TTSC_E2E_TRACE`, which only
    * makes a build describe itself.
    *
    * @param name Variable name, matched case-insensitively on Windows.
+   * @param platform The system whose rule for variable names applies.
    */
-  export function unkeyed(name: string): boolean {
-    return UNKEYED.test(name);
+  export function unkeyed(
+    name: string,
+    platform: NodeJS.Platform = process.platform,
+  ): boolean {
+    return UNKEYED.test(platform === "win32" ? name.toUpperCase() : name);
   }
 
   const UNKEYED =
-    process.platform === "win32"
-      ? /^(?:TTSX_RUNTIME_.*|TTSC_EXPLAIN_CACHE|TTSC_E2E_TRACE)$/i
-      : /^(?:TTSX_RUNTIME_.*|TTSC_EXPLAIN_CACHE|TTSC_E2E_TRACE)$/;
+    /^(?:TTSX_RUNTIME_.*|TTSC_TRANSFORM_POOL|TTSC_EXPLAIN_CACHE|TTSC_E2E_TRACE)$/;
 }

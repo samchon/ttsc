@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -87,11 +86,11 @@ export async function test_watch_topology_drops_a_plugin_notification_that_moved
   try {
     topology.refresh(false);
     topology.setExtraInputs([plugin]);
-    await settleWatchEvents();
+    await topology.whenIdle();
     changes.length = 0;
 
     deliverWatchEvent(watchers, plugin, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes.filter((change) => change.kind === "plugin"),
       [],
@@ -104,7 +103,7 @@ export async function test_watch_topology_drops_a_plugin_notification_that_moved
     );
     deliverWatchEvent(watchers, source, "change");
     deliverWatchEvent(watchers, plugin, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.ok(
       changes.some(
         (change) => change.kind === "plugin" && change.path === source,

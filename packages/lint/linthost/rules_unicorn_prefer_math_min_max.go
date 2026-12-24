@@ -9,7 +9,8 @@
 // of `<`, `<=`, `>`, `>=` AND its two operands read textually as the
 // two branches of the conditional (either order — `a < b ? a : b` and
 // `a < b ? b : a` both qualify, since the rule covers both `Math.min`
-// and `Math.max`).
+// and `Math.max`). A BigInt literal is left alone, because the built-ins throw
+// for it.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-math-min-max.md
 package linthost
 
@@ -40,6 +41,9 @@ func (unicornPreferMathMinMax) Check(ctx *Context, node *shimast.Node) {
     shimast.KindGreaterThanToken,
     shimast.KindGreaterThanEqualsToken:
   default:
+    return
+  }
+  if stripParens(bin.Left).Kind == shimast.KindBigIntLiteral || stripParens(bin.Right).Kind == shimast.KindBigIntLiteral {
     return
   }
   leftText := nodeText(ctx.File, stripParens(bin.Left))

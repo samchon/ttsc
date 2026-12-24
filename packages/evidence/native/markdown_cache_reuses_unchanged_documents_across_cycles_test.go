@@ -2,6 +2,7 @@ package evidence
 
 import (
   "path/filepath"
+  "reflect"
   "testing"
 )
 
@@ -22,19 +23,16 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification Two fresh markdownCapture instances read docs/spec.md and docs/other.md through markdownCaptureReader; unchanged cycle two must return identical *artifactInventory pointers while incrementing ReadFile counts, editing docs/spec.md to a same-length heading must return a different *artifactInventory with the new anchor while docs/other.md keeps its pointer, and scanning identical bytes under a second address display must return a distinct inventory with that display.
  * @evidence contracts/testing.md#independent-expectations Cross-cycle reuse must follow content and address identity: raw reads stay observable through ProjectInputReader, unchanged bytes reuse the immutable parsed inventory, and any byte edit (even same-length) must invalidate immediately.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged cycle two (pointer equality) contrasts with same-length replacement in cycle three (pointer inequality and new anchor target), alongside an unedited sibling document and a second address display for equal bytes.
- * @evidence contracts/testing.md#execution-ownership TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles is a Go unit entry in packages/evidence/native using t.TempDir files and markdownCapture directly without spawning a product host or subprocess.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged cycle two (pointer equality) contrasts with same-length replacement in cycle three (pointer inequality and new anchor target), alongside an unedited sibling document and a second address display for equal bytes. The relative path, the display and the key of an address move one at a time.
+ * @evidence contracts/testing.md#execution-ownership TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles is a Go unit entry in packages/evidence/native using files in memory and markdownCapture directly without spawning a product host or subprocess.
  */
 func TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles(t *testing.T) {
-  root := linkedPopulationWorkspace(t)
-  specPath := filepath.Join(root, "docs", "spec.md")
-  otherPath := filepath.Join(root, "docs", "other.md")
-  writeMarkdownCaptureFiles(t, root, map[string]string{
+  root, reader := newMarkdownCapture(map[string]string{
     "docs/spec.md":  "## Alpha Rule {#alpha}\nOriginal body.\n",
     "docs/other.md": "## Other Rule {#other}\nStable body.\n",
   })
-
-  reader := &markdownCaptureReader{}
+  specPath := filepath.Join(root, "docs", "spec.md")
+  otherPath := filepath.Join(root, "docs", "other.md")
   base := resolvePopulationBase(root, "")
   base.inputs = evidenceInputReader{host: reader}
   specAddr := base.addressOf("docs/spec.md")
@@ -72,9 +70,7 @@ func TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles(t *testing.T) {
   }
 
   // Cycle 3: same-length edit on docs/spec.md must invalidate only spec.md.
-  writeMarkdownCaptureFiles(t, root, map[string]string{
-    "docs/spec.md": "## Bravo Rule {#bravo}\nOriginal body.\n",
-  })
+  reader.edit("docs/spec.md", "## Bravo Rule {#bravo}\nOriginal body.\n")
   thirdCapture := &markdownCapture{}
   specThird, err := thirdCapture.read(specAddr, specPath)
   if err != nil {
@@ -110,5 +106,19 @@ func TestMarkdownCacheReusesUnchangedDocumentsAcrossCycles(t *testing.T) {
   }
   if altInventory == otherFirst || altInventory.Path != "../shared/other.md" {
     t.Fatalf("alternate address reused wrong inventory: path=%q same=%v", altInventory.Path, altInventory == otherFirst)
+  }
+
+  // Each part of an address shows in the inventory, so each belongs to the key.
+  const content = "## Same Rule {#same}\nEqual body.\n"
+  cache := newMarkdownInventoryCache()
+  for _, address := range []artifactAddress{
+    {Relative: "docs/a.md", Display: "docs/a.md", Key: "docs/a.md"},
+    {Relative: "a.md", Display: "docs/a.md", Key: "docs/a.md"},
+    {Relative: "docs/a.md", Display: "../docs/a.md", Key: "docs/a.md"},
+    {Relative: "docs/a.md", Display: "docs/a.md", Key: "linked/a.md"},
+  } {
+    if fresh, _ := scanMarkdownInventory(address, content); !reflect.DeepEqual(cache.scan(address, []byte(content)), fresh) {
+      t.Errorf("%+v was answered with the inventory of another address", address)
+    }
   }
 }

@@ -73,6 +73,8 @@ func main() {
 }
 ```
 
+A plugin that needs a Program loads it with `invocation.Files.LoadProgram(...)`, which takes the arguments of `driver.LoadProgram`. The requests of one wasm then share every parsed file whose text did not change, such as the default library. The plugin closes the Program and must not change its trees in place.
+
 3. Build the wasm:
 
 ```bash

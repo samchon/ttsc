@@ -28,8 +28,8 @@ func (s *mutableProjectInputRegistrationSource) ProjectInputs() LSPProjectInputS
 //  1. Register snapshot A, then leave replacement B pending.
 //  2. Publish C and reject B; assert C registers while A remains active.
 //  3. Register D, leave cleanup of C pending, then publish E and reject cleanup.
-//  4. Assert E registers while the rejected cleanup remains deferred.
-//  5. Publish F and assert retained cleanup completes once before F replaces E.
+//     Assert E registers while the rejected cleanup remains deferred.
+//  4. Publish F and assert retained cleanup completes once before F replaces E.
 //
 // @evidence contracts/testing.md#behavioral-verification The supplied A-through-F response sequence preserves active A after rejecting B, advances desired C, defers rejected cleanup of C, drains retained C then D before accepting F, and ends with no pending or stale IDs. The registration sequence counter must equal six; actual editor watcher installation and exact wire-send counts are not observed.
 // @evidence contracts/testing.md#independent-expectations Pending booleans, ordered stale-ID membership, captured active-ID preservation and literal registration count six follow from the authored sequence. Desired signature expectations reuse projectInputWatchRegistrationForSnapshot, so independent correctness of signature construction is not certified.

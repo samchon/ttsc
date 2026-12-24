@@ -156,14 +156,14 @@ func (proof *LinkedCheckInputProof) fail(name, reason string) {
 // `cmd/ttsc api-transform` and the linked-plugin utility host both do.
 // Returns nil only for a nil or unloaded program.
 //
-// @evidence contracts/common.md#principled-implementation Compiler references, global scope, config ancestry and replayed predicates form one generation's dependency proof; a shared snapshot identity is attached only after its captured answers are published.
+// @evidence contracts/common.md#principled-implementation Compiler references, global scope, config ancestry and replayed predicates form one generation's dependency proof; a shared snapshot is named by its own identity, and Close publishes it.
 // @evidence contracts/common.md#clear-and-simple-design Reference collection, resolution replay, and proof attachment share one output-key owner.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Unobserved or contradictory inputs remain failures rather than later filesystem snapshots substituted for compiler reads.
 // @evidence contracts/common.md#meaningful-documentation Native prose specifies envelope integration and unloaded-program behavior following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Keys use native filepath conversion and compiler case policy; identity metadata comes from reported adapter realpaths, whose native VFS error fallback can retain lexical spelling rather than certifying physical resolution.
-// @evidence contracts/performance.md#efficient-algorithms Direct adjacency avoids computing every transitive closure. Construction scans resident sources/references, converts path text and sorts per-source targets, globals and resolver inputs; a distinct-input set selects proof attachment, deriving both rich and legacy projections from one observer lookup per input. Resolver task sorting, native replay reads/metadata/enumeration and observation merging remain part of this call's delegated cost; dirty snapshot publication additionally encodes and writes the complete captured text, paths and predicate population. No work or byte ceiling is imposed here.
+// @evidence contracts/performance.md#efficient-algorithms Direct adjacency avoids computing every transitive closure. Construction scans resident sources/references, converts path text and sorts per-source targets, globals and resolver inputs; a distinct-input set selects proof attachment, deriving both rich and legacy projections from one observer lookup per input. Resolver task sorting, native replay reads/metadata/enumeration and observation merging remain part of this call's delegated cost. No work or byte ceiling is imposed here.
 // @evidence contracts/performance.md#reuse-equivalent-work Final proof projection reuses the current Program observer, including its exact physical-target read for a lexical alias; it does not replace missing compiler evidence with a new read. Resolver replay separately performs native queries and merges contradictions into that generation. No prior graph or later filesystem generation is reused by this constructor.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Temporary adjacency/input/proof maps grow with resident references, distinct paths and reported predicate bytes. Graph arrays/maps transfer to the caller, while replay observations merge into the caller-owned current Program observer. Snapshot encoding adds a temporary complete document buffer, and a failed rename can leave invocation-owned staging for coordinator cleanup. This call owns no resident historical graph cache or persistent native handle, and supplies no population/byte ceiling or caller-lifetime disposal policy.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Temporary adjacency/input/proof maps grow with resident references, distinct paths and reported predicate bytes. Graph arrays/maps transfer to the caller, while replay observations merge into the caller-owned current Program observer. This call owns no resident historical graph cache or persistent native handle, and supplies no population/byte ceiling or caller-lifetime disposal policy.
 func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
   graph, _ := newTransformGraph(prog, cwd, nil, nil)
   return graph
@@ -185,8 +185,8 @@ func NewTransformGraph(prog *Program, cwd string) *TransformGraph {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A file previous does not hold is replayed even if the caller did not name it.
 // @evidence contracts/common.md#meaningful-documentation The premise, its owner and the changes that break it are stated.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The shared builder owns path keys and case policy.
-// @evidence contracts/performance.md#efficient-algorithms Replays follow the edited and new files; edges and proof records are still assembled for every file.
-// @evidence contracts/performance.md#reuse-equivalent-work Candidates, universal inputs and failures of unedited files are carried over.
+// @evidence contracts/performance.md#efficient-algorithms Replays follow the edited and new files. Edges and proof records are still assembled for every file, because an edited augmentation or ambient module can move the edges of files that did not change.
+// @evidence contracts/performance.md#reuse-equivalent-work Candidates, universal inputs and failures of unedited files are carried over, and the reference sets are the ones the generation's diagnostics computed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The new graph shares the previous candidate lists and drops everything else of it.
 func UpdateTransformGraph(prog *Program, cwd string, keys map[string]struct{}, previous *TransformGraph) (*TransformGraph, int) {
   return newTransformGraph(prog, cwd, keys, previous)
@@ -196,36 +196,52 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
   if prog == nil || prog.TSProgram == nil {
     return nil, 0
   }
+  // A file is the target of many edges, an ambient module's of one per file, so
+  // each path is converted once.
+  names := map[*ast.SourceFile]string{}
+  files := map[string]*ast.SourceFile{}
+  for _, file := range prog.TSProgram.SourceFiles() {
+    if !strings.HasPrefix(string(file.FileName()), bundledScheme) {
+      key := TransformOutputKey(cwd, string(file.FileName()))
+      names[file], files[key] = key, file
+    }
+  }
   var resolution ProgramResolutionObservation
   replayed := 0
   if previous == nil {
     resolution, replayed = observeProgramResolutions(prog, cwd, nil)
   } else {
-    sources := maps.Clone(keys)
-    if sources == nil {
-      sources = map[string]struct{}{}
-    }
+    sources := map[*ast.SourceFile]struct{}{}
     var kept []string
-    for _, file := range prog.TSProgram.SourceFiles() {
-      key := TransformOutputKey(cwd, string(file.FileName()))
-      if _, held := previous.Edges[key]; !held {
-        sources[key] = struct{}{}
-      } else if _, replay := sources[key]; !replay {
+    for file, key := range names {
+      _, held := previous.Edges[key]
+      if _, named := keys[key]; named || !held {
+        sources[file] = struct{}{}
+      } else {
         kept = append(kept, key)
       }
     }
     resolution, replayed = observeProgramResolutions(prog, cwd, sources)
     resolution.Universal = slices.Clone(previous.universal)
     resolution.universalFailure = previous.universalFailure
+    carried := slices.Clone(previous.universal)
     for _, key := range kept {
       if candidates, held := previous.Candidates[key]; held {
         resolution.Candidates[key] = candidates
+        carried = append(carried, candidates...)
       }
       if failure, held := previous.resolutionFailures[key]; held {
         resolution.Failures[key] = failure
       }
     }
+    if prog.replacedInputs != nil {
+      for index, key := range carried {
+        carried[index] = transformInputPath(cwd, key)
+      }
+      prog.inputObserver.adopt(carried, prog.replacedInputs)
+    }
   }
+  prog.replacedInputs = nil
   graph := &TransformGraph{
     Membership:                programRootMembership(prog),
     Edges:                     map[string][]string{},
@@ -246,11 +262,10 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
     graph.ResolutionInputs = append(graph.ResolutionInputs, TransformOutputKey(cwd, input))
   }
   for _, file := range prog.TSProgram.SourceFiles() {
-    fileName := file.FileName()
-    if strings.HasPrefix(string(fileName), bundledScheme) {
+    key, reported := names[file]
+    if !reported {
       continue
     }
-    key := TransformOutputKey(cwd, string(fileName))
     if globalinputs.Provides(file) {
       graph.Globals = append(graph.Globals, key)
     }
@@ -259,9 +274,10 @@ func newTransformGraph(prog *Program, cwd string, keys map[string]struct{}, prev
     // source file to the bytes TypeScript-Go actually read. Omitting a leaf
     // would let an A-B-A edit during compilation pair B's output with identical
     // pre/post project snapshots for A.
-    graph.Edges[key] = referenceTargets(prog, cwd, file)
+    graph.Edges[key] = referenceTargets(prog, cwd, names, file)
   }
-  graph.Globals = globalInputs(prog, graph.Globals, graph.Edges, cwd)
+  // The files the providers' declared types come from (samchon/ttsc#2167).
+  graph.Globals = globalinputs.Narrow(graph.Globals, graph.Edges, files, prog.Checker)
   // A new resolution winner can change a global without changing its owner.
   for _, owner := range graph.Globals {
     graph.ResolutionInputs = append(graph.ResolutionInputs, graph.Candidates[owner]...)
@@ -362,11 +378,7 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
     failures = map[string]string{}
   }
   for input := range inputs {
-    file := filepath.FromSlash(input)
-    if !filepath.IsAbs(file) {
-      file = filepath.Join(cwd, file)
-    }
-    observation, predicateFailure := observer.predicateProof(file)
+    observation, predicateFailure := observer.predicateProof(transformInputPath(cwd, input))
     if predicateFailure == "" {
       observations[input] = observation
     }
@@ -403,9 +415,15 @@ func (graph *TransformGraph) attachObservedInputProof(observer *inputObservation
 }
 
 // referenceTargets resolves one file's direct reference set to sorted envelope
-// keys, dropping bundled library files and the file itself.
-func referenceTargets(prog *Program, cwd string, file *ast.SourceFile) []string {
-  paths := shimcompiler.GetReferencedFilePaths(prog.TSProgram, file)
+// keys, dropping bundled library files and the file itself. names holds the keys
+// of the Program's files. The diagnostics of a resident generation have already
+// found its references; any other Program asks a checker (samchon/ttsc#2763).
+func referenceTargets(prog *Program, cwd string, names map[*ast.SourceFile]string, file *ast.SourceFile) []string {
+  paths, found := prog.incremental.ReferencedFilePaths(prog.TSProgram, file)
+  if !found {
+    prog.referenceLookups++
+    paths = shimcompiler.GetReferencedFilePaths(prog.TSProgram, file)
+  }
   targets := make([]string, 0, len(paths))
   for _, referencedPath := range paths {
     // Referenced paths are case-canonicalized tspath.PathKey values; recover the
@@ -418,22 +436,14 @@ func referenceTargets(prog *Program, cwd string, file *ast.SourceFile) []string 
     if resolved == nil || resolved == file || strings.HasPrefix(string(resolved.FileName()), bundledScheme) {
       continue
     }
-    targets = append(targets, TransformOutputKey(cwd, string(resolved.FileName())))
+    target, named := names[resolved]
+    if !named {
+      target = TransformOutputKey(cwd, string(resolved.FileName()))
+    }
+    targets = append(targets, target)
   }
   sort.Strings(targets)
   return targets
-}
-
-// globalInputs lists the global providers with the files their declared types
-// come from (samchon/ttsc#2167).
-func globalInputs(prog *Program, providers []string, edges map[string][]string, cwd string) []string {
-  files := make(map[string]*ast.SourceFile, len(edges))
-  for _, file := range prog.TSProgram.SourceFiles() {
-    if !strings.HasPrefix(string(file.FileName()), bundledScheme) {
-      files[TransformOutputKey(cwd, string(file.FileName()))] = file
-    }
-  }
-  return globalinputs.Narrow(providers, edges, files, prog.Checker)
 }
 
 // configChain returns the project tsconfig followed by its `extends` ancestry
@@ -474,6 +484,15 @@ func TransformOutputKey(cwd, fileName string) string {
     return filepath.ToSlash(fileName)
   }
   return filepath.ToSlash(rel)
+}
+
+// transformInputPath is the native path of an envelope key.
+func transformInputPath(cwd, key string) string {
+  file := filepath.FromSlash(key)
+  if filepath.IsAbs(file) {
+    return file
+  }
+  return filepath.Join(cwd, file)
 }
 
 // isOutsideRelativePath reports whether rel escapes the project root (starts

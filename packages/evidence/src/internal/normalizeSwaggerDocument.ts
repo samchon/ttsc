@@ -164,6 +164,13 @@ export const normalizeSwaggerDocument = (
   }
   const document: OpenApi.IDocument =
     OpenApiConverter.upgradeDocument(prepared);
+  // The converter keeps schemas and security schemes alone. It inlines what it
+  // converts, but it copies callbacks and links, whose references still name
+  // the other components as they were written.
+  const components: Record<string, unknown> = {
+    ...prepared.components,
+    ...document.components,
+  };
   const literals = new WeakMap<object, Set<string>>();
   swaggerSchemaVisitor(
     () => {},
@@ -176,7 +183,7 @@ export const normalizeSwaggerDocument = (
       }
       keys.add(key);
     },
-  ).document(document);
+  ).document({ paths: document.paths, components });
   return {
     document,
     isLiteral: (holder: object, key: string): boolean =>
@@ -186,10 +193,7 @@ export const normalizeSwaggerDocument = (
       if (preserved === undefined)
         return {
           reference,
-          target: componentAt(
-            (document.components ?? {}) as Record<string, unknown>,
-            reference,
-          ),
+          target: componentAt(components, reference),
         };
       const schemas = document.components?.schemas;
       return {
@@ -291,6 +295,10 @@ const swaggerSchemaVisitor = (
     for (const header of Object.values(value.headers ?? {})) parameter(header);
     extensions(value);
   };
+  const callbacks = (value: any): void => {
+    for (const callback of Object.values(value ?? {}))
+      Object.values(callback ?? {}).forEach(pathItem);
+  };
   const paths = new WeakSet<object>();
   const pathItem = (value: any): void => {
     if (value === null || typeof value !== "object" || paths.has(value)) return;
@@ -319,8 +327,7 @@ const swaggerSchemaVisitor = (
       body(operation.requestBody);
       for (const response of Object.values(operation.responses ?? {}))
         body(response);
-      for (const callback of Object.values(operation.callbacks ?? {}) as any[])
-        for (const child of Object.values(callback ?? {})) pathItem(child);
+      callbacks(operation.callbacks);
       extensions(operation);
     }
   };
@@ -334,7 +341,9 @@ const swaggerSchemaVisitor = (
       for (const key of ["requestBodies", "responses"])
         Object.values(components[key] ?? {}).forEach(body);
       examples(components.examples);
-      for (const group of [value.paths, value.webhooks, components.pathItems])
+      callbacks(components.callbacks);
+      // A webhook is no evidence unit, so nothing reads what one holds.
+      for (const group of [value.paths, components.pathItems])
         Object.values(group ?? {}).forEach(pathItem);
     },
   };

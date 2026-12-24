@@ -16,7 +16,7 @@ import path from "node:path";
  * 3. Retarget an equal-byte CJS config directory and check contributor identity.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual built lint descriptor evaluation records missing higher-priority local/package resolution inputs and re-evaluates equal-byte CJS config after its directory link retargets.
- * @evidence contracts/testing.md#independent-expectations Explicit selected JavaScript and hoisted package inputs establish the missing .ts/nearer manifest candidates; distinct old/new physical directories independently establish expected contributor source and native realpath.
+ * @evidence contracts/testing.md#independent-expectations Explicit selected JavaScript and hoisted package inputs establish the missing .ts candidate and the missing nearer node_modules level; distinct old/new physical directories independently establish expected contributor source and native realpath.
  * @evidence contracts/testing.md#distinguishing-cases Owns executable TypeScript local/bare imports, null fingerprints for missing candidates and identical-byte CJS retarget identity; ordinary JSON discovery and conflicting files moved to the authored source unit.
  * @evidence contracts/testing.md#execution-ownership The matching named utility export calls the installed descriptor and its real isolated ttsx evaluator in the Linux boundary population; unit JSON discovery executes separately.
  * @evidence contracts/e2e.md#necessary-boundary The descriptor-to-ttsx subprocess must preserve resolution observations and real __dirname after physical target changes; direct JSON discovery cannot prove executable-config transport or child isolation.
@@ -89,12 +89,12 @@ export function test_ttsc_lint_descriptor_tracks_external_discovery_candidates()
     tsconfig: path.join(resolutionProject, "tsconfig.json"),
   });
   const missingLocalCandidate = path.join(resolutionProject, "selection.ts");
-  const missingNearerPackageManifest = path.join(
+  // The resolver reads nothing below a level that is missing, so the level
+  // itself is the input that a nearer package would move.
+  const missingNearerModules = path.join(
     resolutionWorkspace,
     "apps",
     "node_modules",
-    "hoisted-selection",
-    "package.json",
   );
   assert.ok(
     resolutionDescriptor.hostInputs.includes(missingLocalCandidate),
@@ -105,11 +105,11 @@ export function test_ttsc_lint_descriptor_tracks_external_discovery_candidates()
     null,
   );
   assert.ok(
-    resolutionDescriptor.hostInputs.includes(missingNearerPackageManifest),
-    "bare resolution omitted a nearer package manifest below a missing node_modules level",
+    resolutionDescriptor.hostInputs.includes(missingNearerModules),
+    "bare resolution omitted a nearer node_modules level that is missing",
   );
   assert.equal(
-    resolutionDescriptor.hostInputHashes[missingNearerPackageManifest],
+    resolutionDescriptor.hostInputHashes[missingNearerModules],
     null,
   );
 

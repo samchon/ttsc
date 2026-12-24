@@ -28,6 +28,7 @@ func TestNoFloatingPromisesPreservesContextualCallbackReturns(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true
@@ -59,7 +60,7 @@ contextual(() => "narrow");
 genericContextual<"narrow">(() => "narrow");
 `)
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
     needsRuleChecker: true,
   })
   if err != nil {

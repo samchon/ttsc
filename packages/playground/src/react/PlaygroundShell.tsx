@@ -30,22 +30,23 @@ import {
   type IPlaygroundCompilerGeneration,
   PlaygroundCompilerLifecycle,
 } from "./internal/PlaygroundCompilerLifecycle";
+import { PlaygroundConsole } from "./internal/PlaygroundConsole";
 import { PlaygroundExecutionLifecycle } from "./internal/PlaygroundExecutionLifecycle";
+import { copyToClipboard } from "./internal/copyToClipboard";
+import { describeBundleFailure } from "./internal/describeBundleFailure";
+import { fillTransformOptions } from "./internal/fillTransformOptions";
 import { recoverTerminalCompilerWorker } from "./internal/recoverTerminalCompilerWorker";
-
-const DEFAULT_OPTIONS: ITransformOptions = {
-  typia: true,
-  lint: true,
-};
 
 const DEPENDENCY_INSTALL_QUIET_MS = 900;
 const SHARE_URL_WARN_BYTES = 2000;
 
 type Tab = "javascript" | "lint";
 
+type ShareLabel = "Share" | "Copied ✓" | "Copy failed";
+
 /**
- * Coordinate the compiler Worker, dependency graph, controlled editors and
- * site execution hook. Compile epochs and Worker generations fence stale RPC
+ * Coordinate the compiler Worker, dependency graph, controlled editors and site
+ * execution hook. Compile epochs and Worker generations fence stale RPC
  * results; Execute has its own cancellation boundary.
  *
  * Source-root removal replaces the Worker and all dependency maps together.
@@ -62,7 +63,7 @@ export function PlaygroundShell({
   examples = [],
   exampleGroupLabels,
   optionToggles = DEFAULT_OPTION_TOGGLES,
-  defaultOptions = DEFAULT_OPTIONS,
+  defaultOptions,
   staticEditorLibs,
   preinstalledPackages = BUILT_IN_PLAYGROUND_PACKAGES,
   executeBundle,
@@ -77,14 +78,16 @@ export function PlaygroundShell({
 
   const [source, setSource] = useState<string>(defaultScript);
   const [target, setTarget] = useState<Tab>("javascript");
-  const [options, setOptions] = useState<ITransformOptions>(defaultOptions);
+  const [options, setOptions] = useState<ITransformOptions>(() =>
+    fillTransformOptions(defaultOptions),
+  );
   const [result, setResult] = useState<ICompilerService.IResult | null>(null);
   const [lintDiagnostics, setLintDiagnostics] = useState<
     ICompilerService.IDiagnostic[]
   >([]);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [running, setRunning] = useState(false);
-  const [shareToast, setShareToast] = useState(false);
+  const [shareLabel, setShareLabel] = useState<ShareLabel>("Share");
   const [consoleMessages, setConsoleMessages] = useState<IConsoleMessage[]>([]);
   const [executing, setExecuting] = useState(false);
   const [bootError, setBootError] = useState<unknown>(null);
@@ -103,7 +106,8 @@ export function PlaygroundShell({
     string[]
   >([]);
   const debounce = useRef<number | null>(null);
-  const shareToastTimer = useRef<number | null>(null);
+  const shareEpoch = useRef(0);
+  const shareLabelTimer = useRef<number | null>(null);
   const dependencyProgressTimer = useRef<number | null>(null);
   const dependencyAbort = useRef<AbortController | null>(null);
   const compilerLifecycle = useRef(new PlaygroundCompilerLifecycle());
@@ -430,12 +434,7 @@ export function PlaygroundShell({
       );
       return result ?? null;
     },
-    [
-      clearDependencyGraph,
-      client,
-      createCompilerService,
-      preinstalledPackages,
-    ],
+    [clearDependencyGraph, client, createCompilerService, preinstalledPackages],
   );
 
   // ── Run compile when source / options change ──
@@ -468,12 +467,13 @@ export function PlaygroundShell({
           return;
         }
         const service = await createCompilerService();
-        if (compileEpoch.current !== epoch || !generation.isCurrent()) return;
-        const next = await service.compile({
-          source: input,
-          options: opts,
-        });
-        if (compileEpoch.current !== epoch || !generation.isCurrent()) return;
+        // Typing during a compile leaves only the latest text to compile.
+        const isWanted = (): boolean =>
+          compileEpoch.current === epoch && generation.isCurrent();
+        const next = await compilerLifecycle.current.request(isWanted, () =>
+          service.compile({ source: input, options: opts }),
+        );
+        if (next === undefined || !isWanted()) return;
         if (
           next.type === "error" &&
           (await recoverTerminalWorker(next.value, generation))
@@ -481,8 +481,10 @@ export function PlaygroundShell({
           return;
         setResult(next);
         if (opts.lint !== false) {
-          const lint = await service.lint({ source: input, options: opts });
-          if (compileEpoch.current !== epoch || !generation.isCurrent()) return;
+          const lint = await compilerLifecycle.current.request(isWanted, () =>
+            service.lint({ source: input, options: opts }),
+          );
+          if (lint === undefined || !isWanted()) return;
           setLintDiagnostics(lint.diagnostics);
         } else {
           setLintDiagnostics([]);
@@ -537,15 +539,19 @@ export function PlaygroundShell({
     const url = new URL(window.location.href);
     url.searchParams.set("script", compressToEncodedURIComponent(source));
     const urlString = url.toString();
-    void navigator.clipboard.writeText(urlString);
+    // The address bar carries the link even when the clipboard refuses it.
     window.history.replaceState(null, "", urlString);
-    setShareToast(true);
-    if (shareToastTimer.current !== null)
-      window.clearTimeout(shareToastTimer.current);
-    shareToastTimer.current = window.setTimeout(() => {
-      setShareToast(false);
-      shareToastTimer.current = null;
-    }, 1800);
+    const epoch = ++shareEpoch.current;
+    void copyToClipboard(urlString, navigator.clipboard).then((accepted) => {
+      if (shareEpoch.current !== epoch) return;
+      setShareLabel(accepted ? "Copied ✓" : "Copy failed");
+      if (shareLabelTimer.current !== null)
+        window.clearTimeout(shareLabelTimer.current);
+      shareLabelTimer.current = window.setTimeout(() => {
+        setShareLabel("Share");
+        shareLabelTimer.current = null;
+      }, 1800);
+    });
     if (urlString.length > SHARE_URL_WARN_BYTES) {
       setShareWarn(
         `Share URL is ${urlString.length} bytes — some browsers truncate URLs past ~2KB. Consider sharing as a Gist instead.`,
@@ -557,8 +563,9 @@ export function PlaygroundShell({
 
   useEffect(
     () => () => {
-      if (shareToastTimer.current !== null)
-        window.clearTimeout(shareToastTimer.current);
+      ++shareEpoch.current;
+      if (shareLabelTimer.current !== null)
+        window.clearTimeout(shareLabelTimer.current);
       if (dependencyProgressTimer.current !== null)
         window.clearTimeout(dependencyProgressTimer.current);
       dependencyAbort.current?.abort(createAbortError("playground unmounted"));
@@ -591,16 +598,14 @@ export function PlaygroundShell({
     setBundleError(null);
     // Clear the previous run's console output up front. Without this the
     // pane keeps showing the old logs labeled as the new run until the
-    // first push fires — and an early-return bundle-error path (or an
-    // install rejection) might never push at all, leaving stale output
+    // first batch arrives — and an early-return bundle-error path (or an
+    // install rejection) might never print at all, leaving stale output
     // attributed to the in-flight Execute.
     setConsoleMessages([]);
-    const messages: IConsoleMessage[] = [];
-    const push = (type: IConsoleMessage["type"], args: unknown[]) => {
-      if (!attempt.isCurrent() || !generation.isCurrent()) return;
-      messages.push({ type, value: args });
-      setConsoleMessages([...messages]);
-    };
+    const output = new PlaygroundConsole(attempt, (messages) =>
+      setConsoleMessages((shown) => [...shown, ...messages]),
+    );
+    const push = output.push.bind(output);
     try {
       // Snapshot source + version atomically from the always-fresh refs.
       // Reading `source` (React state) here can be stale within a batch
@@ -627,15 +632,15 @@ export function PlaygroundShell({
         options,
       });
       if (!attempt.isCurrent() || !generation.isCurrent()) return;
-      if (compiled.type === "error") {
-        if (await recoverTerminalWorker(compiled.value, generation)) return;
-        const message =
-          typeof compiled.value === "string"
-            ? compiled.value
-            : ((compiled.value as { message?: string })?.message ??
-              "Bundle failed");
-        setBundleError(message);
-        push("error", [compiled.value]);
+      if (
+        compiled.type === "error" &&
+        (await recoverTerminalWorker(compiled.value, generation))
+      )
+        return;
+      const failure = describeBundleFailure(compiled);
+      if (failure !== null) {
+        setBundleError(failure);
+        push("error", [compiled.type === "error" ? compiled.value : failure]);
         return;
       }
       const code = compiled.value as string;
@@ -663,7 +668,8 @@ export function PlaygroundShell({
       if (await recoverTerminalWorker(error, generation)) return;
       push("error", [error]);
     } finally {
-      if (attempt.finish()) setExecuting(false);
+      // The attempt stays current: the program's timers still print.
+      if (attempt.isCurrent()) setExecuting(false);
     }
     // `source` is intentionally NOT a dep: the body snapshots
     // `latestSource.current` (always fresh ref) rather than reading the
@@ -840,8 +846,9 @@ export function PlaygroundShell({
           <button
             onClick={onShare}
             className="rounded-md bg-[#3178c6] px-3 py-1.5 font-mono text-xs text-white shadow-[0_6px_16px_rgba(49,120,198,0.22)] transition-colors hover:bg-[#235a97]"
+            title="Copies a link to this source and puts it in the address bar"
           >
-            {shareToast ? "Copied ✓" : "Share"}
+            {shareLabel}
           </button>
         </div>
       </div>

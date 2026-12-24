@@ -16,7 +16,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with the import-scope configuration over a view that imports `* as missing from "./../api/absent.js"` (no such module) and cites `{@link missing.get}`; assertProblemContains requires `Unresolved module './../api/absent.js'`.
  * @evidence contracts/testing.md#independent-expectations The expected message is authored from the diagnostic contract: the import exists but the module does not, which is repaired elsewhere than a missing import, so the message must name the specifier rather than fold into the unimported case.
  * @evidence contracts/testing.md#distinguishing-cases An import whose specifier resolves to no file, against the missing-import case in the sibling entry and the missing-member case in the unreachable-segment entry.
- * @evidence contracts/testing.md#execution-ownership TestGraphReportsInlineLinkWithDanglingSpecifier is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphReportsInlineLinkWithDanglingSpecifier is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphReportsInlineLinkWithDanglingSpecifier(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

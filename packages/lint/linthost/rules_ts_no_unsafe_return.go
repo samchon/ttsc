@@ -1,27 +1,25 @@
-// typescript/no-unsafe-return: a `return X;` whose expression carries
-// the `any` type from a function whose declared return shape is
-// concrete leaks `any` past the type boundary. Callers see the declared
-// shape, lose every downstream type check on the value, and the bug
-// that introduced the `any` migrates to whichever site reads the result.
-// typescript-eslint:
+// typescript/no-unsafe-return: returning `any` leaks it past the function.
+// Callers see the declared shape, or an `any` nobody wrote, lose every
+// downstream type check on the value, and the bug that introduced the `any`
+// migrates to whichever site reads the result. typescript-eslint:
 // https://typescript-eslint.io/rules/no-unsafe-return/
 //
-// Type-aware. Without a Checker we cannot tell `any` apart from a
-// concrete shape, so Context.Checker == nil short-circuits the visit
-// the same way `no-floating-promises` and `restrict-plus-operands` do.
+// The rule judges the value of each `return` and of each arrow function without
+// a block by what the function promises: its written return type, or that of the
+// function type its place expects.
 //
-// The rule walks each `return` to its enclosing function-like
-// declaration, asks the Checker for that function's signature, and
-// compares the declared return type against the expression type:
+//   - `any` may be returned where `any`, `unknown` or `void` is promised, which
+//     advertise the same looseness, and nowhere else. A function that promises
+//     nothing would infer the `any`.
+//   - `any[]` may be returned as such or as `unknown[]`.
+//   - `Set<any>` is no `Set<string>`, as in `no-unsafe-assignment`.
 //
-//   - the expression must be `any`-typed (raw `any`, not `unknown`);
-//   - the declared return type must be concrete — `any`, `unknown`, and
-//     `void` are deliberately exempt because they advertise the same
-//     looseness at the boundary and a strict rejection would explode
-//     on every generic helper that propagates `unknown`.
+// An async function promises what its Promise holds.
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
@@ -33,92 +31,128 @@ func (noUnsafeReturn) NeedsTypeChecker() bool {
   return true
 }
 func (noUnsafeReturn) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindReturnStatement}
+  return []shimast.Kind{shimast.KindReturnStatement, shimast.KindArrowFunction}
 }
 func (noUnsafeReturn) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
+  fn, value := node, node.Body()
+  if node.Kind == shimast.KindReturnStatement {
+    fn, value = nearestFunction(node), node.Expression()
+  } else if value.Kind == shimast.KindBlock {
     return
   }
-  ret := node.AsReturnStatement()
-  if ret == nil || ret.Expression == nil {
+  if fn == nil || value == nil {
     return
   }
-  fn := noUnsafeReturnEnclosingFunction(node)
-  if fn == nil {
-    return
+  returned := ctx.Checker.GetTypeAtLocation(stripParens(value))
+  promised := noUnsafeReturnPromisedTypes(ctx.Checker, fn)
+  if hasAsyncModifier(fn) {
+    returned = noUnsafeReturnAwaitedType(ctx.Checker, returned)
+    var awaited []*shimchecker.Type
+    for _, t := range promised {
+      if t == nil {
+        awaited = append(awaited, nil)
+      }
+      for _, part := range promiseUnionParts(t) {
+        awaited = append(awaited, noUnsafeReturnAwaitedType(ctx.Checker, part))
+      }
+    }
+    promised = awaited
   }
-  sig := ctx.Checker.GetSignatureFromDeclaration(fn)
-  if sig == nil {
-    return
-  }
-  declared := ctx.Checker.GetReturnTypeOfSignature(sig)
-  if declared == nil {
-    return
-  }
-  if !noUnsafeReturnIsConcrete(declared) {
-    return
-  }
-  exprType := ctx.Checker.GetTypeAtLocation(ret.Expression)
-  if exprType == nil {
-    return
-  }
-  if !noUnsafeReturnIsAny(exprType) {
-    return
-  }
-  ctx.Report(ret.Expression, "Unsafe return of `any` value from function with a concrete declared return type. The `any` leaks past the type boundary and disables downstream type checks.")
-}
-
-// noUnsafeReturnEnclosingFunction walks up the parent chain to the
-// nearest function-like declaration that owns this `return`. Nested
-// functions establish their own return scope, so the walk stops at the
-// first function-like ancestor — mirroring the `consistent-return`
-// scope rule already established in this package.
-func noUnsafeReturnEnclosingFunction(node *shimast.Node) *shimast.Node {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) {
-      return cur
+  switch {
+  case typeIsUnsafeAny(returned):
+    if !slices.ContainsFunc(promised, noUnsafeReturnIsLoose) {
+      ctx.Report(value, "Unsafe return of `any` value from a function that does not promise `any` or `unknown`. The `any` leaks past the type boundary and disables downstream type checks.")
+    }
+  case noUnsafeAssignmentIsAnyArray(ctx.Checker, returned):
+    if !slices.ContainsFunc(promised, func(t *shimchecker.Type) bool {
+      return noUnsafeReturnIsLooseList(ctx.Checker, t)
+    }) {
+      ctx.Report(value, "Unsafe return of an `any[]` value from a function that does not promise `any[]` or `unknown[]`. The `any` leaks past the type boundary and disables downstream type checks.")
+    }
+  default:
+    var pair *noUnsafeAssignmentTypePair
+    for _, t := range promised {
+      pair = noUnsafeAssignmentCompareTypes(ctx, returned, t, stripParens(value), map[*shimchecker.Type]map[*shimchecker.Type]struct{}{})
+      if pair == nil {
+        return
+      }
+    }
+    if pair != nil {
+      ctx.Report(value, "Unsafe return of type `"+ctx.Checker.TypeToString(pair.sender)+"` from a function that promises `"+ctx.Checker.TypeToString(pair.receiver)+"`.")
     }
   }
-  return nil
 }
 
-// noUnsafeReturnIsConcrete reports whether the declared return type is
-// strict enough to be worth protecting. `any`, `unknown`, and `void`
-// are the three shapes that explicitly advertise looseness — the
-// upstream rule exempts them so generic helpers that propagate
-// `unknown` and side-effect functions that return `void` do not light
-// up everywhere. Unions are concrete only when every constituent is.
-func noUnsafeReturnIsConcrete(t *shimchecker.Type) bool {
+// noUnsafeReturnPromisedTypes returns the types that fn has to return: the one
+// written on it, or else those of the function types that its place expects. It
+// returns none for a function whose own values decide, and nil for a type that
+// is not known.
+func noUnsafeReturnPromisedTypes(checker *shimchecker.Checker, fn *shimast.Node) []*shimchecker.Type {
+  var signatures []*shimchecker.Signature
+  if fn.Type() != nil {
+    signatures = append(signatures, checker.GetSignatureFromDeclaration(fn))
+  } else if fn.Kind == shimast.KindArrowFunction || fn.Kind == shimast.KindFunctionExpression {
+    for _, part := range promiseUnionParts(checker.GetContextualType(fn, 0)) {
+      signatures = append(signatures, checker.GetSignaturesOfType(part, shimchecker.SignatureKindCall)...)
+    }
+  }
+  generator := isGeneratorFunction(fn)
+  var promised []*shimchecker.Type
+  for _, signature := range signatures {
+    if signature == nil {
+      continue
+    }
+    t := checker.GetReturnTypeOfSignature(signature)
+    if generator {
+      // `Generator<Yield, Return, Next>` holds what the function returns. Any
+      // other type says nothing about it, which nil stands for.
+      var arguments []*shimchecker.Type
+      if noUnsafeAssignmentIsTypeReference(t) {
+        arguments = checker.GetTypeArguments(t)
+      }
+      t = nil
+      if len(arguments) > 1 {
+        t = arguments[1]
+      }
+    }
+    promised = append(promised, t)
+  }
+  return promised
+}
+
+// noUnsafeReturnAwaitedType returns what the Promise t holds, and any other type
+// as it is.
+func noUnsafeReturnAwaitedType(checker *shimchecker.Checker, t *shimchecker.Type) *shimchecker.Type {
+  for noUnsafeAssignmentIsTypeReference(t) && isNativePromiseInstanceLike(checker, t) {
+    arguments := checker.GetTypeArguments(t)
+    if len(arguments) != 1 || arguments[0] == t {
+      break
+    }
+    t = arguments[0]
+  }
+  return t
+}
+
+// noUnsafeReturnIsLoose reports whether t promises nothing about the value:
+// `any`, `unknown`, `void`, or a union or intersection with one of them.
+func noUnsafeReturnIsLoose(t *shimchecker.Type) bool {
   if t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsVoid) != 0 {
-    return false
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !noUnsafeReturnIsConcrete(part) {
-        return false
-      }
-    }
     return true
   }
-  return true
+  flags := t.Flags()
+  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
+    return slices.ContainsFunc(t.Types(), noUnsafeReturnIsLoose)
+  }
+  return flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsVoid) != 0
 }
 
-// noUnsafeReturnIsAny reports whether t is the raw `any` type. The
-// upstream rule treats `unknown` as a safe escape hatch — values
-// returned as `unknown` cannot be used without further narrowing, so
-// they don't leak silently — and only flags the lossy `any` case.
-func noUnsafeReturnIsAny(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
-  return t.Flags()&shimchecker.TypeFlagsAny != 0
+// noUnsafeReturnIsLooseList reports whether t takes a list without a claim about
+// its elements.
+func noUnsafeReturnIsLooseList(checker *shimchecker.Checker, t *shimchecker.Type) bool {
+  return noUnsafeReturnIsLoose(t) || slices.ContainsFunc(promiseUnionParts(t), func(part *shimchecker.Type) bool {
+    element := checker.GetElementTypeOfArrayType(part)
+    return element != nil && noUnsafeReturnIsLoose(element)
+  })
 }
 
 func init() {

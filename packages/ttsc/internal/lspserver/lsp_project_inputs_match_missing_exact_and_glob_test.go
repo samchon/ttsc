@@ -21,11 +21,55 @@ import (
 //     entries as executable-selection input scope.
 //  4. Reject an unrelated Markdown file and an HTTPS resource.
 //
+// A table of plain segments first gives every wildcard rule one matching and one
+// other path.
+//
 // @evidence contracts/testing.md#behavioral-verification URI matching consumes the declaration snapshot: future files match a missing exact path and zero-match globs, reload scope matches only exact files, directory identity and immediate entries, and unrelated Markdown or an HTTPS resource do not match.
 // @evidence contracts/testing.md#independent-expectations Expected matches are literal booleans per URI.
 // @evidence contracts/testing.md#distinguishing-cases Six dependency rows separate exact, direct/nested JSON globs, literal bracket/brace segments, wildcard-looking nonliteral siblings and unrelated Markdown. Six legacy reload rows separate exact files, directory identity/immediate children, deeper descendants and sibling prefixes. HTTPS is rejected by both methods; digest-aware event routing and actual notification delivery are not exercised.
 // @evidence contracts/testing.md#execution-ownership This discoverable Go unit calls actual normalization and URI membership operations against an owned empty temporary root and directly assigned source snapshot. It generates candidate URIs with net/url, creates none of the candidate files, and uses no substitute operation, native child, sidecar, installed consumer or product host.
 func TestProjectInputsMatchMissingExactAndGlob(t *testing.T) {
+  // The matcher itself, one pattern and path for each rule of the wildcards.
+  for _, row := range []struct {
+    pattern, path string
+    want          bool
+  }{
+    {"docs/a.md", "docs/a.md", true},
+    {"docs/a.md", "docs/b.md", false},
+    {"docs/a.md", "docs", false},
+    {"docs", "docs/a.md", false},
+    {"docs/*", "docs", false},
+    {"docs/*", "docs/a.md", true},
+    {"docs/*", "docs/nested/a.md", false},
+    {"docs/a*c.md", "docs/ac.md", true},
+    {"docs/a*c.md", "docs/abbc.md", true},
+    {"docs/a*c.md", "docs/abb.md", false},
+    {"docs/a*c.md", "docs/bac.md", false},
+    {"docs/*b*", "docs/abc", true},
+    {"docs/*b*", "docs/ac", false},
+    {"docs/a?c.md", "docs/abc.md", true},
+    {"docs/a?c.md", "docs/aéc.md", true},
+    {"docs/a?c.md", "docs/ac.md", false},
+    {"docs/a?c.md", "docs/abbc.md", false},
+    {"docs/**", "docs", true},
+    {"docs/**", "docs/a.md", true},
+    {"docs/**", "docs/nested/deep/a.md", true},
+    {"docs/**", "other/a.md", false},
+    {"docs/**/a.md", "docs/a.md", true},
+    {"docs/**/a.md", "docs/nested/deep/a.md", true},
+    {"docs/**/a.md", "docs/nested/b.md", false},
+    {"**/a.md", "a.md", true},
+    {"docs/A.md", "docs/a.md", false},
+  } {
+    if got := matchProjectInputGlob(strings.Split(row.pattern, "/"), strings.Split(row.path, "/"), nil); got != row.want {
+      t.Errorf("%s matches %s: %t", row.pattern, row.path, got)
+    }
+  }
+  if folded := []bool{true, false}; !matchProjectInputGlob([]string{"docs", "A*.MD"}, []string{"docs", "ab.md"}, folded) ||
+    matchProjectInputGlob([]string{"Docs", "a.md"}, []string{"docs", "a.md"}, folded) {
+    t.Error("a segment was not compared by the case rule of its own directory")
+  }
+
   root := t.TempDir()
   publishedPath := func(location string) string {
     return filepath.ToSlash(realProjectInputPath(location))
@@ -57,6 +101,9 @@ func TestProjectInputsMatchMissingExactAndGlob(t *testing.T) {
   )
   if err != nil {
     t.Fatalf("normalize project input snapshot: %v", err)
+  }
+  if want := publishedPath(root) + "/docs/missing.md"; snapshot.Files[0] != want {
+    t.Fatalf("a missing path was published as %q, want %q", snapshot.Files[0], want)
   }
   source := &NativePluginSource{
     projectInputs: snapshot,

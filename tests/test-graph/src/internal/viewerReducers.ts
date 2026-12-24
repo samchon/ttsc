@@ -21,13 +21,22 @@ export interface ViewerPayload {
   counts: {
     nodes: number;
     links: number;
+    droppedExternal: number;
     droppedIgnored?: number;
+    droppedByCap: number;
   };
   links?: { source: string; target: string; kind: string }[];
-  nodes: { id: string; file: string }[];
+  nodes: { id: string; file: string; degree: number }[];
 }
 
-export type ViewerReduce = (raw: ViewerRawDump) => ViewerPayload;
+export type ViewerReduce = (
+  raw: ViewerRawDump,
+  options?: {
+    maxNodes?: number;
+    keepExternal?: boolean;
+    keepIgnored?: boolean;
+  },
+) => ViewerPayload;
 
 export interface ViewerReducerCopy {
   /** Short name used in assertion messages. */

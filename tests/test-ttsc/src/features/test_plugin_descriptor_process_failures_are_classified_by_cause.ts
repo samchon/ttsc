@@ -5,8 +5,8 @@ import { pluginDescriptorProcessFailure } from "../../../../packages/ttsc/src/pl
 /**
  * Verifies executable plugin-descriptor failures preserve their real cause.
  *
- * The loader writes the child's own output straight to this process's stderr,
- * so by the time a failure is classified the user has already seen whatever the
+ * The loader replays the child's own output on this process's stderr first, so
+ * by the time a failure is classified the user has already seen whatever the
  * descriptor said. What is left to report is how the process ended, and the
  * three endings are genuinely different: it never launched, something outside
  * killed it, or it ran and chose a non-zero status.

@@ -1,8 +1,9 @@
 package linthost
 
 import (
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // formatJsdoc rewrites JSDoc blocks toward the prettier-plugin-jsdoc
@@ -20,8 +21,9 @@ import (
 //   - @func, @method →  @function
 //
 // JSDoc tags only fire when the `@` is at the start of a JSDoc line,
-// preceded by `*`, whitespace, or a newline. Inline `@foo` references in
-// prose text are left alone. The rule scans source bytes directly inside
+// preceded by `*`, whitespace, or a newline, and its name ends at whitespace,
+// at `{` or with the comment. Inline `@foo` references in prose text and
+// Markdown code are left alone. The rule scans source bytes directly inside
 // `/** ... */` blocks; it deliberately avoids relying on the JSDoc AST
 // because comment attachment is a moving target across TypeScript
 // versions.
@@ -75,9 +77,16 @@ func (formatJSDoc) Check(ctx *Context, node *shimast.Node) {
       }
       synonyms[k] = v
     }
+    // The project's choice of a name also drops the built-in synonym that
+    // would rename it back.
+    for k, v := range jsdocTagSynonyms {
+      if synonyms[k] == v && jsdocTagLeadsTo(v, k, synonyms) {
+        delete(synonyms, k)
+      }
+    }
   }
   src := ctx.File.Text()
-  for _, block := range findJSDocBlocks(src) {
+  for _, block := range jsdocBlocksOf(ctx) {
     rewriteJSDocTags(ctx, src, block, synonyms)
   }
   // `sortTags` is reserved for a follow-up that pulls in the
@@ -94,38 +103,34 @@ type jsdocBlock struct {
   bodyStart, bodyEnd int
 }
 
-// findJSDocBlocks enumerates JSDoc blocks via the tsgo scanner so the
-// rule operates on real `MultiLineCommentTrivia` ranges. A naive
-// byte-level scan for `/**` would mistakenly match `/**` sequences that
-// appear inside string literals or template literals (e.g.
-// `const s = "/** @return */";`), corrupting user data when the rule
-// rewrote the embedded "tag" bytes. Using the scanner guarantees that
-// only real comments enter the rule.
-func findJSDocBlocks(src string) []jsdocBlock {
-  out := make([]jsdocBlock, 0)
-  scanner := shimscanner.NewScanner()
-  scanner.SetText(src)
-  scanner.SetSkipTrivia(false)
-  for {
-    kind := scanner.Scan()
-    if kind == shimast.KindEndOfFile {
-      break
-    }
-    if kind != shimast.KindMultiLineCommentTrivia {
-      continue
-    }
-    start := scanner.TokenStart()
-    end := scanner.TokenEnd()
-    if end-start < 5 {
-      // Shorter than `/** */`, can't contain tags.
-      continue
-    }
-    if !(src[start] == '/' && src[start+1] == '*' && src[start+2] == '*') {
-      continue
-    }
-    // Skip `/**/`, an empty doc block has no tags to rewrite.
-    if end-start == 4 && src[start+3] == '/' {
-      continue
+type jsdocBlocksKey struct{}
+
+// jsdocBlocksOf returns the file's JSDoc blocks, which every rule of one walk
+// shares. The walk's memo holds them rather than the resident AST cache: that
+// cache already keeps these rules' findings, so nothing would read them again.
+func jsdocBlocksOf(ctx *Context) []jsdocBlock {
+  if cached, ok := ctx.fileValue(jsdocBlocksKey{}); ok {
+    return cached.([]jsdocBlock)
+  }
+  blocks := findJSDocBlocks(ctx)
+  ctx.setFileValue(jsdocBlocksKey{}, blocks)
+  return blocks
+}
+
+// findJSDocBlocks enumerates JSDoc blocks from the comments the parser proves
+// real. The bytes `/**` also occur in strings, templates, JSX text and regular
+// expressions, where rewriting a "tag" would change what the program says, and
+// a scanner without the parser's context cannot tell where those tokens end.
+func findJSDocBlocks(ctx *Context) []jsdocBlock {
+  src := ctx.File.Text()
+  if !strings.Contains(src, "/**") {
+    return nil
+  }
+  var out []jsdocBlock
+  forEachFileComment(ctx, func(kind shimast.Kind, start, end int) {
+    // Five bytes are the shortest block, `/***/`; `/**/` is an empty comment.
+    if kind != shimast.KindMultiLineCommentTrivia || end-start < 5 || src[start+2] != '*' {
+      return
     }
     out = append(out, jsdocBlock{
       start:     start,
@@ -133,24 +138,27 @@ func findJSDocBlocks(src string) []jsdocBlock {
       bodyStart: start + 3,
       bodyEnd:   end - 2,
     })
-  }
+  })
   return out
 }
 
 // rewriteJSDocTags scans one JSDoc block and emits a fix for each tag that has
 // a canonical synonym. Tags preceded by a byte other than `*`, whitespace, or a
 // newline are treated as inline `@foo` references (not top-level tags) and are
-// left alone. Tags inside `@example` bodies are also skipped.
+// left alone. So are Markdown code, a longer name that starts like a synonym,
+// and the body of an `@example`, which ends at the next tag that leads a line.
 func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[string]string) {
+  example := false
   for i := block.bodyStart; i < block.bodyEnd; i++ {
-    if src[i] != '@' {
+    if src[i] == '`' || src[i] == '~' {
+      i = endOfMarkdownCode(src, block.bodyStart, i, block.bodyEnd) - 1
       continue
     }
-    if i > 0 {
-      prev := src[i-1]
-      if prev != ' ' && prev != '\t' && prev != '\n' && prev != '\r' && prev != '*' {
-        continue
-      }
+    if src[i] != '@' || !strings.ContainsRune(" \t\r\n*", rune(src[i-1])) {
+      continue
+    }
+    if example && !leadsJSDocLine(src, block.bodyStart, i) {
+      continue
     }
     tagStart := i + 1
     tagEnd := tagStart
@@ -161,53 +169,97 @@ func rewriteJSDocTags(ctx *Context, src string, block jsdocBlock, synonyms map[s
       continue
     }
     tag := src[tagStart:tagEnd]
-    // `@example` opens a region of free-form sample code that may
-    // include literal `@param` / `@return` etc. as part of the demo.
-    // Rewriting those would corrupt the example. Fast-forward past
-    // the example body to the next top-level tag.
-    if tag == "example" {
-      i = endOfJSDocExampleBody(src, block, tagEnd) - 1
-      continue
+    canonical := tag
+    if tagEnd == block.bodyEnd || strings.ContainsRune(" \t\r\n{", rune(src[tagEnd])) {
+      canonical = canonicalJSDocTag(tag, synonyms)
     }
-    canonical, ok := synonyms[tag]
-    if !ok || canonical == tag {
-      i = tagEnd - 1
-      continue
+    example = canonical == "example"
+    if canonical != tag {
+      ctx.ReportRangeFix(
+        tagStart-1,
+        tagEnd,
+        "JSDoc tag should use the canonical name.",
+        TextEdit{Pos: tagStart, End: tagEnd, Text: canonical},
+      )
     }
-    ctx.ReportRangeFix(
-      tagStart-1,
-      tagEnd,
-      "JSDoc tag should use the canonical name.",
-      TextEdit{Pos: tagStart, End: tagEnd, Text: canonical},
-    )
     i = tagEnd - 1
   }
 }
 
-// endOfJSDocExampleBody returns the byte offset of the next top-level
-// tag (an `@` at line start, optionally after `*` and whitespace) at or
-// after `start`, or `block.bodyEnd` when none exists. Used to skip the
-// free-form body of an `@example` block when rewriting tag synonyms.
-func endOfJSDocExampleBody(src string, block jsdocBlock, start int) int {
-  for i := start; i < block.bodyEnd; i++ {
-    if src[i] != '\n' {
+// canonicalJSDocTag follows the synonyms of `tag` to the last name. Names that
+// lead in a circle have no last one, so such a tag stays as it is.
+func canonicalJSDocTag(tag string, synonyms map[string]string) string {
+  name := tag
+  for range len(synonyms) + 1 {
+    next, ok := synonyms[name]
+    if !ok || next == name {
+      return name
+    }
+    name = next
+  }
+  return tag
+}
+
+// jsdocTagLeadsTo reports whether the synonyms of `from` arrive at `to`.
+func jsdocTagLeadsTo(from, to string, synonyms map[string]string) bool {
+  for range len(synonyms) {
+    next, ok := synonyms[from]
+    if !ok || next == from {
+      return false
+    }
+    if next == to {
+      return true
+    }
+    from = next
+  }
+  return false
+}
+
+// leadsJSDocLine reports whether only white space and `*` stand between `pos`
+// and the start of its line in a block whose body starts at `bodyStart`.
+func leadsJSDocLine(src string, bodyStart, pos int) bool {
+  lead := strings.TrimRight(src[bodyStart:pos], " \t*")
+  return lead == "" || strings.HasSuffix(lead, "\n")
+}
+
+// endOfMarkdownCode returns the end of the code that the run of backticks or
+// tildes at `start` opens, or of the run when it opens none.
+//
+// Three or more that lead a line open a fence, unless more backticks follow
+// theirs on that line. A run at least as long that leads a line closes it, and
+// an open fence reaches `end`. Other backticks open a span, which a run of the
+// same length closes. Other tildes are plain text.
+func endOfMarkdownCode(src string, bodyStart, start, end int) int {
+  mark := src[start]
+  runEnd := func(i int) int {
+    for i < end && src[i] == mark {
+      i++
+    }
+    return i
+  }
+  open := runEnd(start)
+  length := open - start
+  fence := length >= 3 && leadsJSDocLine(src, bodyStart, start)
+  if mark == '`' {
+    info, _, _ := strings.Cut(src[open:end], "\n")
+    fence = fence && !strings.Contains(info, "`")
+  } else if !fence {
+    return open
+  }
+  for i := open; i < end; i++ {
+    if src[i] != mark {
       continue
     }
-    // Find the first non-whitespace, non-`*` byte on the next line.
-    j := i + 1
-    for j < block.bodyEnd {
-      c := src[j]
-      if c == ' ' || c == '\t' || c == '\r' || c == '*' {
-        j++
-        continue
-      }
-      break
+    after := runEnd(i)
+    if fence && after-i >= length && leadsJSDocLine(src, bodyStart, i) || !fence && after-i == length {
+      return after
     }
-    if j < block.bodyEnd && src[j] == '@' {
-      return j
-    }
+    i = after
   }
-  return block.bodyEnd
+  if fence {
+    return end
+  }
+  return open
 }
 
 // isJSDocTagByte reports whether `b` is an ASCII letter that may appear in a

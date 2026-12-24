@@ -4,6 +4,7 @@ import (
   "errors"
   "os"
   "path/filepath"
+  "slices"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -14,9 +15,15 @@ import (
 // ProgramPlugin without it. A one-entry manifest selects only the checking
 // probe; a two-entry manifest adds the mutating one. A check-stage manifest
 // also asks the checking probe for diagnostics and delegation.
+// The probes from index 2 on are selected by a registration plan.
 func init() {
   driver.RegisterPlugin(checkServeCheckingProbe{})
   driver.RegisterPlugin(checkServeProgramPluginProbe{})
+  driver.RegisterPlugin(buildServeProjectionProbe{})
+  driver.RegisterPlugin(buildServeMutationProbe{})
+  driver.RegisterPlugin(buildServeChainProbe{})
+  driver.RegisterPlugin(buildServePreambleProbe{})
+  driver.RegisterPlugin(failingPreambleProbe{})
 }
 
 // checkServeCheckingFailure makes the checking probe fail its next answers.
@@ -24,14 +31,16 @@ var checkServeCheckingFailure bool
 var checkServeProgramPluginCalls int
 
 // checkServeCheckingProbe would panic if mutated through ApplyProgram, and
-// answers CheckProgram with the configured outcome.
+// answers CheckProgram with the configured outcome. It reports a file it looked
+// for and did not find.
 type checkServeCheckingProbe struct{}
 
 func (checkServeCheckingProbe) ApplyProgram(*driver.Program, driver.PluginContext) error {
   panic("check-serve must answer through CheckProgram")
 }
 
-func (checkServeCheckingProbe) CheckProgram(program *driver.Program, _ driver.PluginContext) error {
+func (checkServeCheckingProbe) CheckProgram(program *driver.Program, ctx driver.PluginContext) error {
+  ctx.ReportHostInputHash("probe.json", nil)
   if len(program.SourceFiles()) != 1 {
     return errors.New("probe: missing source")
   }
@@ -52,7 +61,18 @@ func (checkServeProgramPluginProbe) ApplyProgram(program *driver.Program, _ driv
   return nil
 }
 
-func (checkServeCheckingProbe) CheckDiagnostics(_ *driver.Program, ctx driver.PluginContext) []driver.Diagnostic {
+// checkServeReported notes what each linked check was told about the changes
+// since the one before it.
+var checkServeReported []checkServeReport
+
+type checkServeReport struct {
+  changed  []string
+  complete bool
+}
+
+func (checkServeCheckingProbe) CheckDiagnostics(program *driver.Program, ctx driver.PluginContext) []driver.Diagnostic {
+  changed, complete := program.ReportedChanges()
+  checkServeReported = append(checkServeReported, checkServeReport{slices.Clone(changed), complete})
   input := filepath.Join(ctx.Cwd, "pnpm-workspace.yaml")
   if _, err := os.Stat(input); os.IsNotExist(err) {
     ctx.ReportWorkspaceChecks("", nil, map[string]string{input: "missing"})

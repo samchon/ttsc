@@ -121,7 +121,7 @@ func newRewriter(prog *driver.Program) *rewriter {
   out.checker = prog.Checker
   options := prog.ParsedConfig.ParsedConfig.CompilerOptions
   cwd := prog.Host.GetCurrentDirectory()
-  out.basePath = filepath.Clean(options.GetPathsBasePath(cwd))
+  out.basePath = normalizePath(options.GetPathsBasePath(cwd))
   out.jsxPreserve = options.Jsx == shimcore.JsxEmitPreserve
   out.outDir = optionalPath(options.OutDir, cwd)
   out.rootDir = optionalPath(options.RootDir, cwd)
@@ -172,9 +172,9 @@ Extensionless targets such as `src/modules/greet` are resolved later by `lookupS
 
 Notice the explicit `orderPatterns(out.patterns)` at the end. Without sorting, the order of patterns would depend on Go's map iteration, which is intentionally randomised, different runs of the same plugin would resolve `@lib/foo/bar` against either `@lib/*` or `@lib/foo/*` non-deterministically. The sort makes the resolution stable and follows tsc's own precedence (next section). `SliceStable` preserves the relative order of equal-rank patterns so the final tie-break is "whichever entry tsgo gave us first."
 
-### Sidebar: `filepath.ToSlash` and the Windows path discipline
+### Sidebar: `normalizePath` and the Windows path discipline
 
-The helper `normalizePath` (`filepath.ToSlash(filepath.Clean(value))`) reconciles native separators with the compiler's forward-slash filenames. `sourceKey` then applies `shimtspath.GetCanonicalFileName` using `prog.FS.UseCaseSensitiveFileNames()`. Insertion and lookup use the same key policy, while emitted paths retain source spelling.
+The helper `normalizePath` spells a path as the compiler does: dots resolved, forward slashes, and no trailing slash except on a root. The driver uses the path functions of `shimtspath` alone, so a path means the same on every platform. `sourceKey` then applies `shimtspath.GetCanonicalFileName` using `prog.FS.UseCaseSensitiveFileNames()`. Insertion and lookup use the same key policy, while emitted paths retain source spelling.
 
 Separator normalization alone does not establish file identity. Use the actual host's case policy rather than assuming every Windows filesystem ignores case. See [Pitfalls → Windows Path Failures](/docs/development/reference/pitfalls#windows-path-failures) for the catalogue entry.
 
@@ -345,9 +345,8 @@ func (r *rewriter) rewrite(fromSource string, specifier string) (string, bool) {
   if fromOut == "" || targetOut == "" {
     return specifier, false
   }
-  rel, _ := filepath.Rel(filepath.Dir(fromOut), targetOut)
-  rel = filepath.ToSlash(rel)
-  if !strings.HasPrefix(rel, ".") {
+  rel := shimtspath.GetRelativePathFromDirectory(shimtspath.GetDirectoryPath(fromOut), targetOut, shimtspath.CaseSensitive)
+  if !strings.HasPrefix(rel, "../") {
     rel = "./" + rel
   }
   return rel, true
@@ -362,9 +361,8 @@ The resolution chain:
 
 1. `resolveSource(specifier)`: find the source file that matches the alias.
 2. `outputPathForSource(fromSource)` and `outputPathForSource(targetSource)`: map both to emitted-JS paths.
-3. `filepath.Rel(dir(fromOut), targetOut)`: compute the relative path from one to the other.
-4. Force forward slashes (`filepath.ToSlash`): JavaScript modules use POSIX-style paths on every platform.
-5. Add the leading `./` if missing: Node.js requires it for relative imports.
+3. `GetRelativePathFromDirectory(dir(fromOut), targetOut)`: compute the relative path from one to the other.
+4. Add the leading `./` if missing: Node.js requires it for relative imports.
 
 `resolveSource`:
 
@@ -377,7 +375,7 @@ func (r *rewriter) resolveSource(specifier string) (string, bool) {
     }
     for _, target := range pattern.targets {
       candidate := strings.Replace(target, "*", star, 1)
-      resolved := normalizePath(filepath.Join(r.basePath, candidate))
+      resolved := normalizePath(shimtspath.CombinePaths(r.basePath, candidate))
       if source, ok := r.lookupSource(resolved); ok {
         return source, true
       }
@@ -429,11 +427,11 @@ func (r *rewriter) outputPathForSource(source string) string {
   if !ok {
     return ""
   }
-  return normalizePath(filepath.Join(r.outDir, replaceSourceExtension(rel, emittedExtension(rel, r.jsxPreserve))))
+  return normalizePath(shimtspath.CombinePaths(r.outDir, replaceSourceExtension(rel, emittedExtension(rel, r.jsxPreserve))))
 }
 
 func emittedExtension(source string, jsxPreserve bool) string {
-  ext := filepath.Ext(source)
+  ext := path.Ext(source)
   switch strings.ToLower(ext) {
   case ".ts", ".js":
     return ".js"

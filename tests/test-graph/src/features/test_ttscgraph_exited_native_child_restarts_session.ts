@@ -1,105 +1,154 @@
 import assert from "node:assert/strict";
 
-import { admitted, emptyResponse, sessionState } from "./internal/sessionState";
+import {
+  type StatePort,
+  admitted,
+  emptyResponse,
+  sessionState,
+} from "./internal/sessionState";
 
 /**
- * Verifies a failed native task waits for joined retirement before recovery.
+ * Verifies a dead native process is replaced however it ended, and that a
+ * process which dies at once is not replaced without end.
  *
- * A numeric nonzero exit rejects work but does not make known joined release
- * unsafe. A pending release prevents overlap; a rejected release blocks
- * retries.
+ * An MCP server lives as long as its editor. A death that decides a later
+ * request leaves the user without a graph until the editor restarts, and one
+ * that is retried forever compiles the project again and again.
  *
- * 1. Admit a graph ask, mark its port dead and supply exit(2 or 17, null).
- * 2. Require the literal exit rejection and [false, true] retirement, then keep
- *    recovery pending without admitting a replacement before release.
- * 3. Resolve release and answer a replacement, or reject an unjoined release and
- *    require repeated recovery plus terminal close to preserve failure.
+ * 1. End a first process by a status or a signal. Its request fails with that end,
+ *    and no successor starts before the old process is joined.
+ * 2. Join it, or refuse the join as a killed or stuck process does. The next
+ *    request is answered by a successor, and the session closes cleanly.
+ * 3. Let a process that had answered die under a request, in each way a death is
+ *    noticed. The same request is answered by a successor.
+ * 4. Let the successor die too: one error, and a later request is answered.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual TtscGraphSessionState rejects literal exit(2, null) and exit(17, null), requests reader detach and joined release, and opens no replacement while the declared release is pending. Resolved release permits a new peer to answer an empty dump; rejected release forbids both attempted recoveries and preserves the original release Error in terminal close.
- * @evidence contracts/testing.md#independent-expectations Exit coordinates, [false, true], opener counts one/two, empty nodes and the original unjoined Error identity are authored literals. emptyResponse supplies independent typed input, not a native certificate. Deferred completion is a declared transport input, not a read of private state.
- * @evidence contracts/testing.md#distinguishing-cases Known nonzero work failure with resolved release contrasts an unjoined rejected release; both forbid replacement while pending. Repeated recovery after refusal must still fail. The separate retirement decision unit owns zero/nonzero versus signal/forced/unknown/transport qualification.
- * @evidence contracts/testing.md#execution-ownership Calls the actual source state through the suite's recorded Connection harness and typed receive; no real child, generated wire guard, pipe join, host, build or foreign method replacement is involved.
+ * @evidence contracts/testing.md#behavioral-verification The real session state opens, retires and replaces recorded ports; the settled requests, the opened ports and the outcome of close are read.
+ * @evidence contracts/testing.md#independent-expectations Exit coordinates, messages and port counts are literals. A joined process holds nothing, so its end cannot concern another request; two starts for one request is the written limit.
+ * @evidence contracts/testing.md#distinguishing-cases A joined end contrasts with a refused join, a first request with one after an answer, and one death with two. A peer that answers wrongly is not dead and belongs to the replacement case.
+ * @evidence contracts/testing.md#execution-ownership Recorded ports and typed envelopes in this process; no program is started and every session is closed.
  */
 export async function test_ttscgraph_exited_native_child_restarts_session(): Promise<void> {
   const failures: Error[] = [];
-  for (const { code, expected } of [
-    {
-      code: 2,
-      expected: "@ttsc/graph: native session exited (code=2, signal=null)",
-    },
-    {
-      code: 17,
-      expected: "@ttsc/graph: native session exited (code=17, signal=null)",
-    },
-  ])
-    for (const outcome of ["joined", "unjoined"] as const) {
-      let release!: () => void;
-      let refuse!: (error: Error) => void;
-      const retirement = new Promise<void>((resolve, reject) => {
-        release = resolve;
-        refuse = reject;
-      });
-      const { session, ports } = sessionState(retirement);
-      try {
-        const active = session.graph();
-        void active.catch(() => undefined);
-        const port = await admitted(ports);
-        port.live = false;
-        port.events.exit(code, null);
-        await assert.rejects(
-          active,
-          (error) => error instanceof Error && error.message === expected,
+  const scene = async (name: string, run: () => Promise<void>) => {
+    try {
+      await run();
+    } catch (error) {
+      failures.push(new Error(`${name}: ${String(error)}`, { cause: error }));
+    }
+  };
+
+  for (const [code, signal] of [
+    [2, null],
+    [17, null],
+    [null, "SIGKILL"],
+  ] as const)
+    for (const outcome of ["joined", "refused"] as const)
+      await scene(`exit ${code} ${signal} ${outcome}`, async () => {
+        let release!: () => void;
+        let refuse!: (error: Error) => void;
+        const { session, ports } = sessionState(
+          new Promise<void>((resolve, reject) => {
+            release = resolve;
+            refuse = reject;
+          }),
         );
-        assert.deepEqual(port.retirement, [false, true]);
-        const recovered = session.graph();
-        let settled = false;
-        void recovered.then(
-          () => {
-            settled = true;
-          },
-          () => {
-            settled = true;
-          },
-        );
-        for (let turn = 0; turn < 20; turn++) await Promise.resolve();
-        assert.equal(ports.length, 1, "replacement admitted before release");
-        assert.equal(settled, false, "recovery settled before release");
-        if (outcome === "joined") {
-          release();
-          const next = await admitted(ports);
-          session.receive(next.peer, emptyResponse(Number(next.writes[0]!.id)));
+        try {
+          const active = session.graph();
+          void active.catch(() => undefined);
+          const port = await admitted(ports);
+          port.events.exit(code, signal);
+          await assert.rejects(active, {
+            message: `@ttsc/graph: native session exited (code=${code}, signal=${signal})`,
+          });
+          assert.deepEqual(port.retirement, [false, true]);
+          const recovered = session.graph();
+          let settled = false;
+          void recovered.then(
+            () => (settled = true),
+            () => (settled = true),
+          );
+          for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+          assert.equal(ports.length, 1, "a successor started too early");
+          assert.equal(settled, false, "recovery settled before the join");
+          if (outcome === "joined") release();
+          else refuse(new Error("authored shutdown failure"));
+          answer(session, await admitted(ports));
           assert.deepEqual((await recovered).nodes, []);
           assert.equal(ports.length, 2);
           await session.close();
-        } else {
-          const unjoined = new Error("authored release could not be joined");
-          refuse(unjoined);
-          await assert.rejects(recovered, (error) => error === unjoined);
-          await assert.rejects(session.graph(), (error) => error === unjoined);
-          assert.equal(ports.length, 1);
-          await assert.rejects(
-            session.close(),
-            (error) =>
-              error instanceof AggregateError &&
-              error.message === "@ttsc/graph: session shutdown failed" &&
-              error.errors.length === 1 &&
-              error.errors[0] === unjoined,
-          );
+        } finally {
+          release();
+          await session.close().catch(() => undefined);
         }
-      } catch (error) {
-        failures.push(
-          new Error(`exit ${code} ${outcome}: ${String(error)}`, {
-            cause: error,
-          }),
-        );
+      });
+
+  for (const [name, die, message] of [
+    [
+      "a crash",
+      (port) => port.events.exit(null, "SIGSEGV"),
+      "@ttsc/graph: native session exited (code=null, signal=SIGSEGV)",
+    ],
+    [
+      "a broken pipe",
+      (port) => port.events.error(new Error("write EPIPE")),
+      "@ttsc/graph: native session failed: write EPIPE",
+    ],
+    [
+      "a refused write",
+      (port) => port.written(new Error("write EPIPE")),
+      "@ttsc/graph: could not request native snapshot: write EPIPE",
+    ],
+  ] as [string, (port: StatePort) => void, string][])
+    await scene(name, async () => {
+      const { session, ports } = sessionState();
+      const ask = async (opened: number, writes: number) => {
+        const graph = session.graph();
+        void graph.catch(() => undefined);
+        const port = await admitted(ports, writes);
+        assert.equal(ports.length, opened);
+        return { graph, port };
+      };
+      const succeed = async (opened: number) => {
+        const port = await admitted(ports);
+        assert.equal(ports.length, opened);
+        return port;
+      };
+      try {
+        const first = await ask(1, 1);
+        answer(session, first.port);
+        await first.graph;
+
+        // One death, and a healthy successor answers the same request.
+        const second = await ask(1, 2);
+        die(second.port);
+        answer(session, await succeed(2));
+        assert.deepEqual((await second.graph).nodes, []);
+
+        // The successor dies too: one error, and no third process.
+        const third = await ask(2, 2);
+        die(third.port);
+        die(await succeed(3));
+        await assert.rejects(third.graph, { message });
+        for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+        assert.equal(ports.length, 3, "a dying process was started again");
+
+        // A later request may try again.
+        const fourth = await ask(4, 1);
+        answer(session, fourth.port);
+        assert.deepEqual((await fourth.graph).nodes, []);
       } finally {
-        release();
-        await session.close().catch(() => undefined);
+        await session.close();
       }
-    }
+    });
   if (failures.length > 0)
-    throw new AggregateError(
-      failures,
-      "exit retirement recovery matrix failed",
-    );
+    throw new AggregateError(failures, "native death recovery failed");
+}
+
+/** Answer the last request a port was written. */
+function answer(
+  session: ReturnType<typeof sessionState>["session"],
+  port: StatePort,
+): void {
+  session.receive(port.peer, emptyResponse(Number(port.writes.at(-1)!.id)));
 }

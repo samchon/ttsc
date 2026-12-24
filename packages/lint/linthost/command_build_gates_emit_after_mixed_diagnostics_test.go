@@ -22,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Exactly one report per diagnostic distinguishes repetition from genuinely distinct findings. The lint/type/lint interleave rejects either producer-first ordering. The same warning on each side of the error gate distinguishes warning-only emission from failing emission.
 // @evidence contracts/testing.md#execution-ownership This direct Go unit invokes the lint producer with invocation-owned writers and real source in one private project. It starts no external compiler, launcher or evaluator. The launcher recovery decision and plugin transport belong to their real-boundary cases.
 func TestCommandBuildGatesEmitAfterMixedDiagnostics(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "var mutable = 1;\nexport const value: number = \"wrong\";\nconsole.log(mutable);\n")
   seedLintRules(t, root, map[string]string{"no-var": "error", "no-console": "warning"})
   arguments := []string{"--cwd", root, "--plugins-json", lintManifest(t), "--emit"}

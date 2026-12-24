@@ -16,7 +16,12 @@
 // to disagree with.
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "unicode"
+  "unicode/utf8"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type consistentReturn struct{}
 
@@ -56,9 +61,19 @@ func (consistentReturn) Check(ctx *Context, node *shimast.Node) {
   // A function that returns a value on at least one path but can
   // also fall through the end of its block leaks an implicit
   // `undefined`. Flag it the same as the explicit mix above.
-  if withValue && !blockAlwaysExits(body) {
+  if withValue && !isConstructorFunction(node) && statementListCompletion(body.Statements()).normal {
     ctx.Report(node, "Function expected to either always or never specify a return value.")
   }
+}
+
+// isConstructorFunction reports whether a function is meant for `new`, which
+// supplies the result where its body ends: its own name starts with a capital.
+func isConstructorFunction(node *shimast.Node) bool {
+  if node.Kind != shimast.KindFunctionDeclaration && node.Kind != shimast.KindFunctionExpression {
+    return false
+  }
+  first, _ := utf8.DecodeRuneInString(identifierText(node.Name()))
+  return unicode.ToLower(first) != first
 }
 
 // walkConsistentReturnBody visits every `return` statement inside
@@ -88,92 +103,17 @@ func walkConsistentReturnBody(root *shimast.Node, visit func(*shimast.Node)) {
   walk(root)
 }
 
-// blockAlwaysExits reports whether a function-body block can never fall off its
-// end: every reachable path leaves through `return` or `throw`.
-func blockAlwaysExits(body *shimast.Node) bool {
-  if body == nil || body.Kind != shimast.KindBlock {
-    return false
-  }
-  return statementCannotComplete(body, false)
-}
-
-// statementCannotComplete reports whether control can never continue past
-// `stmt`. A `return` or `throw` ends it, a block ends when any of its
-// statements does, an `if` ends when both branches do, a `switch` ends when it
-// has a `default`, its last clause ends and no `break` leaves it, a `try` ends
-// when its `finally` does or when its try and catch blocks both do, and a loop
-// with a constant `true` condition and no `break` never completes.
-//
-// With valueOnly, completion kinds preserve bare returns even inside an earlier
-// switch clause, endless loop or finally block. Unknown shapes are conservative
-// possible completion, not proof that a runtime path actually falls through.
-func statementCannotComplete(stmt *shimast.Node, valueOnly bool) bool {
-  if valueOnly {
-    return getterStatementCompletion(stmt)&(getterNormal|getterBareReturn|getterBreak|getterContinue|getterUnresolvedTransfer) == 0
-  }
-  if stmt == nil {
-    return false
-  }
-  switch stmt.Kind {
-  case shimast.KindReturnStatement:
-    if !valueOnly {
-      return true
-    }
-    ret := stmt.AsReturnStatement()
-    return ret != nil && ret.Expression != nil
-  case shimast.KindThrowStatement:
-    return true
-  case shimast.KindBlock:
-    for _, child := range stmt.Statements() {
-      if statementCannotComplete(child, valueOnly) {
-        return true
-      }
-    }
-    return false
-  case shimast.KindIfStatement:
-    ifStmt := stmt.AsIfStatement()
-    if ifStmt == nil || ifStmt.ThenStatement == nil || ifStmt.ElseStatement == nil {
-      return false
-    }
-    return statementCannotComplete(ifStmt.ThenStatement, valueOnly) &&
-      statementCannotComplete(ifStmt.ElseStatement, valueOnly)
-  case shimast.KindSwitchStatement:
-    return switchCannotComplete(stmt, valueOnly)
-  case shimast.KindTryStatement:
-    try := stmt.AsTryStatement()
-    if try == nil || try.TryBlock == nil {
-      return false
-    }
-    if try.FinallyBlock != nil && statementCannotComplete(try.FinallyBlock, valueOnly) {
-      return true
-    }
-    if !statementCannotComplete(try.TryBlock, valueOnly) {
-      return false
-    }
-    if try.CatchClause == nil {
-      return true
-    }
-    clause := try.CatchClause.AsCatchClause()
-    return clause != nil && statementCannotComplete(clause.Block, valueOnly)
-  case shimast.KindWhileStatement:
-    loop := stmt.AsWhileStatement()
-    return loop != nil && isConstantTrue(loop.Expression) && !containsBreakOut(loop.Statement)
-  case shimast.KindDoStatement:
-    loop := stmt.AsDoStatement()
-    return loop != nil && isConstantTrue(loop.Expression) && !containsBreakOut(loop.Statement)
-  case shimast.KindForStatement:
-    loop := stmt.AsForStatement()
-    return loop != nil && (loop.Condition == nil || isConstantTrue(loop.Condition)) &&
-      !containsBreakOut(loop.Statement)
-  }
-  return false
+// getterMayReturnUndefined reports whether a getter body has a path that yields
+// no value: a bare return, or an end that control can reach.
+func getterMayReturnUndefined(body *shimast.Node) bool {
+  return getterStatementCompletion(body)&(getterNormal|getterBareReturn|getterBreak|getterContinue|getterUnresolvedTransfer) != 0
 }
 
 // Getter completion keeps an undefined-producing return separate from normal
 // continuation. Abrupt outcomes survive sequential composition; finally can
 // replace them, while switches and loops consume unlabeled local transfers.
-// Labeled transfers remain unresolved rather than being consumed by a nested
-// construct. Unknown statement shapes remain possible normal completion.
+// A labeled transfer stays unresolved until the statement of its label. Unknown
+// statement shapes remain possible normal completion.
 type getterCompletion uint8
 
 const (
@@ -223,7 +163,7 @@ func getterStatementCompletion(stmt *shimast.Node) getterCompletion {
     return getterSequenceCompletion(stmt.Statements())
   case shimast.KindLabeledStatement:
     if label := stmt.AsLabeledStatement(); label != nil {
-      return getterStatementCompletion(label.Statement)
+      return getterLabeledCompletion(label)
     }
     return getterNormal
   case shimast.KindIfStatement:
@@ -293,6 +233,58 @@ func getterStatementCompletion(stmt *shimast.Node) getterCompletion {
   return getterNormal
 }
 
+// getterLabeledCompletion resolves the jumps that name this label. A `break`
+// continues after the statement. A `continue` asks the loop's condition again,
+// so it adds an end only to a `do` loop, whose body otherwise runs first.
+func getterLabeledCompletion(labeled *shimast.LabeledStatement) getterCompletion {
+  result := getterStatementCompletion(labeled.Statement)
+  if result&getterUnresolvedTransfer == 0 {
+    return result
+  }
+  name := identifierText(labeled.Label)
+  ends, leaves := false, false
+  walkFunctionBody(labeled.Statement, func(node *shimast.Node) {
+    var target *shimast.Node
+    switch node.Kind {
+    case shimast.KindBreakStatement:
+      target = node.AsBreakStatement().Label
+    case shimast.KindContinueStatement:
+      target = node.AsContinueStatement().Label
+    }
+    if target == nil {
+      return
+    }
+    if text := identifierText(target); text != name {
+      leaves = leaves || !labeledWithin(node, labeled.Statement, text)
+    } else if node.Kind == shimast.KindBreakStatement {
+      ends = true
+    } else if labeled.Statement.Kind == shimast.KindDoStatement {
+      ends = ends || !isConstantTrue(labeled.Statement.AsDoStatement().Expression)
+    }
+  })
+  if !leaves {
+    result &^= getterUnresolvedTransfer
+  }
+  if ends {
+    result |= getterNormal
+  }
+  return result
+}
+
+// labeledWithin reports whether a statement between node and root, root
+// included, carries the label.
+func labeledWithin(node, root *shimast.Node, label string) bool {
+  for ; node != nil; node = node.Parent {
+    if node.Kind == shimast.KindLabeledStatement && identifierText(node.AsLabeledStatement().Label) == label {
+      return true
+    }
+    if node == root {
+      return false
+    }
+  }
+  return false
+}
+
 func getterLoopCompletion(body *shimast.Node, endless, executesOnce bool) getterCompletion {
   result := getterStatementCompletion(body)
   normal := !endless && (!executesOnce || result&(getterNormal|getterContinue) != 0)
@@ -343,93 +335,11 @@ func getterSwitchCompletion(stmt *shimast.Node) getterCompletion {
   return result &^ getterBreak
 }
 
-// switchCannotComplete handles a `switch` whose every path leaves the function.
-// Clauses fall through into the next one, so only the last clause has to end,
-// but a `default` must exist and no `break` may leave the switch early.
-func switchCannotComplete(stmt *shimast.Node, valueOnly bool) bool {
-  sw := stmt.AsSwitchStatement()
-  if sw == nil || sw.CaseBlock == nil {
-    return false
-  }
-  block := sw.CaseBlock.AsCaseBlock()
-  if block == nil || block.Clauses == nil || len(block.Clauses.Nodes) == 0 {
-    return false
-  }
-  hasDefault := false
-  for _, clause := range block.Clauses.Nodes {
-    if clause == nil {
-      return false
-    }
-    if clause.Kind == shimast.KindDefaultClause {
-      hasDefault = true
-    }
-    entry := clause.CaseOrDefaultClauseData()
-    if entry == nil {
-      return false
-    }
-    if entry.Statements != nil {
-      for _, child := range entry.Statements.Nodes {
-        if containsBreakOut(child) {
-          return false
-        }
-      }
-    }
-  }
-  if !hasDefault {
-    return false
-  }
-  last := block.Clauses.Nodes[len(block.Clauses.Nodes)-1].CaseOrDefaultClauseData()
-  if last == nil || last.Statements == nil {
-    return false
-  }
-  for _, child := range last.Statements.Nodes {
-    if statementCannotComplete(child, valueOnly) {
-      return true
-    }
-  }
-  return false
-}
-
-// isConstantTrue reports whether node is the literal `true`, possibly
-// parenthesized.
+// isConstantTrue reports whether a loop condition is a literal that always
+// holds, such as `true` or `1`.
 func isConstantTrue(node *shimast.Node) bool {
-  node = stripParens(node)
-  return node != nil && node.Kind == shimast.KindTrueKeyword
-}
-
-// containsBreakOut reports whether `node` holds a `break` that can leave the
-// statement enclosing it: an unlabeled `break` outside any nested loop or
-// switch, or any labeled `break`. Function bodies are separate scopes.
-func containsBreakOut(node *shimast.Node) bool {
-  var walk func(n *shimast.Node, nested bool) bool
-  walk = func(n *shimast.Node, nested bool) bool {
-    if n == nil || isFunctionLikeKind(n) {
-      return false
-    }
-    if n.Kind == shimast.KindBreakStatement {
-      statement := n.AsBreakStatement()
-      if statement != nil && statement.Label != nil {
-        return true
-      }
-      return !nested
-    }
-    inner := nested
-    switch n.Kind {
-    case shimast.KindForStatement, shimast.KindForInStatement, shimast.KindForOfStatement,
-      shimast.KindWhileStatement, shimast.KindDoStatement, shimast.KindSwitchStatement:
-      inner = true
-    }
-    found := false
-    n.ForEachChild(func(child *shimast.Node) bool {
-      if walk(child, inner) {
-        found = true
-        return true
-      }
-      return false
-    })
-    return found
-  }
-  return walk(node, false)
+  always, _ := literalTruthiness(node)
+  return always
 }
 
 func init() {

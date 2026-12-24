@@ -81,8 +81,11 @@ func newImportTargets() *importTargets {
 var importTargetSeed = maphash.MakeSeed()
 
 func readDirectoryListing(directory string) *directoryListing {
+  return newDirectoryListing(os.ReadDir(directory))
+}
+
+func newDirectoryListing(entries []fs.DirEntry, err error) *directoryListing {
   listing := &directoryListing{entries: map[string]entryKind{}, folded: map[string]struct{}{}}
-  entries, err := os.ReadDir(directory)
   if err != nil {
     listing.failed = !os.IsNotExist(err)
     return listing
@@ -182,8 +185,10 @@ func (t *importTargets) resolve(target string) *importTarget {
   return answer
 }
 
-// probe tries the exact path, then each extension, then each index file, and
-// returns the answer with the directories it read.
+// probe returns the file the import path target names, with the directories it
+// read. As TypeScript does, it tries the sources a JavaScript name stands for,
+// the exact path, each appended extension and each index file. A path can end in
+// a dotted name such as `user.service`, so no ending excludes a candidate.
 func (t *importTargets) probe(target string) (*importTarget, []string) {
   answer := &importTarget{query: target}
   kindOf := func(listing *directoryListing, path, name string) entryKind {
@@ -214,12 +219,16 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   parent := filepath.Dir(target)
   read := []string{parent}
   entries, base := t.listing(parent), filepath.Base(target)
+  written := filepath.Ext(base)
+  for _, extension := range boundarySourceExtensions[written] {
+    path, name := strings.TrimSuffix(target, written)+extension, strings.TrimSuffix(base, written)+extension
+    if kindOf(entries, path, name) == entryFile {
+      return found(path), read
+    }
+  }
   itself := kindOf(entries, target, base)
   if itself == entryFile {
     return found(target), read
-  }
-  if filepath.Ext(target) != "" {
-    return answer, read
   }
   for _, extension := range boundaryImportExtensions {
     if kindOf(entries, target+extension, base+extension) == entryFile {

@@ -20,8 +20,8 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  */
 export interface ITtscLintJsdocRules {
   /**
-   * Reject unknown JSDoc block-tag names. Catches typos like `@returs` or
-   * `@parm`.
+   * Reject block-tag names that JSDoc, TSDoc, TypeDoc and TypeScript do not
+   * define. Catches typos like `@returs` or `@parm`.
    *
    * @reference https://github.com/gajus/eslint-plugin-jsdoc/blob/main/docs/rules/check-tag-names.md
    */
@@ -49,7 +49,8 @@ export interface ITtscLintJsdocRules {
 
   /**
    * Reject JSDoc type braces in TypeScript sources, since the surrounding
-   * TypeScript already carries the type.
+   * TypeScript already carries the type. `@throws` may keep its type, which no
+   * signature carries.
    *
    * @reference https://github.com/gajus/eslint-plugin-jsdoc/blob/main/docs/rules/no-types.md
    */
@@ -75,7 +76,8 @@ export interface ITtscLintJsdocRules {
 
   /**
    * Require JSDoc blocks to include a leading block-level description — every
-   * documented identifier should explain itself.
+   * documented identifier should explain itself. `@description` counts as one,
+   * and a block with `@inheritDoc` needs none.
    *
    * @reference https://github.com/gajus/eslint-plugin-jsdoc/blob/main/docs/rules/require-description.md
    */
@@ -127,7 +129,8 @@ export interface ITtscLintJsdocRules {
    * Require every `@returns` tag to carry a description of the returned value.
    *
    * The TypeScript signature already states the return type, so the tag earns
-   * its keep only when it explains what the value means, not its shape.
+   * its keep only when it explains what the value means, not its shape. A
+   * `{void}` or `{undefined}` type, or a promise of one, needs no description.
    *
    * @reference https://github.com/gajus/eslint-plugin-jsdoc/blob/main/docs/rules/require-returns-description.md
    */
@@ -136,9 +139,9 @@ export interface ITtscLintJsdocRules {
   /**
    * Detect structural TSDoc problems in documentation comments: malformed
    * top-level block tags (`@` followed by non-letter) and malformed or unclosed
-   * inline tags (`{@link ...}`). The broader TSDoc grammar — closed-set tag
-   * names, escape sequences, `{Type}`-annotation rejection, fenced-code rules —
-   * is not yet implemented.
+   * inline tags (`{@link ...}`). Code and escaped braces are skipped. The
+   * broader TSDoc grammar — closed-set tag names, checks of escape sequences
+   * and code fences, `{Type}`-annotation rejection — is not yet implemented.
    *
    * TSDoc is Microsoft's curated dialect that powers API Extractor and the rest
    * of the Microsoft TypeScript documentation pipeline. Upstream

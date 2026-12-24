@@ -65,7 +65,7 @@ func (noRestrictedSyntax) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || node == nil {
     return
   }
-  options, err := noRestrictedSyntaxOptionsCache.get(ctx.Options)
+  options, err := noRestrictedSyntaxOptionsCache.getForContext(ctx)
   if err != nil {
     // Engine construction already records this as ConfigError. Check stays
     // side-effect-free for direct contributor calls that bypass validation.
@@ -73,7 +73,7 @@ func (noRestrictedSyntax) Check(ctx *Context, node *shimast.Node) {
   }
   matches := make([]noRestrictedSyntaxMatch, 0)
   for _, option := range options {
-    for _, restricted := range matchASTSelector(node, option.selector) {
+    for _, restricted := range matchASTSelector(ctx, option.selector) {
       matches = append(matches, noRestrictedSyntaxMatch{node: restricted, message: option.message})
     }
   }

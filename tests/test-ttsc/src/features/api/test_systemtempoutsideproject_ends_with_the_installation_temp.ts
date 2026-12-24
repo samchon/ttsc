@@ -15,7 +15,8 @@ import { assert, fs, path } from "../../internal/script-unit";
  *
  * 1. Select the installation directory of a project with `node_modules`, which
  *    creates `node_modules/.cache/ttsc/temp`, and find it after every system
- *    candidate.
+ *    candidate. A look for the present one finds nothing before and creates
+ *    nothing.
  * 2. Qualify a deterministic child inside it, and recognize the directory and a
  *    nested child as inside it, but not a sibling below `node_modules/.cache`
  *    or `node_modules/.cache/ttsc`.
@@ -38,8 +39,17 @@ export function test_systemtempoutsideproject_ends_with_the_installation_temp():
   fs.writeFileSync(path.join(project, "package.json"), "{}\n");
   const expected = path.join(project, "node_modules", ".cache", "ttsc", "temp");
 
+  assert.equal(
+    systemTempOutsideProject.presentInstallationTemp(nested),
+    undefined,
+  );
+  assert.deepEqual(fs.readdirSync(path.join(project, "node_modules")), []);
   assert.equal(systemTempOutsideProject.installationTemp(nested), expected);
   assert.equal(fs.lstatSync(expected).isDirectory(), true);
+  assert.equal(
+    systemTempOutsideProject.presentInstallationTemp(nested),
+    expected,
+  );
   const candidates = [...systemTempOutsideProject.candidates(project)].map(
     (entry) => entry.directory,
   );
@@ -89,6 +99,11 @@ export function test_systemtempoutsideproject_ends_with_the_installation_temp():
   try {
     assert.equal(systemTempOutsideProject.installationTemp(linked), undefined);
     assert.deepEqual(fs.readdirSync(source), []);
+    fs.mkdirSync(path.join(source, "ttsc", "temp"), { recursive: true });
+    assert.equal(
+      systemTempOutsideProject.presentInstallationTemp(linked),
+      undefined,
+    );
   } finally {
     if (process.platform === "win32") fs.rmdirSync(link);
     else fs.unlinkSync(link);

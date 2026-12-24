@@ -1,6 +1,8 @@
 package linthost
 
 import (
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -9,10 +11,10 @@ import (
 // first line to `depth * tabWidth` columns (or `depth` tabs under
 // useTabs), mirroring Prettier's block indentation.
 //
-// The rule shares `format/statement-split`'s file-level walk: it
-// registers for KindSourceFile and visits every statement in every
-// statement list (SourceFile body, Block, ModuleBlock, case/default
-// clause) at its nesting depth.
+// The rule registers for KindSourceFile and reads the file's sourceLayout,
+// which it shares with `format/statement-split`: every statement list
+// (SourceFile body, Block, ModuleBlock, case/default clause) and every
+// closing brace and member header, each at its nesting depth.
 //
 // Per-statement decision:
 //
@@ -44,243 +46,22 @@ func (formatIndent) Check(ctx *Context, node *shimast.Node) {
     return
   }
   layout := loadFormatLayout(ctx)
-  src := ctx.File.Text()
+  source := sourceLayoutOf(ctx)
   var edits []TextEdit
-  forEachStatementInList(ctx.File, func(stmt *shimast.Node, depth int) {
-    // A statement whose indentation is owned by format/print-width's
-    // expression reflow (it sits inside a call/new/array/object that the
-    // printer lays out) must not be re-indented here: the printer hangs a
-    // callback body under its call-argument column, which is deeper than
-    // this rule's block-nesting depth, and reindenting it would oscillate
-    // against the printer pass forever (the cascade never converges).
-    if indentCededToReflow(stmt) || cededUnderBracelessBody(stmt) ||
-      cededUnderWrappedFunctionExpression(src, stmt) {
-      return
+  for _, list := range source.lists {
+    indentStatements(ctx.File, list, layout, &edits)
+  }
+  // The closing braces and the headers of members and clauses are no
+  // statements. Leaving them out would re-indent the statements of a flat block
+  // or class around them, and the cascade would settle on that malformed result
+  // and report success.
+  for _, frame := range source.frames {
+    if frame.header {
+      indentHeader(ctx.File, frame.node, frame.depth, layout, &edits)
+    } else {
+      indentClosingBrace(ctx.File, frame.node, frame.depth, layout, &edits)
     }
-    start := shimscanner.SkipTrivia(src, stmt.Pos())
-    if start < 0 || start > len(src) {
-      return
-    }
-    lineStart := lineStartOffset(src, start)
-    // Only the leading run may be whitespace for this to be the first
-    // token on its line. A non-whitespace byte in `[lineStart, start)`
-    // means a previous statement shares the line, defer to
-    // `format/statement-split`.
-    for i := lineStart; i < start; i++ {
-      if src[i] != ' ' && src[i] != '\t' {
-        return
-      }
-    }
-    want := layout.indent(depth)
-    // Cede everything inside a chained-arrow body (`a => b => { … }`).
-    // Prettier indents such a body one extra level for the chain
-    // continuation, so the body block AND every statement nested below it
-    // sit one level deeper than the column-0 depth model computes;
-    // reindenting any of them to depth*tabWidth de-indents correct source.
-    // This is detected structurally (an ancestor block whose owning arrow is
-    // itself another arrow's body), so a mangled input cannot fool it,
-    // unlike a class method body, a switch case body, a single-head arrow,
-    // or a multi-line-condition `if` body, all of which the depth model
-    // places correctly.
-    if cededByChainedArrowAncestor(stmt) {
-      return
-    }
-    // A decorated declaration statement (`@Dec class B {}`,
-    // `@Dec function f() {}`, `@Dec interface I {}` nested in a block or
-    // namespace) spans multiple physical lines when its decorators sit on
-    // their own lines. `start` is the first decorator's `@`, so the single
-    // first-line edit below would align only that first decorator line and
-    // leave each further decorator line and the DECLARATION line (`class B`,
-    // `function f`, …) at their original column — the very gap FIX C closes.
-    // Mirror the decorated-member header pass: re-indent every decorator line
-    // and the declaration line to the statement's depth via the shared
-    // helpers, which generalize to any decorated node. This is checked before
-    // the single-line short-circuit because the first decorator line can
-    // already be correct while the declaration line is not (`@Dec\nclass B`
-    // with the decorator indented and `class B` left at column 0).
-    // reindentHeaderLine is a no-op when a position is not the first
-    // non-whitespace byte on its line (a same-line decorator such as `@Dec
-    // class B`) or when the run already equals `want`, so this stays
-    // idempotent and never double-edits one physical line.
-    if decorators := stmt.Decorators(); len(decorators) > 0 {
-      for _, dec := range decorators {
-        if dec == nil {
-          continue
-        }
-        reindentHeaderLine(src, shimscanner.SkipTrivia(src, dec.Pos()), want, &edits)
-      }
-      if declPos := memberDeclarationStart(src, stmt); declPos >= 0 {
-        reindentHeaderLine(src, declPos, want, &edits)
-      }
-      return
-    }
-    if src[lineStart:start] == want {
-      return
-    }
-    edits = append(edits, TextEdit{Pos: lineStart, End: start, Text: want})
-  })
-  // Second pass: align the block-closing `}` lines and the header lines
-  // (class / interface / type-literal member declarations and
-  // `case`/`default` labels) that are neither statements nor closing
-  // braces. Both surfaces are visited by a single ForEachChild descent
-  // (forEachIndentFrame) that tracks depth once and fires a brace callback
-  // and a header callback at the right nodes/depths; the two callbacks
-  // never target the same node, so this is exactly the two former
-  // descents fused.
-  //
-  // Closing brace: a `}` is not a statement, so the statement walk never
-  // touches it; without this a mangled (flat) block body gets its
-  // statements re-indented while the closing braces stay at their wrong
-  // column, and the cascade "converges" on that malformed result (exit 0
-  // on broken output). The brace aligns to the block OWNER's depth, one
-  // level shallower than the block's own statements, under the same cede /
-  // wrapped-head guards as the opening pass, so an expression-nested or
-  // wrapped-head block's `}` is left to the printer / its head.
-  //
-  // Header: the statement walk never visits a member declaration or a
-  // clause label (neither is a statement), so without this a flattened
-  // class body or switch leaves member headers and case labels at column 0
-  // while their bodies are re-indented, a malformed result the cascade
-  // reports as success.
-  forEachIndentFrame(
-    ctx.File,
-    func(block *shimast.Node, ownerDepth int) {
-      closeBrace := blockCloseBracePos(src, block)
-      if closeBrace < 0 {
-        return
-      }
-      lineStart := lineStartOffset(src, closeBrace)
-      // A `}` sharing its line with content splits into two cases, and
-      // abstaining on both is what let the cascade converge on a malformed
-      // block. When the block opened on this same line it is a one-line block
-      // the cascade left whole (`{ x }`), and the brace is not this rule's to
-      // move. When the block opened earlier, the statement split already broke
-      // the body onto its own lines and stranded the brace at the end of the
-      // last statement — a hybrid Prettier never produces, and a fixed point,
-      // because nothing else claimed that brace. This rule takes it, so the two
-      // stay edit-disjoint within a pass instead of both abstaining.
-      stranded := false
-      for i := lineStart; i < closeBrace; i++ {
-        if src[i] != ' ' && src[i] != '\t' {
-          stranded = true
-          break
-        }
-      }
-      if stranded {
-        // An empty body is `{}` in Prettier however its header wrapped, so a
-        // `}` whose only preceding content on the line is its own `{` is never
-        // this rule's to move. Checked first, and independently of the frame
-        // span below: `format/declaration-header` deliberately GLUES `{}` to
-        // the last line of a broken class or interface header, and that head
-        // starts lines above the brace, so the span test alone would unglue on
-        // the next pass exactly what that rule just gathered.
-        if bodyIsEmptyAtBrace(src, lineStart, closeBrace) {
-          return
-        }
-        // A frame that begins on the brace's own line is still whole
-        // (`{ x }`, `class C { m() {} }` before anything has split): the
-        // cascade has not broken the body out yet, so there is nothing for the
-        // brace to be consistent with. Once another pass moves the body onto
-        // its own lines the frame spans lines, this test stops holding, and
-        // the brace is claimed then.
-        //
-        // Measured on the frame node, which for a Block, ModuleBlock,
-        // CaseBlock, or type literal IS its `{`, and for a class or interface
-        // is the first byte of the declaration. The declaration start is never
-        // below its own `{`, so a body that has been broken out still reads as
-        // spanning; the one shape where the two differ — a wrapped header over
-        // a one-line body — is a shape Prettier expands as well.
-        if start := shimscanner.SkipTrivia(src, block.Pos()); start < 0 ||
-          start > len(src) || lineStartOffset(src, start) == lineStart {
-          return
-        }
-        if indentCededToReflow(block) || cededUnderBracelessBody(block) ||
-          typeLiteralIndentCeded(src, block, ownerDepth, layout) ||
-          cededUnderWrappedFunctionExpression(src, block) ||
-          cededByChainedArrowAncestor(block) {
-          return
-        }
-        // Replace the run of spaces and tabs before the brace rather than
-        // inserting beside it, so a re-run finds the brace already alone on its
-        // line and this branch never fires twice.
-        gap := closeBrace
-        for gap > lineStart && (src[gap-1] == ' ' || src[gap-1] == '\t') {
-          gap--
-        }
-        edits = append(edits, TextEdit{
-          Pos:  gap,
-          End:  closeBrace,
-          Text: layout.eol + layout.indent(ownerDepth),
-        })
-        return
-      }
-      // indentCededToReflow walks block.Parent upward, the same ancestor
-      // chain a body statement would, so a callback / expression-nested
-      // block's `}` cedes in lockstep with its body (print-width owns it).
-      if indentCededToReflow(block) || cededUnderBracelessBody(block) ||
-        typeLiteralIndentCeded(src, block, ownerDepth, layout) ||
-        cededUnderWrappedFunctionExpression(src, block) {
-        return
-      }
-      // Chained-arrow body: cede the `}` in lockstep with its body
-      // statements. A chained-arrow body's own brace, and any brace nested
-      // inside it, sit one extra level deep for the chain continuation, so
-      // leave them be.
-      if cededByChainedArrowAncestor(block) {
-        return
-      }
-      want := layout.indent(ownerDepth)
-      if src[lineStart:closeBrace] == want {
-        return
-      }
-      edits = append(edits, TextEdit{Pos: lineStart, End: closeBrace, Text: want})
-    },
-    func(header *shimast.Node, depth int) {
-      if indentCededToReflow(header) || cededByChainedArrowAncestor(header) ||
-        cededUnderBracelessBody(header) ||
-        typeLiteralIndentCeded(src, header.Parent, depth-1, layout) {
-        return
-      }
-      want := layout.indent(depth)
-      // A member or clause label sharing a line with the `{` that opened its
-      // body, or with the member before it, is the other half of the stranded
-      // brace: nothing else claims it, so a flat `class C { m() { … } }` or
-      // `switch (n) { case 1: … }` had no first edit and the whole cascade
-      // stalled on it. Breaking it out is what lets the statement split and the
-      // brace pass see the multi-line frame they act on.
-      pos := shimscanner.SkipTrivia(src, header.Pos())
-      if breakOntoOwnLine(src, header, pos, depth, want, layout, &edits) {
-        return
-      }
-      decorators := header.Decorators()
-      if len(decorators) == 0 {
-        // Undecorated member: header.Pos() is the declaration's first byte,
-        // so its line is the only one to align.
-        reindentHeaderLine(src, pos, want, &edits)
-        return
-      }
-      // A decorated member spans multiple physical lines when its decorators
-      // sit on their own lines. header.Pos() is the first decorator's `@`, so
-      // the bare header pass would only align the first decorator line and
-      // leave each further decorator line and the member's DECLARATION line
-      // (`name: type` / method signature past the last decorator) at their
-      // original column. Re-indent every decorator line and the declaration
-      // line to the member's depth. reindentHeaderLine is a no-op when a
-      // position is not the first non-whitespace byte on its line (a
-      // same-line decorator such as `@Column() name: string`, or `@A @B` on
-      // one line) or when the run already equals `want`, so this stays
-      // idempotent and never emits two edits for one physical line.
-      for _, dec := range decorators {
-        if dec == nil {
-          continue
-        }
-        reindentHeaderLine(src, shimscanner.SkipTrivia(src, dec.Pos()), want, &edits)
-      }
-      if declPos := memberDeclarationStart(src, header); declPos >= 0 {
-        reindentHeaderLine(src, declPos, want, &edits)
-      }
-    },
-  )
+  }
   if len(edits) == 0 {
     return
   }
@@ -290,6 +71,202 @@ func (formatIndent) Check(ctx *Context, node *shimast.Node) {
     "Statement indentation must match its nesting depth.",
     edits...,
   )
+}
+
+// indentStatements aligns the first line of every statement of a list, unless
+// another owner places the list.
+func indentStatements(file *shimast.SourceFile, list statementList, layout formatLayout, edits *[]TextEdit) {
+  // A statement whose indentation is owned by format/print-width's
+  // expression reflow (it sits inside a call/new/array/object that the
+  // printer lays out) must not be re-indented here: the printer hangs a
+  // callback body under its call-argument column, which is deeper than
+  // this rule's block-nesting depth, and reindenting it would oscillate
+  // against the printer pass forever (the cascade never converges).
+  //
+  // Everything inside a chained-arrow body (`a => b => { … }`) is ceded too.
+  // Prettier indents such a body one extra level for the chain
+  // continuation, so the body block AND every statement nested below it
+  // sit one level deeper than the column-0 depth model computes;
+  // reindenting any of them to depth*tabWidth de-indents correct source.
+  // This is detected structurally (an ancestor block whose owning arrow is
+  // itself another arrow's body), so a mangled input cannot fool it,
+  // unlike a class method body, a switch case body, a single-head arrow,
+  // or a multi-line-condition `if` body, all of which the depth model
+  // places correctly.
+  //
+  // Each of these reads only the ancestors, which the statements share.
+  first := list.statements[0]
+  if indentCededToReflow(first) || cededUnderBracelessBody(first) ||
+    cededUnderWrappedFunctionExpression(file, first) || cededByChainedArrowAncestor(first) {
+    return
+  }
+  src := file.Text()
+  want := layout.indent(list.depth)
+  for _, stmt := range list.statements {
+    start := shimscanner.SkipTrivia(src, stmt.Pos())
+    if start < 0 || start > len(src) {
+      continue
+    }
+    if lead := leadingCommentOnLine(src, stmt.Pos(), start); !sliceContainsNewline(src, lead, start) {
+      start = lead
+    }
+    // A statement that shares its line with a previous one belongs to
+    // `format/statement-split`, with every line of it.
+    if isIndentation(src[lineStartOffset(file, start):start]) {
+      indentDeclarationLines(file, stmt, start, want, edits)
+    }
+  }
+}
+
+// indentClosingBrace aligns the `}` of a block-like node with the line its owner
+// starts on, one level above the statements inside, and leaves it to the
+// printer or to its head wherever the statements inside are left.
+func indentClosingBrace(file *shimast.SourceFile, block *shimast.Node, ownerDepth int, layout formatLayout, edits *[]TextEdit) {
+  src := file.Text()
+  closeBrace := blockCloseBracePos(src, block)
+  if closeBrace < 0 {
+    return
+  }
+  lineStart := lineStartOffset(file, closeBrace)
+  want := layout.indent(ownerDepth)
+  // A `}` sharing its line with content splits into two cases, and
+  // abstaining on both is what let the cascade converge on a malformed
+  // block. When the block opened on this same line it is a one-line block
+  // the cascade left whole (`{ x }`), and the brace is not this rule's to
+  // move. When the block opened earlier, the statement split already broke
+  // the body onto its own lines and stranded the brace at the end of the
+  // last statement — a hybrid Prettier never produces, and a fixed point,
+  // because nothing else claimed that brace. This rule takes it, so the two
+  // stay edit-disjoint within a pass instead of both abstaining.
+  stranded := !isIndentation(src[lineStart:closeBrace])
+  if stranded {
+    // An empty body is `{}` in Prettier however its header wrapped, so a
+    // `}` whose only preceding content on the line is its own `{` is never
+    // this rule's to move. Checked first, and independently of the frame
+    // span below: `format/declaration-header` deliberately GLUES `{}` to
+    // the last line of a broken class or interface header, and that head
+    // starts lines above the brace, so the span test alone would unglue on
+    // the next pass exactly what that rule just gathered.
+    if bodyIsEmptyAtBrace(src, lineStart, closeBrace) {
+      return
+    }
+    // A frame that begins on the brace's own line is still whole
+    // (`{ x }`, `class C { m() {} }` before anything has split): the
+    // cascade has not broken the body out yet, so there is nothing for the
+    // brace to be consistent with. Once another pass moves the body onto
+    // its own lines the frame spans lines, this test stops holding, and
+    // the brace is claimed then.
+    //
+    // Measured on the frame node, which for a Block, ModuleBlock,
+    // CaseBlock, or type literal IS its `{`, and for a class or interface
+    // is the first byte of the declaration. The declaration start is never
+    // below its own `{`, so a body that has been broken out still reads as
+    // spanning; the one shape where the two differ — a wrapped header over
+    // a one-line body — is a shape Prettier expands as well.
+    if start := shimscanner.SkipTrivia(src, block.Pos()); start < 0 ||
+      start > len(src) || lineStartOffset(file, start) == lineStart {
+      return
+    }
+  } else if src[lineStart:closeBrace] == want {
+    return
+  }
+  // indentCededToReflow walks block.Parent upward, the same ancestor
+  // chain a body statement would, so a callback / expression-nested
+  // block's `}` cedes in lockstep with its body (print-width owns it). So
+  // does every brace in a chained-arrow body.
+  if indentCededToReflow(block) || cededUnderBracelessBody(block) ||
+    typeLiteralIndentCeded(file, block, ownerDepth, layout) ||
+    cededUnderWrappedFunctionExpression(file, block) ||
+    cededByChainedArrowAncestor(block) {
+    return
+  }
+  if !stranded {
+    *edits = append(*edits, TextEdit{Pos: lineStart, End: closeBrace, Text: want})
+    return
+  }
+  // Replace the run of spaces and tabs before the brace rather than
+  // inserting beside it, so a re-run finds the brace already alone on its
+  // line and this branch never fires twice.
+  gap := closeBrace
+  for gap > lineStart && (src[gap-1] == ' ' || src[gap-1] == '\t') {
+    gap--
+  }
+  *edits = append(*edits, TextEdit{Pos: gap, End: closeBrace, Text: layout.eol + want})
+}
+
+// indentHeader aligns the header lines of a class, interface or type-literal
+// member, or of a case or default clause, with the depth of the body that holds
+// it.
+func indentHeader(file *shimast.SourceFile, header *shimast.Node, depth int, layout formatLayout, edits *[]TextEdit) {
+  if indentCededToReflow(header) || cededByChainedArrowAncestor(header) ||
+    cededUnderBracelessBody(header) ||
+    typeLiteralIndentCeded(file, header.Parent, depth-1, layout) {
+    return
+  }
+  src := file.Text()
+  want := layout.indent(depth)
+  // A member or clause label sharing a line with the `{` that opened its
+  // body, or with the member before it, is the other half of the stranded
+  // brace: nothing else claims it, so a flat `class C { m() { … } }` or
+  // `switch (n) { case 1: … }` had no first edit and the whole cascade
+  // stalled on it. Breaking it out is what lets the statement split and the
+  // brace pass see the multi-line frame they act on.
+  pos := shimscanner.SkipTrivia(src, header.Pos())
+  lead := leadingCommentOnLine(src, header.Pos(), pos)
+  if breakOntoOwnLine(file, header, lead, depth, want, layout, edits) {
+    return
+  }
+  if !sliceContainsNewline(src, lead, pos) {
+    pos = lead
+  }
+  indentDeclarationLines(file, header, pos, want, edits)
+}
+
+// leadingCommentOnLine returns where the first block comment begins that stands
+// between the end of the token before a node and the node's own first token at
+// pos, with no line break outside a comment in between. Such a comment belongs
+// to the node, as `/** Name. */ name: string` shows. Without one it returns pos.
+func leadingCommentOnLine(src string, from, pos int) int {
+  lead := pos
+  for i := from; i < pos; i++ {
+    switch {
+    case sourceLineBreakSize(src, i) > 0:
+      lead = pos
+    case strings.HasPrefix(src[i:], "//"):
+      // A line comment in front of a token ends in a line break.
+      i += lineBreakIndex(src[i:]) - 1
+    case strings.HasPrefix(src[i:], "/*"):
+      lead = min(lead, i)
+      i += 3 + strings.Index(src[i+2:], "*/")
+    }
+  }
+  return lead
+}
+
+// indentDeclarationLines aligns the lines a statement or a member starts:
+// normally the one that holds start, its first byte.
+//
+// A decorated declaration (`@Dec class B {}`, `@Column() name: string`) spans
+// more lines when its decorators sit on their own. start is the first
+// decorator's `@`, so aligning only its line would leave each further decorator
+// and the declaration itself (`class B`, `name: string`) at their original
+// column. A decorator or a declaration that shares a line is no first byte of
+// it, so no line is edited twice.
+func indentDeclarationLines(file *shimast.SourceFile, node *shimast.Node, start int, want string, edits *[]TextEdit) {
+  reindentHeaderLine(file, start, want, edits)
+  for _, dec := range node.Decorators() {
+    if pos := shimscanner.SkipTrivia(file.Text(), dec.Pos()); pos != start {
+      reindentHeaderLine(file, pos, want, edits)
+    }
+  }
+  if declPos := memberDeclarationStart(file.Text(), node); declPos >= 0 {
+    reindentHeaderLine(file, declPos, want, edits)
+  }
+}
+
+// isIndentation reports whether text holds nothing but spaces and tabs.
+func isIndentation(text string) bool {
+  return strings.TrimLeft(text, " \t") == ""
 }
 
 // indentCededToReflow reports whether `stmt` lives inside an expression
@@ -345,7 +322,8 @@ func indentCededToReflow(stmt *shimast.Node) bool {
 // positionally, the enclosing function expression begins on a different
 // physical line than its own parent (the declaration / assignment / return it
 // is the value of), so a same-line `const f = () => { … }` is unaffected.
-func cededUnderWrappedFunctionExpression(src string, node *shimast.Node) bool {
+func cededUnderWrappedFunctionExpression(file *shimast.SourceFile, node *shimast.Node) bool {
+  src := file.Text()
   for n := node.Parent; n != nil; n = n.Parent {
     switch n.Kind {
     case shimast.KindSourceFile, shimast.KindModuleBlock:
@@ -359,7 +337,7 @@ func cededUnderWrappedFunctionExpression(src string, node *shimast.Node) bool {
       if fnStart < 0 || parentStart < 0 || fnStart > len(src) || parentStart > len(src) {
         continue
       }
-      if lineStartOffset(src, fnStart) != lineStartOffset(src, parentStart) {
+      if lineStartOffset(file, fnStart) != lineStartOffset(file, parentStart) {
         return true
       }
     }
@@ -380,20 +358,9 @@ func cededUnderWrappedFunctionExpression(src string, node *shimast.Node) bool {
 // de-indent already-correct source, so cede. When the opening line IS at its
 // depth (a type literal annotating a variable, or a single-line generic
 // argument), the model is correct and the rule owns it.
-func typeLiteralIndentCeded(src string, owner *shimast.Node, ownerDepth int, layout formatLayout) bool {
-  if owner == nil || owner.Kind != shimast.KindTypeLiteral {
-    return false
-  }
-  open := shimscanner.SkipTrivia(src, owner.Pos())
-  if open < 0 || open > len(src) {
-    return false
-  }
-  lineStart := lineStartOffset(src, open)
-  i := lineStart
-  for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
-    i++
-  }
-  return src[lineStart:i] != layout.indent(ownerDepth)
+func typeLiteralIndentCeded(file *shimast.SourceFile, owner *shimast.Node, ownerDepth int, layout formatLayout) bool {
+  return owner != nil && owner.Kind == shimast.KindTypeLiteral &&
+    !frameLineIsWhereDepthSays(file, owner, ownerDepth, layout)
 }
 
 // cededUnderBracelessBody reports whether `node` sits inside the braceless
@@ -500,133 +467,21 @@ func cededByChainedArrowAncestor(node *shimast.Node) bool {
   return false
 }
 
-// forEachIndentFrame walks the file's AST once and fires two callbacks at
-// the nodes/depths the former forEachBlockClose and forEachIndentHeader
-// descents fired, fused into a single ForEachChild descent that tracks
-// depth once. The two former walks computed an identical childDepth for
-// every child kind and only differed in which callback they fired on which
-// node (the brace surface and the header surface never overlap on one
-// node), so one descent firing both is exactly the two passes combined.
-//
-//   - brace(owner, ownerDepth): fired for every Block / ModuleBlock /
-//     CaseBlock / class / interface / type-literal owner with the depth
-//     its closing `}` aligns to (one level shallower than the owner's own
-//     statements). A case-body Block fires at depth-1 so its `}` aligns
-//     with the `case` label one level up. It mirrors walkStatementLists's
-//     depth model so all indent passes agree.
-//   - header(node, depth): fired for every class/interface/type-literal
-//     member declaration and every case/default label with the depth its
-//     header line should align to. A class/interface/type-literal body is
-//     a +1 frame and its member headers sit at that body depth; a switch's
-//     CaseBlock is a +1 frame and each case/default label sits at that
-//     CaseBlock depth (its body statements nest one deeper, handled by the
-//     statement pass).
-func forEachIndentFrame(
-  file *shimast.SourceFile,
-  brace func(block *shimast.Node, ownerDepth int),
-  header func(node *shimast.Node, depth int),
-) {
-  if file == nil {
-    return
-  }
-  walkIndentFrames(file.AsNode(), file.Text(), 0, brace, header)
-}
-
-func walkIndentFrames(
-  node *shimast.Node,
-  src string,
-  depth int,
-  brace func(block *shimast.Node, ownerDepth int),
-  header func(node *shimast.Node, depth int),
-) {
-  if node == nil {
-    return
-  }
-  node.ForEachChild(func(child *shimast.Node) bool {
-    if child == nil {
-      return false
-    }
-    childDepth := depth
-    switch child.Kind {
-    case shimast.KindBlock, shimast.KindModuleBlock:
-      // Only a SAME-LINE case-body block (`case X: { … }`) adds no extra
-      // level; a block on its own line under the clause is an ordinary
-      // nested block (see blockStartsOwnLine).
-      isCaseBody := child.Kind == shimast.KindBlock && child.Parent != nil &&
-        (child.Parent.Kind == shimast.KindCaseClause ||
-          child.Parent.Kind == shimast.KindDefaultClause) &&
-        !blockStartsOwnLine(src, child)
-      if isCaseBody {
-        // A same-line case-body block (`case X: { … }`) adds no extra level
-        // for its statements (they stay at the clause body depth, this
-        // `depth`), but its own closing `}` aligns with the `case` label one
-        // level up.
-        brace(child, depth-1)
-        childDepth = depth
-      } else {
-        // The block's `}` aligns to the owner depth (this `depth`); its
-        // statements nest one deeper.
-        brace(child, depth)
-        childDepth = depth + 1
-      }
-    case shimast.KindCaseClause, shimast.KindDefaultClause:
-      // The label (`case X:` / `default:`) sits at the current (CaseBlock)
-      // depth; its body statements nest one deeper.
-      header(child, depth)
-      childDepth = depth + 1
-    case shimast.KindCaseBlock,
-      shimast.KindClassDeclaration,
-      shimast.KindClassExpression,
-      shimast.KindInterfaceDeclaration,
-      shimast.KindTypeLiteral:
-      // These carry a real closing `}` that is not a Block node: a switch's
-      // `}` (CaseBlock), a class/interface/type-literal body `}`. Align it to
-      // the depth the owner sits at (this `depth`); the members/clauses nest
-      // one deeper.
-      brace(child, depth)
-      childDepth = depth + 1
-    case shimast.KindObjectLiteralExpression:
-      // Object-literal braces live in expression position (assignments,
-      // arguments); their layout is the printer's / source's, so leave the
-      // `}` alone and only descend one level for any nested statement lists.
-      childDepth = depth + 1
-    case shimast.KindMethodDeclaration,
-      shimast.KindPropertyDeclaration,
-      shimast.KindGetAccessor,
-      shimast.KindSetAccessor,
-      shimast.KindConstructor,
-      shimast.KindMethodSignature,
-      shimast.KindPropertySignature,
-      shimast.KindIndexSignature:
-      // A class/interface/type-literal member: its header line sits at the
-      // current body depth (the enclosing frame already bumped it).
-      header(child, depth)
-    }
-    walkIndentFrames(child, src, childDepth, brace, header)
-    return false
-  })
-}
-
 // reindentHeaderLine normalizes the leading whitespace of the physical line
 // containing `pos` to `want`, appending an edit only when the line begins
 // with `pos` as its first non-whitespace byte and the run differs. Shared by
 // the decorator line and the declaration line of a decorated member so both
 // land at the member's nesting depth. A no-op when the run already equals
 // `want`, which keeps the rule idempotent.
-func reindentHeaderLine(src string, pos int, want string, edits *[]TextEdit) {
+func reindentHeaderLine(file *shimast.SourceFile, pos int, want string, edits *[]TextEdit) {
+  src := file.Text()
   if pos < 0 || pos > len(src) {
     return
   }
-  lineStart := lineStartOffset(src, pos)
-  for i := lineStart; i < pos; i++ {
-    if src[i] != ' ' && src[i] != '\t' {
-      return
-    }
+  lineStart := lineStartOffset(file, pos)
+  if indent := src[lineStart:pos]; indent != want && isIndentation(indent) {
+    *edits = append(*edits, TextEdit{Pos: lineStart, End: pos, Text: want})
   }
-  if src[lineStart:pos] == want {
-    return
-  }
-  *edits = append(*edits, TextEdit{Pos: lineStart, End: pos, Text: want})
 }
 
 // bodyIsEmptyAtBrace reports whether the only thing before `closeBrace` on its
@@ -646,7 +501,7 @@ func bodyIsEmptyAtBrace(src string, lineStart int, closeBrace int) bool {
 // the frame, and a member indented to `layout.indent(memberDepth)` would land
 // at a column unrelated to its own `{`.
 func frameLineIsWhereDepthSays(
-  src string,
+  file *shimast.SourceFile,
   frame *shimast.Node,
   frameDepth int,
   layout formatLayout,
@@ -654,16 +509,12 @@ func frameLineIsWhereDepthSays(
   if frame == nil {
     return false
   }
+  src := file.Text()
   open := shimscanner.SkipTrivia(src, frame.Pos())
   if open < 0 || open > len(src) {
     return false
   }
-  lineStart := lineStartOffset(src, open)
-  i := lineStart
-  for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
-    i++
-  }
-  return src[lineStart:i] == layout.indent(frameDepth)
+  return statementIndent(file, open) == layout.indent(frameDepth)
 }
 
 // breakOntoOwnLine moves a member or clause header that shares its line with
@@ -685,7 +536,7 @@ func frameLineIsWhereDepthSays(
 // shallower than the `{` the member belongs to, and breaking there would place
 // the member left of its own frame.
 func breakOntoOwnLine(
-  src string,
+  file *shimast.SourceFile,
   header *shimast.Node,
   pos int,
   depth int,
@@ -693,16 +544,17 @@ func breakOntoOwnLine(
   layout formatLayout,
   edits *[]TextEdit,
 ) bool {
+  src := file.Text()
   if pos < 0 || pos > len(src) {
     return false
   }
   if header.Parent != nil && header.Parent.Kind == shimast.KindTypeLiteral {
     return false
   }
-  if !frameLineIsWhereDepthSays(src, header.Parent, depth-1, layout) {
+  if !frameLineIsWhereDepthSays(file, header.Parent, depth-1, layout) {
     return false
   }
-  lineStart := lineStartOffset(src, pos)
+  lineStart := lineStartOffset(file, pos)
   gap := pos
   for gap > lineStart && (src[gap-1] == ' ' || src[gap-1] == '\t') {
     gap--

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies the Vite serve watcher places an input spelled physically in the
@@ -75,7 +76,7 @@ export async function test_vite_compiler_watch_hears_a_physical_input_under_a_li
     );
     fs.writeFileSync(input, "export declare const shared: 2;\n");
     emit?.("change", path.join(linked, "src", "types.d.ts"));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     assert.deepEqual(
       invalidated,
       [importer],

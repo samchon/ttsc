@@ -1,4 +1,4 @@
-// AST-only baseline of typescript-eslint's `prefer-nullish-coalescing`.
+// typescript-eslint's `prefer-nullish-coalescing`.
 //
 // The rule discourages `x || y`, `x ||= y`, and the ternary `x ? x : y`
 // pattern when the intent is to substitute a default for `null` /
@@ -8,23 +8,26 @@
 // short-circuits only on nullish values and is almost always what the
 // author meant.
 //
-// Without the Checker the rule cannot prove `x` actually admits
-// `null | undefined`, so the conservative AST-only baseline skips
-// operands that the surrounding context already coerces to boolean —
-// `if (a || b)`, `!(a || b)`, `cond ? a || b : …`, etc. — and fires on
-// the remaining value-producing positions. This mirrors the upstream
-// rule's behavior on plain JS where strictNullChecks is off and the
-// rule still flags the same shapes.
+// Type-aware. `??` on a value that is never `null` or `undefined` never
+// evaluates its right side, so `a > 1 || b > 1` and `name || "none"` for a
+// `string` are left alone. Without `strictNullChecks` a declared type does not
+// tell whether a value is missing, so only `any`, `unknown` and a type parameter
+// without a constraint are still reported. The rule also stays silent where only
+// the truthiness of the result counts: `if (a || b)`, `!(a || b)`.
 // https://typescript-eslint.io/rules/prefer-nullish-coalescing/
 package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type preferNullishCoalescing struct{}
 
 func (preferNullishCoalescing) Name() string { return "typescript/prefer-nullish-coalescing" }
+func (preferNullishCoalescing) NeedsTypeChecker() bool {
+  return true
+}
 func (preferNullishCoalescing) Visits() []shimast.Kind {
   return []shimast.Kind{
     shimast.KindBinaryExpression,
@@ -32,6 +35,9 @@ func (preferNullishCoalescing) Visits() []shimast.Kind {
   }
 }
 func (preferNullishCoalescing) Check(ctx *Context, node *shimast.Node) {
+  if ctx.Checker == nil {
+    return
+  }
   switch node.Kind {
   case shimast.KindBinaryExpression:
     expr := node.AsBinaryExpression()
@@ -40,11 +46,14 @@ func (preferNullishCoalescing) Check(ctx *Context, node *shimast.Node) {
     }
     switch expr.OperatorToken.Kind {
     case shimast.KindBarBarToken:
-      if isInBooleanContext(node) {
+      if isInsideCondition(node) || !mayBeNullish(ctx, expr.Left) {
         return
       }
       reportPreferNullishCoalescing(ctx, expr.OperatorToken, "Prefer `??` over `||` when the intent is to default `null` / `undefined` — `||` also short-circuits on falsy values like 0, \"\", and false.")
     case shimast.KindBarBarEqualsToken:
+      if !mayBeNullish(ctx, expr.Left) {
+        return
+      }
       reportPreferNullishCoalescing(ctx, expr.OperatorToken, "Prefer `??=` over `||=` when the intent is to default `null` / `undefined` — `||=` also assigns on falsy values like 0, \"\", and false.")
     }
   case shimast.KindConditionalExpression:
@@ -55,10 +64,47 @@ func (preferNullishCoalescing) Check(ctx *Context, node *shimast.Node) {
     // `x ? x : y` — the `whenTrue` branch is the same expression as
     // the test. Compare canonical text after stripping parentheses
     // from both sides so `(x) ? x : y` still matches.
-    if !ternarySelfTest(ctx, cond) {
+    if !ternarySelfTest(ctx, cond) || !mayBeNullish(ctx, cond.Condition) {
       return
     }
     ctx.Report(node, "Prefer `??` over `x ? x : y` when the intent is to default `null` / `undefined` — the ternary form also falls through on falsy values like 0, \"\", and false.")
+  }
+}
+
+// mayBeNullish reports whether the type of node admits `null` or `undefined`.
+// `any`, `unknown` and a type parameter without a constraint do.
+func mayBeNullish(ctx *Context, node *shimast.Node) bool {
+  t := ctx.Checker.GetTypeAtLocation(node)
+  if t == nil {
+    return false
+  }
+  const nullish = shimchecker.TypeFlagsAny | shimchecker.TypeFlagsUnknown | shimchecker.TypeFlagsInstantiableNonPrimitive |
+    shimchecker.TypeFlagsNull | shimchecker.TypeFlagsUndefined | shimchecker.TypeFlagsVoid
+  for _, part := range promiseUnionParts(typeBehindParameter(ctx.Checker, t)) {
+    if typeBehindParameter(ctx.Checker, part).Flags()&nullish != 0 {
+      return true
+    }
+  }
+  return false
+}
+
+// isInsideCondition reports whether only the truthiness of node counts. The
+// operands of `&&` and `||` pass the question on to the place they stand in.
+func isInsideCondition(node *shimast.Node) bool {
+  for {
+    if isInBooleanContext(node) {
+      return true
+    }
+    outer := skipParents(node)
+    if outer.Parent == nil || outer.Parent.Kind != shimast.KindBinaryExpression {
+      return false
+    }
+    switch outer.Parent.AsBinaryExpression().OperatorToken.Kind {
+    case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken:
+      node = outer.Parent
+    default:
+      return false
+    }
   }
 }
 

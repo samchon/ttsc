@@ -4,11 +4,10 @@ import path from "node:path";
 
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  recordWatchers,
-  settleWatchEvents,
-} from "../../../../utils/src/RecordedWatchers";
+import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { crowdDirectory } from "../../internal/crowdDirectory";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a registration's inspection lists again for every entry the steady
@@ -67,6 +66,7 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
   const listings = async (
     fixture: ReturnType<typeof project>,
     window: () => void = () => undefined,
+    platform: NodeJS.Platform = process.platform,
   ): Promise<number> => {
     let listed = 0;
     let next: (() => void) | undefined = window;
@@ -95,11 +95,15 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
         next = undefined;
         return [fixture.main];
       },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { platform, streams: () => true },
     );
     try {
       topology.refresh(false);
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      await settleWatchEvents();
+      await topology.whenIdle();
       return listed;
     } finally {
       topology.close();
@@ -110,39 +114,52 @@ export async function test_watch_topology_inspects_the_registration_window_as_it
   const installedBefore = project("ttsc-watch-window-installed-before-", {
     text: { compilerOptions: { noEmit: true } },
   });
-  for (let index = 0; index < 1_100; ++index) {
+  const releases = Array.from({ length: 10 }, (_, index) => {
     const file = installedBefore.write(
-      `node_modules/pkg${index % 10}/${index}.d.ts`,
+      `node_modules/pkg${index}/index.d.ts`,
       "export {};\n",
     );
     fs.utimesSync(file, old, old);
+    return crowdDirectory(file, 109);
+  });
+  try {
+    // Writing moved each change time, which no call sets back: let the read
+    // start past the slack it keeps for the file time's granularity.
+    await waitPastFileTimeSlack(installedBefore.root);
+    for (const [platform, listed] of [
+      ["win32", 2],
+      ["linux", 1],
+      ["darwin", 1],
+    ] as const)
+      assert.equal(
+        await listings(installedBefore, undefined, platform),
+        listed,
+        `an unchanged package tree costs a listing only where the backend hears below it: ${platform}`,
+      );
+  } finally {
+    for (const release of releases) release();
   }
-  // Writing moved each change time, which no call sets back: let the read
-  // start past the slack it keeps for the file time's granularity.
-  await new Promise<void>((resolve) => setTimeout(resolve, 250));
-  assert.equal(
-    await listings(installedBefore),
-    process.platform === "win32" ? 2 : 1,
-    "an unchanged package tree costs a listing only where the backend hears below it",
-  );
 
   // Names the compiler never reads, written in the window and before it.
   const quiet = project("ttsc-watch-window-quiet-", {
     text: { compilerOptions: { noEmit: true } },
   });
-  for (let index = 0; index < 1_100; ++index) {
-    const file = quiet.write(`docs/${index % 10}/${index}.md`, "notes\n");
-    fs.utimesSync(file, old, old);
+  const note = quiet.write("docs/old/note.md", "notes\n");
+  fs.utimesSync(note, old, old);
+  const release = crowdDirectory(note, 1_099);
+  try {
+    assert.equal(
+      await listings(quiet, () => {
+        quiet.write("docs/a/b/notes.md", "notes\n");
+        quiet.write("logs/run.log", "log\n");
+        quiet.write(".cache/blob.bin", "bin\n");
+      }),
+      1,
+      "nothing the compiler could read appeared",
+    );
+  } finally {
+    release();
   }
-  assert.equal(
-    await listings(quiet, () => {
-      quiet.write("docs/a/b/notes.md", "notes\n");
-      quiet.write("logs/run.log", "log\n");
-      quiet.write(".cache/blob.bin", "bin\n");
-    }),
-    1,
-    "nothing the compiler could read appeared",
-  );
 
   // 2. Entries a member's import reaches outside the include expansion.
   const json = project(

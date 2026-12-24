@@ -26,9 +26,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    exact hits, case aliases, non-ASCII spellings, untracked files,
  *    member-free outputs, member-holding outputs and directories under
  *    insensitive, sensitive and unknown case policies, requiring exact plan
- *    equality.
- * 4. Use the other path grammar to check unnamed events and parent renames against
- *    the known source, with and without the index.
+ *    equality. Use the other path grammar to check unnamed events and parent
+ *    renames against the known source, with and without the index.
+ * 4. Remove a directory whose only member has a name outside ASCII, and one whose
+ *    index was built for another path grammar: both still held a member. Let
+ *    files come and leave, down to the last of an extension and a directory:
+ *    each revised index equals a new one.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises `CompilerTrackedFilesIndex.create`, `WatchPaths.pathKey` and `planCompilerDirectoryWatchEvent` directly against real temporary paths and explicit case-policy contexts.
  * @evidence contracts/testing.md#independent-expectations Unindexed `planCompilerDirectoryWatchEvent` and `identities.lexicalKey` act as exact reference oracles alongside explicit semantic assertions on each event plan.
@@ -155,7 +158,7 @@ export function test_compiler_tracked_files_index_matches_unindexed_event_planni
       trackedFiles,
       trackedIndex: index,
     });
-    assert.deepEqual(logPlan, { changes: [], rearm: [], refresh: false });
+    assert.deepEqual(logPlan, { changes: [], refresh: false });
 
     const customExtPlan = planCompilerDirectoryWatchEvent({
       changed: untrackedCustom,
@@ -224,4 +227,64 @@ export function test_compiler_tracked_files_index_matches_unindexed_event_planni
       "a renamed parent can remove a tracked source",
     );
   }
+
+  // An index of another path grammar knows none of these names, and a member
+  // it could not fold still counts for the directory that holds it.
+  const posix = createProjectInputPathIdentityContext({
+    caseSensitive: () => true,
+    platform: "linux",
+    realpath: (value) => value,
+    throwOnRealpathError: false,
+  });
+  for (const [name, file, platform] of [
+    ["another grammar", "/work/src/main.ts", "win32"],
+    ["a name outside ASCII", "/work/src/café.ts", "linux"],
+  ] as const) {
+    const members = new Map([[posix.lexicalKey(file), file]]);
+    assert.deepEqual(
+      planCompilerDirectoryWatchEvent({
+        changed: "/work/src",
+        event: "rename",
+        exists: () => false,
+        identities: posix,
+        isDirectory: () => false,
+        location: "/work",
+        platform: "linux",
+        trackedFiles: members,
+        trackedIndex: CompilerTrackedFilesIndex.create(members, platform),
+      }),
+      { changes: [], refresh: true },
+      `the removed directory of ${name} held a member`,
+    );
+  }
+
+  // A revised index equals a new one, also after the last file of an
+  // extension, of a directory and of the names outside ASCII left.
+  const population = [
+    "/work/src/main.ts",
+    "/work/src/deep/only.graphql",
+    "/work/src/café.ts",
+    "/work/lib/index.d.ts",
+  ];
+  const mapOf = (files: readonly string[]) =>
+    new Map(files.map((file) => [file, file]));
+  let revised = CompilerTrackedFilesIndex.create(mapOf(population), "linux");
+  let current = population;
+  const step = (added: string[], removed: string[]): void => {
+    current = [...current.filter((file) => !removed.includes(file)), ...added];
+    const files = mapOf(current);
+    revised = CompilerTrackedFilesIndex.revise(revised, files, added, removed);
+    assert.deepEqual(
+      revised,
+      CompilerTrackedFilesIndex.create(files, "linux"),
+      `+${added.join()} -${removed.join()}`,
+    );
+  };
+  for (const file of population) step([], [file]);
+  step(population, []);
+  step(["/work/src/deep/next.graphql"], ["/work/src/deep/only.graphql"]);
+  step([], ["/work/src/deep/next.graphql", "/work/src/main.ts"]);
+  assert.deepEqual([...revised.extensions], [".ts"]);
+  assert.ok(!revised.ancestorLowers.has("/work/src"));
+  assert.deepEqual(revised.nonAscii, ["/work/src/café.ts"]);
 }

@@ -32,6 +32,8 @@ func run(args []string) int {
     return utility.RunServe(os.Stdin, os.Stdout, args[1:])
   case "check-serve":
     return utility.RunCheckServe(os.Stdin, os.Stdout, args[1:])
+  case "build-serve":
+    return utility.RunBuildServe(os.Stdin, os.Stdout, args[1:])
   case "transform-serve":
     return utility.RunTransformServe(os.Stdin, os.Stdout, os.Stderr, args[1:])
   case "-h", "--help", "help":
@@ -54,5 +56,6 @@ Usage:
   utility-host transform --tsconfig=tsconfig.json --plugins-json='[...]'
   utility-host serve --tsconfig=tsconfig.json --plugins-json='[...]'
   utility-host check-serve --tsconfig=tsconfig.json --plugins-json='[...]'
+  utility-host build-serve --tsconfig=tsconfig.json --plugins-json='[...]'
   utility-host transform-serve   (each stdin request carries its transform arguments)`)
 }

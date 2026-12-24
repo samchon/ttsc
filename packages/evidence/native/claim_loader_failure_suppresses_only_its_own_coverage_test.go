@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestClaimLoaderFailureSuppressesOnlyItsOwnCoverage is a Go unit entry in the native test process; it builds the inventories in memory and calls materializeClaimStates and evaluateEvidenceGraph directly, with no consumer install or product host.
  */
 func TestClaimLoaderFailureSuppressesOnlyItsOwnCoverage(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject("", nil).root
   config := decodeInventoryConfig(t, root, `{"claims":[
     {
       "name":"failed",

@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { joinWorkspaceInput } from "../../../../../packages/ttsc/src/compiler/internal/build/joinWorkspaceInput";
 import { workspaceInputsChanged } from "../../../../../packages/ttsc/src/compiler/internal/build/workspaceInputsChanged";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -17,6 +18,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Record a manifest digest, a file, a directory and a missing path.
  * 2. Require no change while each still matches.
  * 3. Change each one alone and require a change.
+ * 4. Join the observations of two readers in both orders: the side that tells more
+ *    stays, and two that disagree never match again (samchon/ttsc#2506).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production predicate against real files and compares its verdict after each authored transition.
  * @evidence contracts/testing.md#independent-expectations The digest comes from node:crypto over the authored bytes and the kinds from what the test created, not from the predicate.
@@ -83,6 +86,43 @@ export function test_workspace_inputs_changed_retakes_each_observation_its_own_w
       [path.join(root, "absent")]: "missing",
     }),
     false,
+  );
+
+  // What two readers of one build saw is joined in either order.
+  const text = digest('packages: ["b/*"]\n');
+  const listing = "entries:0";
+  const link = "realpath:" + root;
+  for (const [left, right, expected] of [
+    [text, text, text],
+    [text, "file", text],
+    [text, link, text],
+    [listing, "directory", listing],
+    [listing, link, listing],
+    [link, "directory", link],
+    [link, "file", link],
+    [text, digest("{}"), "moved"],
+    [text, "missing", "moved"],
+    [text, "directory", "moved"],
+    [listing, "entries:1", "moved"],
+    [listing, "missing", "moved"],
+    [link, "realpath:" + packages, "moved"],
+    ["file", "missing", "moved"],
+    ["moved", text, "moved"],
+    ["moved", link, "moved"],
+  ] as const)
+    for (const order of [
+      [left, right],
+      [right, left],
+    ]) {
+      const joined: Record<string, string> = {};
+      for (const observed of order)
+        joinWorkspaceInput(joined, manifest, observed);
+      assert.deepEqual(joined, { [manifest]: expected }, order.join(" + "));
+    }
+  assert.equal(
+    workspaceInputsChanged({ [manifest]: "moved" }),
+    true,
+    "a contradiction never matches, whatever the file holds now",
   );
 
   const alias = path.join(root, "linked-member");

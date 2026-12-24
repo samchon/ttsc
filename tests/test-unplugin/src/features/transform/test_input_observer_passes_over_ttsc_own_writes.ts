@@ -4,8 +4,11 @@ import path from "node:path";
 
 import { pluginSourceProofStorage } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceProofStorage";
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
+import type { InputEntry } from "../../../../../packages/unplugin/src/core/observer/InputEntry";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
+import { createOwnWriteFilter } from "../../../../../packages/unplugin/src/core/observer/createOwnWriteFilter";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies the input observer passes over the writes ttsc itself makes for a
@@ -20,9 +23,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Register a project input, change it on disk without its own event, and emit
  *    events for a clock probe in the cache and a record move: neither rechecks,
  *    so the change stays unreported.
- * 2. Emit the input's own event: its owner reloads.
- * 3. Register an input that lies inside the cache, change it, and emit its event:
- *    a directory holding an input is still heard.
+ * 2. Emit the input's own event: its owner reloads. Register an input that lies
+ *    inside the cache, change it, and emit its event: a directory holding an
+ *    input is still heard.
+ * 3. Open over a cache that cannot be named, remove what blocks it, and emit a
+ *    write there before and after: only the later one is passed over.
+ * 4. Ask the filter itself for each place an input's two spellings can lie, and
+ *    count its visits of the inputs.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the actual createInputObserver through its watch seam over real temporary files, and reads the owners it reports.
  * @evidence contracts/testing.md#independent-expectations A change can only be reported by a recheck, so an unreported change proves the passed-over events rechecked nothing, and the input's own event proves the observer still hears it.
@@ -53,7 +60,7 @@ export async function test_input_observer_passes_over_ttsc_own_writes(): Promise
     for (const listener of emits) listener(eventType, file);
   };
   const settled = async (): Promise<string[][]> => {
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await observerWaves();
     return reports.splice(0);
   };
   try {
@@ -77,10 +84,13 @@ export async function test_input_observer_passes_over_ttsc_own_writes(): Promise
     emit("change", input);
     assert.deepEqual(await settled(), [[path.join(root, "owner")]]);
 
-    // 3. A directory holding an input is still heard.
+    // A directory holding an input is still heard.
     const inside = path.join(cache, "answers", "input.json");
     fs.mkdirSync(path.dirname(inside), { recursive: true });
     fs.writeFileSync(inside, "1\n");
+    // Answered for the inputs of now, which the next registration changes.
+    emit("change", path.join(cache, "identities", "clock-1-c.probe"));
+    assert.deepEqual(await settled(), []);
     observer.replace(path.join(root, "inside-owner"), [{ file: inside }]);
     assert.deepEqual(await settled(), []);
     fs.writeFileSync(inside, "2\n");
@@ -90,6 +100,103 @@ export async function test_input_observer_passes_over_ttsc_own_writes(): Promise
       [[path.join(root, "inside-owner")]],
       "the cache holding an input is not passed over",
     );
+  } finally {
+    await observer.dispose();
+  }
+  await assertLateCacheIsNamed();
+  assertEitherSpellingHoldsADirectory();
+}
+
+/**
+ * An input linked into a written directory lies there under its physical
+ * spelling only. Each directory's answer visits the inputs once until they
+ * change.
+ */
+function assertEitherSpellingHoldsADirectory(): void {
+  const root = path.resolve("/project");
+  const cache = path.join(root, "cache");
+  const records = path.join(root, "records");
+  const written = path.join(cache, "answer.json");
+  const outside = path.join(root, "input.json");
+  const inside = path.join(cache, "input.json");
+  let entries: { file: string; physical?: string }[] = [];
+  let visits = 0;
+  const filter = createOwnWriteFilter(() => {
+    visits += 1;
+    return entries as InputEntry[];
+  });
+  for (const [label, inputs, passed] of [
+    ["no input", [], true],
+    ["outside", [{ file: outside }], true],
+    ["outside twice", [{ file: outside, physical: outside }], true],
+    ["a sibling name", [{ file: `${cache}-other` }], true],
+    ["inside", [{ file: inside }], false],
+    ["linked from inside", [{ file: inside, physical: outside }], false],
+    ["linked into it", [{ file: outside, physical: inside }], false],
+    ["the second input", [{ file: outside }, { file: inside }], false],
+  ] as const) {
+    entries = [...inputs];
+    filter.inputsChanged();
+    visits = 0;
+    for (let event = 0; event < 3; ++event) {
+      assert.equal(filter.passesOver([records, cache], written), passed, label);
+      assert.equal(
+        filter.passesOver([records, cache], path.join(records, "a.json")),
+        true,
+        `${label}: the other directory`,
+      );
+      assert.equal(filter.passesOver([records, cache], outside), false, label);
+    }
+    assert.equal(visits, 2, `${label}: one visit per written directory`);
+  }
+}
+
+/**
+ * A file stands where the cache belongs while the observer opens, so the cache
+ * has no name yet. It has one once the file is gone, and no reopening says so.
+ */
+async function assertLateCacheIsNamed(): Promise<void> {
+  const root = fs.realpathSync.native(
+    TestProject.createProject({
+      "input.ts": "1",
+      "node_modules/.cache": "",
+      "package.json": "{}",
+    }),
+  );
+  const input = path.join(root, "input.ts");
+  const owner = path.join(root, "owner");
+  const blocked = path.join(root, "node_modules", ".cache");
+  const written = path.join(blocked, "ttsc", "identities", "0123.json");
+  assert.throws(() => pluginSourceProofStorage(root), /unsafe/);
+  const reports: string[][] = [];
+  let emit!: (eventType: string, file: string | null) => void;
+  const observer = createInputObserver(
+    ({ reload }) => reports.push([...reload]),
+    {
+      caseSensitive: () => process.platform !== "win32",
+      poll: () => ({ close: () => undefined }),
+      watch: (_root, listener) => {
+        emit = listener;
+        return { close: () => undefined };
+      },
+    },
+  );
+  try {
+    observer.open(root, false);
+    for (const [text, named] of [
+      ["2", false],
+      ["3", true],
+    ] as const) {
+      if (named) fs.rmSync(blocked);
+      observer.replace(owner, [{ file: input }]);
+      fs.writeFileSync(input, text);
+      emit("change", written);
+      await observerWaves();
+      assert.deepEqual(reports.splice(0), named ? [] : [[owner]]);
+    }
+    emit("change", input);
+    await observerWaves();
+    assert.deepEqual(reports, [[owner]]);
   } finally {
     await observer.dispose();
   }

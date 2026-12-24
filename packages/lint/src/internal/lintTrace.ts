@@ -28,12 +28,13 @@ let writer:
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The issue-defined opt-in uses supported native APIs without foreign mutation, expected-output generation or consumer special cases.
  * @evidence contracts/common.md#meaningful-documentation Native prose states disabled IO, failure effects, root lifetime, per-write closure and the distinction between observation and inferred starts.
  */
-export function beginLintTrace():
+export function beginLintTrace(
+  root: string | undefined = process.env.TTSC_E2E_TRACE,
+):
   | {
       record: (event: string, data: Record<string, unknown>) => void;
     }
   | undefined {
-  const root = process.env.TTSC_E2E_TRACE;
   if (!root) return undefined;
   try {
     if (!writer) {

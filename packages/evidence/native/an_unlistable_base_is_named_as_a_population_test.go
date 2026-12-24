@@ -25,7 +25,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestAnUnlistableBaseIsNamedAsAPopulation is a Go unit entry in the native test process; it calls resolvePopulationBase and the message builder on constructed values with no filesystem walk, consumer install or product host.
  */
 func TestAnUnlistableBaseIsNamedAsAPopulation(t *testing.T) {
-  root := filepath.Join(t.TempDir(), "project")
+  root := newMemoryProject("project", nil).root
   cause := errors.New("permission denied")
   declared := unlistableBaseProblem(resolvePopulationBase(root, "../documents"), "Markdown", cause)
   want := "Evidence graph could not walk Markdown root '../documents': permission denied. " +

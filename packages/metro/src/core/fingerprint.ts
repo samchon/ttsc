@@ -15,19 +15,22 @@
  * validation by wrapped Metro cache stores (`core/transformEvidence.ts`).
  * Adding or removing an included root file or editing a config source still
  * re-keys every module; source contents and per-module recorded inputs are
- * validated per result. The default full-fingerprint mode used by direct
- * callers and snapshot/diagnostic tests still hashes the complete observation:
+ * validated per result, so the static key reads neither. The default
+ * full-fingerprint mode used by direct callers and snapshot/diagnostic tests
+ * still hashes the complete observation:
  *
  * - **Project walk.** Every input file under the fingerprint roots (Metro's
  *   `projectRoot` plus the resolved tsconfig's directory when it lies outside),
  *   observed with the exact walk universe the `@ttsc/unplugin` transform core
  *   validates its own cache against.
  * - **Recorded transform inputs.** The host-owned reference graph
- *   (samchon/ttsc#718) reports each transform's derived inputs. Workers retain
- *   them under `node_modules/.cache/ttsc-metro`, compare their generation state
- *   with the exact main-process key baseline, and batch one durable write per
- *   delivered module. Directory-listing predicates retain their paths
- *   separately so the next full fingerprint captures the exact
+ *   (samchon/ttsc#718) reports each transform's derived inputs. A full-mode
+ *   recorder retains them under `node_modules/.cache/ttsc/metro/snapshot`,
+ *   compares their generation state with the exact main-process key baseline,
+ *   and batches one durable write per delivered module. A Metro worker records
+ *   none of them, only the delivered projects its key did not walk and a
+ *   volatile mark (samchon/ttsc#2680). Directory-listing predicates retain
+ *   their paths separately so the next full fingerprint captures the exact
  *   compiler-accessible files and directories, rather than reconstructing an
  *   earlier baseline after workers have run.
  *
@@ -64,8 +67,11 @@
  * - A recreated snapshot carries a fresh epoch id, so it can never alias a key
  *   from an older epoch whose recorded set is unknown.
  * - A plugin-declared volatile output (non-file inputs; unrepresentable in any
- *   file fingerprint) marks the snapshot volatile, which also folds a nonce
- *   until a later run records the volatile declaration gone.
+ *   file fingerprint) marks the snapshot volatile, which folds a nonce into the
+ *   full fingerprint until a later run records the volatile declaration gone.
+ *   The static key ignores the mark: the result's own evidence carries it, and
+ *   the wrapped cache stores neither write nor serve such a result, so the
+ *   other modules keep their entries.
  * - A recorded input that disappears hashes as a stable `missing` marker, so
  *   deletion and reappearance both move the key.
  * - In the default full-fingerprint mode a worker state that differs from the
@@ -76,6 +82,8 @@
  *   revalidate it against current facts on every read.
  */
 import {
+  ProcessOwner,
+  TsconfigReadTransaction,
   captureWatchInputBaseline,
   captureWatchInputFileBaseline,
   collectProjectInputHashSnapshot,
@@ -86,9 +94,12 @@ import {
   isWatchInputKeyBaseline,
   mergeMembershipPolicyOverlay,
   readProjectMembershipPolicy,
+  readProjectSelectionEntry,
+  readTsconfigReferences,
   readTsconfigSourceSnapshot,
   searchedReferencedProjects,
   selectReferencedProject,
+  walkProjectInputs,
   watchInputEvidenceMatchesBaseline,
 } from "@ttsc/unplugin/api";
 import type {
@@ -97,23 +108,35 @@ import type {
   TtscTransformFilesystemOperations,
   TtscWatchInput,
   TtscWatchInputBaseline,
+  TtscWatchInputFileBaseline,
   TtscWatchInputKeyBaseline,
 } from "@ttsc/unplugin/api";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { filesystemPathIdentityKey } from "ttsc/path-identity";
 
 import type { SnapshotReadOperations } from "./SnapshotReadOperations";
+import type { SnapshotWriteOperations } from "./SnapshotWriteOperations";
 import type { TtscMetroProjectView } from "./TtscMetroProjectView";
 
 /** Bumped when the snapshot JSON shape changes; mismatches read as corrupt. */
 const SNAPSHOT_VERSION = 7;
 
-/** Snapshot directory segments under the fingerprint base directory. */
-const SNAPSHOT_DIRECTORY = ["node_modules", ".cache", "ttsc-metro"];
+/**
+ * Snapshot directory segments under the fingerprint base directory. `ttsc
+ * clean` removes the parent, `metro`, with the recovery documents in it.
+ */
+const SNAPSHOT_DIRECTORY = [
+  "node_modules",
+  ".cache",
+  "ttsc",
+  "metro",
+  "snapshot",
+];
 
-/** Recovery-document prefix in the parent cache directory. */
-const UNHEALTHY_SNAPSHOT_PREFIX = "ttsc-metro.unhealthy-";
+/** Recovery-document prefix in the parent of the snapshot directory. */
+const UNHEALTHY_SNAPSHOT_PREFIX = "unhealthy-";
 
 /** Main snapshot file name (epoch id + compacted recorded inputs). */
 const MAIN_SNAPSHOT = "graph-inputs.json";
@@ -132,14 +155,35 @@ const CLAIMED_WORKER_SNAPSHOT_PREFIX = "graph-inputs.worker-claimed-";
  */
 const SNAPSHOT_LISTING_ATTEMPTS = 8;
 
+/** The wait between two passes, in which a compaction elsewhere can finish. */
+const SNAPSHOT_PAUSE_MS = 5;
+
 const HOST_SNAPSHOT_READ_OPERATIONS: SnapshotReadOperations = {
   existsSync: (file) => fs.existsSync(file),
   readFileSync: (file, encoding) => fs.readFileSync(file, encoding),
   readdirSync: (directory) => fs.readdirSync(directory),
+  pause: (milliseconds) => {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+  },
 };
 
 /** Directory lock serializing the one mutable main-snapshot rewrite. */
 const SNAPSHOT_COMPACTION_LOCK = "snapshot-compaction.lock";
+
+/** Prefix of a lock directory before it is published and after it is retired. */
+const SNAPSHOT_COMPACTION_PREFIX = ".snapshot-compaction-";
+
+/**
+ * The age at which a lock or a temp file belongs to nobody. A compaction takes
+ * seconds, and one that wakes up later finds its lock lost.
+ */
+const SNAPSHOT_LEFTOVER_AGE_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * How many recorded projects without a config the main snapshot keeps. Below
+ * it, a project that returns with its branch finds its results again.
+ */
+const ABSENT_PROJECT_LIMIT = 32;
 
 /** Complete owner record stored inside an atomically published lock. */
 const SNAPSHOT_COMPACTION_OWNER = "owner.json";
@@ -157,7 +201,7 @@ type NativeInputKind = keyof NonNullable<
 
 /** Union of the snapshot state readable on disk. */
 interface SnapshotState {
-  /** Native environment names read by delivered generations. */
+  /** Native environment names a full-mode recorder saw generations read. */
   environment: string[];
 
   /** Native version-one kinds to observe again for each recorded path. */
@@ -168,7 +212,7 @@ interface SnapshotState {
   /** Random epoch id minted when the main snapshot was created. */
   id: string;
 
-  /** Absolute paths of every recorded derived transform input. */
+  /** Absolute paths of the inputs a full-mode recorder retained. */
   files: string[];
 
   /**
@@ -226,7 +270,10 @@ interface SnapshotDocument {
   volatile: boolean;
 }
 
-/** Main-process input states that one Metro run's static key actually used. */
+/**
+ * What one Metro run's key observed in the main process. The static key leaves
+ * `inputs` and `staticInputs` empty, because no worker compares them.
+ */
 interface KeyBaselineDocument {
   /** Digests of the environment values the static key observed. */
   environment: Record<string, string>;
@@ -304,67 +351,13 @@ export function resolveFingerprintBase(
 }
 
 /**
- * The directories whose walk universes the fingerprint hashes. Implicit
- * selection searches from the base upward, so a config at the base uses that
- * walk and a config above it replaces the base walk with its own directory,
- * which contains the base. An explicit project inside the base uses the base
- * walk; one above the base replaces it; one elsewhere adds its directory. The
- * separate per-file project view can select a nested config below the base.
- * Matching the transform core's validation universe keeps the invariant simple:
- * everything it treats as an input is fingerprinted by the walk, the recorded
- * snapshot, or both.
+ * Roots covered by one selected project's static walk.
  *
- * @evidence contracts/common.md#principled-implementation
- *   The shared project resolver owns tsconfig selection; lexical path
- *   containment is separate from program membership.
- *   Blank explicit options mean implicit discovery. An in-root config avoids a
- *   duplicate whole-tree walk; a config above the base walks its own directory,
- *   which contains the base, instead of hashing the base subtree twice; an
- *   unrelated out-of-root config adds its directory because it can supply
- *   transform inputs.
- *
- * @evidence contracts/common.md#clear-and-simple-design
- *   Project selection delegates to the shared resolver and containment to
- *   projectViewRoots, separating config ownership from walk-root choice.
- *
- * @evidenceExclude contracts/performance.md#efficient-algorithms
- *   It delegates shared project discovery and computes at most two roots;
- *   traversal cost belongs to that resolver and the fingerprint operation.
- *
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   This mapping retains no discovery result between calls and coordinates
- *   no completed or in-flight computation.
- *
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
- *   Roots transfer to the caller; no retained state or handle is acquired.
- *
- * @evidence contracts/common.md#prohibited-implementation-shortcuts
- *   No fixture-specific roots or patched filesystem APIs are used.
- *
- * @evidence contracts/portability.md#os-neutral-implementation
- *   Node resolve and dirname handle Windows drives and POSIX roots. Lexical
- *   containment compares complete path components with only volume-root case
- *   normalization; it does not merge distinct native names by OS assumption.
- *
- * @evidence contracts/common.md#meaningful-documentation
- *   The native JSDoc explains walk roots, implicit selection and why outside
- *   configs extend coverage. Checked against the documentation skill:
- *   separate paragraphs state the contract and why its nonobvious boundary
- *   matters; field comments retain their own useful facts.
+ * A config at the base uses the base walk, and one above it replaces that walk
+ * with its own directory, which contains the base. An explicit project inside
+ * the base uses the base walk; one elsewhere adds its directory. A nested
+ * config selected implicitly for one file walks its own directory.
  */
-export function fingerprintRoots(
-  base: string,
-  explicitProject: string | undefined,
-): string[] {
-  const explicit = normalizedExplicitProject(explicitProject);
-  return projectViewRoots(
-    base,
-    resolveProjectTsconfig(base, explicit),
-    explicit,
-  );
-}
-
-/** Roots covered by one selected project's static walk. */
 function projectViewRoots(
   base: string,
   tsconfig: string,
@@ -393,12 +386,12 @@ function projectViewRoots(
     : [resolvedBase, directory];
 }
 
-/** One stable implicit-project view and the config graph that produced it. */
+/** One project view and the config graph that produced it. */
 interface TtscMetroFingerprintProjectView extends TtscMetroProjectView {
   readonly configSources: ReturnType<typeof readTsconfigSourceSnapshot>;
 }
 
-/** Stable routed projects plus every config candidate the map observed. */
+/** Routed projects plus every config candidate the map observed. */
 interface TtscMetroFingerprintProjectMap {
   readonly discoveryInputs: readonly string[];
   readonly projects: readonly TtscMetroFingerprintProjectView[];
@@ -465,6 +458,12 @@ export function resolveProjectView(props: {
   filename?: string;
   projectDiscoveryFilesystem?: TtscProjectDiscoveryFilesystem;
   projectRoot?: string;
+
+  /** Reads one searched config; omission reads it from the disk. */
+  readConfig?: typeof readProjectSelectionEntry;
+
+  /** Config readings of the caller's observation; omission reads afresh. */
+  configs?: TsconfigReadTransaction;
 }): TtscMetroProjectView {
   const base = resolveFingerprintBase(props.projectRoot);
   const explicitProject = normalizedExplicitProject(props.explicitProject);
@@ -480,9 +479,22 @@ export function resolveProjectView(props: {
     discovery === undefined
       ? resolveProjectTsconfig(start, explicitProject)
       : (discovery.file ?? path.resolve(process.cwd(), "tsconfig.json"));
+  // The view takes the policy its project was selected by, not another reading
+  // of the same configs (samchon/ttsc#2438).
+  const policies = new Map<
+    string,
+    ReturnType<typeof readProjectMembershipPolicy>
+  >();
+  const readConfig = props.readConfig ?? readProjectSelectionEntry;
   const selection =
     explicitProject === undefined && props.filename !== undefined
-      ? selectReferencedProject(path.resolve(props.filename), nearest)
+      ? selectReferencedProject(path.resolve(props.filename), nearest, {
+          readEntry: (config) => {
+            const entry = readConfig(config);
+            policies.set(config, entry.policy);
+            return entry;
+          },
+        })
       : { consulted: [], tsconfig: nearest };
   const tsconfig = selection.tsconfig;
   const discoveryInputs =
@@ -525,6 +537,9 @@ export function resolveProjectView(props: {
     compilerOptions: props.compilerOptions,
     discoveryInputs,
     explicitProject,
+    policy:
+      policies.get(tsconfig) ??
+      readProjectMembershipPolicy(tsconfig, props.configs),
     tsconfig,
   });
 }
@@ -535,9 +550,21 @@ function createProjectView(props: {
   compilerOptions?: Record<string, unknown>;
   discoveryInputs?: readonly TtscWatchInput[];
   explicitProject: string | undefined;
+
+  /**
+   * The config's policy, read from source. A long-lived worker cannot validate
+   * config contents from mtime and size, because a same-stamp rewrite is legal
+   * on coarse or restored filesystems.
+   */
+  policy: ReturnType<typeof readProjectMembershipPolicy>;
   tsconfig: string;
 }): TtscMetroProjectView {
-  const policy = membershipPolicy(props.tsconfig, props.compilerOptions);
+  // The caller overlay wins here exactly as it does for the compile.
+  const policy = mergeMembershipPolicyOverlay(
+    props.policy,
+    props.compilerOptions ?? {},
+    path.dirname(path.resolve(props.tsconfig)),
+  );
   return {
     base: props.base,
     discoveryInputs: props.discoveryInputs ?? [],
@@ -573,23 +600,6 @@ function captureProjectDiscoveryInput(
   };
 }
 
-/** Resolve one project policy from source rather than trusting metadata alone. */
-function membershipPolicy(
-  tsconfig: string,
-  compilerOptions?: Record<string, unknown>,
-): ReturnType<typeof readProjectMembershipPolicy> {
-  // The caller overlay wins here exactly as it does for the compile. Re-reading
-  // source is deliberate: a long-lived worker cannot validate config contents
-  // from mtime and size, because a same-stamp rewrite is legal on coarse or
-  // restored filesystems. `resolveProjectView` runs once per delivered module,
-  // and its result is shared by the batched recorder.
-  return mergeMembershipPolicyOverlay(
-    readProjectMembershipPolicy(tsconfig),
-    compilerOptions ?? {},
-    path.dirname(path.resolve(tsconfig)),
-  );
-}
-
 /**
  * Locate the tsconfig governing the project, mirroring the transform core's
  * discovery: an explicit `project` resolves against the working directory;
@@ -622,77 +632,77 @@ function normalizedExplicitProject(
     : explicitProject;
 }
 
-/** Resolve every implicit project whose files can be delivered below base. */
+/**
+ * Resolve every implicit project whose files can be delivered below base.
+ *
+ * One pass, because it proves nothing alone. The candidates, their existence,
+ * the config texts and the selected projects all enter the observation, and
+ * {@link computeProjectFingerprint} requires two equal ones. Policies,
+ * references and config texts come from one reading of each config
+ * (samchon/ttsc#2558).
+ */
 function fingerprintProjectViews(props: {
   compilerOptions?: Record<string, unknown>;
   explicitProject?: string;
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
+  readConfigText?: (file: string) => string;
 
   /** Delivered project configs an earlier static key did not walk. */
   recordedProjects: readonly string[];
 }): TtscMetroFingerprintProjectMap {
-  const primary = resolveProjectView(props);
+  const configs = new TsconfigReadTransaction(undefined, props.readConfigText);
+  const primary = resolveProjectView({ ...props, configs });
   if (primary.explicitProject !== undefined) {
     return {
       discoveryInputs: [primary.tsconfig],
-      projects: [stableFingerprintProjectView(primary, props.compilerOptions)],
+      projects: [withConfigSources(primary, configs)],
     };
   }
-  const firstMap = findProjectTsconfigs(
+  const map = findProjectTsconfigs(
     primary.base,
     props.projectDiscoveryFilesystem,
   );
-  if (!firstMap.complete) {
+  if (!map.complete) {
     throw new Error(
       "Unable to enumerate Metro's implicit TypeScript projects.",
     );
   }
-  const projects = [
-    stableFingerprintProjectView(primary, props.compilerOptions),
-  ];
+  const view = (tsconfig: string): TtscMetroFingerprintProjectView =>
+    withConfigSources(
+      createProjectView({
+        base: primary.base,
+        compilerOptions: props.compilerOptions,
+        explicitProject: undefined,
+        policy: readProjectMembershipPolicy(tsconfig, configs),
+        tsconfig,
+      }),
+      configs,
+    );
+  const projects = [withConfigSources(primary, configs)];
   const seenProjects = new Set<string>([snapshotPathKey(primary.tsconfig)]);
-  for (const tsconfig of firstMap.files) {
+  for (const tsconfig of map.files) {
     const resolved = path.resolve(tsconfig);
     const key = snapshotPathKey(resolved);
     if (seenProjects.has(key)) {
       continue;
     }
     seenProjects.add(key);
-    projects.push(
-      stableFingerprintProjectView(
-        createProjectView({
-          base: primary.base,
-          compilerOptions: props.compilerOptions,
-          explicitProject: undefined,
-          tsconfig: resolved,
-        }),
-        props.compilerOptions,
-      ),
-    );
+    projects.push(view(resolved));
   }
   // A solution config routes its files to the projects it references, and the
   // worker compiles those (samchon/ttsc#1397), so their configs and inputs
   // key the cache as well. The solution's own snapshot covers its list.
   for (const referenced of searchedReferencedProjects(
     projects.map((project) => project.tsconfig),
+    (config) => ({ references: readTsconfigReferences(config, configs) }),
   )) {
     const key = snapshotPathKey(referenced);
     if (!fs.existsSync(referenced) || seenProjects.has(key)) {
       continue;
     }
     seenProjects.add(key);
-    projects.push(
-      stableFingerprintProjectView(
-        createProjectView({
-          base: primary.base,
-          compilerOptions: props.compilerOptions,
-          explicitProject: undefined,
-          tsconfig: referenced,
-        }),
-        props.compilerOptions,
-      ),
-    );
+    projects.push(view(referenced));
   }
   // A worker compiles every delivered file under its nearest config, wherever
   // that lies, and the compiler does not report the include expansion that
@@ -704,37 +714,7 @@ function fingerprintProjectViews(props: {
       continue;
     }
     seenProjects.add(key);
-    projects.push(
-      stableFingerprintProjectView(
-        createProjectView({
-          base: primary.base,
-          compilerOptions: props.compilerOptions,
-          explicitProject: undefined,
-          tsconfig: recorded,
-        }),
-        props.compilerOptions,
-      ),
-    );
-  }
-  const secondMap = findProjectTsconfigs(
-    primary.base,
-    props.projectDiscoveryFilesystem,
-  );
-  const selectedAfter = resolveProjectView(props);
-  if (
-    !secondMap.complete ||
-    !sameProjectMap(firstMap.files, secondMap.files) ||
-    !sameProjectMap(firstMap.candidates, secondMap.candidates) ||
-    !samePath(primary.tsconfig, selectedAfter.tsconfig) ||
-    stableStringify(primary.discoveryInputs) !==
-      stableStringify(selectedAfter.discoveryInputs) ||
-    projects.some(
-      (project) =>
-        stableStringify(readTsconfigSourceSnapshot(project.tsconfig)) !==
-        stableStringify(project.configSources),
-    )
-  ) {
-    throw new Error("Metro's implicit TypeScript project map changed.");
+    projects.push(view(recorded));
   }
   const routedRoots = projects.map((project) => project.roots[0]!);
   // A project beside the base, referenced or recorded, also walks the base
@@ -756,7 +736,7 @@ function fingerprintProjectViews(props: {
     discoveryInputs: [
       ...new Set([
         ...primary.discoveryInputs.map((input) => input.file),
-        ...firstMap.candidates,
+        ...map.candidates,
         ...props.recordedProjects,
       ]),
     ].sort(),
@@ -785,38 +765,16 @@ function fingerprintProjectViews(props: {
   };
 }
 
-/** Read one implicit project's policy between equal complete config snapshots. */
-function stableFingerprintProjectView(
+/** Attach the complete config graph behind one project's policy. */
+function withConfigSources(
   project: TtscMetroProjectView,
-  compilerOptions?: Record<string, unknown>,
+  configs: TsconfigReadTransaction,
 ): TtscMetroFingerprintProjectView {
-  const before = readTsconfigSourceSnapshot(project.tsconfig);
-  const refreshed = createProjectView({
-    base: project.base,
-    compilerOptions,
-    explicitProject: project.explicitProject,
-    tsconfig: project.tsconfig,
-  });
-  const after = readTsconfigSourceSnapshot(project.tsconfig);
-  if (
-    before.some((entry) => entry.contents === null) ||
-    after.some((entry) => entry.contents === null) ||
-    stableStringify(before) !== stableStringify(after)
-  ) {
-    throw new Error("Unable to read a stable TypeScript project config graph.");
+  const configSources = readTsconfigSourceSnapshot(project.tsconfig, configs);
+  if (configSources.some((entry) => entry.contents === null)) {
+    throw new Error("Unable to read a TypeScript project config graph.");
   }
-  return { ...refreshed, configSources: after };
-}
-
-/** Whether two complete lexical config enumerations name the same paths. */
-function sameProjectMap(
-  left: readonly string[],
-  right: readonly string[],
-): boolean {
-  return (
-    left.length === right.length &&
-    left.every((entry, index) => samePath(entry, right[index]!))
-  );
+  return { ...project, configSources };
 }
 
 /** Equality of resolved lexical spellings, preserving distinct native names. */
@@ -847,20 +805,23 @@ function pathIsWithin(child: string, parent: string): boolean {
  * complete observation of routed projects, config sources and recorded inputs,
  * and retains the full baseline consumed by full-key snapshot comparisons.
  *
- * A successful call makes two complete observations of the routed projects,
- * config sources and recorded inputs. Work scales with their files and bytes;
- * it is paid at Metro's static-key boundary, not once per delivered module. The
- * run baseline retains exact hashes, identities and discovery predicates so a
- * worker can prove that its generation matches the state keyed here.
+ * A successful call makes two equal observations of everything the selected
+ * mode hashes, at Metro's static-key boundary and not once per delivered
+ * module. A full observation reads the bytes of every project file and recorded
+ * input, and its run baseline retains their hashes so a worker can prove that
+ * its generation matches the state keyed here. A static observation reads
+ * config text, names and native identities only. Its baseline names the
+ * projects the key walked, which is all a worker asks of it.
  *
  * @evidence contracts/common.md#principled-implementation
  *   The shared project walker/policy and input-state APIs supply real file,
  *   config, identity and recorded-input observations. Two complete
  *   observations must agree before Node sha256 publishes the key and immutable
- *   run baseline. Missing, volatile, incomplete or changing state yields
+ *   run baseline. Missing, tainted, incomplete or changing state yields
  *   randomBytes nonce, a required withdrawal of reuse rather than a successful
- *   stale fallback. Injected discovery changes observation only, not
- *   production results.
+ *   stale fallback. A volatile record withdraws the full key alone, because
+ *   per-result evidence refuses exactly the volatile results under the static
+ *   one. Injected discovery changes observation only, not production results.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   The entry point compares two observations and publishes their baseline;
@@ -868,10 +829,13 @@ function pathIsWithin(child: string, parent: string): boolean {
  *   Nonreusable state has one nonce exit rather than partial-success keys.
  *
  * @evidence contracts/performance.md#efficient-algorithms
- *   Two observations scan project files and recorded inputs, with time driven
- *   by their bytes and config graph size. Overlapping lexical project walks
- *   are excluded by routed roots; maps deduplicate config sources. Exact
- *   content observations are necessary because timestamps do not prove state.
+ *   Two static observations follow the directory walk and config graph: one
+ *   identity per admitted file and no source or recorded input read. Two full
+ *   observations also read project files and recorded inputs, with time driven
+ *   by their bytes; exact content is necessary there because timestamps do not
+ *   prove state. Overlapping lexical project walks are excluded by routed
+ *   roots. An observation reads each config once, whatever the number of
+ *   projects that extend or reference it.
  *
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The full fingerprint shares transforms only for equal options, config
@@ -879,11 +843,12 @@ function pathIsWithin(child: string, parent: string): boolean {
  *   exact compiler-accessible entry listings. The static-key mode shares the
  *   project-wide prefix for equal config contents, root membership, identities
  *   and snapshot epoch; per-result evidence later validates each module's
- *   source, recorded input and environment facts. Volatile, tainted or
- *   unstable observations take a fresh nonce; a run baseline must be immutable
- *   before workers can claim its coverage. Recorded environment names
- *   contribute digests of their current values in full mode; the first
- *   and second observations sort native environment keys when names exist.
+ *   source, recorded input, environment and volatility facts. Tainted or
+ *   unstable observations take a fresh nonce, as volatile ones do in full mode;
+ *   a run baseline must be immutable before workers can claim its coverage.
+ *   Recorded environment names contribute digests of their current values in
+ *   full mode; the first and second observations sort native environment keys
+ *   when names exist.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Observation maps are local to key computation and are released on return.
@@ -922,13 +887,17 @@ export function computeProjectFingerprint(props: {
   projectRoot?: string;
   inputFilesystem?: TtscTransformFilesystemOperations;
 
+  /** Reads one config's UTF-8 text, or throws; the disk when omitted. */
+  readConfigText?: (file: string) => string;
+
   /** Private identity transported from `withTtsc` to this Metro run. */
   runId?: string;
 
   /**
    * Hash only project-wide inputs (config sources, root membership, snapshot
-   * epoch) for Metro's static transformer key, leaving per-file source contents
-   * and recorded module inputs to result evidence validation in cache stores.
+   * epoch) for Metro's static transformer key. Per-file source contents,
+   * recorded module inputs and volatile outputs are left, unread, to result
+   * evidence validation in cache stores.
    */
   staticKey?: boolean;
 }): string {
@@ -940,11 +909,13 @@ export function computeProjectFingerprint(props: {
       throw new Error("Metro's project fingerprint changed while observed.");
     }
     if (props.runId !== undefined) {
+      // A worker under the static key asks only which projects it walked, so
+      // each worker need not parse a list of every project file.
       writeKeyBaseline(
         base,
         props.runId,
-        after.inputs,
-        after.staticInputs,
+        props.staticKey === true ? {} : after.inputs,
+        props.staticKey === true ? [] : after.staticInputs,
         after.environment,
         after.projects,
       );
@@ -974,11 +945,19 @@ function observeProjectFingerprint(props: {
   projectDiscoveryFilesystem?: TtscProjectTreeDiscoveryFilesystem;
   projectRoot?: string;
   inputFilesystem?: TtscTransformFilesystemOperations;
+  readConfigText?: (file: string) => string;
   staticKey?: boolean;
 }): ProjectFingerprintObservation {
   const base = resolveFingerprintBase(props.projectRoot);
+  const staticKey = props.staticKey === true;
   const snapshot = readSnapshotState(base);
-  if (snapshot === undefined || snapshot.volatile || snapshot.tainted) {
+  if (
+    snapshot === undefined ||
+    snapshot.tainted ||
+    // Under the static key a volatile result's own evidence keeps it out of
+    // the cache stores, so it withdraws no other module's reuse.
+    (snapshot.volatile && !staticKey)
+  ) {
     throw new Error("Metro's recorded transform snapshot is not reusable.");
   }
   // Judge the fingerprint's walk by the same configuration the compile does.
@@ -1022,8 +1001,8 @@ function observeProjectFingerprint(props: {
     string,
     { contents: string; identity: string }
   >();
-  // Both observations still prove the complete baseline. Materialize only
-  // the projection consumed by this key. stableStringify sorts its keys (#2187).
+  // Only the projection this key consumes. stableStringify sorts its keys, and
+  // the two observations compare it together with `inputs` (#2187).
   const projectFingerprints: Array<
     {
       root: string;
@@ -1038,7 +1017,7 @@ function observeProjectFingerprint(props: {
       ? new Map<string, { signature: string; hash: string }>()
       : undefined;
   for (const candidate of projectMap.discoveryInputs) {
-    addDiscoveryBaselineInput(
+    addFilePredicateInput(
       inputs,
       candidate,
       staticInputs,
@@ -1047,22 +1026,57 @@ function observeProjectFingerprint(props: {
   }
   for (const project of projectMap.projects) {
     for (const source of project.configSources) {
-      const existing = configSources.get(source.path);
-      if (existing !== undefined && existing.contents !== source.contents) {
-        throw new Error("A TypeScript config changed during fingerprinting.");
-      }
-      const baseline = addBaselineInput(
-        inputs,
-        source.path,
-        baselineFor(source.path),
-        staticInputs,
-      );
+      // Projects that share a config also share its one reading.
+      if (configSources.has(source.path)) continue;
+      const baseline = staticKey
+        ? addFilePredicateInput(
+            inputs,
+            source.path,
+            staticInputs,
+            observation.candidate(source.path),
+          )
+        : addBaselineInput(
+            inputs,
+            source.path,
+            baselineFor(source.path),
+            staticInputs,
+          );
       configSources.set(source.path, {
         contents: source.contents!,
         identity: baseline.identity,
       });
     }
     for (const root of project.roots) {
+      if (staticKey) {
+        const walked = walkProjectInputs(
+          root,
+          observation.filesystem,
+          project.walkPolicy,
+        );
+        if (!walked.complete) {
+          throw new Error("Unable to read a complete Metro project walk.");
+        }
+        const membership: Record<string, string> = Object.create(null);
+        for (const file of walked.files) {
+          // The listing itself proved a regular file, so its name and native
+          // identity are all the key needs of it.
+          membership[path.relative(root, file)] = addFilePredicateInput(
+            inputs,
+            file,
+            staticInputs,
+            {
+              fileExists: true,
+              identity: observation.identities.resolve(file).key,
+            },
+          ).identity;
+        }
+        projectFingerprints.push({
+          root,
+          tsconfig: project.tsconfig,
+          membership,
+        });
+        continue;
+      }
       const snapshot = collectProjectInputHashSnapshot(
         root,
         observation.identities,
@@ -1073,13 +1087,8 @@ function observeProjectFingerprint(props: {
       if (!snapshot.complete) {
         throw new Error("Unable to read a complete Metro project walk.");
       }
-      const projection: (typeof projectFingerprints)[number] = {
-        root,
-        tsconfig: project.tsconfig,
-        ...(props.staticKey
-          ? { membership: Object.create(null) }
-          : { inputs: Object.create(null) }),
-      };
+      const hashes: Record<string, { hash: string; identity: string }> =
+        Object.create(null);
       for (const [key, expected] of Object.entries(snapshot.hashes)) {
         const file = path.resolve(root, key);
         const baseline = addBaselineInput(
@@ -1091,15 +1100,13 @@ function observeProjectFingerprint(props: {
         if (baseline.hostHash !== expected) {
           throw new Error("A Metro project input changed while fingerprinted.");
         }
-        if ("membership" in projection)
-          projection.membership[key] = baseline.identity;
-        else
-          projection.inputs[key] = {
-            hash: expected,
-            identity: baseline.identity,
-          };
+        hashes[key] = { hash: expected, identity: baseline.identity };
       }
-      projectFingerprints.push(projection);
+      projectFingerprints.push({
+        root,
+        tsconfig: project.tsconfig,
+        inputs: hashes,
+      });
     }
   }
   const environment = captureEnvironmentDigests(
@@ -1108,24 +1115,22 @@ function observeProjectFingerprint(props: {
   );
   // A plugin's Go source is a recorded input like any other, but no one
   // path's state stands for the files below it, so the key carries its state
-  // (samchon/ttsc#1487).
-  const recorded:
-    | Record<
-        string,
-        {
-          hash: string;
-          identity: string;
-          tree?: string | null;
-          accessibleEntries?: TtscWatchInputBaseline["accessibleEntries"];
-          nativePredicates?: TtscWatchInputBaseline["nativePredicates"];
-        }
-      >
-    | undefined = props.staticKey ? undefined : {};
-  for (const file of snapshot.files) {
+  // (samchon/ttsc#1487). The static key carries no recorded input: each
+  // result's evidence proves its own.
+  const recorded: Record<
+    string,
+    {
+      hash: string;
+      identity: string;
+      tree?: string | null;
+      accessibleEntries?: TtscWatchInputBaseline["accessibleEntries"];
+      nativePredicates?: TtscWatchInputBaseline["nativePredicates"];
+    }
+  > = {};
+  for (const file of staticKey ? [] : snapshot.files) {
     // The project's plugin cache records prove a plugin tree, so a Metro
     // worker does not read its sources and the SDK again (samchon/ttsc#1725).
     const baseline = addBaselineInput(inputs, file, baselineFor(file));
-    if (recorded === undefined) continue;
     recorded[snapshotPathKey(file)] = {
       hash: baseline.hostHash,
       identity: baseline.identity,
@@ -1145,10 +1150,9 @@ function observeProjectFingerprint(props: {
     fingerprint: {
       configSources: sortedConfigSources,
       projects: projectFingerprints,
-      snapshot:
-        recorded === undefined
-          ? { id: snapshot.id }
-          : { id: snapshot.id, inputs: recorded, environment },
+      snapshot: staticKey
+        ? { id: snapshot.id }
+        : { id: snapshot.id, inputs: recorded, environment },
     },
     environment,
     inputs,
@@ -1298,17 +1302,17 @@ function addBaselineInput(
   return baseline;
 }
 
-/** Add the stable file predicate used by the project-map traversal. */
-function addDiscoveryBaselineInput(
+/**
+ * Add a path the key covers by name: a candidate of the project-map traversal,
+ * and under the static key also a config source or an admitted project file.
+ */
+function addFilePredicateInput(
   inputs: Record<string, TtscWatchInputKeyBaseline>,
   file: string,
   staticInputs: Set<string>,
-  observed: ReturnType<typeof captureWatchInputFileBaseline>,
-): void {
+  observed: TtscWatchInputFileBaseline,
+): TtscWatchInputKeyBaseline {
   const key = snapshotPathKey(file);
-  if (observed === undefined) {
-    throw new Error("Unable to read a stable Metro project candidate.");
-  }
   const existing = inputs[key];
   if (
     existing !== undefined &&
@@ -1317,8 +1321,8 @@ function addDiscoveryBaselineInput(
   ) {
     throw new Error("A Metro project candidate changed while observed.");
   }
-  inputs[key] = existing ?? observed;
   staticInputs.add(key);
+  return (inputs[key] = existing ?? observed);
 }
 
 /**
@@ -1349,10 +1353,18 @@ function nonce(): string {
  * Compaction reads the accumulated worker and recovery documents and unions
  * their recorded paths. Workers have unique names; completed observations are
  * published before removal. Locked claimed files remain until a later retry.
- * Old temporary files and run baselines are swept, but recorded input paths
- * accumulate in the main snapshot and dead-owner election directories remain to
- * prevent delayed contenders from moving a newer lock. Those populations are
- * not bounded by a fixed retention budget in this implementation.
+ * Old temporary files, run baselines and dead-owner election directories are
+ * swept by age. The main snapshot of a Metro run holds the delivered projects
+ * outside its walk: every one whose config exists, because dropping it would
+ * move the key of an unchanged project, and at most {@link ABSENT_PROJECT_LIMIT}
+ * whose config is gone. More absent ones are all dropped under a new epoch, so
+ * one that returns with other root files reaches no result stored before
+ * (samchon/ttsc#2680). The inputs a full-mode recorder retains are kept, since
+ * that mode's key reads them.
+ *
+ * `operations` is the write boundary of the compaction; the default writes
+ * through `node:fs`, and a test passes its own to record the directory after
+ * each change a concurrent reader could meet.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Node filesystem APIs atomically publish complete snapshot documents and a
@@ -1379,9 +1391,10 @@ function nonce(): string {
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Preparation owns its compaction lock and retires it in finally. Claimed
  *   workers and recovery files are removed after publication; failed removals
- *   stay represented for retry. Temporary files and baselines have age sweeps,
- *   but cumulative input paths and stale-owner election records have no fixed
- *   bound. Removing these without a generation protocol could erase evidence.
+ *   stay represented for retry. Temporary files, unpublished, retired and
+ *   recovered lock directories and baselines have age sweeps. Recorded projects
+ *   are bounded by the configs that exist and a fixed number of absent ones;
+ *   dropping those rotates the epoch, so no evidence is erased under a key.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Retries serve locked-file/recovery contracts rather than masking an
@@ -1390,7 +1403,7 @@ function nonce(): string {
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Node join, mkdir, rename and rm implement native cache paths.
  *   Windows-locked files remain represented for a later removal attempt; only
- *   a definite process-query absence permits dead-owner recovery. No shell
+ *   a definite process-query absence or a day permits lock recovery. No shell
  *   process checks or patched fs methods are used.
  *
  * @evidence contracts/common.md#meaningful-documentation
@@ -1400,7 +1413,10 @@ function nonce(): string {
  *   nonobvious boundary matters; field comments retain their own useful
  *   facts.
  */
-export function prepareSnapshot(projectRoot: string | undefined): string {
+export function prepareSnapshot(
+  projectRoot: string | undefined,
+  operations: SnapshotWriteOperations = fs,
+): string {
   const base = resolveFingerprintBase(projectRoot);
   const runId = randomBytes(16).toString("hex");
   let reusable = true;
@@ -1415,7 +1431,7 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
     version: SNAPSHOT_VERSION,
     volatile: false,
   };
-  let releaseCompactionLock: (() => void) | undefined;
+  let compactionLock: SnapshotCompactionLock | undefined;
   try {
     // A nonexistent base can never be a working Metro setup (Metro verifies
     // the project root exists), so preparing a snapshot there would only
@@ -1424,9 +1440,10 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
       return runId;
     }
     const directory = snapshotDirectory(base);
-    fs.mkdirSync(directory, { recursive: true });
-    releaseCompactionLock = acquireSnapshotCompactionLock(directory);
-    if (releaseCompactionLock === undefined) {
+    operations.mkdirSync(directory, { recursive: true });
+    const held = acquireSnapshotCompactionLock(directory, operations);
+    compactionLock = held;
+    if (held === undefined) {
       // Another Metro config process is already rewriting the mutable main
       // snapshot. It owns all pending worker documents, while this run takes a
       // private nonce and therefore cannot reuse or publish under a stale key.
@@ -1435,7 +1452,7 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
     // Read the worker files strictly before the main file (see the module doc
     // comment). The lock keeps another compactor from claiming or deleting a
     // file during these reads, and a vanished name still forces a fresh listing.
-    claimWorkerFiles(directory);
+    claimWorkerFiles(directory, operations);
     const recovery = readUnhealthySnapshots(base);
     const workers = readWorkerFiles(directory);
     if (!recovery.readable || !workers.readable) {
@@ -1486,7 +1503,16 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
         accessibleEntries.add(file);
       }
     }
+    // A key walks a recorded project only while its config exists, so an absent
+    // one adds nothing to a key. It may still return with other root files, and
+    // a result stored before that names none of them. Forgetting it therefore
+    // takes a new epoch. That costs this start nothing: more absent ones than
+    // last time means a project left the key, which moved anyway.
+    const absent = [...projects].filter((project) => !fs.existsSync(project));
+    const forgetting = absent.length > ABSENT_PROJECT_LIMIT;
+    if (forgetting) for (const project of absent) projects.delete(project);
     const recovering =
+      forgetting ||
       unhealthySnapshots.has(base) ||
       recovery.paths.length !== 0 ||
       recovery.corruptPaths.length !== 0;
@@ -1506,17 +1532,18 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
       version: SNAPSHOT_VERSION,
       volatile,
     };
-    writeSnapshotDocument(path.join(directory, MAIN_SNAPSHOT), pending);
+    held.publish(path.join(directory, MAIN_SNAPSHOT), pending);
     for (const file of [
       ...workers.paths.filter(isClaimedWorkerSnapshot),
       ...workers.corruptPaths.filter(isClaimedWorkerSnapshot),
       ...recovery.paths,
       ...recovery.corruptPaths,
-      ...listTemporaryFiles(directory),
+      ...listSnapshotLeftovers(directory),
       ...listExpiredKeyBaselines(directory),
     ]) {
+      held.assert();
       try {
-        fs.rmSync(file, { force: true });
+        operations.rmSync(file, { force: true, recursive: true });
       } catch {
         // A locked file stays for a later compaction. The main snapshot names
         // claimed workers it merged, so readers do not replay them.
@@ -1539,9 +1566,9 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
       // can. No consumer may turn that token into a reusable cache key.
     }
   } finally {
-    if (releaseCompactionLock !== undefined) {
+    if (compactionLock !== undefined) {
       try {
-        releaseCompactionLock();
+        compactionLock.release();
       } catch {
         reusable = false;
         try {
@@ -1555,6 +1582,28 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
   return reusable ? runId : `${NON_REUSABLE_RUN_PREFIX}${runId}`;
 }
 
+/** The compaction lock while its holder rewrites the main snapshot. */
+interface SnapshotCompactionLock {
+  /**
+   * Throw once another process took the lock. A holder that slept calls it
+   * directly before each file it removes. A takeover between the call and that
+   * one removal does no harm: the names of merged files are unique, and what
+   * they recorded is in the successor's document or in what this holder keeps.
+   */
+  assert: () => void;
+
+  /**
+   * Replace `file` with `document`, or throw when the lock is no longer this
+   * holder's. The document is written inside the lock directory and renamed
+   * from there. Losing the lock moves that directory away, so a holder that
+   * slept until then has nothing left to rename.
+   */
+  publish: (file: string, document: SnapshotDocument) => void;
+
+  /** Retire the lock, or throw when it is no longer this holder's. */
+  release: () => void;
+}
+
 /**
  * Acquire the process-shared lock for the mutable main snapshot.
  *
@@ -1563,37 +1612,43 @@ export function prepareSnapshot(projectRoot: string | undefined): string {
  * degrades immediately to a nonce. The owner retires the directory atomically
  * after every success or failure path has persisted its verdict.
  *
- * A lock is reaped only when its recorded process is proven gone. An owner that
- * died and whose process id now belongs to a live process, or a lock with an
- * unreadable owner record, is treated as held: every run that meets it takes a
- * nonce key and no reuse is lost silently, but the cache stays unusable until
- * that process exits or
- * `node_modules/.cache/ttsc-metro/snapshot-compaction.lock` is deleted by hand.
- * Readers also treat a held lock as unsettled state.
+ * A lock is reaped as soon as its recorded owner is gone (`ProcessOwner.gone`),
+ * and otherwise once it is a day old, long after any compaction. Three owners
+ * cannot be judged by asking: one whose process table lies elsewhere, because
+ * two containers can share the volume (samchon/ttsc#2521), one whose process id
+ * now belongs to a live process, where the system does not tell when a process
+ * started, and one whose record a power loss damaged (samchon/ttsc#2645). An
+ * owner that still wakes up after a day finds its lock lost before it replaces
+ * the main snapshot or removes a file, keeps what it merged in a recovery
+ * document and reports its run as non-reusable.
+ *
+ * Until a lock is reaped, every run that meets it takes a nonce key, and
+ * readers treat it as unsettled state.
  */
 function acquireSnapshotCompactionLock(
   directory: string,
-): (() => void) | undefined {
+  operations: SnapshotWriteOperations,
+): SnapshotCompactionLock | undefined {
   const lock = path.join(directory, SNAPSHOT_COMPACTION_LOCK);
   const token = randomBytes(16).toString("hex");
   const candidate = path.join(
     directory,
-    `.snapshot-compaction-${process.pid.toString(36)}-${token}`,
+    `${SNAPSHOT_COMPACTION_PREFIX}${process.pid.toString(36)}-${token}`,
   );
   let candidateCreated = false;
   try {
-    fs.mkdirSync(candidate);
+    operations.mkdirSync(candidate);
     candidateCreated = true;
-    fs.writeFileSync(
+    operations.writeFileSync(
       path.join(candidate, SNAPSHOT_COMPACTION_OWNER),
-      JSON.stringify({ pid: process.pid, token }),
+      JSON.stringify({ owner: ProcessOwner.name(), token }),
       "utf8",
     );
     if (fs.existsSync(lock)) {
       reapDeadSnapshotCompactionLock(lock);
       return undefined;
     }
-    fs.renameSync(candidate, lock);
+    operations.renameSync(candidate, lock);
     candidateCreated = false;
   } catch (error) {
     if (fs.existsSync(lock)) {
@@ -1603,31 +1658,51 @@ function acquireSnapshotCompactionLock(
     throw error;
   } finally {
     if (candidateCreated) {
-      fs.rmSync(candidate, { force: true, recursive: true });
+      operations.rmSync(candidate, { force: true, recursive: true });
     }
   }
-  return () => {
-    const owner = readSnapshotCompactionOwner(lock);
-    if (owner?.pid !== process.pid || owner.token !== token) {
+  const assert = (): void => {
+    if (readSnapshotCompactionOwner(lock)?.token !== token) {
       throw new Error("Metro snapshot compaction lock ownership changed.");
     }
-    const retired = path.join(
-      directory,
-      `.snapshot-compaction-released-${token}`,
-    );
-    fs.renameSync(lock, retired);
-    try {
-      fs.rmSync(retired, { force: true, recursive: true });
-    } catch {
-      // A retired owner cannot block or be confused with the fixed lock name.
-    }
+  };
+  return {
+    assert,
+    publish: (file, document) =>
+      writeSnapshotDocument(file, document, operations, {
+        temp: path.join(lock, pendingSnapshotName(token)),
+        // A lock lost before the write leaves the document in the directory of
+        // the successor, where only this check stops the rename.
+        permit: assert,
+      }),
+    release: () => {
+      assert();
+      const retired = path.join(
+        directory,
+        `${SNAPSHOT_COMPACTION_PREFIX}released-${token}`,
+      );
+      operations.renameSync(lock, retired);
+      try {
+        operations.rmSync(retired, { force: true, recursive: true });
+      } catch {
+        // A retired owner cannot block or be confused with the fixed lock name.
+      }
+    },
   };
 }
 
-/** Read a complete lock owner; malformed state remains a conservative lock. */
+/** The name of a holder's unpublished document inside its lock directory. */
+function pendingSnapshotName(token: string): string {
+  return `main-${token}.json`;
+}
+
+/**
+ * Read a complete lock owner; malformed state remains a conservative lock. An
+ * earlier version recorded the pid alone, which is a valid owner name too.
+ */
 function readSnapshotCompactionOwner(
   lock: string,
-): { pid: number; token: string } | undefined {
+): { owner: string; token: string } | undefined {
   try {
     const value: unknown = JSON.parse(
       fs.readFileSync(path.join(lock, SNAPSHOT_COMPACTION_OWNER), "utf8"),
@@ -1635,12 +1710,13 @@ function readSnapshotCompactionOwner(
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return undefined;
     }
-    const owner = value as Record<string, unknown>;
-    return Number.isSafeInteger(owner.pid) &&
-      (owner.pid as number) > 0 &&
-      typeof owner.token === "string" &&
-      /^[a-f0-9]{32}$/.test(owner.token)
-      ? { pid: owner.pid as number, token: owner.token }
+    const record = value as Record<string, unknown>;
+    const owner =
+      typeof record.pid === "number" ? String(record.pid) : record.owner;
+    return typeof owner === "string" &&
+      typeof record.token === "string" &&
+      /^[a-f0-9]{32}$/.test(record.token)
+      ? { owner, token: record.token }
       : undefined;
   } catch {
     return undefined;
@@ -1648,78 +1724,85 @@ function readSnapshotCompactionOwner(
 }
 
 /**
- * Remove a lock whose recorded process is proven dead.
+ * Remove a lock whose recorded owner is gone, or that is a day old.
  *
- * The dead owner's random token also names its quarantine. At most one
- * contender can move the fixed lock there. The quarantine remains as a tiny
- * election record, so a delayed contender can never move a newer owner's lock
- * after the first contender has recovered the fixed name.
+ * The dead owner's random token also names its quarantine, and the lock's own
+ * identity does where no owner can be read. At most one contender can move the
+ * fixed lock there. The quarantine remains for a day as a tiny election record,
+ * so a delayed contender cannot move a newer owner's lock after the first
+ * contender has recovered the fixed name. A document the owner left unpublished
+ * is removed from it.
  */
 function reapDeadSnapshotCompactionLock(lock: string): void {
-  const owner = readSnapshotCompactionOwner(lock);
-  if (owner === undefined || processIsAlive(owner.pid)) return;
-  const quarantine = path.join(
-    path.dirname(lock),
-    `.snapshot-compaction-stale-${owner.token}`,
-  );
   try {
+    const record = readSnapshotCompactionOwner(lock);
+    const stats = fs.lstatSync(lock, { bigint: true });
+    if (
+      Number(stats.mtimeMs) >= Date.now() - SNAPSHOT_LEFTOVER_AGE_MS &&
+      (record === undefined || !ProcessOwner.gone(record.owner))
+    )
+      return;
+    const quarantine = path.join(
+      path.dirname(lock),
+      `${SNAPSHOT_COMPACTION_PREFIX}stale-${record?.token ?? `${stats.ino}-${stats.mtimeNs}`}`,
+    );
     fs.renameSync(lock, quarantine);
+    // The rename keeps the lock's own time, and the record's day starts now.
+    const now = new Date();
+    fs.utimesSync(quarantine, now, now);
+    if (record !== undefined)
+      fs.rmSync(path.join(quarantine, pendingSnapshotName(record.token)), {
+        force: true,
+      });
   } catch {
-    // Another contender recovered this owner, or the lock changed after read.
+    // Another contender recovered this lock, it changed after the read, or the
+    // document is locked and stays in the quarantine.
   }
 }
 
 /**
- * Treat every process-query failure except a definite missing PID as live.
- *
- * Signal zero still reaches a Linux zombie, a process that exited and only
- * waits for its parent to collect it; a parent that never collects, such as a
- * container's PID 1 that is not an init, keeps it indefinitely. Its `/proc`
- * status marks it dead once it is the process's last thread (a leader whose own
- * thread exited reads as a zombie while its other threads run), and it keeps
- * its id until collected, so a live process is never mistaken for it.
+ * What killed processes left, swept at compaction: temp files of the atomic
+ * writer, those of recovery documents in the parent directory, and lock
+ * directories that were never published, already retired or recovered. Only
+ * entries older than a day qualify: a young one may belong to a live process in
+ * a concurrently running Metro instance, and deleting its temp file mid-write
+ * would silently drop its recordings.
  */
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-  if (process.platform !== "linux") return true;
-  let status: string;
-  try {
-    status = fs.readFileSync(`/proc/${pid}/status`, "utf8");
-  } catch {
-    return true;
-  }
-  const state = /^State:\s*(\S)/m.exec(status)?.[1];
-  const threads = /^Threads:\s*(\d+)/m.exec(status)?.[1];
-  return !((state === "Z" || state === "X") && threads === "1");
-}
-
-/**
- * Crash-leftover temp files from the atomic writer, swept at compaction. Only
- * files older than a day qualify: a young temp file may belong to a live writer
- * in a concurrently running Metro instance, and deleting it mid-write would
- * silently drop that writer's recordings.
- */
-function listTemporaryFiles(directory: string): string[] {
-  const horizon = Date.now() - 24 * 60 * 60 * 1000;
-  try {
-    return fs
-      .readdirSync(directory)
-      .filter((name) => name.endsWith(".tmp"))
-      .map((name) => path.join(directory, name))
+function listSnapshotLeftovers(directory: string): string[] {
+  const horizon = Date.now() - SNAPSHOT_LEFTOVER_AGE_MS;
+  const list = (
+    parent: string,
+    selects: (name: string) => boolean,
+  ): string[] => {
+    let names: string[];
+    try {
+      names = fs.readdirSync(parent);
+    } catch {
+      return [];
+    }
+    return names
+      .filter(selects)
+      .map((name) => path.join(parent, name))
       .filter((file) => {
         try {
-          return fs.statSync(file).mtimeMs < horizon;
+          return fs.lstatSync(file).mtimeMs < horizon;
         } catch {
           return false;
         }
       });
-  } catch {
-    return [];
-  }
+  };
+  return [
+    ...list(
+      directory,
+      (name) =>
+        name.endsWith(".tmp") || name.startsWith(SNAPSHOT_COMPACTION_PREFIX),
+    ),
+    ...list(
+      path.dirname(directory),
+      (name) =>
+        name.startsWith(UNHEALTHY_SNAPSHOT_PREFIX) && name.endsWith(".tmp"),
+    ),
+  ];
 }
 
 /** Old run baselines that cannot belong to an ordinary live Metro session. */
@@ -1752,12 +1835,13 @@ function listExpiredKeyBaselines(directory: string): string[] {
  * concurrent compaction keeps renaming worker files so the listing never
  * settles or a compaction lock stays held.
  *
- * `operations` is the read boundary (existence, listing, file text); the
- * default reads the real filesystem, and a test passes its own to interleave a
- * compaction with a listing. A pass is retried at most
- * {@link SNAPSHOT_LISTING_ATTEMPTS} (8) times with a 5 ms pause between passes,
- * so a held lock costs a call at most about 40 ms before the state is reported
- * untrusted; the retry is bounded and holds no resource between passes.
+ * `operations` is the read boundary (existence, listing, file text and the
+ * pause between passes); the default reads the real filesystem, and a test
+ * passes its own to interleave a compaction with a listing. A pass is retried
+ * at most {@link SNAPSHOT_LISTING_ATTEMPTS} (8) times with a 5 ms pause between
+ * passes, so a held lock costs a call at most about 40 ms before the state is
+ * reported untrusted; the retry is bounded and holds no resource between
+ * passes.
  *
  * The result contains sorted absolute file and tree paths, the epoch identity,
  * and tainted/volatile flags. It reads persisted evidence without revalidating
@@ -1832,7 +1916,7 @@ export function readSnapshotState(
         return state;
       }
     }
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    operations.pause(SNAPSHOT_PAUSE_MS);
   }
   return undefined;
 }
@@ -1917,10 +2001,11 @@ function readSnapshotStateOnce(
 }
 
 /**
- * Recorder held by each Metro worker. It persists every derived watch input and
- * any volatile declaration, compares compiler-generation evidence with the
- * matching main-process run baseline, and marks any temporal mismatch tainted.
- * A clean transform also writes a document so it can clear a volatile
+ * Recorder held by each Metro worker. It persists the delivered projects its
+ * key did not walk and any volatile declaration. In the default full mode it
+ * also persists every derived watch input, compares compiler-generation
+ * evidence with the matching main-process run baseline, and marks any mismatch
+ * tainted. A clean transform also writes a document so it can clear a volatile
  * declaration from an earlier run. The first mismatch seals that document.
  * Later observations use a second file so they cannot erase or republish the
  * taint when the next run compacts the first file.
@@ -1933,17 +2018,17 @@ function readSnapshotStateOnce(
  * mode an unknown or mismatching baseline marks the snapshot tainted, and since
  * `record` carries no evidence, a run identity always reads it as a mismatch.
  * With `evidenceKey: true` (Metro's per-result evidence mode,
- * samchon/ttsc#2138) generation inputs and environment names are still recorded
- * for snapshot and baseline bookkeeping, but a temporal mismatch does not taint
- * the run: each result carries its own exact input and environment evidence for
- * cache-store validation. Listing predicates retain their paths for the next
- * full-key observation; native kind requests survive the same persistence path
- * without becoming compiler listings or gaining watch scope. The worker never
- * adds a new disk read to its earlier immutable baseline. Recorded environment
- * names also survive compaction. Their value digests must match the run
- * baseline in full mode; a new name or a changed value taints that run. Worker
- * documents retain names only, and private baselines retain digests rather than
- * plaintext values.
+ * samchon/ttsc#2138) neither inputs nor environment names are recorded, and
+ * nothing taints the run: each result carries its own exact evidence, which the
+ * cache stores verify, and the static key reads only the delivered projects it
+ * did not walk (samchon/ttsc#2680). In the full mode, listing predicates retain
+ * their paths for the next full-key observation; native kind requests survive
+ * the same persistence path without becoming compiler listings or gaining watch
+ * scope. The worker never adds a new disk read to its earlier immutable
+ * baseline. Recorded environment names also survive compaction. Their value
+ * digests must match the run baseline; a new name or a changed value taints
+ * that run. Worker documents retain names only, and private baselines retain
+ * digests rather than plaintext values.
  *
  * Sets and baseline maps live for the recorder's worker lifetime and grow with
  * observed projects and distinct inputs. A flushing delivery serializes the
@@ -1955,9 +2040,10 @@ function readSnapshotStateOnce(
  * @evidence contracts/common.md#principled-implementation
  *   One worker closure retains derived inputs and compares their
  *   compiler-generation evidence and environment-value digests with its
- *   immutable run baseline. Static coverage is omitted only after a matching
- *   proof; unknown/volatile inputs persist taint in the default full-key mode
- *   and keep snapshot bookkeeping without taint in evidence-key mode.
+ *   immutable run baseline. In the default full-key mode a statically covered
+ *   path is omitted only after a matching content proof, and unknown/volatile
+ *   inputs persist taint. In evidence-key mode the results own that proof, so
+ *   only unwalked projects and the volatile mark persist, and nothing taints.
  *   Listing and plugin-tree paths stay in the retained file universe even
  *   when a static proof already covers them, so optional payloads survive
  *   subsequent compaction and key capture.
@@ -1982,14 +2068,15 @@ function readSnapshotStateOnce(
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Each base loads its immutable run baseline once and shares it across
  *   module batches. Only matching generation evidence authorizes omission of
- *   static paths; missing or differing evidence records taint in the default
- *   mode and keeps the input without rotating the epoch in evidence-key mode.
+ *   static paths in the default mode; missing or differing evidence records
+ *   taint there. Evidence-key mode does no work per input, and a delivery of a
+ *   known project writes nothing.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   The worker owns maps of bases, baseline bytes and distinct recorded paths
- *   until termination. Population grows with projects and inputs observed in
- *   that worker; there is no fixed eviction budget. Persisted files transfer
- *   to the next preparation's compactor. No native handle remains open.
+ *   The worker owns maps of bases, baseline bytes and recorded paths until
+ *   termination. A Metro worker records one path per project it delivers; the
+ *   full mode grows with the inputs observed. Persisted files transfer to the
+ *   next preparation's compactor. No native handle remains open.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   The legacy no-run handshake records all paths without claiming static
@@ -2013,11 +2100,14 @@ export function createSnapshotRecorder(
   compare = watchInputEvidenceMatchesBaseline,
   options?: {
     /**
-     * Validate module inputs through per-result evidence instead of shared-key
-     * taint; temporal baseline mismatches are recorded without tainting the
-     * snapshot.
+     * Leave module inputs and environment reads to per-result evidence. The
+     * recorder then persists what the static key reads, which is the delivered
+     * projects it did not walk, and the volatile mark.
      */
     evidenceKey?: boolean;
+
+    /** Write boundary of both stores; the default writes through `node:fs`. */
+    operations?: SnapshotWriteOperations;
   },
 ): {
   /** Record one lexical input without claiming compiler-generation evidence. */
@@ -2154,9 +2244,10 @@ export function createSnapshotRecorder(
       version: SNAPSHOT_VERSION,
       volatile: state.volatile,
     };
+    const operations = options?.operations ?? fs;
     try {
       const directory = snapshotDirectory(base);
-      fs.mkdirSync(directory, { recursive: true });
+      operations.mkdirSync(directory, { recursive: true });
       writeSnapshotDocument(
         // Leave the first tainted document intact until compaction claims it.
         // Later paths must neither erase that verdict nor replay it after a
@@ -2166,6 +2257,7 @@ export function createSnapshotRecorder(
           `${WORKER_SNAPSHOT_PREFIX}${suffix}${state.taint === "published" ? "-later" : ""}.json`,
         ),
         document,
+        operations,
       );
       // Cleared only on success so a transient write failure retries on the
       // next recording instead of silently dropping the observed state.
@@ -2173,7 +2265,7 @@ export function createSnapshotRecorder(
       if (state.taint === "pending") state.taint = "published";
     } catch (snapshotError) {
       try {
-        persistUnhealthySnapshot(base, document);
+        persistUnhealthySnapshot(base, document, operations);
       } catch (recoveryError) {
         // A reusable run id proves that the main process authorized a cache
         // key. The explicit nonce token is different: it guarantees that this
@@ -2212,6 +2304,14 @@ export function createSnapshotRecorder(
       state.projects.add(tsconfig);
       state.dirty = true;
     }
+    // Per-result evidence carries this module's inputs and environment reads,
+    // and no static key reads them from here. Recording them would only make
+    // the snapshot grow with every path a project ever resolved.
+    if (options?.evidenceKey === true) {
+      state.dirty ||= firstObservation;
+      flush(base, state);
+      return;
+    }
     for (const [name, value] of Object.entries(props.environmentInputs ?? {})) {
       const identity = nativeEnvironmentName(name);
       if (!state.environment.has(identity)) {
@@ -2219,11 +2319,8 @@ export function createSnapshotRecorder(
         state.dirty = true;
       }
       // An unknown read was absent from the main process's baseline. Refute it
-      // in full-key mode as well as a read whose value changed before delivery;
-      // evidence-key mode validates the result's own environment digest at
-      // cache-read time instead.
+      // as well as a read whose value changed before delivery.
       if (
-        options?.evidenceKey !== true &&
         state.taint === "clean" &&
         baselineFor(base)?.environment[identity] !==
           environmentValueDigest(value)
@@ -2239,14 +2336,7 @@ export function createSnapshotRecorder(
       }
       const file = path.resolve(input.file);
       const coverage = keyBaselineCoverage({ ...input, file }, base);
-      // Evidence-key mode leaves temporal mismatch to per-result cache-read
-      // validation, so only the snapshot's retained input set uses coverage.
-      if (
-        options?.evidenceKey !== true &&
-        !coverage.matches &&
-        state.taint === "clean"
-      )
-        state.taint = "pending";
+      if (!coverage.matches && state.taint === "clean") state.taint = "pending";
       if (!coverage.static && !state.files.has(file)) {
         state.files.add(file);
         state.dirty = true;
@@ -2322,10 +2412,7 @@ export function createSnapshotRecorder(
  * a distinct input. Only the Windows volume root is case-normalized.
  */
 function snapshotPathKey(file: string): string {
-  const resolved = path.resolve(file);
-  if (process.platform !== "win32") return resolved;
-  const root = path.parse(resolved).root;
-  return `${root.toLowerCase()}${resolved.slice(root.length)}`;
+  return filesystemPathIdentityKey(path.resolve(file));
 }
 
 /** Persist the exact filesystem state one run's static key observed. */
@@ -2442,16 +2529,18 @@ function hasReadableMainSnapshot(base: string): boolean {
 function persistUnhealthySnapshot(
   base: string,
   document: SnapshotDocument,
+  operations: SnapshotWriteOperations = fs,
 ): void {
   unhealthySnapshots.add(base);
   const directory = snapshotCacheDirectory(base);
-  fs.mkdirSync(directory, { recursive: true });
+  operations.mkdirSync(directory, { recursive: true });
   writeSnapshotDocument(
     path.join(
       directory,
       `${UNHEALTHY_SNAPSHOT_PREFIX}${process.pid.toString(36)}-${randomBytes(8).toString("hex")}.json`,
     ),
     document,
+    operations,
   );
 }
 
@@ -2473,7 +2562,10 @@ function readUnhealthySnapshots(
  * newer observation. Claimed names still match the reader prefix, keeping the
  * worker-before-main visibility invariant during compaction.
  */
-function claimWorkerFiles(directory: string): void {
+function claimWorkerFiles(
+  directory: string,
+  operations: SnapshotWriteOperations,
+): void {
   let names: string[];
   try {
     names = fs.readdirSync(directory);
@@ -2493,7 +2585,7 @@ function claimWorkerFiles(directory: string): void {
       continue;
     }
     try {
-      fs.renameSync(
+      operations.renameSync(
         path.join(directory, name),
         path.join(
           directory,
@@ -2770,17 +2862,24 @@ function isNativePredicateRequests(
   return true;
 }
 
-/** Write a snapshot document atomically (unique temp file, then rename). */
+/**
+ * Write a snapshot document atomically (temp file, then rename). The temp file
+ * has a unique name beside `file` unless `via` names another. `via.permit` runs
+ * between the two steps and throws to keep the present document.
+ */
 function writeSnapshotDocument(
   file: string,
   document: SnapshotDocument | KeyBaselineDocument,
+  operations: SnapshotWriteOperations = fs,
+  via?: { temp: string; permit: () => void },
 ): void {
-  const temp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  const temp = via?.temp ?? `${file}.${randomBytes(6).toString("hex")}.tmp`;
   try {
-    fs.writeFileSync(temp, JSON.stringify(document), "utf8");
-    fs.renameSync(temp, file);
+    operations.writeFileSync(temp, JSON.stringify(document), "utf8");
+    via?.permit();
+    operations.renameSync(temp, file);
   } catch (error) {
-    fs.rmSync(temp, { force: true });
+    operations.rmSync(temp, { force: true });
     throw error;
   }
 }

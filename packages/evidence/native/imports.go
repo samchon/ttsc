@@ -1,11 +1,14 @@
 package evidence
 
 import (
+  "bytes"
+  "cmp"
   "encoding/json"
   "path"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcore "github.com/microsoft/typescript-go/shim/core"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
 )
 
@@ -132,6 +135,7 @@ func moduleCandidates(base string) []string {
   }
   substitutions := map[string][]string{
     ".js":  {".ts", ".tsx", ".d.ts"},
+    ".jsx": {".tsx", ".ts", ".d.ts"},
     ".mjs": {".mts", ".d.mts"},
     ".cjs": {".cts", ".d.cts"},
   }
@@ -147,10 +151,30 @@ func moduleCandidates(base string) []string {
   for _, extension := range typeScriptModuleExtensions {
     candidates = append(candidates, base+extension)
   }
+  return append(candidates, directoryCandidates(base)...)
+}
+
+// directoryCandidates lists the files that answer for a directory.
+func directoryCandidates(directory string) []string {
+  candidates := make([]string, 0, len(typeScriptModuleExtensions))
   for _, extension := range typeScriptModuleExtensions {
-    candidates = append(candidates, path.Join(base, "index"+extension))
+    candidates = append(candidates, path.Join(directory, "index"+extension))
   }
   return candidates
+}
+
+// isRelativeSpecifier reports whether a specifier starts at the module that
+// writes it. A bare `.` or `..` does, although no slash follows.
+func isRelativeSpecifier(specifier string) bool {
+  first, _, _ := strings.Cut(specifier, "/")
+  return first == "." || first == ".."
+}
+
+// namesDirectory reports whether a relative specifier can only mean a
+// directory: `..`, `./` and `./nested/` never name the file beside it.
+func namesDirectory(specifier string) bool {
+  last := specifier[strings.LastIndex(specifier, "/")+1:]
+  return last == "" || last == "." || last == ".."
 }
 
 // splitPackageSpecifier separates a package name from a deep-import subpath,
@@ -191,47 +215,55 @@ func readPackageManifest(root string, relative string, readers ...evidenceInputR
   return manifest
 }
 
-func packageTypeEntry(
+// packageTypeEntries lists where a manifest may keep the declarations of one
+// subpath, in the order they are tried. An empty subpath is the package entry.
+//
+// Only `typesVersions` needs more than one answer. It redirects the file another
+// field names, may offer several targets, and leaves that file standing when no
+// target is installed.
+func packageTypeEntries(
   manifest map[string]json.RawMessage,
   subpath string,
-) string {
-  if manifest == nil {
-    return ""
-  }
+) []string {
   key := "."
   if subpath != "" {
     key = subpath
   }
-  if entry := exportsTypeEntry(manifest["exports"], key); entry != "" {
-    return entry
+  if entry := exportsEntry(manifest["exports"], key, typeConditionEntry); entry != "" {
+    return []string{entry}
   }
-  if entry := typesVersionsEntry(manifest["typesVersions"], key); entry != "" {
-    return entry
-  }
-  if subpath == "" {
-    for _, field := range []string{"types", "typings"} {
-      var value string
-      if err := json.Unmarshal(manifest[field], &value); err == nil && value != "" {
-        return value
-      }
+  field := func(name string) string {
+    var value string
+    if err := json.Unmarshal(manifest[name], &value); err != nil {
+      return ""
     }
+    return value
+  }
+  declared := ""
+  redirected := subpath
+  if subpath == "" {
+    declared = cmp.Or(field("types"), field("typings"))
+    redirected = cmp.Or(declared, field("main"), "index")
+  }
+  entries := typesVersionsEntries(manifest["typesVersions"], path.Clean(redirected))
+  if declared != "" {
+    return append(entries, declared)
   }
   // Every declaration channel above has been asked first, because a package
   // that names one has said where its declarations are and its runtime entry
   // is not it. Only when none answers is the runtime entry considered, and
   // only when it names TypeScript: a source-first workspace package has no
   // other way to say where its entry is.
-  if entry := exportsRuntimeEntry(manifest["exports"], key); entry != "" {
-    return entry
+  if entry := exportsEntry(manifest["exports"], key, runtimeConditionEntry); entry != "" {
+    return append(entries, entry)
   }
   if subpath != "" {
-    return ""
+    return append(entries, subpath)
   }
-  var main string
-  if err := json.Unmarshal(manifest["main"], &main); err == nil {
-    return typeScriptEntryTarget(main)
+  if entry := typeScriptEntryTarget(field("main")); entry != "" {
+    return append(entries, entry)
   }
-  return ""
+  return entries
 }
 
 // typeScriptEntryTarget returns target when it names TypeScript itself.
@@ -254,119 +286,100 @@ func typeScriptEntryTarget(target string) string {
   return ""
 }
 
-// exportsTypeEntry reads the `types` condition of an exports map.
+// exportsEntry reads one entry of an exports map with read.
 //
 // The map may be a bare string, a condition object, or a subpath object whose
-// values are either. Only the `types` condition is followed, because a
-// citation addresses declarations rather than the runtime entry `import` and
-// `require` name. [exportsRuntimeEntry] answers for the package that has no
-// declaration channel at all.
-func exportsTypeEntry(raw json.RawMessage, key string) string {
-  if len(raw) == 0 {
-    return ""
-  }
-  // A bare-string exports map names the runtime entry only, and a citation
-  // addresses declarations, so there is nothing here to follow.
-  var direct string
-  if err := json.Unmarshal(raw, &direct); err == nil {
-    return ""
-  }
+// values are either. The first two describe the package entry alone.
+func exportsEntry(raw json.RawMessage, key string, read func(json.RawMessage) string) string {
   object := map[string]json.RawMessage{}
   if err := json.Unmarshal(raw, &object); err != nil {
-    return ""
+    object = nil
   }
-  if _, subpaths := object["."]; subpaths || strings.HasPrefix(key, "./") {
-    entry, exists := object[key]
-    if !exists {
-      return ""
-    }
-    return exportsConditionEntry(entry)
+  if _, subpaths := object["."]; subpaths || key != "." {
+    target, matched := exportsSubpath(object, key)
+    return strings.ReplaceAll(read(target), "*", matched)
   }
-  if key != "." {
-    return ""
-  }
-  return exportsConditionEntry(raw)
+  return read(raw)
 }
 
-func exportsConditionEntry(raw json.RawMessage) string {
-  if len(raw) == 0 {
-    return ""
+// exportsSubpath finds the target of a subpath and the text its `*` stands for.
+// An exact key wins over every pattern, then the longest prefix, then the
+// longest key. As in TypeScript, and unlike in Node, the `*` may stand for
+// nothing.
+func exportsSubpath(object map[string]json.RawMessage, key string) (json.RawMessage, string) {
+  if target, exact := object[key]; exact {
+    return target, ""
   }
-  var direct string
-  if err := json.Unmarshal(raw, &direct); err == nil {
-    return ""
-  }
-  object := map[string]json.RawMessage{}
-  if err := json.Unmarshal(raw, &object); err != nil {
-    return ""
-  }
-  if types, exists := object["types"]; exists {
-    var value string
-    if err := json.Unmarshal(types, &value); err == nil {
-      return value
+  var target json.RawMessage
+  best, before, matched := "", "", ""
+  for pattern, value := range object {
+    prefix, suffix, wildcard := strings.Cut(pattern, "*")
+    if !wildcard || len(key) < len(prefix)+len(suffix) ||
+      !strings.HasPrefix(key, prefix) || !strings.HasSuffix(key, suffix) {
+      continue
     }
-    return exportsConditionEntry(types)
-  }
-  for _, condition := range []string{"import", "default"} {
-    if nested, exists := object[condition]; exists {
-      if entry := exportsConditionEntry(nested); entry != "" {
-        return entry
-      }
+    if best != "" && cmp.Or(cmp.Compare(len(prefix), len(before)), cmp.Compare(len(pattern), len(best))) <= 0 {
+      continue
     }
+    best, before, target = pattern, prefix, value
+    matched = key[len(prefix) : len(key)-len(suffix)]
   }
-  return ""
+  return target, matched
 }
 
-// exportsRuntimeEntry reads the runtime entry of an exports map, and returns
-// it only when it names TypeScript.
+// typeConditionEntry returns the declaration file a target names, or nothing.
 //
-// It mirrors [exportsTypeEntry] over the same three shapes, following the
-// target a consumer actually imports rather than the `types` condition. That
-// target is the declarations exactly when it is TypeScript, which is the
-// source-first workspace package [typeScriptEntryTarget] describes.
-func exportsRuntimeEntry(raw json.RawMessage, key string) string {
-  if len(raw) == 0 {
-    return ""
-  }
-  var direct string
-  if err := json.Unmarshal(raw, &direct); err == nil {
-    if key != "." {
-      return ""
-    }
-    return typeScriptEntryTarget(direct)
-  }
-  object := map[string]json.RawMessage{}
-  if err := json.Unmarshal(raw, &object); err != nil {
-    return ""
-  }
-  if _, subpaths := object["."]; subpaths || strings.HasPrefix(key, "./") {
-    entry, exists := object[key]
-    if !exists {
-      return ""
-    }
-    return runtimeConditionEntry(entry)
-  }
-  if key != "." {
-    return ""
-  }
-  return runtimeConditionEntry(raw)
+// Only a path at or below a `types` condition counts, because a citation
+// addresses declarations rather than the runtime entry the other conditions
+// name. [runtimeConditionEntry] answers for the package that has no declaration
+// channel at all.
+func typeConditionEntry(raw json.RawMessage) string {
+  return declaredConditionEntry(raw, false)
 }
 
-func runtimeConditionEntry(raw json.RawMessage) string {
-  if len(raw) == 0 {
+func declaredConditionEntry(raw json.RawMessage, declared bool) string {
+  var direct string
+  if err := json.Unmarshal(raw, &direct); err == nil {
+    if declared {
+      return direct
+    }
     return ""
   }
+  members := jsonMembers(raw)
+  for _, member := range members {
+    name, version, ranged := strings.Cut(member.Name, "@")
+    if name != "types" || ranged && !shimcore.TypeScriptVersionSatisfiesRange(version) {
+      continue
+    }
+    if entry := declaredConditionEntry(member.Value, true); entry != "" {
+      return entry
+    }
+  }
+  return followConditions(members, func(nested json.RawMessage) string {
+    return declaredConditionEntry(nested, declared)
+  })
+}
+
+// runtimeConditionEntry returns the file a consumer runs, and only when it
+// names TypeScript: it is the declarations then, which is the source-first
+// workspace package [typeScriptEntryTarget] describes.
+func runtimeConditionEntry(raw json.RawMessage) string {
   var direct string
   if err := json.Unmarshal(raw, &direct); err == nil {
     return typeScriptEntryTarget(direct)
   }
-  object := map[string]json.RawMessage{}
-  if err := json.Unmarshal(raw, &object); err != nil {
-    return ""
-  }
-  for _, condition := range []string{"import", "default", "require"} {
-    if nested, exists := object[condition]; exists {
-      if entry := runtimeConditionEntry(nested); entry != "" {
+  return followConditions(jsonMembers(raw), runtimeConditionEntry)
+}
+
+// followConditions reads the first condition that yields an entry. The order is
+// ours: a citation belongs to no module kind, so the modern one is asked first.
+func followConditions(members []jsonMember, read func(json.RawMessage) string) string {
+  for _, condition := range []string{"import", "default", "require", "node"} {
+    for _, member := range members {
+      if member.Name != condition {
+        continue
+      }
+      if entry := read(member.Value); entry != "" {
         return entry
       }
     }
@@ -374,18 +387,69 @@ func runtimeConditionEntry(raw json.RawMessage) string {
   return ""
 }
 
-func typesVersionsEntry(raw json.RawMessage, key string) string {
-  if len(raw) == 0 || key != "." {
-    return ""
-  }
-  versions := map[string]map[string][]string{}
-  if err := json.Unmarshal(raw, &versions); err != nil {
-    return ""
-  }
-  for _, mapping := range versions {
-    if entries, exists := mapping["*"]; exists && len(entries) != 0 {
-      return entries[0]
+// typesVersionsEntries lists the files a `typesVersions` map redirects a
+// package-relative path to, as TypeScript reads it: the first range in the
+// manifest that admits the running compiler decides alone, its exact path wins
+// over its patterns, and the pattern with the longest prefix wins among those.
+func typesVersionsEntries(raw json.RawMessage, module string) []string {
+  for _, version := range jsonMembers(raw) {
+    if !shimcore.TypeScriptVersionSatisfiesRange(version.Name) {
+      continue
     }
+    var targets json.RawMessage
+    matched := ""
+    longest := -1
+    for _, mapping := range jsonMembers(version.Value) {
+      if mapping.Name == module {
+        matched, targets = "", mapping.Value
+        break
+      }
+      prefix, suffix, wildcard := strings.Cut(mapping.Name, "*")
+      if !wildcard || len(prefix) <= longest ||
+        len(module) < len(prefix)+len(suffix) ||
+        !strings.HasPrefix(module, prefix) ||
+        !strings.HasSuffix(module, suffix) {
+        continue
+      }
+      longest = len(prefix)
+      matched, targets = module[len(prefix):len(module)-len(suffix)], mapping.Value
+    }
+    var entries []string
+    if err := json.Unmarshal(targets, &entries); err != nil {
+      return nil
+    }
+    for index, entry := range entries {
+      entries[index] = strings.Replace(entry, "*", matched, 1)
+    }
+    return entries
   }
-  return ""
+  return nil
+}
+
+type jsonMember struct {
+  Name  string
+  Value json.RawMessage
+}
+
+// jsonMembers returns an object's members in written order, which a Go map
+// loses, or nothing when raw is not a JSON object.
+func jsonMembers(raw json.RawMessage) []jsonMember {
+  decoder := json.NewDecoder(bytes.NewReader(raw))
+  if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
+    return nil
+  }
+  members := []jsonMember{}
+  for decoder.More() {
+    token, err := decoder.Token()
+    name, named := token.(string)
+    if err != nil || !named {
+      return nil
+    }
+    member := jsonMember{Name: name}
+    if err := decoder.Decode(&member.Value); err != nil {
+      return nil
+    }
+    members = append(members, member)
+  }
+  return members
 }

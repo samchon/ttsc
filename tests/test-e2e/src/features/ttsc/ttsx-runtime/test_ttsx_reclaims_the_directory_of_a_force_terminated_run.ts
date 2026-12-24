@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
 import { isolatedCacheEnvironment } from "../../../internal/ttsc/internal/isolated-cache-environment";
 import {
   WAITING_PROGRAM,
@@ -39,16 +40,12 @@ import {
  * @evidence contracts/testing.md#execution-ownership The matching async E2E entry owns one waiting pair and two completion sessions; helper source is fixture input, and the conditional live-child branch is not executed on every platform.
  * @evidence contracts/e2e.md#necessary-boundary Forced termination bypasses product cleanup and actual surviving child admission must protect the shared output; synthetic owner records alone cannot demonstrate that lifecycle.
  * @evidence contracts/e2e.md#shared-execution All sessions reuse one project and isolated cache; waiting and two later preparation lifetimes establish successive ownership states. Equivalent compiler preparation is still repeated by the current harness.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The fixture declares its own workspace boundary so an ancestor installation cannot select an external cache. Finally releases the authenticated waiting program through its fixture nonce channel and awaits owned launcher/stdio closure rather than reusing a formerly killed program PID even if a state assertion fails; startup failures close their own tree before rejecting. Deliberate launcher-only and later program kills remain separate from final cleanup.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity ProjectFixtures places the project outside the checkout, so its default cache is its own. Finally releases the authenticated waiting program through its fixture nonce channel and awaits owned launcher/stdio closure rather than reusing a formerly killed program PID even if a state assertion fails; startup failures close their own tree before rejecting. Deliberate launcher-only and later program kills remain separate from final cleanup.
  * @evidence contracts/e2e.md#preserved-coverage Post-kill directory retention, conditional live-child preservation, each done status/output and final empty run index remain; native child-survival coverage is explicitly conditional.
  */
 export async function test_ttsx_reclaims_the_directory_of_a_force_terminated_run(): Promise<void> {
-  const root = TestProject.createProject({
-    "package.json": JSON.stringify({
-      name: "killed-run",
-      private: true,
-      workspaces: ["packages/*"],
-    }),
+  const root = ProjectFixtures.create({
+    "package.json": JSON.stringify({ name: "killed-run", private: true }),
     "tsconfig.json": JSON.stringify({
       compilerOptions: {
         target: "ES2022",

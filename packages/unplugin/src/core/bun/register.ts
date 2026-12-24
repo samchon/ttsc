@@ -1,10 +1,6 @@
-import { isDeepStrictEqual } from "node:util";
-
 import type { TtscBunLoaderOptions } from "./TtscBunLoaderOptions";
 import { bunRuntime } from "./bunRuntime";
-import { createBunFilter } from "./createBunFilter";
-import { ensureRegistered } from "./ensureRegistered";
-import { registrationState } from "./registrationState";
+import { registerOptions } from "./registerOptions";
 
 /**
  * Register the ttsc transform as a Bun **runtime** plugin.
@@ -38,36 +34,28 @@ import { registrationState } from "./registrationState";
  *   import-time registration of the entry stays silent off Bun so the module is
  *   harmless to import from Node (tests, tooling).
  * @evidence contracts/common.md#principled-implementation
- *   Structured cloning captures option values before installation, including
- *   each filter pattern with its match position reset. Before first
- *   load the pending snapshot is replaceable; afterward deep equality permits
- *   only idempotent calls, matching the immutable runtime module session.
+ *   The running process decides whether a Bun runtime exists; registerOptions
+ *   then owns snapshots, the lock and installation on that runtime.
  * @evidence contracts/common.md#clear-and-simple-design
- *   The entry coordinates capability detection, snapshot creation and state
- *   checks while ensureRegistered exclusively installs the single loader.
+ *   The entry only detects the capability and delegates, so the public
+ *   signature carries no runtime parameter.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
- *   Off-runtime and changed-after-lock failures report unsupported requests;
- *   they do not patch Bun or install compensating overlapping loaders.
+ *   An off-runtime call reports an unsupported request; it does not patch Bun
+ *   or pretend that a loader was registered.
  * @evidence contracts/common.md#meaningful-documentation
  *   Native paragraphs distinguish preload and explicit registration, option
  *   locking and thrown failures; separated tags follow documentation guidance.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation
  *   Performs no filesystem, path or process operation of its own.
  * @evidence contracts/performance.md#efficient-algorithms
- *   structuredClone follows the supplied option graph and allocates its detached
- *   snapshot; filter validation copies its P patterns once and discards them.
- *   A locked call additionally pays deep-comparison cost even when
- *   idempotent. First installation delegates plugin construction/setup to
- *   ensureRegistered and the host. Fixed entry-point branches do not erase these costs.
+ *   One property lookup precedes registerOptions, which pays for cloning and,
+ *   after the lock, comparing the supplied option graph.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Runtime-keyed state shares one registration. Before lock each call replaces
- *   activeOptions; after lock only deep-strict-equal snapshots are accepted,
- *   without replacing the installed loader or changing its effective options.
+ *   Every call passes the same runtime object, by which registerOptions finds
+ *   the one shared registration.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
- *   Transfers the detached snapshot into runtime state, replacing the old pending
- *   value until lock. The installed provider/state retains locked options and
- *   the loader's setup cache for the runtime session; no teardown or fixed option
- *   byte bound is provided here. Rejected snapshot/deep-compare values are local.
+ *   Retains nothing itself. registerOptions keeps the detached snapshot in
+ *   runtime state for the runtime session.
  */
 export function register(options?: TtscBunLoaderOptions): void {
   const runtime = bunRuntime();
@@ -78,36 +66,5 @@ export function register(options?: TtscBunLoaderOptions): void {
         "@ttsc/unplugin/vite for non-Bun toolchains.",
     );
   }
-  const state = registrationState(runtime);
-  const snapshot = snapshotOptions(options);
-  // Report an invalid filter to the call that supplied it, not to the first
-  // module load that happens to resolve the options.
-  createBunFilter(snapshot?.filter);
-  if (state.optionsLocked) {
-    if (isDeepStrictEqual(snapshot, state.lockedOptions)) {
-      return;
-    }
-    throw new Error(
-      "@ttsc/unplugin/bun-register options are locked because the runtime " +
-        "loader has started handling a TypeScript module. Restart the Bun " +
-        "process to use different compiler or plugin options.",
-    );
-  }
-  state.activeOptions = snapshot;
-  ensureRegistered(runtime, state);
-}
-
-/** Detach JSON-shaped options from mutations made after `register` returns. */
-function snapshotOptions(
-  options: TtscBunLoaderOptions | undefined,
-): TtscBunLoaderOptions | undefined {
-  if (options === undefined) return undefined;
-  try {
-    return structuredClone(options);
-  } catch (cause) {
-    throw new TypeError(
-      "@ttsc/unplugin/bun-register options must contain structured-cloneable values.",
-      { cause },
-    );
-  }
+  registerOptions(runtime, options);
 }

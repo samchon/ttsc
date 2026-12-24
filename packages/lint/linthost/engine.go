@@ -248,10 +248,13 @@ type Context struct {
   collect        func(*Finding)
   projectResults publicrule.ProjectResultReader
   fileMemo       *fileMemo
+  shared         *sharedFile
   cycleMemo      *cycleMemo
   astCache       *fileASTCache
   external       *externalReads
   patterns       *userPatternCache
+  // decodedOptions keeps the decoded Options. See ruleOptionsCache.getForContext.
+  decodedOptions any
 }
 
 // cycleMemo caches read-only derived values across files within a single
@@ -1020,6 +1023,7 @@ type Engine struct {
   typeRules                  []engineRule
   observedRules              []engineRule
   uncacheableRules           []engineRule
+  tables                     *boundedMap[ruleTableKey, *ruleTable]
   enabled                    map[string]Severity
   unknown                    []string
   unknownDirectives          map[string]struct{}
@@ -1059,10 +1063,10 @@ type engineRule struct {
   name         string
   scope        ruleScopes
   isFormat     bool
+  authoredOnly bool
   tags         []publicrule.DiagnosticTag
   needsChecker bool
   visitsDecl   bool
-  sourceOnly   bool
   order        int32
   pass         rulePasses
   slots        []engineRuleSlot
@@ -1173,6 +1177,7 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
     config:            config,
     patterns:          patternCacheForResolver(config),
     rules:             make([][]Rule, int(shimast.KindCount)),
+    tables:            newBoundedMap[ruleTableKey, *ruleTable](ruleTableLimit),
     enabled:           make(map[string]Severity),
     unknownDirectives: make(map[string]struct{}),
   }
@@ -1308,10 +1313,10 @@ func newEngineWithResolver(config RuleResolver, formatOnly bool) *Engine {
       name:         name,
       scope:        scope,
       isFormat:     isFormatRule(rule),
+      authoredOnly: isFormatRule(rule) || isBuiltInFileRule(name, rule),
       tags:         ruleDiagnosticTags(rule),
       needsChecker: needsChecker,
       visitsDecl:   ruleVisitsDeclarationFiles(rule),
-      sourceOnly:   len(slots) == 1 && slots[0].kind == shimast.KindSourceFile,
       order:        int32(len(eng.allRules)),
       pass:         syntaxPass,
       slots:        slots,
@@ -1400,7 +1405,7 @@ func (e *Engine) resetUnknownDirectives() {
 // records names that don't resolve to a registered rule. Called once
 // per file after `parseLintInlineDirectives`.
 func (e *Engine) collectUnknownDirectiveRules(directives *lintInlineDirectives) {
-  if e == nil || directives == nil {
+  if directives == nil {
     return
   }
   for _, rec := range directives.records {
@@ -1412,24 +1417,11 @@ func (e *Engine) collectUnknownDirectiveRules(directives *lintInlineDirectives) 
       if _, ok := registered.rules[name]; ok {
         continue
       }
-      e.recordUnknownDirectiveRule(name)
+      e.unknownDirectiveMu.Lock()
+      e.unknownDirectives[name] = struct{}{}
+      e.unknownDirectiveMu.Unlock()
     }
   }
-}
-
-// recordUnknownDirectiveRule remembers a rule name referenced by an
-// `// eslint-disable*` directive that does not resolve to a registered
-// rule. Each unique name is recorded once across the engine run.
-func (e *Engine) recordUnknownDirectiveRule(name string) {
-  if e == nil || name == "" {
-    return
-  }
-  e.unknownDirectiveMu.Lock()
-  defer e.unknownDirectiveMu.Unlock()
-  if e.unknownDirectives == nil {
-    e.unknownDirectives = make(map[string]struct{})
-  }
-  e.unknownDirectives[name] = struct{}{}
 }
 
 // NeedsTypeChecker reports whether any active rule requires Context.Checker.
@@ -1528,17 +1520,6 @@ func (e *Engine) Run(files []*shimast.SourceFile, checker *shimchecker.Checker) 
   return append(cycle.finalize(), fileFindings...)
 }
 
-// boundRule pairs an active rule with the Context the engine reuses for
-// every node it dispatches to that rule within one walk. See filePass.
-type boundRule struct {
-  rule Rule
-  ctx  *Context
-  // order is the rule's position among the engine's rules, which orders the
-  // findings of one node.
-  order int32
-  scope ruleScopes
-}
-
 // lintFileWalker drives the per-file AST traversal. The ForEachChild callback
 // is bound once as childCB and reused throughout the walk, keeping callback
 // construction out of recursion.
@@ -1555,13 +1536,19 @@ func (w *lintFileWalker) walk(node *shimast.Node) {
     return
   }
   w.pass.visit++
+  outer := w.pass.grafted
+  grafted := outer || isJSDocGraft(node)
   if k := int(node.Kind); k >= 0 && k < len(w.byKind) {
-    bound := w.byKind[k]
-    for i := range bound {
-      w.pass.check(&bound[i], node)
+    if bound := w.byKind[k]; len(bound) != 0 {
+      w.pass.grafted = grafted || isJSDocCast(node)
+      for i := range bound {
+        w.pass.check(&bound[i], node)
+      }
     }
   }
+  w.pass.grafted = grafted
   node.ForEachChild(w.childCB)
+  w.pass.grafted = outer
 }
 
 // visitChild is the cached ForEachChild callback. It is the method
@@ -1576,15 +1563,15 @@ func (w *lintFileWalker) visitChild(child *shimast.Node) bool {
 // statement list using the prepared kind-indexed bindings. When every bound
 // rule subscribes only to KindSourceFile, byKind is nil and the AST walk is
 // skipped completely without allocating a lintFileWalker.
-func walkBoundFileRules(file *shimast.SourceFile, pass *filePass, binding fileRuleBinding) {
+func walkBoundFileRules(file *shimast.SourceFile, pass *filePass, table *ruleTable) {
   // SourceFile dispatches into its statement list directly; we walk
   // statements explicitly so the file node itself can be inspected by
   // rules (e.g., `ban-ts-comment` scans the file's comment tokens once
   // per SourceFile).
-  for i := range binding.sourceRules {
-    pass.check(&binding.sourceRules[i], file.AsNode())
+  for i := range table.sourceRules {
+    pass.check(&table.sourceRules[i], file.AsNode())
   }
-  if binding.byKind == nil {
+  if table.byKind == nil {
     return
   }
 
@@ -1592,122 +1579,11 @@ func walkBoundFileRules(file *shimast.SourceFile, pass *filePass, binding fileRu
   if statements == nil || len(statements.Nodes) == 0 {
     return
   }
-  w := &lintFileWalker{pass: pass, byKind: binding.byKind}
+  w := &lintFileWalker{pass: pass, byKind: table.byKind}
   w.childCB = w.visitChild
   for _, stmt := range statements.Nodes {
     w.walk(stmt)
   }
-}
-
-// fileRuleBinding holds the dispatch tables of one walk and the cache scopes
-// its rules belong to.
-type fileRuleBinding struct {
-  sourceRules     []boundRule
-  byKind          [][]boundRule
-  checkerContexts []*Context
-  bound           int
-  scopes          ruleScopes
-}
-
-// bindFileRules builds one Context per active rule of f that belongs to passes
-// and to a scope f still needs, and populates only the needed dispatch tables.
-// Every Context reports through pass.
-func (e *Engine) bindFileRules(f *fileLint, pass *filePass, passes rulePasses) fileRuleBinding {
-  file, resolved := f.file, f.entry.resolved
-  // Bind each active rule to one Context per file. Its source, checker,
-  // resolved policy, options and metadata remain invariant during that walk,
-  // so each kind bucket can reuse the binding. Quarantine is the shared
-  // per-file state that the host updates after a Check panic.
-  //
-  // Declaration files only bind rules that opt into them (see
-  // declaration_rules.go): value-level rules can never fire on a `.d.ts`,
-  // so dispatching to them is pure overhead on declaration-heavy trees.
-  declarationFile := file.IsDeclarationFile
-  var binding fileRuleBinding
-  var memo *fileMemo
-
-  collect := pass.collect
-  bindList := func(list []engineRule) {
-    for i := range list {
-      er := &list[i]
-      if er.pass&passes == 0 || er.scope&f.scopes == 0 || (declarationFile && !er.visitsDecl) {
-        continue
-      }
-      severity := resolved.ruleSeverity(er.name)
-      if severity == SeverityOff {
-        continue
-      }
-      options := resolved.RuleOptions(er.name)
-      if len(options) == 0 && !resolved.OptionsResolved {
-        // Compatibility for custom RuleResolver implementations compiled
-        // against the original contract: until they opt into per-file
-        // options, their file-agnostic RuleOptions method remains active.
-        options = e.config.RuleOptions(er.name)
-      }
-      scope := er.scope
-      binding.scopes |= scope
-      if memo == nil {
-        // One memo per walk, shared by every rule's Context below, so
-        // file-invariant tables (security bindings, declared JSX names) are
-        // built once per walk instead of once per visited node. The two
-        // walks of a file can overlap, so they do not share it.
-        memo = &fileMemo{}
-      }
-      first := er.slots[0]
-      primaryRule := e.rules[first.kind][first.idx]
-      ctx := &Context{
-        File:             file,
-        CurrentDirectory: f.lint.currentDirectory,
-        Severity:         severity,
-        Options:          options,
-        rule:             primaryRule,
-        isFormat:         er.isFormat,
-        tags:             er.tags,
-        collect:          collect,
-        projectResults:   f.lint.results,
-        fileMemo:         memo,
-        cycleMemo:        f.lint.cycle,
-        astCache:         f.entry.astCache,
-        external:         &pass.external,
-        patterns:         e.patterns,
-      }
-      if er.needsChecker {
-        binding.checkerContexts = append(binding.checkerContexts, ctx)
-      }
-      if er.sourceOnly {
-        binding.sourceRules = append(binding.sourceRules, boundRule{rule: primaryRule, ctx: ctx, order: er.order, scope: scope})
-      } else {
-        for _, slot := range er.slots {
-          r := e.rules[slot.kind][slot.idx]
-          if slot.kind == shimast.KindSourceFile {
-            binding.sourceRules = append(binding.sourceRules, boundRule{rule: r, ctx: ctx, order: er.order, scope: scope})
-            continue
-          }
-          if binding.byKind == nil {
-            binding.byKind = make([][]boundRule, len(e.rules))
-          }
-          binding.byKind[slot.kind] = append(binding.byKind[slot.kind], boundRule{rule: r, ctx: ctx, order: er.order, scope: scope})
-        }
-      }
-      binding.bound++
-    }
-  }
-
-  // Findings of one node follow the rules' order, which the scope lists keep
-  // each for itself only.
-  switch f.scopes {
-  case astScope:
-    bindList(e.astRules)
-  case typeScope:
-    bindList(e.typeRules)
-  case observedScope:
-    bindList(e.observedRules)
-  case uncacheableScope:
-    bindList(e.uncacheableRules)
-  default:
-    bindList(e.allRules)
-  }
-  return binding
 }
 
 // passesOf returns the walks that contain a rule of scopes.
@@ -1727,28 +1603,6 @@ func (e *Engine) passesOf(scopes ruleScopes) rulePasses {
 // them, because the published state can use that checker.
 func (e *Engine) readsProjectState() bool {
   return e.hasContributorFileRules && e.hasActiveProjectRules
-}
-
-// attachFileChecker assigns the checker to bound type-aware rule contexts,
-// borrowing an exclusive per-file checker lease only when at least one bound
-// rule actually needs a type checker.
-func attachFileChecker(
-  file *shimast.SourceFile,
-  checkers fileCheckers,
-  checkerContexts []*Context,
-) func() {
-  if len(checkerContexts) == 0 {
-    return nil
-  }
-  checker := checkers.shared
-  var release func()
-  if checkers.borrow != nil {
-    checker, release = checkers.borrow(file)
-  }
-  for _, ctx := range checkerContexts {
-    ctx.Checker = checker
-  }
-  return release
 }
 
 // mergeFindingBuckets combines cached/fresh buckets into a caller-owned slice

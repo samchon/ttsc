@@ -49,6 +49,8 @@ export namespace TtscPrecompilation {
     options: ResolvedTtscUnpluginOptions,
     aliasPaths: Record<string, string[]> | undefined,
     capture: (file: string, source: string) => Promise<unknown>,
+    /** The directory relative entries are resolved from at this request. */
+    currentDirectory: () => string = process.cwd,
   ): void {
     if (
       options.precompile?.length === 0 ||
@@ -59,7 +61,7 @@ export namespace TtscPrecompilation {
     // Entry, project and projectRoot paths all use cwd. The same relative
     // options under another directory select different work, even if the
     // host retains its cache; capture coordinates must belong to this call.
-    const cwd = process.cwd();
+    const cwd = currentDirectory();
     const context = JSON.stringify([
       cwd,
       options,

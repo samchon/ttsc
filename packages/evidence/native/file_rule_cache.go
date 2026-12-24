@@ -10,9 +10,10 @@ import (
 )
 
 // fileRuleCacheLimit caps the number of weak SourceFile entries retained in the
-// clean-file memo. Because values store only scalar flags and never retain
-// pointers to any AST node or SourceFile, GC reclaims edited or released files
-// immediately; the cap only bounds dead weak-pointer slots between sweeps.
+// clean-file memo. Because values store only flags, weak node pointers and
+// copied names, and never a strong pointer to any AST node or SourceFile, GC
+// reclaims edited or released files immediately; the cap only bounds dead
+// weak-pointer slots between sweeps.
 const fileRuleCacheLimit = 8192
 
 // documentedOptionsCacheLimit caps memoized `evidence/documented` option
@@ -29,15 +30,35 @@ const (
 // fileRuleCleanState records which pure-AST file rules completed with zero
 // findings on one exact `*shimast.SourceFile`.
 //
-// Files with findings are intentionally not cached here: re-running the small
-// subset of files with active diagnostics guarantees exact `*shimast.Node`
-// reporting without holding any strong reference to the AST or SourceFile.
+// The verdict on a file with findings is intentionally not cached here:
+// re-running the small subset of files with active diagnostics guarantees exact
+// `*shimast.Node` reporting without holding any strong reference to the AST or
+// SourceFile.
+//
+// The identities `evidence/documented` and `evidence/review` both judge are
+// kept beside the verdicts, so the second rule does not collect them again.
 type fileRuleCleanState struct {
   singularClean  bool
   todoClean      bool
   reviewClean    bool
   docChecked     bool
   docMissingMask uint8
+  hostsKnown     bool
+  hosts          []weakDocumentedHost
+  // hostWalks counts how often this file's identities were collected.
+  hostWalks int
+}
+
+// weakDocumentedHost is a documentedHost that keeps no part of its file alive.
+//
+// Its nodes are weak and its targets are copies, because a node reaches its
+// SourceFile through its parents and an identifier's text is a slice of the
+// whole source.
+type weakDocumentedHost struct {
+  node    weak.Pointer[shimast.Node]
+  nodes   []weak.Pointer[shimast.Node]
+  symbol  string
+  targets []string
 }
 
 var fileRuleCache = newFileRuleCleanCache()
@@ -133,6 +154,57 @@ func (cache *fileRuleCleanCache) recordDocumentedMissingMask(file *shimast.Sourc
     state.docChecked = true
     state.docMissingMask = mask
   })
+}
+
+// documentedHosts answers a file's public identities, collecting them at most
+// once for both rules that judge them.
+//
+// Only a file that may carry an evidence tag is remembered. `evidence/review`
+// asks about no other file, so keeping the rest would hold memory nobody reads.
+func (cache *fileRuleCleanCache) documentedHosts(file *shimast.SourceFile) []documentedHost {
+  if state, ok := cache.lookup(file); ok && state.hostsKnown {
+    hosts := make([]documentedHost, 0, len(state.hosts))
+    for _, kept := range state.hosts {
+      nodes := make([]*shimast.Node, 0, len(kept.nodes))
+      for _, node := range kept.nodes {
+        nodes = append(nodes, node.Value())
+      }
+      hosts = append(hosts, documentedHost{
+        Node:    kept.node.Value(),
+        Nodes:   nodes,
+        Symbol:  kept.symbol,
+        Targets: kept.targets,
+      })
+    }
+    return hosts
+  }
+  hosts := documentedHosts(file)
+  known := mayContainEvidenceTag(file.Text())
+  var kept []weakDocumentedHost
+  if known {
+    kept = make([]weakDocumentedHost, 0, len(hosts))
+    for _, host := range hosts {
+      weakened := weakDocumentedHost{
+        node:    weak.Make(host.Node),
+        nodes:   make([]weak.Pointer[shimast.Node], 0, len(host.Nodes)),
+        symbol:  host.Symbol,
+        targets: make([]string, 0, len(host.Targets)),
+      }
+      for _, node := range host.Nodes {
+        weakened.nodes = append(weakened.nodes, weak.Make(node))
+      }
+      for _, target := range host.Targets {
+        weakened.targets = append(weakened.targets, strings.Clone(target))
+      }
+      kept = append(kept, weakened)
+    }
+  }
+  cache.update(file, func(state *fileRuleCleanState) {
+    state.hostWalks++
+    state.hostsKnown = known
+    state.hosts = kept
+  })
+  return hosts
 }
 
 func documentedSymbolBit(symbol string) uint8 {

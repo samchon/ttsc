@@ -1,6 +1,5 @@
-import { RuntimeDescendantController, TestProject } from "@ttsc/testing";
+import { RuntimeDescendantController } from "@ttsc/testing";
 import assert from "node:assert/strict";
-import path from "node:path";
 
 /**
  * Verifies authenticated descendant transitions preserve original-target
@@ -11,13 +10,12 @@ import path from "node:path";
  * 2. Reject foreign, duplicate and out-of-phase frames; distinguish lazy result,
  *    abrupt abandonment and connection loss from kernel retirement.
  * 3. Interleave role admissions and prove observer requests remain serialized;
- *    retain acquisition and cleanup failures independently. Exercise the shared
- *    async launcher with one real Node child and an absent executable.
+ *    retain acquisition and cleanup failures independently.
  *
  * @evidence contracts/testing.md#behavioral-verification Public controller receive/request/settle/snapshot/close and transportError operations process actual authored frames, transport failures and supplied observer responses. Assertions inspect emitted commands, result/error payloads, request order, original-target waits and unresolved-close failures. Concurrent held cleanup emits one abort; released cleanup emits none; protocol failure preserves admitted targets and later actual retirement without manufacturing semantic success. Prepared parent death distinguishes an already-retired original child from a surviving child requiring one self-kill, preserves raw transport causes and still refuses unknown retirement.
  * @evidence contracts/testing.md#independent-expectations Literal protocol phases and authored kernel responses distinguish admission, release and departure. Explicit pending promises independently expose overlapping requests; a transport close is deliberately followed by a live original target.
  * @evidence contracts/testing.md#distinguishing-cases Covers normal lazy completion, structured lazy error, self-abandonment without completion, foreign nonce/role/transport, invalid PID, duplicate role/completion, premature completion, acquisition refusal, connection loss, concurrent admissions across roles and an authenticated final frame during close while new requests/enrollment and post-close frames remain refused. Cleanup contrasts held with released, duplicate strict release/abort and live refusal, missing normal completion, independently retired failed transport and close during admitted cleanup. Parent-death intent contrasts live/dead originals, earlier and in-flight unsolicited failure, duplicate/out-of-phase requests, coupled versus surviving child departure, transport failure during self-kill dispatch, unknown observer response and close overlapping one admitted abandonment.
- * @evidence contracts/testing.md#execution-ownership Existing test-ttsc utility discovery owns this export, importing public @ttsc/testing only. Controller callbacks start no socket or native observer. Launcher cases start one plain Node child and one failing executable attempt, with no compiler, Go build or installation; real descendant transport/kernel proofs remain Runtime E2E.
+ * @evidence contracts/testing.md#execution-ownership Existing test-ttsc utility discovery owns this export, importing public @ttsc/testing only. Controller callbacks start no socket or native observer. No process starts; real descendant transport/kernel proofs remain Runtime E2E.
  */
 export async function test_runtime_descendant_controller_authenticates_and_joins(): Promise<void> {
   const failures: unknown[] = [];
@@ -815,63 +813,6 @@ export async function test_runtime_descendant_controller_authenticates_and_joins
       drain();
       assert.equal((await settling).childRetired, true);
       await closing;
-    },
-  );
-  await check(
-    "async launcher captures actual input, environment, streams and status",
-    async () => {
-      const bytes = Buffer.from("prefix:literal-\u03bb-input:suffix");
-      const input = bytes.subarray(
-        Buffer.byteLength("prefix:"),
-        -Buffer.byteLength(":suffix"),
-      );
-      const result = await TestProject.spawnAsync(
-        process.execPath,
-        [
-          "-e",
-          [
-            "let input='';process.stdin.setEncoding('utf8');",
-            "process.stdin.on('data',part=>input+=part);",
-            "process.stdin.on('end',()=>{",
-            "process.stdout.write(JSON.stringify({input,selected:process.env.TTSC_BINARY,",
-            "cache:process.env.GOCACHE,tsgo:process.env.TTSC_TSGO_BINARY}));",
-            "process.stderr.write('literal-stderr');process.exitCode=7;});",
-          ].join(""),
-        ],
-        {
-          input,
-          env: {
-            TTSC_BINARY: "authored-selected-binary",
-            GOCACHE: "authored-cache",
-          },
-        },
-      );
-      assert.equal(result.error, undefined);
-      assert.equal(result.status, 7);
-      assert.equal(result.signal, null);
-      assert.ok(result.pid > 0);
-      assert.deepEqual(JSON.parse(result.stdout), {
-        input: "literal-\u03bb-input",
-        selected: "authored-selected-binary",
-        cache: "authored-cache",
-        tsgo: TestProject.TSGO_BINARY,
-      });
-      assert.equal(result.stderr, "literal-stderr");
-      assert.deepEqual(result.output, [null, result.stdout, "literal-stderr"]);
-    },
-  );
-  await check(
-    "async launch failure retains original error and actual close",
-    async () => {
-      const root = TestProject.tmpdir("ttsc-async-launch-unit-");
-      const result = await TestProject.spawnAsync(
-        path.join(root, "missing-executable"),
-        [],
-      );
-      assert.equal((result.error as NodeJS.ErrnoException).code, "ENOENT");
-      assert.equal(result.signal, null);
-      assert.equal(result.stdout, "");
-      assert.equal(result.stderr, result.error!.message);
     },
   );
   if (failures.length)

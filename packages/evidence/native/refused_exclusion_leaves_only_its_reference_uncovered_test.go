@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule excludes a shared H2 under strict and ordinary references; one forbidden exclusion and one missing acknowledgement must identify the strict reference.
  * @evidence contracts/testing.md#independent-expectations NoExclude refusal leaves the strict obligation uncovered while the ordinary twin accepts its own exclusion.
  * @evidence contracts/testing.md#distinguishing-cases The same physical declaration challenges policy leakage in either direction; message fragments and both counts preserve the separate consequences.
- * @evidence contracts/testing.md#execution-ownership TestRefusedExclusionLeavesOnlyItsReferenceUncovered is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestRefusedExclusionLeavesOnlyItsReferenceUncovered is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestRefusedExclusionLeavesOnlyItsReferenceUncovered(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

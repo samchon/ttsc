@@ -18,16 +18,18 @@ import (
 //     behind a byte order mark: the Program and the error's diagnostic object
 //     are the ones before.
 //  3. Apply an edit to the clean file: the error's diagnostic object is still
-//     reused, and the report equals a cold load's.
+//     reused, and the report equals a cold load's. Ask which text the Session
+//     holds before and after: the one it was last given.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Session.Apply calls are observed through the resident Program pointer and the raw diagnostic objects Program.Diagnostics returns.
 // @evidence contracts/testing.md#independent-expectations An unchanged save changes no input, so the same generation is expected; the cold load is the oracle after a real edit.
 // @evidence contracts/testing.md#distinguishing-cases An unchanged save of the erroneous file, of a clean file and of that file's text behind a byte order mark are separate steps, and a later real edit shows reuse still holds; a new generation or a re-check fails the identity assertions.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project with an in-process Session the test closes; no native binary starts.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over an in-memory project with an in-process Session the test closes; no native binary starts.
 func TestSessionKeepsItsGenerationForAnUnchangedSave(t *testing.T) {
-  root := t.TempDir()
+  t.Parallel()
+  root := newMemoryProject(t)
   write := residentFixtureWriter(t, root)
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+  write("tsconfig.json", memoryConfig)
   betaText := "export const beta: number = 1;\n"
   gammaText := "export const gamma: number = \"gamma\";\n"
   beta := write("src/beta.ts", betaText)
@@ -61,7 +63,18 @@ func TestSessionKeepsItsGenerationForAnUnchangedSave(t *testing.T) {
 
   edited := "export const beta: number = 2;\n"
   write("src/beta.ts", edited)
+  for _, held := range []struct {
+    file, text   string
+    member, same bool
+  }{{beta, betaText, true, true}, {beta, sourcePreambleBOM + betaText, true, true}, {beta, edited, true, false}, {root + "/src/absent.ts", "", false, false}} {
+    if member, same := session.Holds(held.file, held.text); member != held.member || same != held.same {
+      t.Errorf("%s holds %q: %t %t, want %t %t", filepath.Base(held.file), held.text, member, same, held.member, held.same)
+    }
+  }
   session.Apply(beta, edited)
+  if _, same := session.Holds(beta, edited); !same {
+    t.Error("an applied edit is not the held text")
+  }
   report := session.Program().Diagnostics()
   if gammaError(report).raw != before {
     t.Fatal("an edit of beta.ts re-checked gamma.ts")

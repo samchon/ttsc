@@ -11,6 +11,7 @@ import { installedSdkBoundaries } from "../internal/installedSdkBoundaries";
 import { verifyInstalledPublisherRefusal } from "../internal/ttsc/verifyInstalledPublisherRefusal";
 import { verifyInstalledCompilerOutputs } from "../internal/verifyInstalledCompilerOutputs";
 import { BatchWorkspace } from "./BatchWorkspace";
+import { CompanionBoundaries } from "./CompanionBoundaries";
 
 type BoundaryCell =
   | "win32-x64"
@@ -23,18 +24,27 @@ type BoundaryCell =
  *
  * 1. Validate the actual runner and runtime before preparing the candidate.
  * 2. Install the SDK once, then invoke the selected package and host owners.
- * 3. Verify the actual receipts against the required matrix and release inputs.
+ * 3. Run the cases of the ledger's `companion` lane beside them in a second
+ *    process, which has no installed SDK.
+ * 4. Verify the actual receipts against the required matrix and release inputs.
+ *
+ * Both processes follow this one function. A case outside the lane of its
+ * process is passed over, so the ledger alone places a case. A companion case
+ * that needs the installed SDK never runs and fails the companion.
  *
  * @evidence contracts/testing.md#behavioral-verification The candidate entry checks exact Node, OS and architecture. It invokes the actual default SDK locators and package/CLI/host checks; each awaited return, failure or supported skip receives its own verdict.
  * @evidence contracts/testing.md#independent-expectations Cell requirements are listed independently of callback calls. The SDK compares installed files to the authored direct tarball edges and to native build output. The wrong native executable and missing required package controls use real files and Node resolution.
  * @evidence contracts/testing.md#distinguishing-cases The Node floor, stable release and Node 24 hosts have distinct entries. Windows includes junctions and command wrappers. The Linux x64 target owns the independent project-local TypeScript leaves and explicitly records the unsupported backend activation.
- * @evidence contracts/testing.md#execution-ownership The --boundary-cell selector of the ordinary test-e2e entry calls this function. The individual operations own their product executions. The runner writes cell receipts below the writer directory so product trace readers see only writer records at its top level. CI verifies the completed-cell marker.
+ * @evidence contracts/testing.md#execution-ownership The --boundary-cell selector of the ordinary test-e2e entry calls this function. The individual operations own their product executions. The runner writes cell receipts below the writer directory so product trace readers see only writer records at its top level. Each process verifies the receipts of its own lane, and the first one writes the completed-cell marker only after the companion has passed. CI verifies that marker.
  * @evidence contracts/e2e.md#necessary-boundary The packed package must resolve native optional dependencies and start the actual platform binaries and Node hosts. Source units cannot establish the selected tarball bytes, process dispatch or native loader behavior.
- * @evidence contracts/e2e.md#shared-execution Four tarballs and one root install prepare SDK inputs for the selected domain operations. The dual-target lane installs one separate TypeScript alias leaf to exercise project-local selection. The domain owners prepare distinct artifacts when their dependency graph differs.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Paths resolve inside a fresh owned consumer. Each callback owns its mutable fixture and child lifetimes. Cleanup failures are preserved with case failures. A callback may retain a root with unknown process retirement and fail the verdict.
+ * @evidence contracts/e2e.md#shared-execution Four tarballs and one root install prepare SDK inputs for the selected domain operations. The dual-target lane installs one separate TypeScript alias leaf to exercise project-local selection. The domain owners prepare distinct artifacts when their dependency graph differs. The companion borrows the packed compiler archives and the run's Go objects instead of packing or compiling them again.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Paths resolve inside a fresh owned consumer. Each callback owns its mutable fixture and child lifetimes. Cleanup failures are preserved with case failures. A callback may retain a root with unknown process retirement and fail the verdict. The companion has its own shared workspace, plugin cache and temporary variables. It starts after the resident lifetime case, whose short real-time windows must not compete with it, and is joined before any shared input is released.
  * @evidence contracts/e2e.md#preserved-coverage The migration records name each assertion's executed unit or named boundary owner across the four CI cells.
  */
-export async function runCandidateBoundaries(cell: string): Promise<void> {
+export async function runCandidateBoundaries(
+  cell: string,
+  companionRequest?: string,
+): Promise<void> {
   const coverage = JSON.parse(
     fs.readFileSync(
       new URL("../../migration/ci-coverage.json", import.meta.url),
@@ -42,7 +52,10 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
     ),
   ) as {
     version: number;
-    boundary: Record<BoundaryCell, { cases: CaseReceipts.Expectation[] }>;
+    boundary: Record<
+      BoundaryCell,
+      { cases: (CaseReceipts.Expectation & { lane?: "companion" })[] }
+    >;
   };
   assert.equal(coverage.version, 1, "Unsupported CI coverage ledger");
   assert.ok(
@@ -50,7 +63,12 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
     `Unknown candidate boundary cell: ${cell}`,
   );
   const selected = cell as BoundaryCell;
-  const expected = coverage.boundary[selected].cases;
+  const lane = companionRequest === undefined ? undefined : "companion";
+  const planned = coverage.boundary[selected].cases;
+  const expected = planned.filter((item) => item.lane === lane);
+  const elsewhere = new Set(
+    planned.filter((item) => item.lane !== lane).map((item) => item.id),
+  );
   const repository = path.resolve(import.meta.dirname, "../../../..");
   const host = selected === "linux-x64-typescript-7.1" ? "linux-x64" : selected;
   assert.equal(
@@ -99,18 +117,19 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         JSON.stringify({ cell, ...record }) + "\n",
       );
   };
-  const commit = execFileSync("git", ["rev-parse", "HEAD"], {
-    cwd: repository,
-    encoding: "utf8",
-  }).trim();
-  emit({
-    type: "cell",
-    node: process.versions.node,
-    platform: process.platform,
-    arch: process.arch,
-    attempt: process.env.GITHUB_RUN_ATTEMPT,
-    commit,
-  });
+  // The companion appends its cases to the file this row opened.
+  if (lane === undefined)
+    emit({
+      type: "cell",
+      node: process.versions.node,
+      platform: process.platform,
+      arch: process.arch,
+      attempt: process.env.GITHUB_RUN_ATTEMPT,
+      commit: execFileSync("git", ["rev-parse", "HEAD"], {
+        cwd: repository,
+        encoding: "utf8",
+      }).trim(),
+    });
   const traceCase = CaseReceipts.trace(`boundary:${cell}`);
   const receipts = new CaseReceipts({
     expected,
@@ -125,20 +144,23 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
       });
     },
   });
-  const run = (
+  const run = async (
     id: string,
     operation: () =>
       | void
       | false
       | { skip: string }
       | Promise<void | false | { skip: string }>,
-  ) => receipts.run(id, operation);
+  ): Promise<void> => {
+    if (!elsewhere.has(id)) await receipts.run(id, operation);
+  };
   const consumer = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-cli-smoke-"));
   let installed: InstalledSdk.Workspace | undefined;
   let projects: Readonly<Record<"direct" | "7.1", string>> | undefined;
   let graph71: ReturnType<typeof InstalledSdk.verifyGraph> | undefined;
   let compiler71Version: string | undefined;
   let retainReason: string | undefined;
+  let joinCompanion: (() => Promise<void>) | undefined;
   const failures: unknown[] = [];
   const retain = (reason: string): void => {
     retainReason ??= reason;
@@ -163,6 +185,15 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
       await run("packaging.reject-candidate", () =>
         InstalledSdk.verifyNegativeControls(sdk),
       );
+      if (selected !== "linux-x64-typescript-7.1")
+        await group(async () => {
+          for (const operation of installedSdkBoundaries(sdk))
+            await run(operation.id, operation.run);
+        });
+    }
+    if (lane === undefined && elsewhere.size !== 0)
+      joinCompanion = CompanionBoundaries.start(cell, sdk?.archives);
+    if (sdk) {
       if (selected === "linux-x64-typescript-7.1") {
         await run("packaging.typescript-targets", async () => {
           const test =
@@ -344,10 +375,6 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
             sdk.installedTtsc,
             sdk.root,
           );
-        });
-        await group(async () => {
-          for (const operation of installedSdkBoundaries(sdk))
-            await run(operation.id, operation.run);
         });
       }
       if (selected === "win32-x64") {
@@ -536,6 +563,15 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         const test = await import("../boundaries/test_e2e_evidence_boundary");
         await test.test_e2e_evidence_boundary();
       });
+      const archives =
+        companionRequest === undefined
+          ? installed?.archives
+          : CompanionBoundaries.receive(companionRequest);
+      if (archives)
+        await run("evidence.backend", async () => {
+          const test = await import("../features/test_e2e_evidence_batch");
+          await test.test_e2e_evidence_batch(archives);
+        });
     }
     if (selected === "win32-x64") {
       await run("compiler.native-claim-recovery", async () => {
@@ -553,12 +589,6 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
           await import("../boundaries/test_metro_worker_preserves_compiler_project_roots");
         await test_metro_worker_preserves_compiler_project_roots();
       });
-      const sdk = installed;
-      if (sdk)
-        await run("evidence.backend", async () => {
-          const test = await import("../features/test_e2e_evidence_batch");
-          return test.test_e2e_evidence_batch(sdk.archives);
-        });
     }
     if (selected === "linux-x64-typescript-7.1") {
       await group(async () => {
@@ -589,11 +619,6 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
         });
       }
       if (project) {
-        await run("evidence.backend", async () => {
-          assert.ok(sdk);
-          const test = await import("../features/test_e2e_evidence_batch");
-          return test.test_e2e_evidence_batch(sdk.archives);
-        });
         await group(async () => {
           assert.ok(
             compiler71Version,
@@ -607,24 +632,13 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
             retain,
           });
           await run("unplugin.bun-content-mappers", async () => {
-            const { enterScenarioTemporaryParent } =
-              await import("../internal/enterScenarioTemporaryParent");
+            assert.ok(sdk);
             const { test_bun_content_mapper_permissions_and_dependencies } =
               await import("../features/unplugin/native-plugins/adapters/test_bun_content_mapper_permissions_and_dependencies");
-            const restore = enterScenarioTemporaryParent();
-            try {
-              await BatchWorkspace.reopen(compiler71Version!);
-              if (
-                (await test_bun_content_mapper_permissions_and_dependencies()) ===
-                false
-              )
-                return {
-                  skip: "Content mappers require TypeScript 7.1",
-                };
-              return undefined;
-            } finally {
-              restore();
-            }
+            test_bun_content_mapper_permissions_and_dependencies({
+              root: sdk.root,
+              retain,
+            });
           });
         });
       }
@@ -637,6 +651,11 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
   } catch (error) {
     failures.push(error);
   } finally {
+    try {
+      await joinCompanion?.();
+    } catch (error) {
+      failures.push(error);
+    }
     try {
       await BatchWorkspace.close();
     } catch (error) {
@@ -661,6 +680,9 @@ export async function runCandidateBoundaries(cell: string): Promise<void> {
     failures.push(error);
   }
   if (failures.length)
-    throw new AggregateError(failures, `Boundary cell ${cell} failed`);
-  emit({ type: "complete", cases: expected.length });
+    throw new AggregateError(
+      failures,
+      `Boundary cell ${cell}${lane === undefined ? "" : " companion"} failed`,
+    );
+  if (lane === undefined) emit({ type: "complete", cases: planned.length });
 }

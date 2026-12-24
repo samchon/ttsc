@@ -58,6 +58,11 @@ export function createTransformCacheLease(
   cache: TtscTransformCache,
   /** Optional registration hooks; their failures/work remain caller-owned. */
   registry?: { acquire(): void; idle(): void },
+  /** Schedules the grace; the process's own timers if omitted. */
+  timers: {
+    setTimeout: (callback: () => void, delay: number) => NodeJS.Timeout;
+    clearTimeout: (timer: NodeJS.Timeout) => void;
+  } = globalThis,
 ): TtscTransformCacheLease {
   let owners = 0;
   let pending: NodeJS.Timeout | undefined;
@@ -66,14 +71,14 @@ export function createTransformCacheLease(
       registry?.acquire();
       owners += 1;
       if (pending !== undefined) {
-        clearTimeout(pending);
+        timers.clearTimeout(pending);
         pending = undefined;
       }
     },
     release() {
       owners = Math.max(0, owners - 1);
       if (owners !== 0 || pending !== undefined) return;
-      pending = setTimeout(() => {
+      pending = timers.setTimeout(() => {
         pending = undefined;
         if (owners === 0) {
           resetTtscTransformCache(cache);

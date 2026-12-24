@@ -54,9 +54,9 @@ function delay(ms: number): Promise<void> {
  *
  * There is no deadline to exercise. A slow host is the user's own transform
  * running, and the client waits for it; a _dead_ host still settles every
- * pending call, because the reader closing is the signal that matters and it is
- * this entry exercises on its controlled peers. It does not establish a bound
- * for a permanently silent un-aborted request or descendant-held pipes.
+ * pending call, because the reader closing is the signal that matters. This
+ * entry does not establish a bound for a permanently silent un-aborted request
+ * or descendant-held pipes.
  *
  * 1. Preserve a delayed reply, however late it lands.
  * 2. Keep a pre-write cancellation as one caller's concern, leaving the host
@@ -69,11 +69,11 @@ function delay(ms: number): Promise<void> {
  * @evidence contracts/testing.md#behavioral-verification Exercises delayed reply acceptance, pre-enqueue abort without host damage, post-enqueue abort with distinct collateral retirement, settled callers, removed abort listener and ignored late line after retirement.
  * @evidence contracts/testing.md#independent-expectations Authored delayed/silent peers, abort reasons and filenames establish reply and error ownership independently. Actual Promise outcomes, a later request's identical terminal error and standard AbortSignal listener inspection observe retirement without assuming private queue storage.
  * @evidence contracts/testing.md#distinguishing-cases Pre-write and in-flight cancellation intentionally differ; delayed success distinguishes latency from failure, and synthetic late delivery checks the terminal reader branch.
- * @evidence contracts/testing.md#execution-ownership case_compiler_protocol_boundaries (on Linux arm64 via runCandidateBoundaries) and the owning test-ttsc controlled-pipe unit explicitly call this retained body. Three actual Node peers run through ResidentTransformProcess and join close; one late-line probe invokes the private reader directly and certifies no native pipe ordering.
+ * @evidence contracts/testing.md#execution-ownership case_compiler_protocol_boundaries runs this export on the Linux arm64 cell. Three actual Node peers run through ResidentTransformProcess and join close; one late-line probe invokes the private reader directly and certifies no native pipe ordering.
  * @evidence contracts/e2e.md#necessary-boundary Real pending requests, live pipes and abort delivery must settle without shifting FIFO ownership; the direct late-line injection isolates a race branch without claiming an actual OS kill ordering.
  * @evidence contracts/e2e.md#shared-execution Delayed success and preabort healthy reuse share one delayed peer; queued abort and late-tail terminal checks each require their own lifetime.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Each independent phase subscribes to actual child close before requests, then disposes and awaits that receipt in finally while preserving preparation/verdict/cleanup failures. Concurrent abort promises have settlement observers before abort. Private child access is cleanup-only and timeout is failure, not arbitrary descendant termination; controllers and slots remain phase-local.
- * @evidence contracts/e2e.md#preserved-coverage Original 40ms delayed identity, preabort reason/healthy reply, in-flight AbortError/editor reason/collateral error, private late-line input/10ms pause/later rejection and repeated disposal remain. The obsolete transport pending-array length is replaced by actual caller settlement, terminal error identity and abort-listener removal; the selected owning ResidentTransformRequests unit independently verifies current-slot absence after retirement. A finite delay does not prove every latency, and direct late injection is not an observed OS kill race. All three phases remain independently attempted.
+ * @evidence contracts/e2e.md#preserved-coverage Original 40ms delayed identity, preabort reason/healthy reply, in-flight AbortError/editor reason/collateral error, private late-line input/10ms pause/later rejection and repeated disposal remain. A finite delay does not prove every latency, and direct late injection is not an observed OS kill race. All three phases remain independently attempted.
  */
 export const test_residenttransformprocess_request_bounds = async () => {
   const failures: unknown[] = [];

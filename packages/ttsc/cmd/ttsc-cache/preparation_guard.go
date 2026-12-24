@@ -1,0 +1,87 @@
+package main
+
+import (
+  "errors"
+  "os"
+  "path/filepath"
+  "strings"
+  "time"
+)
+
+// A preparation locks a small file beside its partial download through the
+// operating system, which frees it when the process ends, however it ends. The
+// file itself stays: removing it could let two processes lock two files of one
+// name.
+const (
+  preparationGuardSuffix = ".guard"
+  preparationStageSuffix = ".stage"
+)
+
+// strayStagingAge is how old an entry without a guard must be before it counts
+// as left by a killed process. Its writers finish within minutes.
+const strayStagingAge = 24 * time.Hour
+
+// errPreparationHeld reports a guard another preparation holds.
+var errPreparationHeld = errors.New("artifact preparation is held by another process")
+
+// holdPreparation locks the guard of one partial download without waiting.
+// Closing the returned file frees it.
+func holdPreparation(store *artifactStore, name string) (*os.File, error) {
+  guard := filepath.ToSlash(filepath.Join("base", "staging", name+preparationGuardSuffix))
+  // Opening and creating are two steps, because macOS can answer one call for
+  // both with "no such file" when another process creates the file meanwhile. A
+  // guard is never removed, so one that exists can be opened.
+  file, err := store.root.OpenFile(guard, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+  if errors.Is(err, os.ErrExist) {
+    file, err = store.root.OpenFile(guard, os.O_RDWR, 0600)
+  }
+  if err != nil {
+    if artifactEntryDeletePending(store.root, guard, err) {
+      return nil, errPreparationHeld
+    }
+    return nil, err
+  }
+  info, err := store.root.Lstat(guard)
+  if err == nil && !info.Mode().IsRegular() {
+    err = errors.New("artifact preparation guard is not an ordinary file")
+  }
+  if err == nil {
+    err = lockPreparationGuard(file)
+  }
+  if err != nil {
+    file.Close()
+    return nil, err
+  }
+  return file, nil
+}
+
+// sweepStaging removes what killed processes left in the staging directories,
+// so that it does not count toward the storage limit: a partial download whose
+// guard is free, and an older entry without a guard. A failure leaves the entry
+// to a later preparation.
+func sweepStaging(store *artifactStore) {
+  for _, directory := range []string{"base/staging", "overlay/staging"} {
+    opened, err := store.root.Open(directory)
+    if err != nil {
+      continue
+    }
+    entries, _ := opened.ReadDir(-1)
+    opened.Close()
+    for _, entry := range entries {
+      child := directory + "/" + entry.Name()
+      if strings.HasSuffix(entry.Name(), preparationGuardSuffix) {
+        continue
+      }
+      if name, staged := strings.CutSuffix(entry.Name(), preparationStageSuffix); staged {
+        if guard, err := holdPreparation(store, name); err == nil {
+          _ = store.root.RemoveAll(child)
+          guard.Close()
+        }
+        continue
+      }
+      if info, err := store.root.Lstat(child); err == nil && time.Since(info.ModTime()) > strayStagingAge {
+        _ = store.root.RemoveAll(child)
+      }
+    }
+  }
+}

@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule cites Validate and requires three missing findings for Create, Cancel, and Refund.
  * @evidence contracts/testing.md#independent-expectations Scope inheritance runs downward: a child cannot cover its parent or a sibling subtree.
  * @evidence contracts/testing.md#distinguishing-cases The child-only citation with named parent/sibling obligations detects reverse and global cascades.
- * @evidence contracts/testing.md#execution-ownership TestMarkdownChildAcknowledgementDoesNotCoverParentOrSibling is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestMarkdownChildAcknowledgementDoesNotCoverParentOrSibling is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestMarkdownChildAcknowledgementDoesNotCoverParentOrSibling(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

@@ -4,9 +4,11 @@ import (
   "bytes"
   "os"
   "path/filepath"
+  "runtime"
   "strings"
   "testing"
 
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
   "github.com/samchon/ttsc/packages/ttsc/utility"
 
   shared "github.com/samchon/ttsc/packages/strip/test/internal/shared"
@@ -51,15 +53,17 @@ func stripManifest(t *testing.T) string {
 }
 
 // seedStripProject creates a fixture with removable debugger and console.log
-// statements. withOutDir selects build-ready output settings.
+// statements. withOutDir selects build-ready output settings. Its sources need
+// the ES5 library and the console it declares, so no default library is loaded.
 func seedStripProject(t *testing.T, withOutDir bool) string {
   t.Helper()
-  compilerOptions := `{"target":"ES2022","module":"commonjs","strict":true}`
+  compilerOptions := `{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"commonjs","strict":true}`
   if withOutDir {
-    compilerOptions = `{"target":"ES2022","module":"commonjs","strict":true,"outDir":"dist","rootDir":"src"}`
+    compilerOptions = `{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"commonjs","strict":true,"outDir":"dist","rootDir":"src"}`
   }
   return shared.SeedProject(t, map[string]string{
-    "tsconfig.json": `{"compilerOptions":` + compilerOptions + `,"include":["src"]}`,
+    "tsconfig.json":    `{"compilerOptions":` + compilerOptions + `,"include":["src"]}`,
+    "src/console.d.ts": "declare const console: any;\n",
     "src/main.ts": strings.Join([]string{
       `debugger;`,
       `console.log("drop");`,
@@ -84,6 +88,19 @@ func requireNoAmbientInstall(t *testing.T, root, pkg string) {
   probe := filepath.Join(filepath.Dir(root), "ambient-probe-anchor")
   if found := stripNodePackageManifestFrom(probe, pkg); found != "" {
     t.Skipf("an ambient %s install at %s answers above the fixture", pkg, found)
+  }
+}
+
+// linkDirectory makes link name the directory target: a junction on Windows,
+// where a symbolic link needs a privilege, and a symbolic link elsewhere.
+func linkDirectory(t *testing.T, target, link string) {
+  t.Helper()
+  create := os.Symlink
+  if runtime.GOOS == "windows" {
+    create = func(target, link string) error { return windowsjunction.Create(link, target) }
+  }
+  if err := create(target, link); err != nil {
+    t.Fatal(err)
   }
 }
 

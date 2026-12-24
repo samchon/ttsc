@@ -45,8 +45,7 @@ func (plugin environmentReadingPlugin) SourcePreamble(ctx driver.PluginContext) 
 }
 
 // TestUtilityTransformRecordsPluginEnvironmentReads verifies a linked plugin's
-// environment reads reach the transform envelope as environmentInputs, and a
-// plugin that reads none leaves the envelope without the field.
+// environment reads reach the transform envelope as environmentInputs.
 //
 // A plugin whose output depends on a variable makes that variable an input of
 // the generation, so persistent hosts must see the name and the value it read.
@@ -57,17 +56,15 @@ func (plugin environmentReadingPlugin) SourcePreamble(ctx driver.PluginContext) 
 //     and then overwrites the first, and a second plugin that reads the first.
 //  2. Assert the envelope records the set value and null, and the second hook's
 //     output carries the recorded value rather than the overwritten one.
-//  3. Run a plugin that reads nothing and assert the raw envelope has no
-//     environmentInputs field.
 //
-// @evidence contracts/testing.md#behavioral-verification RunTransform runs real linked source-preamble hooks over a temporary project; the decoded envelope must carry {mode:"test", unset:null}, the printed source must show the recorded value from both hooks, and a non-reading plugin's raw JSON must not contain environmentInputs.
-// @evidence contracts/testing.md#independent-expectations Expected names and values are the literals this test sets with t.Setenv; null for the unset variable and field omission follow the authored contract, not the implementation's output.
-// @evidence contracts/testing.md#distinguishing-cases Set versus unset variable, a repeated read across two hooks after the process value changed, and a plugin that reads nothing. The verbose build line and observation sidecar belong to TestUtilityBuildVerboseNamesEnvironmentInputs.
+// @evidence contracts/testing.md#behavioral-verification RunTransform runs real linked source-preamble hooks over a temporary project; the decoded envelope must carry {mode:"test", unset:null}, and the printed source must show the recorded value from both hooks.
+// @evidence contracts/testing.md#independent-expectations Expected names and values are the literals this test sets with t.Setenv; null for the unset variable follows the authored contract, not the implementation's output.
+// @evidence contracts/testing.md#distinguishing-cases Set versus unset variable, and a repeated read across two hooks after the process value changed. TestUtilityTransformAndBuildDescribeOneProject owns the envelope of plugins that read nothing. The verbose build line and observation sidecar belong to TestUtilityBuildVerboseNamesEnvironmentInputs.
 // @evidence contracts/testing.md#execution-ownership TestUtilityTransformRecordsPluginEnvironmentReads is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityTransformRecordsPluginEnvironmentReads(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "module": "commonjs", "target": "es2020" },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
   "files": ["index.ts"]
 }
 `)
@@ -87,12 +84,7 @@ func TestUtilityTransformRecordsPluginEnvironmentReads(t *testing.T) {
       driver.RegisterPlugin(plugin)
       entries[index] = `{"name":"env","stage":"transform","config":{}}`
     }
-    code, out, errOut := captureUtilityOutput(t, func() int {
-      return utility.RunTransform([]string{
-        "--cwd", root,
-        "--plugins-json", "[" + strings.Join(entries, ",") + "]",
-      })
-    })
+    code, out, errOut := runRegistered(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", "["+strings.Join(entries, ",")+"]")
     if code != 0 || errOut != "" {
       t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
     }
@@ -127,10 +119,5 @@ func TestUtilityTransformRecordsPluginEnvironmentReads(t *testing.T) {
     !strings.Contains(text, "// "+environmentUnsetName+"=<unset>\n") ||
     strings.Contains(text, "changed") {
     t.Fatalf("every hook must see the generation's recorded value:\n%s", text)
-  }
-
-  silent := transform(environmentReadingPlugin{})
-  if strings.Contains(silent, "environmentInputs") {
-    t.Fatalf("a plugin that reads no environment must not add the field: %s", silent)
   }
 }

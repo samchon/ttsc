@@ -6,8 +6,8 @@
 // imports `url` for one call and adds a layer the reader has to
 // translate back to "the current file's directory / filename".
 //
-// AST-only: visit `CallExpression`, match a bare `fileURLToPath`
-// callee, and check that the sole argument is the property access
+// Visit `CallExpression`, match a callee that reads the `fileURLToPath` of
+// `node:url`, and check that the sole argument is the property access
 // `import.meta.url`. The canonical legacy shape is the only case
 // covered — other call sites of `fileURLToPath` are out of scope.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-import-meta-properties.md
@@ -28,9 +28,6 @@ func (unicornPreferImportMetaProperties) Check(ctx *Context, node *shimast.Node)
   if call == nil || call.Expression == nil {
     return
   }
-  if identifierText(call.Expression) != "fileURLToPath" {
-    return
-  }
   if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
     return
   }
@@ -42,7 +39,8 @@ func (unicornPreferImportMetaProperties) Check(ctx *Context, node *shimast.Node)
   if access == nil {
     return
   }
-  if identifierText(access.Name()) != "url" {
+  if identifierText(access.Name()) != "url" ||
+    !readsNodeGlobal(ctx, call.Expression, "fileURLToPath", "url", "fileURLToPath") {
     return
   }
   receiver := stripParens(access.Expression)

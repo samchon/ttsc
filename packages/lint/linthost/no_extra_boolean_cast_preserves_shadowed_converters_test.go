@@ -1,9 +1,6 @@
 package linthost
 
-import (
-  "os"
-  "testing"
-)
+import "testing"
 
 // TestNoExtraBooleanCastPreservesShadowedConverters verifies that removing a
 // Boolean call requires the actual built-in conversion rather than its name.
@@ -17,10 +14,10 @@ import (
 //  2. Require each shadowed call to produce no redundant-conversion finding.
 //  3. Apply real fixes to an unshadowed Boolean call and double negation.
 //
-// @evidence contracts/testing.md#behavioral-verification runRuleFindingsSnapshot executes no-extra-boolean-cast, compares zero findings and applies actual fixes to require unchanged source for lexical and script-global converter bindings; assertFixSnapshot applies the real edits to built-in, type-only augmentation and double-negation controls and compares complete output text.
+// @evidence contracts/testing.md#behavioral-verification assertRuleSkipsSource executes no-extra-boolean-cast and requires no finding, which leaves nothing to fix, for lexical and script-global converter bindings; assertFixSnapshot applies the real edits to built-in, type-only augmentation and double-negation controls and compares complete output text.
 // @evidence contracts/testing.md#independent-expectations A supplied converter can return false for 1, while built-in Boolean yields truthiness. A custom call or constructor can also retain the difference between true and 1, so removing its argument's double negation changes independently observable data. Whole source literals must remain unchanged for these bindings.
 // @evidence contracts/testing.md#distinguishing-cases Parameter, block-local constant, module-local constant, hoisted function and script-global bindings distinguish lexical ownership and merged global runtime declarations from an identifier's spelling. Double negation inside custom call/new arguments remains; built-in call/new arguments, type-only augmentation and ordinary boolean-context double negation still simplify, preventing blanket suppression.
-// @evidence contracts/testing.md#execution-ownership The discoverable Go Test and its named subtests call the owning Engine through runRuleFindingsSnapshot and assertFixSnapshot in one unit process. The helper loads the real Program/checker required to resolve converter bindings; no consumer installation, native build or real product host is used.
+// @evidence contracts/testing.md#execution-ownership The discoverable Go Test and its named subtests call the owning Engine through assertRuleSkipsSource and assertFixSnapshot in one unit process. The helper loads the real Program/checker required to resolve converter bindings; no consumer installation, native build or real product host is used.
 func TestNoExtraBooleanCastPreservesShadowedConverters(t *testing.T) {
   shadows := []struct {
     name   string
@@ -41,21 +38,7 @@ func TestNoExtraBooleanCastPreservesShadowedConverters(t *testing.T) {
   }
   for _, row := range shadows {
     t.Run(row.name, func(t *testing.T) {
-      root, file, findings := runRuleFindingsSnapshot(t, "no-extra-boolean-cast", row.source, nil)
-      if len(findings) != 0 {
-        t.Errorf("custom Boolean converter must remain callable: got %d findings", len(findings))
-      }
-      fixed, err := applyFindingFixes(root, findings)
-      if err != nil {
-        t.Fatal(err)
-      }
-      actual, err := os.ReadFile(file)
-      if err != nil {
-        t.Fatal(err)
-      }
-      if fixed != 0 || string(actual) != row.source {
-        t.Errorf("custom conversion must preserve branch meaning: applied=%d source=%q", fixed, actual)
-      }
+      assertRuleSkipsSource(t, "no-extra-boolean-cast", row.source)
     })
   }
   t.Run("built-in", func(t *testing.T) {

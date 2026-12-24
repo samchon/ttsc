@@ -3,8 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { createTransformWorker } from "../../../../packages/metro/src/core/TransformWorker";
 import { buildTransformEvidence } from "../../../../packages/metro/src/core/transformEvidence";
 import { resolveCompilerEnvironment } from "../../../../packages/unplugin/src/api";
+import { TRANSFORM_CACHE_SESSIONS } from "../../../../packages/unplugin/src/core/transform/session/TRANSFORM_CACHE_SESSIONS";
+import { TTSC_TRANSFORM_SESSION_ENV } from "../../../../packages/unplugin/src/core/transform/session/TTSC_TRANSFORM_SESSION_ENV";
 import { TestMetroRuntime } from "./metro-runtime";
 
 /**
@@ -16,23 +19,20 @@ function tempProjectRoot(): string {
   return TestProject.tmpdir("ttsc-metro-config-");
 }
 
-/**
- * Run `body` with `TTSC_METRO_OPTIONS` saved and restored, so config-level env
- * mutations from {@link withTtsc} never leak into sibling test cases.
- */
-async function withCleanEnv(body: () => Promise<void>): Promise<void> {
-  const { ENV_KEY } = await TestMetroRuntime.loadOptions();
-  const previous = process.env[ENV_KEY];
-  delete process.env[ENV_KEY];
-  try {
-    await TestMetroRuntime.confineSession(body);
-  } finally {
-    if (previous === undefined) {
-      delete process.env[ENV_KEY];
-    } else {
-      process.env[ENV_KEY] = previous;
-    }
-  }
+/** Run `body` as a Metro config process with an environment of its own. */
+async function inConfigProcess(
+  body: (
+    host: Awaited<ReturnType<typeof TestMetroRuntime.configure>> & {
+      /** The options the last `withTtsc` call published to the workers. */
+      published: () => Record<string, unknown>;
+    },
+  ) => Promise<void>,
+): Promise<void> {
+  const host = await TestMetroRuntime.configure();
+  await body({
+    ...host,
+    published: () => JSON.parse(host.environment.TTSC_METRO_OPTIONS!),
+  });
 }
 
 /** Write a resolvable module and return its absolute path. */
@@ -59,19 +59,13 @@ function writePackage(root: string, name: string, main: string): string {
   return writeModule(directory, main, "module.exports = {};\n");
 }
 
-/** The `upstreamTransformer` the last `withTtsc` call published to the worker. */
-function publishedUpstream(envKey: string): unknown {
-  return JSON.parse(process.env[envKey] as string).upstreamTransformer;
-}
-
 /**
  * Asserts `withTtsc` preserves the rest of the Metro config: unrelated
  * top-level keys and existing `transformer` fields survive untouched while the
  * adapter adds its Babel transformer, worker wrapper and cache-store wiring.
  */
 export async function assertWithTtscPreservesExistingConfig(): Promise<void> {
-  await withCleanEnv(async () => {
-    const { withTtsc } = await TestMetroRuntime.loadIndex();
+  await inConfigProcess(async ({ withTtsc }) => {
     const base = {
       projectRoot: tempProjectRoot(),
       resolver: { sourceExts: ["ts", "tsx"] },
@@ -114,11 +108,10 @@ export async function assertWithTtscPreservesExistingConfig(): Promise<void> {
  * @evidence contracts/testing.md#behavioral-verification withTtsc returns an absolute worker.js transformerPath with a metro-transform-worker original path default, retains an absolute custom transformerPath in the internal config key, wraps explicit cache stores while preserving names and original objects, keeps the same worker path, original path, transformer and wrapped store identity on repeated wrapping, and preserves another installed @ttsc/metro copy's matching worker/transformer pair.
  * @evidence contracts/testing.md#independent-expectations The authored worker suffix, absolute custom file path, duplicate package path pair, store name and object identity define every expectation without recomputing adapter behavior.
  * @evidence contracts/testing.md#distinguishing-cases Separates absent worker/cache defaults, an explicit absolute worker path with explicit stores, same-copy repeated wrapping with unchanged or changed permission, and a separately installed adapter copy's worker/transformer pairing.
- * @evidence contracts/testing.md#execution-ownership Unit layer: calls withTtsc from packages/metro source in-process on temporary project roots with fake store objects, restoring TTSC_METRO_OPTIONS and session environment afterwards; no native compile or Metro host starts.
+ * @evidence contracts/testing.md#execution-ownership Unit layer: calls withTtsc from packages/metro source in-process on temporary project roots with fake store objects and an environment of its own; no native compile or Metro host starts.
  */
 export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
-  await withCleanEnv(async () => {
-    const { withTtsc } = await TestMetroRuntime.loadIndex();
+  await inConfigProcess(async ({ environment, withTtsc }) => {
     const projectRoot = tempProjectRoot();
     const base = withTtsc({ projectRoot, transformer: {} });
     assert.equal(path.isAbsolute(base.transformerPath), true);
@@ -129,11 +122,49 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
     );
     assert.equal(typeof base.cacheStores, "function");
 
+    // Metro's own worker package is found in the project, then beside the
+    // project's Metro. A project spelling is resolved, and another package's
+    // `worker.js` is not taken for this adapter's.
+    const workerOf = (root: string, transformerPath?: string): unknown =>
+      withTtsc({ projectRoot: root, transformer: {}, transformerPath })
+        .transformer.__ttscMetroOriginalTransformerPath;
+    const hoisted = tempProjectRoot();
+    const hoistedWorker = writePackage(
+      hoisted,
+      "metro-transform-worker",
+      "index.js",
+    );
+    assert.equal(workerOf(hoisted), fs.realpathSync(hoistedWorker));
+    const nested = tempProjectRoot();
+    writePackage(nested, "metro", "index.js");
+    const nestedWorker = writePackage(
+      nested,
+      "metro/node_modules/metro-transform-worker",
+      "index.js",
+    );
+    assert.equal(workerOf(nested), fs.realpathSync(nestedWorker));
+    const relativeWorker = writeModule(nested, "own-worker.cjs", "");
+    assert.equal(
+      workerOf(nested, "./own-worker.cjs"),
+      fs.realpathSync(relativeWorker),
+    );
+    const foreignWorker = writePackage(nested, "foreign", "lib/worker.js");
+    assert.equal(workerOf(nested, foreignWorker), foreignWorker);
+    const unowned = writeModule(nested, "loose/lib/worker.js", "");
+    assert.equal(workerOf(nested, unowned), unowned, "no manifest names it");
+    assert.equal(
+      workerOf(projectRoot, base.transformerPath),
+      "metro-transform-worker",
+      "a wrapped worker without its record falls back to Metro's default",
+    );
+
     let cached: unknown = null;
     const rawStore = {
       name: "raw",
       get: () => cached,
-      set: () => undefined,
+      set: (_key: Buffer, value: unknown) => {
+        cached = value;
+      },
       clear: () => undefined,
     };
     const customWorker = writeModule(
@@ -169,17 +200,22 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
     assert.equal(twice.cacheStores[0], wrapped.cacheStores[0]);
 
     const key = Buffer.from("compiler-args");
+    environment.TTSC_TSGO_ARGS = '["--strict"]';
     for (const runExternalCode of [true, false]) {
-      const args = resolveCompilerEnvironment(runExternalCode).TTSC_TSGO_ARGS!;
-      cached = {
+      const args = resolveCompilerEnvironment(
+        runExternalCode,
+        environment,
+      ).TTSC_TSGO_ARGS!;
+      const result = {
         unstable_ttscMetroEvidence: buildTransformEvidence([], {
           TTSC_TSGO_ARGS: args,
         }),
       };
       const configured = withTtsc(twice, { runExternalCode });
-      assert.equal(
+      await configured.cacheStores[0].set(key, result);
+      assert.deepEqual(
         await configured.cacheStores[0].get(key),
-        cached,
+        result,
         "effective compiler arguments match",
       );
       assert.equal(
@@ -196,6 +232,17 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
         "changed permission invalidates reuse",
       );
     }
+    const inherited = {
+      unstable_ttscMetroEvidence: buildTransformEvidence([], {
+        TTSC_TSGO_ARGS: environment.TTSC_TSGO_ARGS,
+      }),
+    };
+    await twice.cacheStores[0].set(key, inherited);
+    assert.deepEqual(
+      await twice.cacheStores[0].get(key),
+      inherited,
+      "the stores compare with the environment the workers inherit",
+    );
 
     const duplicateRoot = tempProjectRoot();
     const duplicateWorker = writeModule(
@@ -230,34 +277,50 @@ export async function assertWithTtscWrapsWorkerAndCacheStores(): Promise<void> {
 
 /**
  * Asserts `withTtsc` publishes resolved options to the worker env so Metro's
- * transformer processes, which never see the `withTtsc` call, can read them.
+ * transformer processes, which never see the `withTtsc` call, can read them,
+ * and opens the compile session those processes share.
  */
 export async function assertWithTtscPublishesWorkerEnv(): Promise<void> {
-  await withCleanEnv(async () => {
-    const { ENV_KEY, resolveOptionsFromEnv } =
-      await TestMetroRuntime.loadOptions();
-    const { withTtsc } = await TestMetroRuntime.loadIndex();
+  await inConfigProcess(
+    async ({ environment, published, sessions, withTtsc }) => {
+      const projectRoot = tempProjectRoot();
+      withTtsc(
+        { projectRoot, transformer: {} },
+        { project: "tsconfig.build.json", exclude: ["__tests__"] },
+      );
+      const configured = published();
+      assert.equal(configured.project, "tsconfig.build.json");
+      assert.deepEqual(configured.exclude, ["__tests__"]);
+      assert.match(String(configured.__snapshotRunId), /^[a-f0-9]{32}$/);
+      assert.equal(sessions(), 1);
 
-    const projectRoot = tempProjectRoot();
-    withTtsc(
-      { projectRoot, transformer: {} },
-      { project: "tsconfig.build.json", exclude: ["__tests__"] },
-    );
-    const configured = JSON.parse(process.env[ENV_KEY] as string);
-    assert.equal(configured.project, "tsconfig.build.json");
-    assert.deepEqual(configured.exclude, ["__tests__"]);
-    assert.match(configured.__snapshotRunId, /^[a-f0-9]{32}$/);
-    assert.equal(
-      resolveOptionsFromEnv().snapshotRunId,
-      configured.__snapshotRunId,
-    );
+      // A worker reads both from the environment it inherits.
+      const worker = createTransformWorker({
+        ...environment,
+        [TTSC_TRANSFORM_SESSION_ENV]: projectRoot,
+      });
+      assert.equal(worker.options().snapshotRunId, configured.__snapshotRunId);
+      assert.equal(worker.options().ttsc.project, "tsconfig.build.json");
+      assert.equal(
+        TRANSFORM_CACHE_SESSIONS.get(worker.generations),
+        projectRoot,
+      );
+      assert.equal(
+        TRANSFORM_CACHE_SESSIONS.has(
+          createTransformWorker(environment).generations,
+        ),
+        false,
+        "without a session a worker compiles for itself",
+      );
 
-    // No options still publishes the private run handshake, never undefined.
-    withTtsc({ projectRoot, transformer: {} });
-    const defaults = JSON.parse(process.env[ENV_KEY] as string);
-    assert.deepEqual(Object.keys(defaults), ["__snapshotRunId"]);
-    assert.match(defaults.__snapshotRunId, /^[a-f0-9]{32}$/);
-  });
+      // No options still publishes the private run handshake, never undefined.
+      withTtsc({ projectRoot, transformer: {} });
+      const defaults = published();
+      assert.deepEqual(Object.keys(defaults), ["__snapshotRunId"]);
+      assert.match(String(defaults.__snapshotRunId), /^[a-f0-9]{32}$/);
+      assert.equal(sessions(), 2);
+    },
+  );
 }
 
 /**
@@ -266,8 +329,7 @@ export async function assertWithTtscPublishesWorkerEnv(): Promise<void> {
  * valid `babelTransformerPath`, while unrelated top-level keys survive.
  */
 export async function assertWithTtscAddsTransformerWhenAbsent(): Promise<void> {
-  await withCleanEnv(async () => {
-    const { withTtsc } = await TestMetroRuntime.loadIndex();
+  await inConfigProcess(async ({ withTtsc }) => {
     const projectRoot = tempProjectRoot();
     const config = withTtsc({ projectRoot });
     assert.equal(config.projectRoot, projectRoot);
@@ -304,14 +366,13 @@ export async function assertWithTtscAddsTransformerWhenAbsent(): Promise<void> {
  *
  * 1. Drive every spelling of a third-party transformer through `withTtsc`.
  * 2. Drive every spelling that names this package, which must never be adopted.
- * 3. Read each result back out of `TTSC_METRO_OPTIONS`, which is what Metro's
+ * 3. Wrap a chained config again, with and without a newer transformer. Wrap one
+ *    with an explicit upstream again, with and without another.
+ * 4. Read each result back out of `TTSC_METRO_OPTIONS`, which is what Metro's
  *    workers actually consult.
  */
 export async function assertWithTtscChainsAnExistingTransformer(): Promise<void> {
-  await withCleanEnv(async () => {
-    const { ENV_KEY } = await TestMetroRuntime.loadOptions();
-    const { withTtsc } = await TestMetroRuntime.loadIndex();
-
+  await inConfigProcess(async ({ published, withTtsc }) => {
     // An absolute path, which is what `require.resolve` produces and what
     // almost every real config carries.
     const absoluteRoot = tempProjectRoot();
@@ -325,7 +386,7 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       transformer: { babelTransformerPath: absolute },
     });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       fs.realpathSync(absolute),
       "the transformer the config already named must become the upstream",
     );
@@ -348,7 +409,7 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       transformer: { babelTransformerPath: "./local-transformer.cjs" },
     });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       fs.realpathSync(relativeTarget),
       "a project-relative path must be anchored to the project before it travels",
     );
@@ -367,7 +428,7 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       transformer: { babelTransformerPath: "react-native-svg-transformer" },
     });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       fs.realpathSync(bareTarget),
       "a bare specifier must be resolved from the project, not from this package",
     );
@@ -380,7 +441,7 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       transformer: { babelTransformerPath: "no-such-transformer-anywhere" },
     });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       "no-such-transformer-anywhere",
       "an unresolvable specifier must travel exactly as written",
     );
@@ -394,25 +455,27 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       { upstreamTransformer: "explicit-upstream" },
     );
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       "explicit-upstream",
       "an explicit upstreamTransformer must win over the config's value",
     );
 
     // A config with nothing declared still auto-detects, which is the whole
     // point of the candidate list.
-    withTtsc({ projectRoot: tempProjectRoot() });
-    assert.equal(
-      publishedUpstream(ENV_KEY),
-      undefined,
-      "a config with no transformer must still auto-detect",
-    );
+    for (const transformer of [undefined, { babelTransformerPath: "" }]) {
+      withTtsc({ projectRoot: tempProjectRoot(), transformer });
+      assert.equal(
+        published().upstreamTransformer,
+        undefined,
+        "a config with no transformer must still auto-detect",
+      );
+    }
 
     // Wrapping twice must not make this transformer its own upstream.
     const once = withTtsc({ projectRoot: tempProjectRoot() });
     const twice = withTtsc(once);
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       undefined,
       "a doubly wrapped config must not delegate into this package's own transformer",
     );
@@ -421,6 +484,56 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       once.transformer.babelTransformerPath,
       "and the transformer Metro loads is unchanged",
     );
+
+    // The transformer the first wrap replaced is no longer in the config's own
+    // field, so a later wrap must remember it (samchon/ttsc#2387).
+    withTtsc(withTtsc(config));
+    assert.equal(
+      published().upstreamTransformer,
+      fs.realpathSync(absolute),
+      "wrapping again must keep the chained transformer",
+    );
+    const explicit = withTtsc(config, {
+      upstreamTransformer: "explicit-upstream",
+    });
+    assert.equal(published().upstreamTransformer, "explicit-upstream");
+    // The explicit choice is remembered like a chained transformer, and an
+    // empty option chooses nothing.
+    for (const options of [undefined, { upstreamTransformer: "" }]) {
+      withTtsc(withTtsc(explicit, options), options);
+      assert.equal(published().upstreamTransformer, "explicit-upstream");
+    }
+    withTtsc(explicit, { upstreamTransformer: "later-upstream" });
+    assert.equal(published().upstreamTransformer, "later-upstream");
+    const replacement = writeModule(
+      absoluteRoot,
+      "vendor/later-transformer.cjs",
+      "module.exports = {};\n",
+    );
+    const changed = withTtsc({
+      ...config,
+      transformer: { ...config.transformer, babelTransformerPath: replacement },
+    });
+    assert.equal(
+      published().upstreamTransformer,
+      fs.realpathSync(replacement),
+      "a transformer named after the first wrap replaces the remembered one",
+    );
+    assert.equal(
+      changed.transformer.babelTransformerPath,
+      once.transformer.babelTransformerPath,
+      "and this package's transformer is the one Metro loads again",
+    );
+
+    // An empty option asks for detection, which starts at the config.
+    withTtsc(
+      {
+        projectRoot: absoluteRoot,
+        transformer: { babelTransformerPath: absolute },
+      },
+      { upstreamTransformer: "" },
+    );
+    assert.equal(published().upstreamTransformer, fs.realpathSync(absolute));
 
     // A second installed copy of this package must be refused too, and this is
     // the row that matters most: adopted, it would recurse into itself on every
@@ -438,7 +551,7 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       transformer: { babelTransformerPath: duplicate },
     });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       undefined,
       "another installed copy of @ttsc/metro must never become the upstream",
     );
@@ -452,7 +565,7 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       transformer: { babelTransformerPath: "@ttsc/metro" },
     });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       undefined,
       "naming this package as a specifier must be refused like naming its path",
     );
@@ -471,7 +584,7 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
       transformer: { babelTransformerPath: lookalike },
     });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       fs.realpathSync(lookalike),
       "a foreign module named transformer.js must still be chained",
     );
@@ -488,21 +601,24 @@ export async function assertWithTtscChainsAnExistingTransformer(): Promise<void>
  * project, so it publishes the absolute path it resolved.
  */
 export async function assertWithTtscResolvesUpstreamFromTheProject(): Promise<void> {
-  await withCleanEnv(async () => {
-    const { ENV_KEY } = await TestMetroRuntime.loadOptions();
-    const { withTtsc } = await TestMetroRuntime.loadIndex();
-
+  await inConfigProcess(async ({ published, withTtsc }) => {
     const autoRoot = tempProjectRoot();
     const autoTarget = writePackage(
       autoRoot,
       "@react-native/metro-babel-transformer",
       "index.js",
     );
-    withTtsc({ projectRoot: autoRoot });
+    const detected = withTtsc({ projectRoot: autoRoot });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       fs.realpathSync(autoTarget),
       "an automatic candidate only the app installed must be found from the project",
+    );
+    withTtsc(detected);
+    assert.equal(
+      published().upstreamTransformer,
+      fs.realpathSync(autoTarget),
+      "wrapping again must detect from the project again",
     );
 
     const explicitRoot = tempProjectRoot();
@@ -516,7 +632,7 @@ export async function assertWithTtscResolvesUpstreamFromTheProject(): Promise<vo
       { upstreamTransformer: "app-upstream" },
     );
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       fs.realpathSync(explicitTarget),
       "an explicit package name must resolve from the project",
     );
@@ -526,14 +642,14 @@ export async function assertWithTtscResolvesUpstreamFromTheProject(): Promise<vo
       { upstreamTransformer: "no-such-upstream-anywhere" },
     );
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       "no-such-upstream-anywhere",
       "an unresolvable explicit name travels as written for the worker to name",
     );
 
     withTtsc({ projectRoot: tempProjectRoot() });
     assert.equal(
-      publishedUpstream(ENV_KEY),
+      published().upstreamTransformer,
       undefined,
       "with no candidate installed the worker's own probe still reports it",
     );

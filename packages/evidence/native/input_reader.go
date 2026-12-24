@@ -48,7 +48,8 @@ func (r evidenceInputReader) Readlink(name string) (string, error) {
 }
 
 // WalkDir delegates callback ordering and SkipDir/SkipAll behavior. Neither
-// branch preloads unvisited populations or retains a separate walk cache.
+// branch preloads unvisited populations. The reader of a Check walks over the
+// listings it already has.
 func (r evidenceInputReader) WalkDir(name string, visit fs.WalkDirFunc) error {
   if r.host != nil {
     return r.host.WalkDir(name, visit)

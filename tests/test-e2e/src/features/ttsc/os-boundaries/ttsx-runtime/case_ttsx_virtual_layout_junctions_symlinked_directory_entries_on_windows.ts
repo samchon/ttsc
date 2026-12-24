@@ -9,26 +9,27 @@ import { FixtureFiles } from "../../../../internal/FixtureFiles";
 const { spawnSync } = E2eProcessTrace;
 
 /**
- * Verifies ttsx mirrors symlinked directory entries without Windows symlink
- * privileges.
+ * Verifies that a ttsx program runs a package below a `node_modules` that is
+ * itself a link.
  *
- * `prepareExecution` mirrors project-root entries into a virtual filesystem
- * layout after build. On Windows, a directory entry that is itself a symlink
- * needs to be mirrored as a junction; otherwise `fs.symlinkSync` defaults to a
- * privileged directory symlink and fails with EPERM.
+ * An earlier ttsx mirrored the project root into a private layout, and a linked
+ * directory there needed a privilege on Windows. A run stays in the project's
+ * own directory now, so the compiler and Node must both find the package behind
+ * the junction, whose files lie outside the project.
  *
- * 1. Create a CJS ttsx project whose `node_modules` entry is a junction.
- * 2. Run ttsx against the entry.
- * 3. Assert the virtual-layout mirror completes and the entry executes.
+ * 1. Create a CJS ttsx project whose `node_modules` entry is a junction to a
+ *    directory that holds one typed JavaScript package.
+ * 2. Run ttsx against an entry that prints the package's export.
+ * 3. Assert the zero status and the text of the package.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual ttsx mirrors linked node_modules and executes junction-ok with zero status, detecting privileged re-symlink failure in virtual layout.
+ * @evidence contracts/testing.md#behavioral-verification The printed text exists only in the package behind the link, so a compiler or a loader that misses the link fails the run.
  * @evidence contracts/testing.md#independent-expectations Authored literal junction-ok and lstat proof of a real link establish independent expectations.
- * @evidence contracts/testing.md#distinguishing-cases The existing installation caller selects Windows and supplies a real junction; direct local POSIX calls use a directory symlink but do not certify installed POSIX coverage. File symlink/copy behavior is a distinct direct unit, not equivalent topology.
+ * @evidence contracts/testing.md#distinguishing-cases The existing installation caller selects Windows and supplies a real junction; direct local POSIX calls use a directory symlink but do not certify installed POSIX coverage. A linked file is the case of the project's root entry, not equivalent topology.
  * @evidence contracts/testing.md#execution-ownership This named OS-boundary entry owns one real native directory link/launcher request. The installed matrix runner passes its installed candidate launcher and consumer parent, executes it directly under Node without workspace binary overrides, and resolves TypeScript through that consumer. Direct local calls retain the workspace launcher and its existing native selection.
- * @evidence contracts/e2e.md#necessary-boundary Real link topology must survive prepareExecution and Node assembly; direct linkVirtualEntry calls do not certify that connection.
+ * @evidence contracts/e2e.md#necessary-boundary The native compiler and Node resolve a junction each on its own. The units answer for the compiler, so they cannot show that both reach the same package.
  * @evidence contracts/e2e.md#shared-execution This request reuses the supplied installation while keeping a private consumer/link target/cache. No per-assertion install is prepared; runtime compilation and child population are delegated actual work, not independently measured as one host or avoided build.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Owned consumer/link target/cache roots are retained before preparation/launch; workspace and installed invocation branches preserve their original environments. Actual synchronous error/signal/status does not establish descendant closure or loaded-image identity; no cleanup is authorized by text success alone.
- * @evidence contracts/e2e.md#preserved-coverage Original two-file fixture/native link check/status0/junction-ok and existing platform-specific link type remain. Registration/runtime/survival and trace population of the proposed consolidated installation are unverified; this statement does not certify other file-link units.
+ * @evidence contracts/e2e.md#preserved-coverage The original link check, zero status, output and platform-specific link type remain, and the output now comes through the link.
  */
 export function case_ttsx_virtual_layout_junctions_symlinked_directory_entries_on_windows(
   ttsxBinary: string = TestProject.TTSX_BIN,
@@ -52,6 +53,17 @@ export function case_ttsx_virtual_layout_junctions_symlinked_directory_entries_o
     linkedModules,
     "runtime layout linked target may remain in use by descendants",
   );
+  const linkedPackage = path.join(linkedModules, "linked");
+  fs.mkdirSync(linkedPackage);
+  for (const [name, content] of [
+    [
+      "package.json",
+      '{"name":"linked","version":"1.0.0","main":"index.js","types":"index.d.ts"}\n',
+    ],
+    ["index.d.ts", "export declare const message: string;\n"],
+    ["index.js", 'exports.message = "junction-ok";\n'],
+  ] as const)
+    fs.writeFileSync(path.join(linkedPackage, name), content, "utf8");
   const nodeModules = path.join(root, "node_modules");
   fs.symlinkSync(
     linkedModules,

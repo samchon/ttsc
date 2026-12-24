@@ -31,7 +31,7 @@ func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
   driver.RegisterPlugin(linkedCheckSeverityProbe{})
   t.Setenv("TTSC_LINKED_CHECK_DIAGNOSTICS", "1")
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"noEmit":true,"types":[]},"files":["main.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"noEmit":true,"types":[]},"files":["main.ts"]}`)
   warning := "export const value = 'notice';\n"
   writeProjectFile(t, root, "main.ts", warning)
   writeProjectFile(t, root, "rule.txt", "notice")

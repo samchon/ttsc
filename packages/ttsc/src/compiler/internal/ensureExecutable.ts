@@ -14,17 +14,23 @@ import fs from "node:fs";
  * @evidence contracts/performance.md#efficient-algorithms Windows returns before I/O; other hosts attempt one access check and, only on failure, one stat and one chmod. Work includes native path lookup and permission-operation costs; the fixed call count does not bound native duration.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work It does not coordinate compilation or memoize permission results: each call consults current access so an earlier successful check is not reused as authority after permission changes.
  */
-export function ensureExecutable(binary: string): void {
-  if (process.platform === "win32") {
+export function ensureExecutable(
+  binary: string,
+  /** The host whose permission rules apply; the running one by default. */
+  platform: NodeJS.Platform = process.platform,
+  /** The file system that holds the binary. */
+  files: Pick<typeof fs, "accessSync" | "chmodSync" | "statSync"> = fs,
+): void {
+  if (platform === "win32") {
     return;
   }
   try {
-    fs.accessSync(binary, fs.constants.X_OK);
+    files.accessSync(binary, fs.constants.X_OK);
     return;
   } catch {
     try {
-      const mode = fs.statSync(binary).mode & 0o777;
-      fs.chmodSync(binary, mode | 0o755);
+      const mode = files.statSync(binary).mode & 0o777;
+      files.chmodSync(binary, mode | 0o755);
     } catch {
       /* keep the original spawn error path */
     }

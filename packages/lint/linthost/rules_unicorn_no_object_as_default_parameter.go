@@ -32,6 +32,15 @@ func (unicornNoObjectAsDefaultParameter) Check(ctx *Context, node *shimast.Node)
   if param.Name().Kind != shimast.KindIdentifier {
     return
   }
+  // A parameter property declares a member and cannot be destructured.
+  for _, modifier := range []shimast.Kind{
+    shimast.KindPublicKeyword, shimast.KindPrivateKeyword, shimast.KindProtectedKeyword,
+    shimast.KindReadonlyKeyword, shimast.KindOverrideKeyword,
+  } {
+    if hasModifier(node, modifier) {
+      return
+    }
+  }
   init := stripParens(param.Initializer)
   if init == nil || init.Kind != shimast.KindObjectLiteralExpression {
     return

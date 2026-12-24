@@ -2,6 +2,8 @@ package evidence
 
 import (
   "crypto/sha256"
+  "strings"
+  "sync/atomic"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
@@ -62,8 +64,27 @@ type typeScriptInventoryKey struct {
 
 type typeScriptProjectBucket struct {
   project  string
-  live     map[typeScriptInventoryKey]*artifactInventory
-  previous map[typeScriptInventoryKey]*artifactInventory
+  live     typeScriptGeneration
+  previous typeScriptGeneration
+}
+
+// typeScriptGeneration holds the inventories one cycle used.
+type typeScriptGeneration struct {
+  addressed map[typeScriptInventoryKey]*artifactInventory
+  // sources holds one inventory of each file, whichever address it has.
+  sources map[*shimast.SourceFile]*artifactInventory
+}
+
+func newTypeScriptGeneration() typeScriptGeneration {
+  return typeScriptGeneration{
+    addressed: map[typeScriptInventoryKey]*artifactInventory{},
+    sources:   map[*shimast.SourceFile]*artifactInventory{},
+  }
+}
+
+func (generation typeScriptGeneration) keep(key typeScriptInventoryKey, inventory *artifactInventory) {
+  generation.addressed[key] = inventory
+  generation.sources[key.file] = inventory
 }
 
 func newTypeScriptInventoryCache() *typeScriptInventoryCache {
@@ -80,17 +101,21 @@ func newTypeScriptInventoryCacheWithLimit(limit int) *typeScriptInventoryCache {
 
 type typeScriptInventoryCache struct {
   lruCache[string, *typeScriptProjectBucket]
+  // scans counts the source trees that were walked.
+  scans atomic.Int64
 }
 
 // bucketLocked returns the two-generation bucket for one project key, creating
 // it and evicting the least-recently-used project when the cap is reached.
 // Caller must hold cache.mutex.
+//
+// The graph names a project with the separators of the system and the module
+// loader with slashes. Both have to reach one bucket: one that no cycle begins
+// would keep every edited source.
 func (cache *typeScriptInventoryCache) bucketLocked(project string) *typeScriptProjectBucket {
+  project = strings.ReplaceAll(project, "\\", "/")
   return cache.getOrCreateLocked(project, func() *typeScriptProjectBucket {
-    return &typeScriptProjectBucket{
-      project: project,
-      live:    map[typeScriptInventoryKey]*artifactInventory{},
-    }
+    return &typeScriptProjectBucket{project: project, live: newTypeScriptGeneration()}
   })
 }
 
@@ -110,7 +135,7 @@ func (cache *typeScriptInventoryCache) beginProjectCycle(project string) {
   defer cache.mutex.Unlock()
   bucket := cache.bucketLocked(project)
   bucket.previous = bucket.live
-  bucket.live = map[typeScriptInventoryKey]*artifactInventory{}
+  bucket.live = newTypeScriptGeneration()
 }
 
 // scan returns the inventory of one parsed source in the default bucket,
@@ -124,7 +149,8 @@ func (cache *typeScriptInventoryCache) scan(
 }
 
 // scanForProject returns the inventory of one parsed source within a project's
-// two-generation bucket, scanning only on a miss.
+// two-generation bucket. A miss walks the source only when no other address of
+// it was scanned.
 func (cache *typeScriptInventoryCache) scanForProject(
   project string,
   address artifactAddress,
@@ -136,28 +162,38 @@ func (cache *typeScriptInventoryCache) scanForProject(
   key := typeScriptInventoryKey{address: address.Key, display: address.Display, file: file}
   cache.mutex.Lock()
   bucket := cache.bucketLocked(project)
-  if inventory, hit := bucket.live[key]; hit {
+  if inventory, hit := bucket.live.addressed[key]; hit {
     cache.mutex.Unlock()
     return inventory
   }
-  if inventory, hit := bucket.previous[key]; hit {
-    bucket.live[key] = inventory
+  if inventory, hit := bucket.previous.addressed[key]; hit {
+    bucket.live.keep(key, inventory)
     cache.mutex.Unlock()
     return inventory
+  }
+  scanned := bucket.live.sources[file]
+  if scanned == nil {
+    scanned = bucket.previous.sources[file]
   }
   cache.mutex.Unlock()
 
   // Scanning happens outside the lock. Two projects that share a file may
   // scan it twice on the same cycle, which costs one redundant walk and keeps
   // an unrelated project's rebuild from waiting on this one.
-  inventory := scanTypeScriptInventoryAt(address, file)
+  var inventory *artifactInventory
+  if scanned != nil && scanned.Address != "" && address.Key != "" {
+    inventory = readdressTypeScriptInventory(scanned, address)
+  } else {
+    cache.scans.Add(1)
+    inventory = scanTypeScriptInventoryAt(address, file)
+  }
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
   bucket = cache.bucketLocked(project)
-  if existing, hit := bucket.live[key]; hit {
+  if existing, hit := bucket.live.addressed[key]; hit {
     return existing
   }
-  bucket.live[key] = inventory
+  bucket.live.keep(key, inventory)
   return inventory
 }
 

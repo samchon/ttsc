@@ -21,14 +21,34 @@ export interface ITtscParsedProjectConfig {
   configInputs?: readonly string[];
 
   /**
-   * True when config selection uses fully observed file candidates; module
-   * inheritance is unproved. Omitted by older/manual records and treated
-   * false.
+   * True when {@link configInputs} names every file the selection rests on.
+   * False when Node's resolver decided an `extends`. Omitted by older/manual
+   * records and treated false.
    */
   configInputsComplete?: boolean;
 
+  /**
+   * The {@link configInputs} that only a package lookup asked: `absent`, a
+   * `scope` manifest of which only `name` and `exports` count, or `read`.
+   */
+  configPackageInputs?: ReadonlyMap<string, "absent" | "scope" | "read">;
+
+  /**
+   * The {@link configInputs} that only the search for this config asked, such as
+   * a missing nearer `tsconfig.json`. They decide which config was selected,
+   * not what it says.
+   */
+  configSelectionInputs?: ReadonlySet<string>;
+
   /** Every resolved tsconfig/jsconfig in the inherited `extends` chain. */
   configPaths: readonly string[];
+
+  /**
+   * The parsed file of each {@link configPaths} entry, as this read found it,
+   * for a consumer that needs a member the merged options leave out, such as
+   * `references`. Omitted by manual records, whose files are read again.
+   */
+  configFiles?: ReadonlyMap<string, Readonly<Record<string, unknown>>>;
 
   /** Compiler options after extends inheritance has been applied. */
   compilerOptions: {

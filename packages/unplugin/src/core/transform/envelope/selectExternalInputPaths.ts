@@ -37,7 +37,8 @@ import { generationCaseSensitivity } from "./generationCaseSensitivity";
  * @evidence contracts/performance.md#efficient-algorithms
  *   Cold graph index construction precedes separate scans of output, graph,
  *   candidate, dependency and host lists, followed by every collected member's
- *   filter pass. Lexical deduplication precedes native identity/candidate/walk
+ *   filter pass. A repeated text is dropped before its path is resolved, and
+ *   lexical deduplication precedes native identity/candidate/walk
  *   observations, including rejected members; distinct aliases stay separate. Native path/ancestor/case, existence and walk policy/component checks
  *   add costs to list/key text. Collected members, candidate/seen sets and
  *   output allocate population-sized storage; final string sorting adds output
@@ -107,9 +108,8 @@ export function selectExternalInputPaths(props: {
         if (typeof candidate !== "string" || candidate.length === 0) {
           continue;
         }
-        const absolute = path.resolve(props.projectRoot, candidate);
         members.push(candidate);
-        resolutionCandidates.add(path.resolve(absolute));
+        resolutionCandidates.add(path.resolve(props.projectRoot, candidate));
       }
     }
     for (const input of graph.resolutionInputs ?? []) {
@@ -140,20 +140,20 @@ export function selectExternalInputPaths(props: {
       : pathIdentityKey(props.temporaryTsconfig, identities);
   const output: string[] = [];
   const seen = new Set<string>();
-  for (const member of members) {
+  // Every edge to a file names it again, so most members repeat a text.
+  for (const member of new Set(members)) {
     if (typeof member !== "string" || member.length === 0) {
       continue;
     }
     const absolute = path.resolve(props.projectRoot, member);
-    const spelling = path.resolve(absolute);
     // Classify each lexical address once, including rejected walk members.
     // Physical aliases remain distinct so retargeting is still observable.
-    if (seen.has(spelling)) continue;
-    seen.add(spelling);
+    if (seen.has(absolute)) continue;
+    seen.add(absolute);
     const identity = pathIdentityKey(absolute, identities);
-    const observation = graphIndexes.inputObservations.get(spelling);
+    const observation = graphIndexes.inputObservations.get(absolute);
     const missingCandidate =
-      resolutionCandidates.has(spelling) &&
+      resolutionCandidates.has(absolute) &&
       (observation?.fileExists === false ||
         (observation === undefined && !filesystem.exists(absolute)));
     if (

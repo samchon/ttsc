@@ -647,6 +647,27 @@ export default {
 
 This feeds into the same `contributors: [...]` array on the descriptor that the Go side then merges into one binary at build time.
 
+### Keep findings between watch cycles
+
+A watch or editor session stays alive between saves and can keep the findings of a file. For a contributor rule it does so only when the rule declares what its findings depend on. **Without the declaration, the rule runs over every file again on each save.**
+
+```go
+func (noTodoComment) NeedsTypeChecker() bool              { return false }
+func (noTodoComment) FileCacheScope() rule.FileCacheScope { return rule.FileCacheAST }
+```
+
+| `FileCacheScope()` | The findings depend on | Files that run after a save |
+| --- | --- | --- |
+| `rule.FileCacheAST` | the visited file, the severity, and the options | the changed files |
+| `rule.FileCacheTypes` | also the types the file can see | the changed files, and those that see a changed declaration |
+| `rule.FileCacheNone`, or no declaration | anything else | every file |
+
+- `FileCacheAST` counts only beside `NeedsTypeChecker() bool { return false }`. A contributor rule receives the checker by default, and with it this scope falls back to `FileCacheNone`.
+- Leave the declaration out when the rule reads the disk, the environment, or the clock, calls `ctx.ProjectResult`, or keeps state from one file to the next. The host cannot see these inputs and would keep an outdated finding.
+- The host reads the scope once at registration, so it must not depend on the options.
+
+Built-in rules need no declaration.
+
 ## Project-scoped contributor rules
 
 Use a `rule.ProjectRule` when a check belongs to the loaded Program rather than one source-file visit:
@@ -668,7 +689,7 @@ func init() { rule.RegisterProject(noCycles{}) }
 
 One exception is worth knowing when a rule reasons about coverage. `ttsc format` writes files and reports nothing, so it walks the project's own file list alone, and a project rule evaluated during a format run receives that narrower population. Draw a conclusion that must hold for the whole workspace from a lint or check run.
 
-The host runs each project rule once per Program, before file rules, even when `ctx.Sources` is empty. `ctx.Identity` keeps the caller's logical config and root spelling separate from the real paths used by the compiler, and also carries the invocation cwd, optional explicit project root, plugin-config origin, and lifecycle id. `ctx.Report` records a project finding and fails the rule; `ctx.Fail` fails it silently. A later file rule reads the same cycle through `ctx.ProjectResult(name)`, whose status is one of `absent`, `off`, `not_evaluated`, `passed`, or `failed`.
+The host runs each project rule once per Program, before file rules, even when `ctx.Sources` is empty. `ctx.Identity` keeps the caller's logical config and root spelling separate from the real paths used by the compiler, and also carries the invocation cwd, optional explicit project root, plugin-config origin, and lifecycle id. `ctx.Report` records a project finding and fails the rule; `ctx.Fail` fails it silently. `ctx.ResolvedModule(importer, specifier)` returns the source file the Program resolved a module name to, such as the target of a `paths` alias. A later file rule reads the same cycle through `ctx.ProjectResult(name)`, whose status is one of `absent`, `off`, `not_evaluated`, `passed`, or `failed`.
 
 Use `ctx.ReportSeverity(rule.SeverityWarn, message)` to set one finding's level. An off finding is ignored, and an off rule cannot be re-enabled by a report. Warnings still mark the project result `failed`, so dependent rules and hint providers see incomplete state, while the command's exit status follows the emitted severity. `ProjectFinding.Severity` preserves the level in snapshots; equal messages keep the strongest level. This uses the optional `ProjectSeverityReporter` interface. A custom host implementing only `ProjectReporter` receives the message at the rule's configured level.
 
@@ -727,7 +748,7 @@ func (guardedFileRule) Check(ctx *rule.Context, node *ast.Node) {
 }
 ```
 
-`SetState` stores one arbitrary Go value without interpretation or serialization. File rules receive the same interface value in that loaded Program cycle. The host does not carry it into another cycle: separate public API projects and later watch or LSP rebuilds rerun the project check with a new reporter. A contributor that needs a fresh state object creates it during each check.
+`SetState` stores one arbitrary Go value without interpretation or serialization. File rules receive the same interface value in that loaded Program cycle. The host does not carry it into another cycle: separate public API projects and later watch or LSP rebuilds rerun the project check with a new reporter, unless the rule [keeps its result](#keep-a-project-result-between-watch-cycles). A contributor that needs a fresh state object creates it during each check.
 
 Each `ProjectResult` value is a snapshot of status and findings at the time of the call and carries the contributor's exact state value without copying its contents. Evaluated results also carry live `Report` and `Fail` methods until file dispatch finishes. Call `ctx.ProjectResult(name)` again when a helper needs to observe a failure reported earlier in the dispatch. Once dispatch finishes, a retained result can no longer mutate the cycle. `absent`, `off`, and `not_evaluated` results have nil state and inert mutation methods.
 
@@ -742,6 +763,42 @@ func (noCycles) NeedsTypeChecker() bool { return false }
 ```
 
 Returning `true` is equivalent to not implementing the marker. A project rule that returns `false` must not read `ctx.Checker`.
+
+### Keep a project result between watch cycles
+
+**A project rule runs again on each save of a watch or editor session, unless it can say that its last result still holds.** Three declarations together let the host keep the result, its findings included, and skip `Check`:
+
+```go
+type layers struct {
+  // read holds the names of the sources that Check looked at.
+  read map[string]bool
+}
+
+func (layerRule) NeedsTypeChecker() bool       { return false }
+func (layerRule) UsesProjectInputReader() bool { return true }
+
+func (layerRule) ReuseProjectState(state any, changes rule.ProjectSourceChanges) (any, bool) {
+  previous, ok := state.(*layers)
+  if !ok || len(changes.Entered) > 0 {
+    return nil, false
+  }
+  for _, moved := range [][]rule.ProjectSource{changes.Replaced, changes.Left} {
+    for _, source := range moved {
+      if previous.read[source.FileName] {
+        return nil, false
+      }
+    }
+  }
+  return previous, true
+}
+```
+
+`rule.ProjectResultReuseRule` splits the proof between both sides:
+
+- **The host** compares the severity, the options, the project identity, and the compiler options, and repeats the reads that `Check` made through `ctx.Inputs`. Read every external file through that reader.
+- **The rule** answers for everything else. When `Check` used an input that cannot go through the reader, such as the answer of another process, note it in the state and return `false`; `ctx.Inputs.Unavailable()` alone does not drop the result. For the sources, `changes` lists the ones that were parsed again, entered, or left since the last result. Record in the state what `Check` selected, and return `false` when one of them moved or when a new source could belong to the selection. `false` is always safe and only repeats `Check`.
+
+The returned value is the state of the new cycle. Return a fresh value when file rules write to the state. A rule that uses the checker cannot make this promise, because any file can change a type.
 
 ## Editor hints from a project rule
 

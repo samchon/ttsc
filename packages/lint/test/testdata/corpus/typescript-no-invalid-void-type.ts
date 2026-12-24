@@ -1,4 +1,4 @@
-// Positive: void in a union with a non-Promise generic.
+// Positive: void in a union with a value.
 // expect: typescript/no-invalid-void-type error
 type Result = string | void;
 
@@ -8,9 +8,8 @@ interface Container {
   value: void;
 }
 
-// Positive: void in a non-allow-listed generic.
+// Negative: void as the argument of a generic type.
 type Box<T> = { value: T };
-// expect: typescript/no-invalid-void-type error
 type VoidBox = Box<void>;
 
 // Negative: void as a function return type.

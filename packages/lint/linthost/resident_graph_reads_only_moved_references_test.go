@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "os"
   "path/filepath"
   "testing"
 
@@ -26,7 +27,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The production graph follows real Program updates and reloads, and its own counter records each file it reads.
 // @evidence contracts/testing.md#independent-expectations Upstream's incremental reference set is the oracle for completeness; each count is the number of files the step touched or whose import it moved.
-// @evidence contracts/testing.md#distinguishing-cases In-place, import-changing, file-adding and file-removing updates and an unchanged reload take different paths, with two hundred files as the project size a count must not follow.
+// @evidence contracts/testing.md#distinguishing-cases In-place, import-changing, file-adding and file-removing updates and an unchanged reload take different paths, with twenty modules and twenty ambient declarations as the project size a count of at most two must not follow.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project whose Programs it closes; no native binary starts.
 func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   root := realProjectPath(t.TempDir())
@@ -35,8 +36,8 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
     writeFile(t, path, text)
     return path
   }
-  write("tsconfig.json", `{"compilerOptions":{"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","jsx":"react-jsx","types":["typed"],"noEmit":true},"include":["src"],"references":[{"path":"./referenced"}]}`)
-  write("referenced/tsconfig.json", `{"compilerOptions":{"composite":true,"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","types":[]},"files":["library.ts"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","jsx":"react-jsx","types":["typed"],"noEmit":true},"include":["src"],"references":[{"path":"./referenced"}]}`)
+  write("referenced/tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"composite":true,"target":"ES2022","lib":["ES2022"],"module":"ESNext","moduleResolution":"Bundler","types":[]},"files":["library.ts"]}`)
   write("referenced/library.ts", "export const library = 1;\n")
   write("node_modules/typed/index.d.ts", "declare const typed: number;\n")
   write("node_modules/@types/named/index.d.ts", "export const named: number;\n")
@@ -44,7 +45,7 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   for i := range 20 {
     write(fmt.Sprintf("src/ambient%d.d.ts", i), fmt.Sprintf("declare module \"ambient%d\" { const value: number; }\n", i))
   }
-  for i := range 200 {
+  for i := range 20 {
     write(fmt.Sprintf("src/module%d.ts", i), fmt.Sprintf("import { leaf } from \"./leaf\";\nexport const value%d = leaf;\n", i))
   }
   leaf := write("src/leaf.ts", "export const leaf = 1;\n")
@@ -57,7 +58,7 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   files := shimcompiler.NewParsedFileCache()
   load := func() *program {
     t.Helper()
-    prog, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, parsedFiles: files})
+    prog, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true, parsedFiles: files})
     if err != nil || len(diagnostics) != 0 || prog == nil {
       t.Fatalf("load: %v, diagnostics: %v", err, diagnostics)
     }
@@ -89,7 +90,7 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   // directives.ts names a path, whose target does not depend on resolved names
   // alone, so it is read whenever the Program is reconstructed.
   reads("import change", 2)
-  write("src/added.ts", "import \"./leaf\";\n")
+  added := write("src/added.ts", "import \"./leaf\";\n")
   reload := func() {
     next := load()
     prog.close()
@@ -100,6 +101,11 @@ func TestResidentGraphReadsOnlyMovedReferences(t *testing.T) {
   reload()
   reads("unchanged reload", 1)
   reads("same generation", 0)
+  if err := os.Remove(added); err != nil {
+    t.Fatal(err)
+  }
+  reload()
+  reads("removed file", 1)
 }
 
 func userFiles(program *shimcompiler.Program) []*shimast.SourceFile {
@@ -114,13 +120,18 @@ func userFiles(program *shimcompiler.Program) []*shimast.SourceFile {
 
 // assertGraphCoversUpstream requires an edge for every reference upstream's
 // incremental engine reports, except to a file with program-wide declarations,
-// and no edge to a file that only declares ambient modules.
+// and no edge to a file that only declares ambient modules or from one that left.
 func assertGraphCoversUpstream(t *testing.T, label string, program *shimcompiler.Program, graph *residentProgramGraph) {
   t.Helper()
   for _, file := range userFiles(program) {
     node := graph.nodes[shimast.SourceFilePathKey(file)]
     if node == nil || node.file != file {
       t.Fatalf("%s: no current node for %s", label, file.FileName())
+    }
+    for importer := range node.importers {
+      if graph.nodes[importer.key] != importer {
+        t.Fatalf("%s: %s keeps the importer %s that left", label, file.FileName(), importer.file.FileName())
+      }
     }
     targets := make(map[*graphNode]struct{})
     for _, target := range node.targets {

@@ -96,7 +96,7 @@ export class Service {
   if len(problems) != 0 {
     t.Fatalf("decode sameRaw: %v", problems)
   }
-  resolveGraphBases(t.TempDir(), &sameConfig)
+  resolveGraphBases(newMemoryProject("", nil).root, &sameConfig)
   if !samePrismaPopulations(claimPopulationConfig(sameConfig, artifactPrisma), sameConfig) {
     t.Fatal("expected Prisma claim config and active config with no Prisma references to match")
   }
@@ -120,7 +120,7 @@ export class Service {
   if len(problems) != 0 {
     t.Fatalf("decode diffRaw: %v", problems)
   }
-  resolveGraphBases(t.TempDir(), &diffConfig)
+  resolveGraphBases(newMemoryProject("", nil).root, &diffConfig)
   if samePrismaPopulations(claimPopulationConfig(diffConfig, artifactPrisma), diffConfig) {
     t.Fatal("expected Prisma claim config and active config with an extra Prisma reference to differ")
   }

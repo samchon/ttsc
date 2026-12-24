@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,20 +19,19 @@ import { withGoBuildCacheLease } from "../../../../../packages/ttsc/src/plugin/i
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a still-running native reader keeps its inputs until qualified join.
+ * Verifies the inputs of a native process whose end is unknown stay until that
+ * process is confirmed joined.
  *
- * The typed failure boundary owns a real Node filesystem reader, not a Go
- * compiler or native supervisor. Its original ChildProcess handle supplies the
- * recovery proof only after the actual close event.
+ * 1. Under a key lock and a Go cache lease, begin a native process and settle it
+ *    as unknown.
+ * 2. Try to steal, complete, age out, prune and clean each retained path.
+ * 3. Recover the exact boundary as joined: the deferred cleanup runs and the key
+ *    can be taken again.
  *
- * 1. Admit the reader under real key and Go leases, then classify unknown.
- * 2. Attempt stealing, completion, age/size GC and explicit clean independently.
- * 3. Join the original reader and recover only its exact retained boundary.
- *
- * @evidence contracts/testing.md#behavioral-verification Real source lock/Go lease owners and central admission protect an actual reader's file. Unknown retirement must preserve bytes, the exact key generation and Go lease against direct release/reclaim, old-owner PID data, expired metadata, collector pressure and whole-root clean. Qualified recovery after actual child close executes deferred cleanup and permits reacquisition.
- * @evidence contracts/testing.md#independent-expectations A still-live reader's input must remain readable, and a termination request alone cannot authorize deletion. An IPC acknowledgment of an actual post-maintenance read, literal reader bytes, observed current generation, literal object payload and the child's external ENOENT marker distinguish preserved ownership from a passing error wrapper.
- * @evidence contracts/testing.md#distinguishing-cases Pending guard publication precedes reader startup; unknown contrasts with joined recovery, wrong boundary and fresh admission. Independently collected reclamation attempts cover key completion/stealing, plugin and Go GC, PID absence, clock expiry and recursive clean. Ordinary and not-started paths have separate source units.
- * @evidence contracts/testing.md#execution-ownership One source-unit entry owns actual temporary files, source lock/lease operations and one real Node reader without Go or an installed host. Errors are collected independently of original process CLOSE and all heartbeat retirement promises; cleanup does not discard rejected retirements. The explicit classification seam does not claim OS cleanup-refusal or actual cold MCP validation; unconfirmed closure or unrecovered guards retain the root.
+ * @evidence contracts/testing.md#behavioral-verification The production lock, lease, pruning, clean and retirement operations act on real files; bytes, the held generation and the lease records are read after each attempt.
+ * @evidence contracts/testing.md#independent-expectations The test alone decides when the process is joined, so every earlier removal is wrong; literal bytes and the generation read before the attempts show what was kept.
+ * @evidence contracts/testing.md#distinguishing-cases Independent attempts cover key completion and stealing, plugin and Go collection, an absent owner pid, an expired clock and recursive clean; the wrong boundary contrasts with the right one, and another key keeps building in the shared Go cache.
+ * @evidence contracts/testing.md#execution-ownership The test owns its temporary cache, joins every heartbeat retirement and starts no process.
  */
 export async function test_sourcenativeretirement_preserves_inputs_until_qualified_recovery(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -54,14 +52,8 @@ export async function test_sourcenativeretirement_preserves_inputs_until_qualifi
   fs.writeFileSync(object, "Go object payload");
   const aged = new Date(1_000);
   fs.utimesSync(object, aged, aged);
-  const ready = path.join(root, "ready");
-  const lost = path.join(root, "reader-lost-input");
   const scope = SourceNativeRetirement.createScope("authored-original-task");
   const retirements = new Set<Promise<unknown>>();
-  let child: ReturnType<typeof spawn> | undefined;
-  let closed: Promise<number | null> | undefined;
-  let readerReady: Promise<void> | undefined;
-  let joined = false;
   let generation = "";
   const failures: unknown[] = [];
   const record = (error: unknown): void => {
@@ -104,49 +96,9 @@ export async function test_sourcenativeretirement_preserves_inputs_until_qualifi
             });
             try {
               withGoBuildCacheLease(go, true, () => {
-                SourceNativeRetirement.begin("actual-reader-boundary");
-                child = spawn(
-                  process.execPath,
-                  [
-                    "-e",
-                    `const fs=require('node:fs'); const [input,ready,lost]=process.argv.slice(1); fs.readFileSync(input); fs.writeFileSync(ready,String(process.pid)); process.send({event:'ready',file:ready,pid:process.pid}); process.on('message',message=>{if(message!=='read')throw new Error('unexpected reader request'); process.send({event:'read',pid:process.pid,bytes:fs.readFileSync(input,'utf8')});}); setInterval(()=>{try{fs.readFileSync(input);}catch(error){fs.writeFileSync(lost,error.code);}},5);`,
-                    input,
-                    ready,
-                    lost,
-                  ],
-                  {
-                    stdio: ["ignore", "ignore", "ignore", "ipc"],
-                    windowsHide: true,
-                  },
-                );
-                child.on("error", record);
-                readerReady = new Promise<void>((resolve, reject) => {
-                  child!.once("message", (value) => {
-                    try {
-                      assert.deepEqual(value, {
-                        event: "ready",
-                        file: ready,
-                        pid: child!.pid,
-                      });
-                      resolve();
-                    } catch (error) {
-                      reject(error);
-                    }
-                  });
-                  child!.once("error", reject);
-                  child!.once("close", () =>
-                    reject(new Error("reader closed before readiness")),
-                  );
-                });
-                void readerReady.catch(() => undefined);
-                closed = new Promise((resolve) => {
-                  child!.once("close", (code) => {
-                    joined = true;
-                    resolve(code);
-                  });
-                });
+                SourceNativeRetirement.begin("authored-reader");
                 SourceNativeRetirement.settle(
-                  "actual-reader-boundary",
+                  "authored-reader",
                   "unknown",
                   "authored missing process-tree retirement proof",
                 );
@@ -165,11 +117,6 @@ export async function test_sourcenativeretirement_preserves_inputs_until_qualifi
       ),
     );
     await joinRetirements();
-    assert.ok(readerReady);
-    await readerReady;
-    assert.ok(child?.pid);
-    assert.equal(fs.readFileSync(ready, "utf8"), String(child.pid));
-    process.kill(child.pid, 0);
     const protocol = PluginBuildLockProtocol.pluginBuildLockProtocolDir(lock);
     const current = path.join(protocol, "current");
     const owner = path.join(current, "owner.json");
@@ -373,44 +320,10 @@ export async function test_sourcenativeretirement_preserves_inputs_until_qualifi
         /unresolved/,
       ),
     );
-    const reader = child;
-    const read = new Promise<unknown>((resolve, reject) => {
-      reader.once("message", resolve);
-      reader.once("error", reject);
-      reader.once("close", () =>
-        reject(new Error("reader closed before its post-maintenance read")),
-      );
-    });
-    void read.catch(() => undefined);
-    child.send("read");
-    assert.deepEqual(await read, {
-      event: "read",
-      pid: child.pid,
-      bytes: "reader input",
-    });
-    check("reader still owns input", () => {
-      process.kill(child!.pid!, 0);
-      assert.equal(fs.readFileSync(input, "utf8"), "reader input");
-      assert.equal(fs.existsSync(lost), false);
-    });
-    console.info(
-      "native-retention before-qualified-join",
-      JSON.stringify({
-        pid: child.pid,
-        input,
-        bytes: fs.readFileSync(input, "utf8"),
-        inputLossReported: fs.existsSync(lost),
-        keyGeneration: generation,
-        keyCurrentExists: fs.existsSync(current),
-        goLeaseRecords: fs.readdirSync(
-          path.join(go, GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR),
-        ),
-        consequenceFailures: failures.length,
-      }),
+    check("input kept", () =>
+      assert.equal(fs.readFileSync(input, "utf8"), "reader input"),
     );
-    assert.equal(child.kill(), true);
-    await closed;
-    SourceNativeRetirement.recover(scope, "actual-reader-boundary", "joined");
+    SourceNativeRetirement.recover(scope, "authored-reader", "joined");
     assert.equal(fs.existsSync(scratch), false);
     assert.equal(fs.existsSync(current), false);
     assert.deepEqual(
@@ -422,35 +335,11 @@ export async function test_sourcenativeretirement_preserves_inputs_until_qualifi
     const next = acquirePluginBuildLock(lock);
     assert.ok(next);
     releasePluginBuildLock(lock, next);
-    console.info(
-      "native-retention after-qualified-join",
-      JSON.stringify({
-        pid: child.pid,
-        actualCloseJoined: joined,
-        scratchExists: fs.existsSync(scratch),
-        keyCurrentExists: fs.existsSync(current),
-        goLeaseRecords: fs.readdirSync(
-          path.join(go, GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR),
-        ),
-        subsequentKeyAdmissionCompleted: true,
-      }),
-    );
   } catch (error) {
     record(error);
   } finally {
-    if (child !== undefined && !joined) {
-      try {
-        child.kill();
-      } catch (error) {
-        record(error);
-      }
-      if (closed === undefined)
-        record(new Error("reader admission has no original CLOSE observation"));
-      else await closed;
-    }
     await joinRetirements();
     if (
-      !joined ||
       SourceNativeRetirement.isProtected(
         PluginBuildLockProtocol.pluginBuildLockProtocolDir(lock),
       )

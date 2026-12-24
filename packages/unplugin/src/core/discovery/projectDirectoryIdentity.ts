@@ -1,7 +1,7 @@
 import type path from "node:path";
+import { filesystemPathIdentityKey } from "ttsc/path-identity";
 
 import type { TtscProjectTreeDiscoveryFilesystem } from "./TtscProjectTreeDiscoveryFilesystem";
-import { canonicalProjectPath } from "./canonicalProjectPath";
 
 /**
  * Resolve the physical identity of one directory reached by project-tree
@@ -19,7 +19,7 @@ import { canonicalProjectPath } from "./canonicalProjectPath";
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   This operation separates physical observation from lexical traversal and
- *   delegates volume-root key formatting to canonicalProjectPath.
+ *   takes the key of the physical path from ttsc/path-identity.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
  *   The supplied realpath operation observes actual directory identity under
@@ -49,7 +49,7 @@ export function projectDirectoryIdentity(
 ): string | undefined {
   if (filesystem.realpath === undefined) return undefined;
   try {
-    return canonicalProjectPath(
+    return filesystemPathIdentityKey(
       paths.resolve(filesystem.realpath(directory)),
       filesystem.platform,
     );

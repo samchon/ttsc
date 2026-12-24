@@ -18,33 +18,27 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Leave the marker unset or empty, then supply missing and relative roots.
  * 2. Append literal observations across two invocations in one enabled root.
  * 3. Supply unencodable data, require an integrity event, and append again.
- * 4. Disable the marker, require unchanged bytes, and restore it in finally.
+ * 4. Disable the marker, and require unchanged bytes.
  *
  * @evidence contracts/testing.md#behavioral-verification Direct beginLintTrace calls refuse disabled or initially invalid roots and write actual JSONL with preserved literal data, subject PID, invocation and sequence. An unencodable BigInt produces an integrity event without throwing, and a following observation is retained.
  * @evidence contracts/testing.md#independent-expectations The approved private schema v1 defines schema 1, own core fields, UTC ISO timestamps, one process nonce and distinct per-call invocation identities. The runtime provenance field must equal the executing Node process.version independently of the writer. Authored false, null, zero and label literals define data preservation, including explicit pid 0/null rather than a truthy fallback.
  * @evidence contracts/testing.md#distinguishing-cases Unset, empty, missing and relative markers contrast with one absolute directory before its first activation. Two records share an invocation while a second begin has a different invocation and the same nonce; missing pid defaults to the writer. BigInt contrasts with ordinary data, a later append proves recovery, and disabling an initialized writer leaves existing bytes unchanged.
- * @evidence contracts/testing.md#execution-ownership This discoverable source unit calls the actual private writer over one disposable filesystem root, restoring the exact marker and removing the fixture in finally. It patches no filesystem or process API, clones no writer, builds no artifact and starts no product host; native spawn outcomes remain the real boundary owner's assertions.
+ * @evidence contracts/testing.md#execution-ownership This discoverable source unit calls the actual private writer over one disposable filesystem root and removes the fixture in finally. The marker is an argument. It patches no filesystem or process API, clones no writer, builds no artifact and starts no product host; native spawn outcomes remain the real boundary owner's assertions.
  */
 export function test_lint_trace_preserves_observation_identity_and_encoding_failures(): void {
   const root = TestProject.tmpdir("ttsc-lint-trace-unit-");
-  const previous = process.env.TTSC_E2E_TRACE;
   try {
-    delete process.env.TTSC_E2E_TRACE;
     assert.equal(beginLintTrace(), undefined);
-    process.env.TTSC_E2E_TRACE = "";
-    assert.equal(beginLintTrace(), undefined);
+    assert.equal(beginLintTrace(""), undefined);
     assert.deepEqual(fs.readdirSync(root), []);
 
     const missing = path.join(root, "missing");
-    process.env.TTSC_E2E_TRACE = missing;
-    assert.equal(beginLintTrace(), undefined);
+    assert.equal(beginLintTrace(missing), undefined);
     assert.equal(fs.existsSync(missing), false);
-    process.env.TTSC_E2E_TRACE = ".";
-    assert.equal(beginLintTrace(), undefined);
+    assert.equal(beginLintTrace("."), undefined);
     assert.deepEqual(fs.readdirSync(root), []);
 
-    process.env.TTSC_E2E_TRACE = root;
-    const first = beginLintTrace();
+    const first = beginLintTrace(root);
     assert.notEqual(first, undefined);
     first!.record("unit-zero-pid", {
       pid: 0,
@@ -57,7 +51,7 @@ export function test_lint_trace_preserves_observation_identity_and_encoding_fail
       accepted: true,
       bytes: 0,
     });
-    const second = beginLintTrace();
+    const second = beginLintTrace(root);
     assert.notEqual(second, undefined);
     second!.record("unit-next-invocation", { label: "next" });
     assert.doesNotThrow(() =>
@@ -151,13 +145,10 @@ export function test_lint_trace_preserves_observation_identity_and_encoding_fail
       assert.match(record.at, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
     }
 
-    process.env.TTSC_E2E_TRACE = "";
-    assert.equal(beginLintTrace(), undefined);
+    assert.equal(beginLintTrace(""), undefined);
     assert.equal(fs.readFileSync(filename, "utf8"), bytes);
     assert.deepEqual(fs.readdirSync(root), files);
   } finally {
-    if (previous === undefined) delete process.env.TTSC_E2E_TRACE;
-    else process.env.TTSC_E2E_TRACE = previous;
     fs.rmSync(root, { recursive: true, force: true });
   }
 }

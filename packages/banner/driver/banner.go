@@ -4,8 +4,11 @@ import (
   "bytes"
   "context"
   "crypto/sha256"
+  _ "embed"
   "encoding/json"
+  "errors"
   "fmt"
+  "io/fs"
   "os"
   "os/exec"
   "path/filepath"
@@ -15,6 +18,7 @@ import (
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
   "github.com/samchon/ttsc/packages/ttsc/driver/resolutioninputs"
@@ -60,7 +64,8 @@ func validateBannerConfig(config map[string]any) error {
 // SourcePreamble resolves the banner text from the plugin config and returns it
 // formatted as JSDoc source for the host to prepend before parsing.
 //
-// Failure returns no preamble and does not report dependency completeness.
+// Failure returns no preamble and does not report dependency completeness. It
+// does report the config inputs that led to it.
 // Successful evaluation reports universal config inputs because the same banner
 // text applies to every file. The host invokes this operation once per Program,
 // then its filesystem wrapper injects the returned text and applies emit policy.
@@ -71,8 +76,9 @@ func validateBannerConfig(config map[string]any) error {
 // parsing and formatting process the config/banner bytes linearly.
 //
 // JSON loads need no child. Executable config uses a child process and TypeScript
-// also owns a temporary directory, removed by defer. stderr streams to the
-// parent; stdout has no byte cap and evaluation has no deadline. Cleanup errors
+// also owns a temporary directory, removed by defer. The value serves every later
+// Program of this process until an input of the config changes, so an edit of the
+// project starts no child. stderr streams to the parent; stdout has no byte cap and evaluation has no deadline. Cleanup errors
 // are not reported. Successful loader output must carry dependency observations;
 // unsupported public resolution observation is reported separately from input
 // mutation, so fresh evaluation can succeed without claiming reusable inputs.
@@ -82,7 +88,7 @@ func validateBannerConfig(config map[string]any) error {
 // directory stays on the config volume, with Windows junctions used when native
 // symlink creation is unavailable.
 func (plugin) SourcePreamble(ctx driver.PluginContext) (string, error) {
-  preamble, err := parseBannerWithReporters(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx.ReportHostInput, ctx.ReportHostInputHash, ctx.ReportHostInputRealpath, ctx.ReportObservationIncomplete)
+  preamble, err := parseBanner(ctx.Entry.Config, ctx.Cwd, ctx.Tsconfig, ctx)
   if err != nil {
     return "", err
   }
@@ -96,13 +102,21 @@ func (plugin) SourcePreamble(ctx driver.PluginContext) (string, error) {
   return preamble, nil
 }
 
-// parseBannerWithReporters resolves banner text and formats it as a JSDoc block
-// comment, stripping trailing blank lines first, while forwarding exact config
+// hostInputReporter receives what the resolution of a banner read. A
+// driver.PluginContext is one, so the plugin hands its whole context over and
+// no single report can be left out or exchanged for another.
+type hostInputReporter interface {
+  ReportHostInput(file string)
+  ReportHostInputHash(file string, hash *string)
+  ReportHostInputRealpath(file string, realpath *string)
+  ReportObservationIncomplete()
+}
+
+// parseBanner resolves banner text and formats it as a JSDoc block comment,
+// stripping trailing blank lines first, while forwarding exact config
 // witnesses.
-// Optional incomplete reporters disclose unavailable public resolution observation
-// without deleting known witnesses or treating an evaluated value as a failure.
-func parseBannerWithReporters(config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error) {
-  text, err := resolveBannerTextWithReporters(config, cwd, tsconfigPath, reporter, hashReporter, realpathReporter, incompleteReporters...)
+func parseBanner(config map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (string, error) {
+  text, err := resolveBannerText(nativeConfigLoaderEdge(), config, cwd, tsconfigPath, reporter)
   if err != nil {
     return "", err
   }
@@ -133,18 +147,18 @@ func sanitizeJSDocLine(line string) string {
   return strings.ReplaceAll(line, "*/", "* /")
 }
 
-// resolveBannerTextWithReporters extracts the banner text from the plugin
-// config. The entry is validated first: only the "configFile" key (plus
-// framework keys) is accepted. When "configFile" is present its value is
-// resolved to an absolute path and loaded; when absent the upward-walk
-// discovery is used. Returns an error when the config is invalid or no banner
-// text can be found.
+// resolveBannerText extracts the banner text from the plugin config. The entry
+// is validated first: only the "configFile" key (plus framework keys) is
+// accepted. When "configFile" is present its value is resolved to an absolute
+// path and loaded; when absent the upward-walk discovery is used. Returns an
+// error when the config is invalid or no banner text can be found.
 //
 // The discovery base directory doubles as the resolution root the config loader
 // anchors its toolchain lookup on; see configToolAnchors. Configuration value
-// loading stays separate from observation capability: incomplete reports cannot
-// restore a missing input proof.
-func resolveBannerTextWithReporters(config map[string]any, cwd, tsconfigPath string, reporter func(string), hashReporter func(string, *string), realpathReporter func(string, *string), incompleteReporters ...func()) (string, error) {
+// loading stays separate from observation capability: an incomplete observation
+// is reported beside the known witnesses, which it neither deletes nor
+// restores, and the evaluated value stays usable.
+func resolveBannerText(edge configLoaderEdge, config map[string]any, cwd, tsconfigPath string, reporter hostInputReporter) (string, error) {
   if err := validateBannerConfig(config); err != nil {
     return "", err
   }
@@ -163,7 +177,7 @@ func resolveBannerTextWithReporters(config map[string]any, cwd, tsconfigPath str
     // ambiguous or empty examined them just the same, and a consumer that learns
     // of them can invalidate a generation the next search would answer
     // differently.
-    driver.ReportRejectedConfigCandidates(probed, hashReporter, realpathReporter)
+    driver.ReportRejectedConfigCandidates(probed, reporter.ReportHostInputHash, reporter.ReportHostInputRealpath)
     if err != nil {
       return "", err
     }
@@ -172,19 +186,15 @@ func resolveBannerTextWithReporters(config map[string]any, cwd, tsconfigPath str
     }
     location = discovered
   }
-  loaded, err := loadBannerConfigFileWithInputs(location, resolutionRoot)
+  // A failure has inputs too. A watching host waits for one of them to change,
+  // so it must hear about the imported file that is to be repaired
+  // (samchon/ttsc#2839).
+  loaded, err := loadBannerConfigFileWithInputs(edge, location, resolutionRoot)
+  reportBannerConfigInputs(loaded, reporter)
   if err != nil {
     return "", err
   }
-  reportBannerConfigInputs(loaded.inputs, loaded.hashes, loaded.realpaths, reporter, hashReporter, realpathReporter)
-  if !loaded.complete {
-    for _, report := range incompleteReporters {
-      if report != nil {
-        report()
-      }
-    }
-  }
-  text, ok, err := bannerTextFromConfigValue(loaded.value, filepath.Base(location))
+  text, ok, err := bannerTextFromConfigValue(loaded.Value, filepath.Base(location))
   if err != nil {
     return "", err
   }
@@ -281,126 +291,62 @@ func tsconfigBaseDir(cwd, tsconfigPath string) string {
   return driver.PluginConfigBaseDir(cwd, tsconfigPath)
 }
 
-type bannerLoadedConfig struct {
-  // complete concerns resolution capability; missing per-input proofs still signal instability.
-  complete bool
-
-  hashes    map[string]*string
-  inputs    []string
-  realpaths map[string]*string
-  value     any
-}
-
 // loadBannerConfigFileWithInputs loads and evaluates a banner config file and
 // returns its exported value with the input observations of the load. The file
 // must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}; JS/CJS/MJS variants
 // run under Node, TypeScript variants compile and run via ttsx in a temp
-// directory, and JSON files are parsed natively. The value is validated by
-// bannerTextFromConfigValue, not here.
+// directory, and JSON files are parsed natively. A process starts only when
+// edge.evaluations holds no current value. The value is validated by
+// bannerTextFromConfigValue, not here. An error comes with the inputs that led
+// to it, and with an incomplete observation when they are unknown.
 //
 // resolutionRoot is the project directory the TypeScript branch anchors its
 // toolchain resolution on when the config file's own ancestry answers nothing;
 // see configToolAnchors. The JSON and JS branches spawn no ttsx and ignore it.
-func loadBannerConfigFileWithInputs(location, resolutionRoot string) (bannerLoadedConfig, error) {
+func loadBannerConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
   if !isBannerConfigFileName(filepath.Base(location)) {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: config file must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}: %s", location)
+    // The plugin entry alone decides this, and nothing was read.
+    return configevaluations.Evaluation{Complete: true}, fmt.Errorf("@ttsc/banner: config file must be named banner.config.{ts,cts,mts,js,cjs,mjs,json}: %s", location)
   }
   ext := strings.ToLower(filepath.Ext(location))
   switch ext {
   case ".json":
     body, err := os.ReadFile(location)
     if err != nil {
-      return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
+      unread := configevaluations.Evaluation{Complete: true, Inputs: []string{location}}
+      if errors.Is(err, fs.ErrNotExist) {
+        unread.Hashes, unread.Realpaths = map[string]*string{location: nil}, map[string]*string{location: nil}
+      }
+      return unread, fmt.Errorf("@ttsc/banner: read config file %s: %w", location, err)
     }
     value, err := parseBannerJSONConfigFile(location, body)
     digest := fmt.Sprintf("%x", sha256.Sum256(body))
-    return bannerLoadedConfig{complete: true, hashes: map[string]*string{location: &digest}, inputs: []string{location}, realpaths: map[string]*string{location: physicalHostInput(location)}, value: value}, err
+    return configevaluations.Evaluation{Complete: true, Hashes: map[string]*string{location: &digest}, Inputs: []string{location}, Realpaths: map[string]*string{location: configevaluations.PhysicalPath(location)}, Value: value}, err
   case ".js", ".cjs", ".mjs":
-    return loadBannerScriptConfigFileWithInputs(location)
+    return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
+      output, err := edge.run(bannerScriptConfigLoaderCommand(location))
+      return settleBannerConfigLoader("config file", location, output, err)
+    })
   }
-  return loadBannerTypeScriptConfigFileWithInputs(location, resolutionRoot)
+  return edge.evaluations.Evaluate(location, resolutionRoot, func() (configevaluations.Evaluation, error) {
+    return loadBannerTypeScriptConfigFileWithInputs(edge, location, resolutionRoot)
+  })
 }
 
-func reportBannerConfigInputs(inputs []string, hashes, realpaths map[string]*string, reporter func(string), hashReporter, realpathReporter func(string, *string)) {
-  if reporter == nil && hashReporter == nil && realpathReporter == nil {
-    return
-  }
-  for _, input := range inputs {
-    if reporter != nil {
-      reporter(input)
+// reportBannerConfigInputs reports every input of one load. An input without a
+// proof is reported by its path alone, which declines its reuse.
+func reportBannerConfigInputs(loaded configevaluations.Evaluation, reporter hostInputReporter) {
+  for _, input := range loaded.Inputs {
+    reporter.ReportHostInput(input)
+    if hash, ok := loaded.Hashes[input]; ok {
+      reporter.ReportHostInputHash(input, hash)
     }
-    if hashReporter != nil {
-      if hash, ok := hashes[input]; ok {
-        hashReporter(input, hash)
-      }
-    }
-    if realpathReporter != nil {
-      if realpath, ok := realpaths[input]; ok {
-        realpathReporter(input, realpath)
-      }
+    if realpath, ok := loaded.Realpaths[input]; ok {
+      reporter.ReportHostInputRealpath(input, realpath)
     }
   }
-}
-
-func physicalHostInput(file string) *string {
-  resolved, err := filepath.Abs(file)
-  if err != nil {
-    return nil
-  }
-  resolved = filepath.Clean(resolved)
-  seen := make(map[string]struct{})
-  for range 255 {
-    if _, exists := seen[resolved]; exists {
-      return nil
-    }
-    seen[resolved] = struct{}{}
-    if evaluated, evalErr := filepath.EvalSymlinks(resolved); evalErr == nil {
-      evaluated, evalErr = filepath.Abs(evaluated)
-      if evalErr != nil {
-        return nil
-      }
-      evaluated = filepath.Clean(evaluated)
-      if _, statErr := os.Stat(evaluated); statErr != nil {
-        return nil
-      }
-      return &evaluated
-    }
-    next, ok := resolveHostInputLinkAncestor(resolved)
-    if !ok {
-      return nil
-    }
-    resolved = next
-  }
-  return nil
-}
-
-// resolveHostInputLinkAncestor follows the nearest link-like ancestor and
-// reattaches its remaining suffix. Windows junction children can be opened and
-// os.Readlink exposes the junction itself even when EvalSymlinks rejects the
-// complete child path.
-func resolveHostInputLinkAncestor(location string) (string, bool) {
-  probe := filepath.Clean(location)
-  suffix := make([]string, 0)
-  for {
-    if target, err := os.Readlink(probe); err == nil {
-      if !filepath.IsAbs(target) {
-        target = filepath.Join(filepath.Dir(probe), target)
-      }
-      for i := len(suffix) - 1; i >= 0; i-- {
-        target = filepath.Join(target, suffix[i])
-      }
-      absolute, absErr := filepath.Abs(target)
-      if absErr != nil {
-        return "", false
-      }
-      return filepath.Clean(absolute), true
-    }
-    parent := filepath.Dir(probe)
-    if parent == probe {
-      return "", false
-    }
-    suffix = append(suffix, filepath.Base(probe))
-    probe = parent
+  if !loaded.Complete {
+    reporter.ReportObservationIncomplete()
   }
 }
 
@@ -435,68 +381,62 @@ func parseBannerJSONConfigFile(location string, body []byte) (any, error) {
   return out, nil
 }
 
-// loadBannerScriptConfigFileWithInputs evaluates a JS/CJS/MJS banner config file
-// by running a small Node.js loader script that dynamic-imports the file and
-// serializes its exported value, with the loader's input observations, to stdout.
-func loadBannerScriptConfigFileWithInputs(location string) (bannerLoadedConfig, error) {
-  const script = `
-const { pathToFileURL } = require("node:url");
-// Which inputs a resolution read is the one rule ttsc owns
-// (resolutioninputs.Recorder), evaluated before any hook is installed.
-const { createResolutionInputRecorder, observeResolutions } = RESOLUTION_INPUT_RECORDER;
-const recorder = createResolutionInputRecorder({ extensions: [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json", ".node"] });
+// configEvaluation is the CommonJS source of the program both loader processes
+// run the config with.
+//
+//go:embed config_evaluation.cjs
+var configEvaluation string
 
-recorder.recordFile(process.argv[1]);
-// Every resolution the config makes is recorded: through a resolve hook, and
-// on a runtime whose require.resolve bypasses the hooks, through the one
-// entry point it reaches (resolutioninputs.Recorder, samchon/ttsc#1523).
-observeResolutions(recorder);
-
-(async () => {
-  const mod = await import(pathToFileURL(process.argv[1]).href);
-  let current = Object.prototype.hasOwnProperty.call(mod, "default") ? mod.default : mod;
-  for (let i = 0; i < 8; i++) {
-    if (current !== null && typeof current === "object" && typeof current.text === "string") {
-      break;
-    }
-    if (current !== null && typeof current === "object" && Object.prototype.hasOwnProperty.call(current, "default")) {
-      current = current.default;
-      continue;
-    }
-    break;
-  }
-  const value = typeof current === "function" ? await current() : current;
-  const serializedValue = toSerializableBanner(value);
-  const recorded = recorder.finish();
-  process.stdout.write(JSON.stringify({ value: serializedValue, complete: recorded.complete, hashes: recorded.hashes, inputs: recorded.inputs, realpaths: recorded.realpaths }));
-})().catch((error) => {
-  process.stderr.write(error && error.stack ? error.stack : String(error));
-  process.exitCode = 1;
-  process.stdout.write(JSON.stringify({ __ttscLoaderError: error && error.message ? String(error.message) : String(error) }), () => process.exit(1));
-});
-
-function toSerializableBanner(value) {
-  if (value !== null && typeof value === "object" && typeof value.text === "string") {
-    return { text: value.text };
-  }
-  throw new Error("config file must export an object with a non-empty \"text\" string");
+// configLoaderEdge is everything a config loader does outside this process's
+// memory. nativeConfigLoaderEdge is the one the driver runs with. A unit test
+// passes its own, so it proves the exact request and the reaction to every
+// answer without starting a process.
+type configLoaderEdge struct {
+  // createDirectory creates the private directory of one TypeScript loader.
+  createDirectory func(location string) (string, error)
+  // evaluations keeps the values of earlier processes. nil keeps none.
+  evaluations *configevaluations.Store
+  // linkModules gives a loader directory the node_modules nearest the config.
+  linkModules func(tempDir, sourceDir string) error
+  // run starts a prepared process and returns its standard output at its end.
+  run func(command *exec.Cmd) ([]byte, error)
+  // writeFile writes one file of a loader directory.
+  writeFile func(name string, data []byte, mode os.FileMode) error
 }
-`
+
+// sharedConfigEvaluations belongs to the process, as the plugin's hook has no
+// owner that outlives one Program.
+var sharedConfigEvaluations = &configevaluations.Store{}
+
+func nativeConfigLoaderEdge() configLoaderEdge {
+  return configLoaderEdge{
+    createDirectory: func(location string) (string, error) {
+      return configloaderscratch.CreateLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"), "ttsc-banner-config-")
+    },
+    evaluations: sharedConfigEvaluations,
+    linkModules: linkNearestNodeModules,
+    run:         (*exec.Cmd).Output,
+    writeFile:   os.WriteFile,
+  }
+}
+
+// bannerScriptConfigLoaderCommand builds the Node.js process that evaluates a
+// JS/CJS/MJS banner config file.
+func bannerScriptConfigLoaderCommand(location string) *exec.Cmd {
   node := os.Getenv("TTSC_NODE_BINARY")
   if node == "" {
     node = "node"
   }
-  ctx, cancel := context.WithCancel(context.Background())
-  defer cancel()
   // Windows limits the whole process command line to roughly 32 KiB. The
   // dependency-tracking loader is intentionally larger than that, so keep only
   // an explicit CommonJS stdin program and remove Node's stdin sentinel before
   // the loader runs. This preserves the historical process.argv layout seen by
   // both the loader and the imported user config without using string eval.
-  cmd := exec.CommandContext(ctx, node, "--input-type=commonjs", "-", location)
+  cmd := exec.Command(node, "--input-type=commonjs", "-", location)
   cmd.Stdin = strings.NewReader(
-    "process.argv.splice(1, 1);\nconst RESOLUTION_INPUT_RECORDER = " +
-      resolutioninputs.CommonJSExpression() + ";\n" + script,
+    "process.argv.splice(1, 1);\n(function (module) {\n" + configEvaluation +
+      "\nreturn module.exports;\n})({ exports: {} }).runBannerScriptConfigLoader(\n" +
+      resolutioninputs.CommonJSExpression() + ",\nprocess);\n",
   )
   cmd.Env = nodeConfigLoaderEnv(location)
   // The child's stderr is human output and goes straight to this process's
@@ -504,19 +444,26 @@ function toSerializableBanner(value) {
   // made a long evaluation print nothing at all, and what would make a loud one
   // grow this process's memory without bound.
   cmd.Stderr = os.Stderr
-  output, err := cmd.Output()
-  if err != nil {
-    // The loader's stack already reached this process's stderr as it ran.
-    // What it could not put there is a reason a caller can act on, so that
-    // arrives through the payload channel instead.
-    if reason := loaderFailureReason(output); reason != "" {
-      return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: load config file %s: %s", location, reason)
-    }
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: load config file %s: %w", location, err)
-  }
+  return cmd
+}
+
+// settleBannerConfigLoader turns the end of a loader process into the config it
+// evaluated. kind names the config format in every error.
+//
+// The loader's stack already reached this process's stderr as it ran. What it
+// could not put there is a reason a caller can act on, so that arrives through
+// the payload channel instead, and only a process without one is described by
+// how it ended. The inputs the loader observed come with either error.
+func settleBannerConfigLoader(kind, location string, output []byte, failure error) (configevaluations.Evaluation, error) {
   loaded, err := decodeBannerConfigLoaderOutput(output)
+  if failure != nil {
+    if reason := loaderFailureReason(output); reason != "" {
+      return loaded, fmt.Errorf("@ttsc/banner: load %s %s: %s", kind, location, reason)
+    }
+    return loaded, fmt.Errorf("@ttsc/banner: load %s %s: %w", kind, location, failure)
+  }
   if err != nil {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: parse config file %s output: %w", location, err)
+    return loaded, fmt.Errorf("@ttsc/banner: parse %s %s output: %w", kind, location, err)
   }
   return loaded, nil
 }
@@ -524,8 +471,9 @@ function toSerializableBanner(value) {
 // decodeBannerConfigLoaderOutput requires the value and recorder snapshot from
 // the executed loader. Accepting a bare value would report complete dependency
 // observations even though no observations were returned. Missing probe values
-// remain legitimate nullable entries inside the snapshot maps.
-func decodeBannerConfigLoaderOutput(output []byte) (bannerLoadedConfig, error) {
+// remain legitimate nullable entries inside the snapshot maps. The error of a
+// loader that named its failure comes with the snapshot it sent.
+func decodeBannerConfigLoaderOutput(output []byte) (configevaluations.Evaluation, error) {
   var envelope struct {
     Complete *bool `json:"complete"`
 
@@ -536,19 +484,22 @@ func decodeBannerConfigLoaderOutput(output []byte) (bannerLoadedConfig, error) {
     Value     json.RawMessage    `json:"value"`
   }
   if err := json.Unmarshal(output, &envelope); err != nil {
-    return bannerLoadedConfig{}, err
+    return configevaluations.Evaluation{}, err
+  }
+  observed := configevaluations.Evaluation{}
+  if envelope.Complete != nil && envelope.Inputs != nil && envelope.Hashes != nil && envelope.Realpaths != nil {
+    observed = configevaluations.Evaluation{Complete: *envelope.Complete, Hashes: envelope.Hashes, Inputs: envelope.Inputs, Realpaths: envelope.Realpaths}
   }
   if envelope.Error != "" {
-    return bannerLoadedConfig{}, fmt.Errorf("%s", envelope.Error)
+    return observed, fmt.Errorf("%s", envelope.Error)
   }
-  if len(envelope.Value) == 0 || envelope.Complete == nil || envelope.Inputs == nil || envelope.Hashes == nil || envelope.Realpaths == nil {
-    return bannerLoadedConfig{}, fmt.Errorf("config loader must return a value with dependency observations")
+  if len(envelope.Value) == 0 || observed.Inputs == nil {
+    return configevaluations.Evaluation{}, fmt.Errorf("config loader must return a value with dependency observations")
   }
-  var value any
-  if err := json.Unmarshal(envelope.Value, &value); err != nil {
-    return bannerLoadedConfig{}, err
+  if err := json.Unmarshal(envelope.Value, &observed.Value); err != nil {
+    return configevaluations.Evaluation{}, err
   }
-  return bannerLoadedConfig{complete: *envelope.Complete, hashes: envelope.Hashes, inputs: envelope.Inputs, realpaths: envelope.Realpaths, value: value}, nil
+  return observed, nil
 }
 
 // loadBannerTypeScriptConfigFileWithInputs compiles and runs a TypeScript banner
@@ -561,23 +512,28 @@ func decodeBannerConfigLoaderOutput(output []byte) (bannerLoadedConfig, error) {
 // resolved from the project rather than from the process environment alone; see
 // configToolAnchors. When TEMP is on another volume, an already-open identity
 // store can hold the loader without changing the config directory's metadata.
-func loadBannerTypeScriptConfigFileWithInputs(location, resolutionRoot string) (bannerLoadedConfig, error) {
+func loadBannerTypeScriptConfigFileWithInputs(edge configLoaderEdge, location, resolutionRoot string) (configevaluations.Evaluation, error) {
   if !filepath.IsAbs(location) {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: resolve relative config import %s: expected an absolute config path", location)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: resolve relative config import %s: expected an absolute config path", location)
   }
-  tempDir, err := createBannerConfigLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"))
+  tempDir, err := edge.createDirectory(location)
   if err != nil {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: create config loader tempdir: %w", err)
+    return configevaluations.Evaluation{}, fmt.Errorf("@ttsc/banner: create config loader tempdir: %w", err)
   }
   defer os.RemoveAll(tempDir)
 
-  loader, tsconfig, err := prepareBannerTypeScriptConfigLoader(
-    tempDir, location, linkNearestNodeModules, os.WriteFile,
-  )
+  loader, tsconfig, err := prepareBannerTypeScriptConfigLoader(edge, tempDir, location)
   if err != nil {
-    return bannerLoadedConfig{}, err
+    return configevaluations.Evaluation{}, err
   }
+  output, err := edge.run(bannerTypeScriptConfigLoaderCommand(tempDir, loader, tsconfig, location, resolutionRoot))
+  return settleBannerConfigLoader("TypeScript config file", location, output, err)
+}
 
+// bannerTypeScriptConfigLoaderCommand builds the ttsx process that evaluates a
+// prepared TypeScript loader. The project's compiler is passed explicitly,
+// because the child runs in the loader's directory and cannot find it itself.
+func bannerTypeScriptConfigLoaderCommand(tempDir, loader, tsconfig, location, resolutionRoot string) *exec.Cmd {
   args := []string{
     "--project", tsconfig,
     "--cwd", tempDir,
@@ -588,58 +544,19 @@ func loadBannerTypeScriptConfigFileWithInputs(location, resolutionRoot string) (
   if tsgo := resolveConfigTsgo(anchors); tsgo != "" {
     args = append(args, "--binary", tsgo)
   }
-  args = append(args, loader)
-
-  ctx, cancel := context.WithCancel(context.Background())
-  defer cancel()
-  cmd := ttsxCommandContext(ctx, anchors, args...)
+  cmd := ttsxCommandContext(context.Background(), anchors, append(args, loader)...)
   cmd.Env = nodeConfigLoaderEnv(location)
-  // The child's stderr is human output and goes straight to this process's
-  // stderr as it is written. Collecting it only to replay it afterwards is what
-  // made a long evaluation print nothing at all, and what would make a loud one
-  // grow this process's memory without bound.
+  // Streamed for the reason bannerScriptConfigLoaderCommand gives.
   cmd.Stderr = os.Stderr
-  output, err := cmd.Output()
-  if err != nil {
-    // The loader's stack already reached this process's stderr as it ran.
-    // What it could not put there is a reason a caller can act on, so that
-    // arrives through the payload channel instead.
-    if reason := loaderFailureReason(output); reason != "" {
-      return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: load TypeScript config file %s: %s", location, reason)
-    }
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: load TypeScript config file %s: %w", location, err)
-  }
-  loaded, err := decodeBannerConfigLoaderOutput(output)
-  if err != nil {
-    return bannerLoadedConfig{}, fmt.Errorf("@ttsc/banner: parse TypeScript config file %s output: %w", location, err)
-  }
-  return loaded, nil
+  return cmd
 }
 
-// createBannerConfigLoaderTempDir creates the banner config loader's private
-// scratch directory through the shared allocator, so every native config
-// loader places its scratch by the same rule.
-func createBannerConfigLoaderTempDir(location, systemTemp, recordRoot string) (string, error) {
-  return configloaderscratch.CreateLoaderTempDir(location, systemTemp, recordRoot, "ttsc-banner-config-")
-}
-
-// prepareBannerTypeScriptConfigLoader owns the ordered preparation needed before
-// the loader process can start: dependency links, resolution recorder, generated
-// loader and tsconfig. Its caller supplies the invocation's filesystem operations
-// explicitly and retains directory lifetime ownership. The native caller supplies
-// linkNearestNodeModules and os.WriteFile; no mutable process-global hooks exist.
-//
-// A failed operation returns immediately with its original error context and
-// never admits the process with partial preparation. Each fixed file is written
-// once, native paths are joined through filepath, and helpers retain no state
-// across invocations. I/O failure decisions can be verified at this owner without
-// claiming that supplied callbacks establish actual kernel link capabilities.
-func prepareBannerTypeScriptConfigLoader(
-  tempDir, location string,
-  linkNodeModules func(string, string) error,
-  writeFile func(string, []byte, os.FileMode) error,
-) (string, string, error) {
-  if err := linkNodeModules(tempDir, filepath.Dir(location)); err != nil {
+// prepareBannerTypeScriptConfigLoader fills the directory of one TypeScript loader:
+// the link to the config's packages, the recorder, the evaluation program, the
+// loader and its tsconfig. The first failure ends it, so no process starts on a
+// partial preparation.
+func prepareBannerTypeScriptConfigLoader(edge configLoaderEdge, tempDir, location string) (string, string, error) {
+  if err := edge.linkModules(tempDir, filepath.Dir(location)); err != nil {
     return "", "", err
   }
 
@@ -649,121 +566,49 @@ func prepareBannerTypeScriptConfigLoader(
   if err != nil {
     return "", "", err
   }
-  importLiteral, _ := json.Marshal(importSpecifier)
   recorder := filepath.Join(tempDir, "ttsc-resolution-inputs.cjs")
-  if err := writeFile(recorder, []byte(resolutioninputs.Recorder), 0o644); err != nil {
+  if err := edge.writeFile(recorder, []byte(resolutioninputs.Recorder), 0o644); err != nil {
     return "", "", fmt.Errorf("@ttsc/banner: write config loader: %w", err)
   }
-  recorderLiteral, _ := json.Marshal(recorder)
-  if err := writeFile(loader, []byte(bannerTypeScriptConfigLoaderSource(string(importLiteral), string(recorderLiteral))), 0o644); err != nil {
+  evaluation := filepath.Join(tempDir, "ttsc-config-evaluation.cjs")
+  if err := edge.writeFile(evaluation, []byte(configEvaluation), 0o644); err != nil {
     return "", "", fmt.Errorf("@ttsc/banner: write config loader: %w", err)
   }
-  if err := writeFile(tsconfig, []byte(typeScriptConfigLoaderTsconfig(loader, location, tempDir)), 0o644); err != nil {
+  if err := edge.writeFile(loader, []byte(bannerTypeScriptConfigLoaderSource(importSpecifier, recorder, evaluation)), 0o644); err != nil {
+    return "", "", fmt.Errorf("@ttsc/banner: write config loader: %w", err)
+  }
+  if err := edge.writeFile(tsconfig, []byte(typeScriptConfigLoaderTsconfig(loader, location, tempDir)), 0o644); err != nil {
     return "", "", fmt.Errorf("@ttsc/banner: write config loader tsconfig: %w", err)
   }
-
   return loader, tsconfig, nil
 }
 
-// bannerTypeScriptConfigLoaderSource returns the source of a TypeScript loader
-// module that imports the banner config file specified by importLiteral (a
-// JSON-encoded import specifier) and writes the serialized banner value to stdout.
-// recorderLiteral is the JSON-encoded path of the resolution input recorder
-// written beside the loader (resolutioninputs.Recorder).
-func bannerTypeScriptConfigLoaderSource(importLiteral, recorderLiteral string) string {
+// bannerTypeScriptConfigLoaderSource returns the source of the module ttsx runs to
+// evaluate a TypeScript banner config. importSpecifier names the config relative to
+// that module. recorder and evaluation are the absolute paths of the two
+// CommonJS files written beside it, required before any resolution hook is
+// installed, so neither is an input of the config.
+//
+// Nothing is awaited at the top level: the loader tsconfig's "module" follows
+// the config's own package, and TS1378 rejects top-level await under a CommonJS
+// module option however this .mts file emits. runBannerConfigLoader ends the
+// process itself on a failure.
+func bannerTypeScriptConfigLoaderSource(importSpecifier, recorder, evaluation string) string {
+  literal := func(text string) string {
+    encoded, _ := json.Marshal(text)
+    return string(encoded)
+  }
   return fmt.Sprintf(`// @ts-nocheck
 import { createRequire } from "node:module";
 
-// Which inputs a resolution read is the one rule ttsc owns
-// (resolutioninputs.Recorder), written beside this loader and required before
-// any hook is installed, so the recorder itself is no input.
-const recorderFile: string = %[2]s;
-const { createResolutionInputRecorder, observeResolutions } = createRequire(recorderFile)(recorderFile);
-const recorder = createResolutionInputRecorder({ extensions: [".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json", ".node"] });
-
-// Every resolution the config makes is recorded: through a resolve hook, and
-// on a runtime whose require.resolve bypasses the hooks, through the one
-// entry point it reaches (resolutioninputs.Recorder, samchon/ttsc#1523).
-observeResolutions(recorder);
-
-declare const process: {
-  exitCode?: number;
-  stdout: { write(value: string, callback?: () => void): void };
-  stderr: { write(value: string): void };
-  exit(code?: number): never;
-};
-
-// Wrapped rather than written as a top-level await: the loader tsconfig's
-// "module" follows the config's own package, and TS1378 rejects top-level await
-// under a CommonJS module option however this .mts file emits. The body's own
-// catch is the only failure path — it ends the process — so there is nothing
-// left for a trailing handler to settle.
-(async () => {
-  try {
-    const importedConfig = await import(%[1]s);
-    const value = await resolveConfig(importedConfig);
-    const serializedValue = toSerializableBanner(value);
-    const recorded = recorder.finish();
-    process.stdout.write(JSON.stringify({
-      value: serializedValue,
-      hashes: recorded.hashes,
-      complete: recorded.complete,
-      inputs: recorded.inputs,
-      realpaths: recorded.realpaths,
-    }));
-  } catch (error) {
-    process.stderr.write(error instanceof Error && error.stack ? error.stack : String(error));
-    // The stack above is for the reader. This is for the caller: the parent
-    // reads stdout as the payload channel either way, so a failure reason
-    // travels as data rather than as text scraped back out of a captured
-    // stream. The exit code is set before the write so a callback that never
-    // fires still fails the load, and the write's completion is what triggers
-    // the exit, because process.exit abandons a pending pipe write.
-    process.exitCode = 1;
-    process.stdout.write(
-      JSON.stringify({ __ttscLoaderError: error instanceof Error ? error.message : String(error) }),
-      () => process.exit(1),
-    );
-  }
-})();
-
-async function resolveConfig(value: unknown): Promise<unknown> {
-  let current = isObject(value) && hasOwn(value, "default") ? value.default : value;
-  for (let i = 0; i < 8; i++) {
-    if (isBannerObject(current)) {
-      break;
-    }
-    if (isObject(current) && hasOwn(current, "default")) {
-      current = current.default;
-      continue;
-    }
-    break;
-  }
-  if (typeof current === "function") {
-    return await (current as () => unknown | Promise<unknown>)();
-  }
-  return current;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object";
-}
-
-function isBannerObject(value: unknown): value is { text: string } {
-  return isObject(value) && typeof value.text === "string";
-}
-
-function hasOwn(value: Record<string, unknown>, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-function toSerializableBanner(value: unknown): unknown {
-  if (isObject(value) && typeof value.text === "string") {
-    return { text: value.text };
-  }
-  throw new Error("config file must export an object with a non-empty \"text\" string");
-}
-`, importLiteral, recorderLiteral)
+const recorder = %[2]s;
+const evaluation = %[3]s;
+createRequire(evaluation)(evaluation).runBannerConfigLoader(
+  createRequire(recorder)(recorder),
+  process,
+  () => import(%[1]s),
+);
+`, literal(importSpecifier), literal(recorder), literal(evaluation))
 }
 
 // typeScriptConfigLoaderTsconfig returns the JSON content of a tsconfig that
@@ -994,6 +839,13 @@ func tsgoBinaryFrom(anchor string) string {
   }
   packageDir := realpathIfPossible(resolveDirLink(filepath.Dir(manifest)))
   platform, arch := nodePlatformPair()
+  return platformCompilerFrom(packageDir, platform, arch)
+}
+
+// platformCompilerFrom returns the compiler executable in the platform package that
+// the TypeScript install at packageDir resolves for one npm platform pair, or ""
+// when the package or its executable is missing.
+func platformCompilerFrom(packageDir, platform, arch string) string {
   platformManifest := nodePackageManifestFrom(
     filepath.Join(packageDir, "package.json"),
     "@typescript/typescript-"+platform+"-"+arch,
@@ -1002,7 +854,7 @@ func tsgoBinaryFrom(anchor string) string {
     return ""
   }
   name := "tsc"
-  if runtime.GOOS == "windows" {
+  if platform == "win32" {
     name = "tsc.exe"
   }
   binary := filepath.Join(filepath.Dir(platformManifest), "lib", name)
@@ -1171,13 +1023,19 @@ func linkNearestNodeModules(tempDir, sourceDir string) error {
   if nodeModules == "" {
     return nil
   }
-  link := filepath.Join(tempDir, "node_modules")
-  err := os.Symlink(nodeModules, link)
+  return linkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, createWindowsJunction)
+}
+
+// linkNodeModules makes link name the directory nodeModules. A Windows account may
+// lack the privilege for a symbolic link, so there a junction replaces a refused
+// one. Both ways to link are parameters, because no machine refuses one on demand.
+func linkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error {
+  err := symlink(nodeModules, link)
   if err == nil {
     return nil
   }
-  if runtime.GOOS == "windows" {
-    jerr := createWindowsJunction(link, nodeModules)
+  if goos == "windows" {
+    jerr := junction(link, nodeModules)
     if jerr == nil {
       return nil
     }

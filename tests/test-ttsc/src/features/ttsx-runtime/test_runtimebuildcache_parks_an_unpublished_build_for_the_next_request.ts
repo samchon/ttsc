@@ -22,6 +22,8 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
  *    build whose input moved, keep a refused one across a failed build until
  *    its input returns, and publish in place for a request that does not
  *    defer.
+ * 4. Change the request while it compiles: its build is not parked under the old
+ *    name (samchon/ttsc#2431).
  *
  * @evidence contracts/testing.md#behavioral-verification The production store runs a real producer and real renames over an owned tree; counts of builds and recordings, the served output text and the store's directory entries show which path each request took.
  * @evidence contracts/testing.md#independent-expectations The authored state number decides what the producer writes and what the replay answers, so the expected texts and counts follow from the scenario rather than from stored keys.
@@ -37,6 +39,9 @@ export async function test_runtimebuildcache_parks_an_unpublished_build_for_the_
     let recorded = 0;
     let sequence = 0;
     let failing = false;
+    // What names the request, and whether a build changes it.
+    let named = "build";
+    let renaming = false;
     const request = (
       after: "park" | "defer" | "inline",
     ): {
@@ -51,9 +56,8 @@ export async function test_runtimebuildcache_parks_an_unpublished_build_for_the_
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
-        capture: () => undefined,
         admit: () => true,
-        identity: () => "build",
+        identity: () => named,
         replay: (stored) =>
           Object.keys(stored.compilerObservations ?? {})[0] === `state-${disk}`
             ? undefined
@@ -83,6 +87,7 @@ export async function test_runtimebuildcache_parks_an_unpublished_build_for_the_
               },
         build: (): TtscBuildResult => {
           builds++;
+          if (renaming) named = "changed";
           if (failing)
             return {
               status: 1,
@@ -186,6 +191,19 @@ export async function test_runtimebuildcache_parks_an_unpublished_build_for_the_
     assert.equal(request("inline").text, "built from state 3");
     assert.equal(builds, 4);
     assert.deepEqual(parkedBuilds(), []);
+
+    // A request that changed while it compiled does not name what was built,
+    // so its build is not there when the request changes back.
+    disk = 5;
+    const before = builds;
+    renaming = true;
+    request("park");
+    named = "build";
+    renaming = false;
+    request("park");
+    assert.equal(builds, before + 2, "a changed request parks no build");
+    request("park");
+    assert.equal(builds, before + 2, "an unchanged request parks its build");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

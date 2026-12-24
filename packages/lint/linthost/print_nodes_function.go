@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -92,7 +93,7 @@ func printArrowWithBreakableExpressionBody(ctx *PrintContext, node, body *shimas
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
   prefix := strings.TrimRight(ctx.Source[nodeStart:bodyStart], " \t\r\n")
-  if strings.ContainsAny(prefix, "\r\n\u2028\u2029") || !strings.HasSuffix(prefix, "=>") {
+  if hasLineBreak(prefix) || !strings.HasSuffix(prefix, "=>") {
     return printFunctionLike(ctx, node, body)
   }
   bodyDoc, covered := PrintNode(ctx, body)
@@ -137,7 +138,10 @@ func printFunctionLike(ctx *PrintContext, node, body *shimast.Node) (Doc, bool) 
   prefix := verbatimRange(ctx.Source, nodeStart, bodyStart)
   // A signature that itself spans multiple lines is a verbatim slice
   // with frozen interior columns — taint coverage so the rule abstains.
-  prefixCovered := !strings.ContainsAny(ctx.Source[nodeStart:bodyStart], "\r\n\u2028\u2029")
+  prefixCovered := !hasLineBreak(ctx.Source[nodeStart:bodyStart])
+  if ctx.drops(prefixCovered) {
+    return prefix, false
+  }
   bodyDoc, bodyCovered := PrintNode(ctx, body)
   return Concat(prefix, bodyDoc), prefixCovered && bodyCovered
 }
@@ -278,7 +282,7 @@ func printBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
       }
       rawInner := ctx.Source[start+1 : end-1]
       inner := strings.TrimSpace(rawInner)
-      if inner == "" || strings.ContainsAny(rawInner, "\r\n\u2028\u2029") {
+      if inner == "" || hasLineBreak(rawInner) {
         return verbatim(ctx, node), false
       }
       return Concat(
@@ -291,8 +295,11 @@ func printBlock(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     return Text("{}"), true
   }
   stmts := block.Statements.Nodes
-  items := make([]Doc, 0, len(stmts))
   covered := !hasComment
+  if ctx.drops(covered) {
+    return Text("{"), false
+  }
+  items := make([]Doc, 0, len(stmts))
   for _, stmt := range stmts {
     if stmt == nil {
       return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
@@ -344,7 +351,7 @@ func rangeHasNewline(src string, start, end int) bool {
   if start < 0 || end > len(src) || end <= start {
     return false
   }
-  return strings.ContainsAny(src[start:end], "\r\n\u2028\u2029")
+  return hasLineBreak(src[start:end])
 }
 
 // blankLineBetweenStatements reports whether the source gap between the
@@ -389,32 +396,8 @@ func nodeHasNonItemComment(ctx *PrintContext, node *shimast.Node, items []*shima
   if start < 0 || end < start || end > len(ctx.Source) {
     return false
   }
-  type span struct{ pos, end int }
-  ranges := make([]span, 0, len(items))
-  for _, item := range items {
-    if item == nil {
-      continue
-    }
-    ranges = append(ranges, span{shimscanner.SkipTrivia(ctx.Source, item.Pos()), item.End()})
-  }
-  inStatement := func(i int) bool {
-    for _, r := range ranges {
-      if i >= r.pos && i < r.end {
-        return true
-      }
-    }
-    return false
-  }
-  src := ctx.Source
-  for i := start; i < end-1 && i < len(src)-1; i++ {
-    if inStatement(i) {
-      continue
-    }
-    if src[i] == '/' && (src[i+1] == '/' || src[i+1] == '*') {
-      return true
-    }
-  }
-  return false
+  gaps := commentGaps{src: ctx.Source, cursor: start}
+  return slices.ContainsFunc(items, gaps.commentBefore) || gapHasComment(ctx.Source, gaps.cursor, end)
 }
 
 // blockHasNonStatementComment is the block-specific name retained for callers
@@ -434,10 +417,8 @@ func blockHasNonStatementComment(ctx *PrintContext, node *shimast.Node, stmts []
 // every depth instead of stalling on the verbatim fallback.
 //
 // The second return value is the `covered` flag: see PrintNode. The
-// printer falls back to verbatim when the gap between the expression
-// and the statement end holds anything other than the optional `;` and
-// whitespace — a comment in that gap has no carrier slot and would be
-// dropped.
+// printer falls back to verbatim for a comment between the expression and
+// its `;`, which has no carrier slot and would be dropped.
 func printExpressionStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if node == nil {
     return Doc{}, true
@@ -446,7 +427,7 @@ func printExpressionStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool)
   if stmt == nil || stmt.Expression == nil {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
-  if !tailIsCleanTerminator(ctx.Source, stmt.Expression.End(), node.End()) {
+  if gapHasComment(ctx.Source, stmt.Expression.End(), node.End()) {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
   exprDoc, covered := PrintNode(ctx, stmt.Expression)
@@ -465,9 +446,8 @@ func printExpressionStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool)
 // is a single token with nothing to reflow.
 //
 // The second return value is the `covered` flag: see PrintNode. The
-// printer falls back to verbatim when the gap between the expression
-// and the statement end holds anything but the optional `;` and
-// whitespace.
+// printer falls back to verbatim for a comment between the expression and
+// its `;`.
 func printReturnStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if node == nil {
     return Doc{}, true
@@ -476,7 +456,7 @@ func printReturnStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if stmt == nil || stmt.Expression == nil {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
-  if !tailIsCleanTerminator(ctx.Source, stmt.Expression.End(), node.End()) {
+  if gapHasComment(ctx.Source, stmt.Expression.End(), node.End()) {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
   }
   // A comment between `return` and its argument (`return /* c */ x`) lives in
@@ -493,29 +473,4 @@ func printReturnStatement(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     parts = append(parts, Text(";"))
   }
   return Concat(parts...), covered
-}
-
-// tailIsCleanTerminator reports whether src[exprEnd:stmtEnd] holds only
-// whitespace and at most one `;`. The expression- and return-statement
-// printers consult it before re-minting the trailing `;`: a comment or
-// any other token in that gap would be dropped by the reflow, so the
-// printer must fall back to verbatim instead.
-func tailIsCleanTerminator(src string, exprEnd, stmtEnd int) bool {
-  if exprEnd < 0 || stmtEnd < exprEnd || stmtEnd > len(src) {
-    return false
-  }
-  semis := 0
-  for i := exprEnd; i < stmtEnd; i++ {
-    switch src[i] {
-    case ' ', '\t', '\r', '\n':
-    case ';':
-      semis++
-      if semis > 1 {
-        return false
-      }
-    default:
-      return false
-    }
-  }
-  return true
 }

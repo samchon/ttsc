@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 import { resolveSafeCacheCleanupTargets } from "../../../../../packages/ttsc/src/internal/resolveSafeCacheCleanupTargets";
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
+import { claimRuntimeProjectDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/claimRuntimeProjectDirectory";
 import { resolveRuntimeCleanTargets } from "../../../../../packages/ttsc/src/launcher/internal/runtime/resolveRuntimeCleanTargets";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -19,13 +19,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Plan default clean against an index holding a dead and a live run, then
  *    retarget the index and assert the deletion target remains the original.
- * 2. Retarget another index just after its directory is listed for sweeping.
+ * 2. Retarget another index while the sweep removes the run it found there.
  * 3. Assert the original dead run is swept and the victim's data survives.
+ * 4. Claim a run through a linked index and retarget the index: the run knows its
+ *    physical path, so it ends there. An index outside the cache is refused.
  *
  * @evidence contracts/testing.md#behavioral-verification resolveRuntimeCleanTargets and resolveSafeCacheCleanupTargets must retain the original physical stale target; ProcessOwnedDirectory.sweep must delete the original stale run while preserving victim bytes after retargeting.
- * @evidence contracts/testing.md#independent-expectations An owned child exits with status zero and its native probe must return ESRCH; the current PID is independently probed live. Literal original paths and victim bytes define expectations independently of the product's ownership classifier. PID reuse causes bounded preparation retry, never fabricated death.
- * @evidence contracts/testing.md#distinguishing-cases The clean plan retains a live sibling while selecting a dead sibling; a separate sweep retargets immediately after listing and must not follow the alias to a same-named victim.
- * @evidence contracts/testing.md#execution-ownership This matching source-unit entry imports authored owners directly. At most eight inert owned child completions prepare a genuinely absent PID; no compiler, installed artifact or product host is started. The supported sweep selection callback retargets only the fixture alias after enumeration. Native junction/symlink preparation failures are not skipped or claimed as product failures; TestProject owns temporary cleanup.
+ * @evidence contracts/testing.md#independent-expectations The native probe must answer ESRCH for a pid the system gives to no process; the current PID is independently probed live. Literal original paths and victim bytes define expectations independently of the product's ownership classifier.
+ * @evidence contracts/testing.md#distinguishing-cases The clean plan retains a live sibling while selecting a dead sibling; a separate sweep retargets right before the removal and must not follow the alias to a same-named victim.
+ * @evidence contracts/testing.md#execution-ownership This matching source-unit entry imports authored owners directly. It starts no process. The supported sweep removal callback retargets only the fixture alias. Native junction/symlink preparation failures are not skipped or claimed as product failures; TestProject owns temporary cleanup.
  */
 export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
   const root = TestProject.tmpdir("ttsx-run-index-retarget-");
@@ -34,7 +36,8 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
   const runs = path.join(cache, "ttsx", "project");
   const original = path.join(root, "original");
   const victim = path.join(root, "victim");
-  const deadPid = endedProcessId();
+  const deadPid = ABSENT_PID;
+  assert.throws(() => process.kill(deadPid, 0), { code: "ESRCH" });
   process.kill(process.pid, 0);
   const failures: Error[] = [];
   const check = (name: string, verify: () => void): void => {
@@ -84,12 +87,10 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
     fs.writeFileSync(path.join(sweepVictim, "stale", "keep.txt"), "victim");
     fs.symlinkSync(sweepOriginal, sweepAlias, linkKind());
     let switched = false;
-    ProcessOwnedDirectory.sweep(sweepAlias, () => {
-      if (!switched) {
-        switched = true;
-        replaceLink(sweepAlias, sweepVictim);
-      }
-      return true;
+    ProcessOwnedDirectory.sweep(sweepAlias, (directory) => {
+      switched = true;
+      replaceLink(sweepAlias, sweepVictim);
+      fs.rmSync(directory, { recursive: true });
     });
     check("after-enumeration retarget exercised", () =>
       assert.equal(switched, true, "the sweep retarget was not exercised"),
@@ -102,6 +103,42 @@ export function test_runtime_cleanup_pins_a_retargeted_run_index(): void {
         fs.readFileSync(path.join(sweepVictim, "stale", "keep.txt"), "utf8"),
         "victim",
       ),
+    );
+  });
+
+  check("claim through a linked index", () => {
+    const runtime = path.join(fs.realpathSync.native(root), "claims");
+    const index = path.join(runtime, "project");
+    const target = path.join(runtime, "claim-original");
+    const other = path.join(runtime, "claim-victim");
+    fs.mkdirSync(target, { recursive: true });
+    fs.symlinkSync(target, index, linkKind());
+    const claimed = claimRuntimeProjectDirectory(runtime, "run");
+    assert.equal(claimed, path.join(target, "run"));
+    recordOwner(path.join(other, "run"), deadPid);
+    fs.writeFileSync(path.join(other, "run", "keep.txt"), "victim");
+    replaceLink(index, other);
+
+    // What the claiming run removes is named by the path it was given.
+    ProcessOwnedDirectory.relinquish(claimed);
+    assert.deepEqual(fs.readdirSync(claimed), []);
+    fs.rmSync(claimed, { recursive: true });
+    assert.deepEqual(fs.readdirSync(target), []);
+    assert.deepEqual(fs.readdirSync(path.join(other, "run")).sort(), [
+      "keep.txt",
+      `owner-${deadPid}.json`,
+    ]);
+
+    const outside = path.join(fs.realpathSync.native(root), "claim-outside");
+    recordOwner(path.join(outside, "run"), deadPid);
+    replaceLink(index, outside);
+    assert.throws(
+      () => claimRuntimeProjectDirectory(runtime, "run"),
+      /unsafe run index outside its runtime cache/,
+    );
+    assert.equal(
+      fs.existsSync(path.join(outside, "run", `owner-${deadPid}.json`)),
+      true,
     );
   });
   if (failures.length)
@@ -128,25 +165,5 @@ function linkKind(): "dir" | "junction" {
   return process.platform === "win32" ? "junction" : "dir";
 }
 
-function endedProcessId(): number {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const child = childProcess.spawnSync(process.execPath, ["-e", ""], {
-      windowsHide: true,
-    });
-    assert.equal(child.status, 0, child.stderr?.toString());
-    assert.ok(child.pid);
-    try {
-      process.kill(child.pid, 0);
-    } catch (error) {
-      assert.equal(
-        (error as NodeJS.ErrnoException).code,
-        "ESRCH",
-        "departed PID preparation must establish absence",
-      );
-      return child.pid;
-    }
-  }
-  throw new Error(
-    "native preparation could not establish an absent owned child PID",
-  );
-}
+/** A pid no system gives to a process. */
+const ABSENT_PID = 2_147_483_646;

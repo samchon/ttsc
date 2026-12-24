@@ -3,8 +3,6 @@ package evidence
 import (
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 // TestGraphRefreshesRenamedClaimTargets verifies that fresh graph checks replace
@@ -17,9 +15,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Each check reenters the real graph rule at the same project root with the currently authored Markdown and parsed source bytes. Failing checks report both the stale citation and the newly owed target; controls require a clean verdict.
 // @evidence contracts/testing.md#independent-expectations Citation text and obligation identities are literal names chosen in the fixture. Both old and newly introduced names are tested explicitly.
 // @evidence contracts/testing.md#distinguishing-cases Markdown-only and TypeScript-only target edits each fail independently and repair successfully. Stable checks around each edit ensure the failure does not come from an invalid baseline.
-// @evidence contracts/testing.md#execution-ownership This untagged Go test is discovered by the native Evidence test package. It invokes the graph rule with no installed consumer, compiler subprocess or watched host. The compact boundary owns watched delivery and resident graph publication.
+// @evidence contracts/testing.md#execution-ownership This untagged Go test is discovered by the native Evidence test package. It invokes the graph rule over files in memory with no installed consumer, compiler subprocess or watched host. The compact boundary owns watched delivery and resident graph publication.
 func TestGraphRefreshesRenamedClaimTargets(t *testing.T) {
-  root := t.TempDir()
   files := map[string]string{
     "docs/spec.md": "## Alpha\n",
     "src/implementation.ts": `/** @evidence docs/spec.md#alpha Implements Alpha. */
@@ -37,9 +34,11 @@ export interface Ledger {}`,
   {"type":"typescript","files":["src/implementation.ts"],"symbol":"type","reference":{"type":"markdown","files":["docs/spec.md"],"symbol":"h2"}},
   {"type":"typescript","files":["src/ledger.ts"],"symbol":"type","reference":{"type":"typescript","files":["src/contracts.ts"],"symbol":["function","property"]}}
 ]}`
+  fixture := newFileLinkFixture(t, nil, config)
   check := func() []string {
     t.Helper()
-    return runIndexRuleAtSeverity(t, root, files, config, rule.SeverityError).messages
+    fixture.update(files)
+    return fixture.check()
   }
 
   assertNoProblems(t, check())

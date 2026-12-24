@@ -98,6 +98,7 @@ func seedNoUnsafeAssignmentProject(t *testing.T, fileName, source string) string
   }
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,

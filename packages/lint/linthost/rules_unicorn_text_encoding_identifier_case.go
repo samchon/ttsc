@@ -76,7 +76,7 @@ func (unicornTextEncodingIdentifierCase) Check(ctx *Context, node *shimast.Node)
   }
 
   options, _ := unicornTextEncodingIdentifierCaseOptionsCache.getForContext(ctx)
-  withDash := options.WithDash || unicornTextEncodingShouldEnforceDash(node)
+  withDash := options.WithDash || unicornTextEncodingShouldEnforceDash(ctx, node)
 
   replacement := unicornTextEncodingReplacement(value, withDash)
   if replacement == "" || replacement == value {
@@ -115,15 +115,15 @@ func unicornTextEncodingReplacement(encoding string, withDash bool) string {
 // WHATWG spelling is required regardless of the `withDash` option: the first
 // argument of `new TextDecoder(...)`, a JSX `<meta charset>` attribute value,
 // or a JSX `<form accept-charset>` attribute value.
-func unicornTextEncodingShouldEnforceDash(node *shimast.Node) bool {
+func unicornTextEncodingShouldEnforceDash(ctx *Context, node *shimast.Node) bool {
   if node == nil || node.Parent == nil {
     return false
   }
   if node.Parent.Kind == shimast.KindNewExpression {
     if newExpr := node.Parent.AsNewExpression(); newExpr != nil &&
-      identifierText(newExpr.Expression) == "TextDecoder" &&
       newExpr.Arguments != nil && len(newExpr.Arguments.Nodes) > 0 &&
-      newExpr.Arguments.Nodes[0] == node {
+      newExpr.Arguments.Nodes[0] == node &&
+      readsNodeGlobal(ctx, newExpr.Expression, "TextDecoder", "util", "TextDecoder") {
       return true
     }
   }

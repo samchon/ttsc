@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the actual buffer/decoders/edit predicate and production-used action, registry, stdin/argv, result and resident/direct policies; exact limits, values, guard order, first owner, supplied-error formatting and retry order are asserted.
 // @evidence contracts/testing.md#independent-expectations Literal 4MiB/1MiB limits, authored JSON fields, marker text and null/direct-edit controls establish expectations independently of native producers or decoder outputs.
-// @evidence contracts/testing.md#distinguishing-cases Named groups distinguish exact/overflow bytes, rich/legacy/malformed JSON, absent/null/direct edits, first/duplicate commands, absent/empty/nonempty buffers, context admission, outcome precedence and resident served-error versus optional direct retry and static bypass.
+// @evidence contracts/testing.md#distinguishing-cases Named groups distinguish exact/overflow bytes, rich/legacy/malformed JSON, absent/null/direct edits, first/duplicate commands, absent/empty/nonempty buffers, context admission, outcome precedence and resident served-error versus optional direct retry.
 // @evidence contracts/testing.md#execution-ownership This untagged Go Test calls production-used in-process operations in the owning lspserver package. Ordinary supplied resident/direct operations observe routing only; it creates no Program, host, child or artifact and does not certify native failure acquisition or transport receipt.
 func TestNativeReplyPolicies(t *testing.T) {
   t.Run("stdout_exact_limit_and_overflow", func(t *testing.T) {
@@ -345,9 +345,12 @@ func TestNativeReplyPolicies(t *testing.T) {
       {"lsp-project-diagnostics", true, nil, nil, []string{"resident"}, nil, false},
       {"lsp-hints", false, nil, directError, []string{"resident", "direct"}, directError, true},
       {"lsp-hints", true, residentError, nil, []string{"resident", "direct"}, nil, true},
-      {"lsp-command-ids", true, nil, nil, []string{"direct"}, nil, true},
-      {"lsp-code-action-kinds", true, nil, nil, []string{"direct"}, nil, true},
-      {"lsp-execute-command", true, nil, nil, []string{"direct"}, nil, true},
+      {"lsp-command-ids", true, nil, nil, []string{"resident"}, nil, false},
+      {"lsp-command-ids", true, residentError, nil, []string{"resident", "direct"}, nil, true},
+      {"lsp-code-action-kinds", true, nil, nil, []string{"resident"}, nil, false},
+      {"lsp-code-action-kinds", false, nil, directError, []string{"resident", "direct"}, directError, true},
+      {"project-inputs", true, nil, nil, []string{"resident"}, nil, false},
+      {"project-inputs", true, residentError, nil, []string{"resident", "direct"}, nil, true},
     } {
       t.Run(row.command+"/"+strings.Join(row.expected, "-"), func(t *testing.T) {
         args := []string{"literal source", "--opaque={}"}

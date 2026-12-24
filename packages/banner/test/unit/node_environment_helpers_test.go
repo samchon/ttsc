@@ -3,7 +3,6 @@ package banner_test
 import (
   "os"
   "path/filepath"
-  "runtime"
   "strings"
   "testing"
 
@@ -21,9 +20,9 @@ import (
 // 2. Build NODE_PATH while preserving existing entries and replacement logic.
 // 3. Link node_modules into loader tempdirs and cover the symlink failure path.
 //
-// @evidence contracts/testing.md#behavioral-verification Banner helpers find nearest node_modules, compose NODE_PATH from the nearest node_modules and an existing or empty value, replace/append environment keys, create a real symlink and reject a conflicting node_modules file.
-// @evidence contracts/testing.md#independent-expectations Authored directory topology and literal environment entries define expectations; os.Readlink independently observes the created target.
-// @evidence contracts/testing.md#distinguishing-cases Existing/empty NODE_PATH with a nearby node_modules (existing value after a separator versus the directory alone), an empty NODE_PATH without one, replacement/append, valid/conflicting link and conditional absent ancestry differ. Windows skips the symlink tail; ambient ancestors bypass the no-modules assertions.
+// @evidence contracts/testing.md#behavioral-verification Banner helpers find nearest node_modules, compose NODE_PATH from the nearest node_modules and an existing or empty value, replace/append environment keys, create a real directory link and reject a conflicting node_modules file.
+// @evidence contracts/testing.md#independent-expectations Authored directory topology and literal environment entries define expectations; os.SameFile independently observes the linked directory.
+// @evidence contracts/testing.md#distinguishing-cases Existing/empty NODE_PATH with a nearby node_modules (existing value after a separator versus the directory alone), an empty NODE_PATH without one, replacement/append, valid/conflicting link and conditional absent ancestry differ. Ambient ancestors bypass the no-modules assertions.
 // @evidence contracts/testing.md#execution-ownership TestNodeEnvironmentHelpers invokes owning environment/filesystem operations in-process; it executes no product host, evaluator or native producer. Its discoverable Go unit entry resides in test/unit.
 func TestNodeEnvironmentHelpers(t *testing.T) {
   root := t.TempDir()
@@ -97,9 +96,6 @@ func TestNodeEnvironmentHelpers(t *testing.T) {
       t.Fatalf("no node_modules link should be a no-op: %v", err)
     }
   }
-  if runtime.GOOS == "windows" {
-    t.Skip("symlink creation is privilege-dependent on Windows")
-  }
   linkDir := filepath.Join(root, "loader")
   if err := os.MkdirAll(linkDir, 0o755); err != nil {
     t.Fatal(err)
@@ -107,8 +103,12 @@ func TestNodeEnvironmentHelpers(t *testing.T) {
   if err := bannerLinkNearestNodeModules(linkDir, nested); err != nil {
     t.Fatal(err)
   }
-  if target, err := os.Readlink(filepath.Join(linkDir, "node_modules")); err != nil || target != nodeModules {
-    t.Fatalf("node_modules symlink mismatch: target=%q err=%v", target, err)
+  // A junction, the fallback without the symbolic link privilege, may be read
+  // back in another spelling, so the two directories are compared.
+  linked, linkedErr := os.Stat(filepath.Join(linkDir, "node_modules"))
+  original, originalErr := os.Stat(nodeModules)
+  if linkedErr != nil || originalErr != nil || !os.SameFile(linked, original) {
+    t.Fatalf("node_modules link mismatch: linked=%v original=%v", linkedErr, originalErr)
   }
   failingLinkDir := filepath.Join(root, "loader-conflict")
   if err := os.MkdirAll(failingLinkDir, 0o755); err != nil {

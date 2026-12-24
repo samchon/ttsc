@@ -8,7 +8,7 @@ import type {
  * These operations consume supplied discovery values; they neither acquire
  * runtime authority nor establish the validity of a descriptor's observations.
  *
- * @evidence contracts/common.md#principled-implementation Exact true declarations select nonempty binaries in input order; caught task failures remain unavailable rather than reusable empty success.
+ * @evidence contracts/common.md#principled-implementation Exact true declarations select plugins in input order; caught task failures remain unavailable rather than reusable empty success.
  * @evidence contracts/common.md#clear-and-simple-design One internal concern owns selection and degraded result construction, without moving authority acquisition into its catch.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Supplied values are not native proof and no runtime, evaluator or compiler is substituted.
  * @evidence contracts/common.md#meaningful-documentation Native prose separates supplied selection policy from discovery, authority and later freshness.
@@ -22,7 +22,7 @@ export namespace CapabilityPluginResult {
    * Select declarations while forwarding the complete manifest and opted-in
    * project context. Returned objects are fresh; their string values are kept.
    *
-   * @evidence contracts/common.md#principled-implementation Only exact true declarations and nonempty binaries qualify; context requires its own true declaration and nonnull input.
+   * @evidence contracts/common.md#principled-implementation Only exact true declarations qualify, as a load returns the path of a built binary and a recorded answer is refused when its binary is gone; context requires its own true declaration and nonnull input.
    * @evidence contracts/common.md#clear-and-simple-design One ordered filter and projection preserve the existing result shape.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Selection never narrows the complete supplied manifest or invents acquired context.
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies fresh result objects and the separate context gate.
@@ -43,10 +43,7 @@ export namespace CapabilityPluginResult {
     capability: string,
   ): ITtscCapabilityPlugin[] {
     return resolution.plugins
-      .filter(
-        (plugin) =>
-          plugin.binary !== "" && plugin.capabilities[capability] === true,
-      )
+      .filter((plugin) => plugin.capabilities[capability] === true)
       .map((plugin) => ({
         binary: plugin.binary,
         manifest: resolution.manifest,

@@ -54,8 +54,8 @@ Paths in this section live under `src/features/ttsc` unless prefixed with `batch
 | `compiler/consumer_compiler_preserves_external_emit_provenance_process_control` | Retired duplicate: `test_external_emit_provenance_admits_native_jsx_layouts_without_inventing_owners` and its two adjacent provenance units own all 41 rows; `compiler.scripted-transport` owns the real scripted native executable connection. |
 | `compiler/case_consumer_compiler_preserves_external_emit_provenance` | Keep reported/observed gates, maps and symlink/layout/response controls once; source units cover portable verdicts. |
 | `compiler/test_plain_launch_proves_its_runtime_and_compiler_without_streaming` | Keep actual plain build and cold/warm trace observations. Runtime scope #1981 owns runtime compile receipts. |
-| `api/test_residenttransformprocess_lifecycle` | `resident_transform_reply` and `resident_transform_controlled_pipe` own framing/admission; preserve actual child disposal/death. |
-| `api/test_residenttransformprocess_request_bounds` | `resident_transform_requests` owns FIFO and retirement; preserve pre-write versus active abort, joined delay and tail delivery. |
+| `api/test_residenttransformprocess_lifecycle` | `test_resident_transform_process_settles_every_request_when_its_host_ends` and `test_resident_transform_requests_preserves_fifo_and_terminal_slots` own framing/admission; preserve actual child disposal, and the code, signal, panic text or start error a dying child leaves to its callers. |
+| `api/test_residenttransformprocess_request_bounds` | `test_resident_transform_requests_preserves_fifo_and_terminal_slots` owns FIFO and retirement; preserve pre-write versus active abort, joined delay and tail delivery. |
 | `api/test_testproject_exit_removes_joined_temporary_roots` | Keep both root selection modes and actual exit cleanup. |
 | `api/test_testproject_exit_retains_owned_roots_with_unknown_descendants` | Keep physical alias/ancestor/replacement refusal and retained root after exit. |
 | `api/test_ttsccompiler_source_plugin_discovery_shares_one_project` | Project/plugin parser units transfer selection. Keep worker missing-config envelopes, temporary-root and elapsed-off-thread controls. |
@@ -94,12 +94,12 @@ The LSP batch joins the ordinary editor corpus and `batch/lspSelectionCorpus` in
 | Nine config-language documents publish their own literal rule | Keep contributor transport until #1989 supplies receipt |
 | Explicit lint config beats decoy and proves no-var versus no-console | Keep actual descriptor selection and rule result |
 | External Evidence missing export, repair, delete, restore | Preserve sidecar-backed refresh with #1988 |
-| Saved no-var finding has exact source/range/severity/message | Existing lint rule tests and `TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics` |
-| Unsaved append withdraws finding; saving republishes same range | `TestLSPDirtyEditClearsAndSaveRepublishesDiagnostics` (2 requests) |
+| Saved no-var finding has exact source/range/severity/message | Existing lint rule tests and `TestLSPProxyPublishesFindingsOfTheCurrentText` |
+| Unsaved append withdraws finding; saving republishes same range | `TestLSPProxyPublishesFindingsOfTheCurrentText` |
 | Action includes exact source.fixAll command; rejected bad args preserve stderr | Keep actual sidecar dispatch and error |
 | Returned fix changes var to let without mutating saved bytes | Keep actual edit transport; lint units own rewrite selection |
 | Await suggestion is scoped to one URI and changes Node microtask order | `TestAwaitThenableAwaitExpressionOffersExactSuggestion` plus two real Node outputs |
-| Format-only edits, URI projection, dirty and formatted buffers | `TestLSPFormattingUsesTheCurrentBuffer` and actual native outputs |
+| Format-only edits, URI projection, dirty and formatted buffers | `TestLSPProxyAnswersWhatPluginsOwn` and actual native outputs |
 | Raw native formatting argv, SHA payloads, stderr, null/no-op, exit | Retain trace-backed terminal formatting assertions |
 | Unmatched waiter rejects on actual closure | `case_lsp_transport` |
 | Last native argv B, existing/missing A, alias URI, Node cwd | `test_ttscserver_launcher_uses_native_flag_authority` retained |

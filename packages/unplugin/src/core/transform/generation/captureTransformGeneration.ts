@@ -1,5 +1,9 @@
 import path from "node:path";
-import { type ITtscCompilerTransformation, TtscCompiler } from "ttsc";
+import {
+  type ITtscCompilerContext,
+  type ITtscCompilerTransformation,
+  TtscCompiler,
+} from "ttsc";
 import { compilerUsesCaseSensitiveFileNames } from "ttsc/tsconfig";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
@@ -39,6 +43,7 @@ import { createProjectMutationTracker } from "../tracker/createProjectMutationTr
 import { settleMutationTrackers } from "../tracker/settleMutationTrackers";
 import { trackedInputScopes } from "../tracker/trackedInputScopes";
 import { captureCompilerArguments } from "../tsconfig/captureCompilerArguments";
+import { compilerEnvironment as environmentOfCompiler } from "../tsconfig/compilerEnvironment";
 import { compilerProjectSpelling } from "../tsconfig/compilerProjectSpelling";
 import { createTransformScratchDirectory } from "../tsconfig/createTransformScratchDirectory";
 import { createTransformTsconfig } from "../tsconfig/createTransformTsconfig";
@@ -125,7 +130,8 @@ const TTSC_SEMANTIC_CONFIG_PATH = "TTSC_SEMANTIC_CONFIG_PATH";
  *   and probe disposal; cleanup failure attempts pending transferred closures
  *   and preserves an earlier capture error. Native deletion is not guaranteed.
  *   Only a returned capture receives retained observer/probe ownership; claim
- *   release stops its heartbeat even when best-effort lock removal fails.
+ *   release stops its heartbeat even when best-effort lock removal fails. A
+ *   background publication owns the claim until it settles, then releases it.
  */
 export async function captureTransformGeneration(props: {
   /** Adapter alias paths translated into the transform config overlay. */
@@ -175,12 +181,19 @@ export async function captureTransformGeneration(props: {
   retainNotifications: boolean;
 
   /**
-   * The pooled host session's shared compile store, when the cache shares its
-   * compiles (samchon/ttsc#1390). The attempt then takes another worker's
-   * compile of the same project state, or compiles under the session's lock and
-   * publishes its compile once proven.
+   * The shared compile store, when the cache shares its compiles
+   * (samchon/ttsc#1390, samchon/ttsc#2666). The attempt then takes the compile
+   * another process published for the same project state, or compiles under the
+   * store's lock and publishes its compile once proven.
    */
   session?: string;
+
+  /**
+   * Whether the capture returns while its publication is still being written.
+   * No worker of a session outside a pool waits for it, so its delivery does
+   * not either; the lock is held until the store has it.
+   */
+  publishInBackground?: boolean;
 
   /**
    * Digest of the exact publication refuted by an earlier attempt. A claim
@@ -203,17 +216,21 @@ export async function captureTransformGeneration(props: {
   witnessedDependencies?: readonly string[];
 
   /**
-   * The project's last accepted generation and the owner that leases the
-   * resident hosts, for a persistent cache. The compile names the generation's
-   * result to the resident transform host; `certify` also sends the files
-   * changed since, which the first attempt does and a retry, whose earlier
-   * answer failed its proof, does not (samchon/ttsc#2164).
+   * The project's last accepted generation. The compile names its result to the
+   * resident transform host; `certify` also sends the files changed since,
+   * which the first attempt does and a retry, whose earlier answer failed its
+   * proof, does not (samchon/ttsc#2164).
    */
   predecessor?: {
     cached: TtscCachedProjectTransform;
     certify: boolean;
-    lease?: object;
   };
+
+  /**
+   * The owner that leases the resident host this compile reaches, for a session
+   * that will compile again (samchon/ttsc#2168).
+   */
+  lease?: object;
 
   /**
    * The case policy an earlier compile of this project reported
@@ -378,9 +395,12 @@ export async function captureTransformGeneration(props: {
     // state instead of compiling the whole project again (samchon/ttsc#1390).
     // Only a complete snapshot names a state. The adopted envelope is then
     // proven below like one compiled here, against this worker's own
-    // filesystem and inside the window its tracker already watches.
+    // filesystem and inside the window its tracker already watches. No state
+    // names the files of a compiler the user builds (samchon/ttsc#2746).
     const state =
-      props.session !== undefined && before.complete
+      props.session !== undefined &&
+      before.complete &&
+      !environmentOfCompiler.declaresCompiler(compilerEnvironment)
         ? sharedCompileState({
             directories: before.projectDirectories,
             hashes: before.hashes,
@@ -402,6 +422,7 @@ export async function captureTransformGeneration(props: {
             {
               adopt: true,
               environment: compilerEnvironment,
+              pause: props.filesystem.pause,
               rejectedPublication: props.rejected,
             },
           )
@@ -463,7 +484,7 @@ export async function captureTransformGeneration(props: {
         };
       }
       try {
-        result = await new TtscCompiler({
+        const context: ITtscCompilerContext = {
           cwd: projectRoot,
           // The generated tsconfig (if any) lives outside the project directory,
           // so declare the real project as the plugin config anchor: utility
@@ -477,24 +498,27 @@ export async function captureTransformGeneration(props: {
           projectRoot,
           tsconfig: configured.path,
           env: compilerEnvironment,
-        }).transformAsync(
+        };
+        const reuse =
           props.predecessor === undefined
-            ? undefined
+            ? props.lease === undefined
+              ? undefined
+              : { lease: props.lease }
             : props.predecessor.certify
               ? TtscTransformPredecessors.certify(
                   props.predecessor.cached,
                   before,
                   projectRoot,
-                  props.predecessor.lease,
+                  props.lease,
                 )
               : {
                   previous: props.predecessor.cached.result,
                   invalidate: true,
-                  ...(props.predecessor.lease === undefined
-                    ? {}
-                    : { lease: props.predecessor.lease }),
-                },
-        );
+                  ...(props.lease === undefined ? {} : { lease: props.lease }),
+                };
+        result = await (props.filesystem.compile === undefined
+          ? new TtscCompiler(context).transformAsync(reuse)
+          : props.filesystem.compile(context, reuse));
         // Modules joined from the predecessor read from its spill file, which
         // must stay open while this result can be delivered.
         TransformOutputSpill.adopt(result);
@@ -1088,14 +1112,24 @@ export async function captureTransformGeneration(props: {
           cwd: projectRoot,
           data: { action: "publish-attempt", state, resultType: result.type },
         });
-        await sharedClaim.publish({
+        const publisher = sharedClaim;
+        // A copy of the envelope, since the generation goes on being used. A
+        // module text its spill file no longer holds ends the publication.
+        const publishing = publisher.publish({
           ...nativeBase,
+          ...(result.environmentReadsUndeclared === true
+            ? { environment: environmentOfCompiler.whole(compilerEnvironment) }
+            : {}),
           externalInputHashes: externalInputSnapshot.hashes,
           externalInputRealpaths: externalInputSnapshot.realpaths,
-          result,
+          result: { ...result },
           scratchDirectory,
           ...(temporaryTsconfig === undefined ? {} : { temporaryTsconfig }),
         });
+        if (props.publishInBackground === true) {
+          sharedClaim = undefined;
+          void publishing.finally(() => publisher.release());
+        } else await publishing;
       } else {
         compileTrace?.("bridge-publication", {
           pid: process.pid,
@@ -1103,7 +1137,7 @@ export async function captureTransformGeneration(props: {
           data: { action: "withheld", state, resultType: result.type },
         });
       }
-      sharedClaim.release();
+      sharedClaim?.release();
     }
     if (!stableProjectSnapshot) {
       TRANSFORM_GENERATION_FAILURES.set(result, failures);

@@ -3,6 +3,7 @@ import type { IPlaygroundDependencyInstallResult } from "../structures/IPlaygrou
 import type { IPlaygroundDependencyProgressPhase } from "../structures/IPlaygroundDependencyProgressPhase";
 import type { IPlaygroundInstalledDependency } from "../structures/IPlaygroundInstalledDependency";
 import { BUILT_IN_PLAYGROUND_PACKAGES } from "./BUILT_IN_PLAYGROUND_PACKAGES";
+import { NpmRequestCache } from "./internal/NpmRequestCache";
 import {
   DECLARATION_FILE_REGEXP,
   type IQueueItem,
@@ -23,6 +24,9 @@ const DEFAULT_MAX_PACKAGES = 48;
 const DEFAULT_MAX_TARBALL_BYTES = 16 * 1024 * 1024;
 const DEFAULT_MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
 
+/** How many packages behind the solver may have requests under way. */
+const MAX_LOOKAHEAD = 8;
+
 /**
  * Resolve, download, and unpack a set of npm packages directly inside the
  * browser, returning their files keyed for the wasm-side MemFS, Monaco's
@@ -38,10 +42,15 @@ const DEFAULT_MAX_UNPACKED_BYTES = 64 * 1024 * 1024;
  * revalidated and optional packages omitted. Unrequested mounted state does not
  * consume this call's budget; zero permits no queued package work.
  *
- * @evidence contracts/common.md#principled-implementation The queue unifies required ranges per exposed name and registry identity, pins reused exact versions and rejects incompatible required edges. Optional edges refine only compatible solves; verified tar bytes are confined before files enter consumer namespaces.
- * @evidence contracts/common.md#clear-and-simple-design Graph coordination stays here while registry transport, version selection, archive validation and file mapping have explicit helper boundaries.
+ * Packages are solved one after another in queue order, so versions, errors and
+ * progress do not depend on the network. Only their requests overlap: those of
+ * the next few queued packages start early. A call that returns or fails
+ * cancels the requests it no longer needs.
+ *
+ * @evidence contracts/common.md#principled-implementation The queue unifies required ranges per exposed name and registry identity, pins reused exact versions and rejects incompatible required edges. Optional edges refine only compatible solves; verified tar bytes are confined before files enter consumer namespaces. Early requests carry bytes and never decisions.
+ * @evidence contracts/common.md#clear-and-simple-design Graph coordination stays here while request ownership, registry transport, version selection, archive validation and file mapping have explicit helper boundaries.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Optional omissions are declared npm semantics; required failures, alias conflicts and integrity failures remain failures instead of fabricated mounted state. Name-only legacy skip state is documented as unable to validate versions.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain prior graph reuse and package budgets; queue comments explain late constraints and optional-to-required transitions under the documentation skill.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain prior graph reuse, package budgets and request overlap; queue comments explain late constraints and optional-to-required transitions under the documentation skill.
  */
 export async function installPlaygroundDependencies(
   packageNames: Iterable<string>,
@@ -195,30 +204,60 @@ export async function installPlaygroundDependencies(
     });
   };
 
-  for (const name of packageNames) {
-    enqueue({ name, range: "*", optional: false, requester: "source" });
-  }
+  const requests = new NpmRequestCache(options.signal);
+  const metadataRequest = (item: IQueueItem) => {
+    const registryName = item.registryName ?? item.name;
+    return [
+      `metadata ${registryName}`,
+      (signal: AbortSignal) =>
+        fetchNpmMetadata(fetchImpl, registryName, item.optional, signal),
+    ] as const;
+  };
+  const tarballRequest = (url: string) =>
+    [
+      `tarball ${url}`,
+      (signal: AbortSignal) =>
+        downloadTarball(fetchImpl, url, signal, maxTarballBytes),
+    ] as const;
 
-  for (let index = 0; index < queue.length; index++) {
-    if (done.size >= maxPackages) {
-      throw new Error(
-        `Dependency install stopped after ${maxPackages} packages. Narrow the imports or raise maxPackages.`,
-      );
+  // Start the requests of the packages behind `index`. Each package has one
+  // request at a time, so the distance also limits how many run together and
+  // how many finished tarballs wait for the solver.
+  const lookedAhead = new Set<string>();
+  const lookAhead = (index: number): void => {
+    let distance = Math.min(MAX_LOOKAHEAD, maxPackages - done.size - 1);
+    for (let next = index + 1; next < queue.length && distance > 0; ++next) {
+      const item = queue[next]!;
+      if (done.has(item.name)) continue;
+      --distance;
+      if (lookedAhead.has(item.name)) continue;
+      lookedAhead.add(item.name);
+      const metadata = requests.start(...metadataRequest(item));
+      // A mounted package is validated and never downloaded again.
+      if (installedDependencies.has(item.name)) continue;
+      void metadata
+        .then((found) => {
+          if (found === null) return;
+          // A range that arrives before the solver does can change the version.
+          // The solver decides again from the queue; this copy only guesses.
+          const version = selectQueuedVersion(found, { ...item });
+          const tarball = found.versions[version ?? ""]?.dist?.tarball;
+          if (tarball) void requests.start(...tarballRequest(tarball));
+        })
+        // The solver reports the same failure when it reaches this package.
+        .catch(() => undefined);
     }
+  };
 
-    const item = queue[index]!;
-    if (done.has(item.name)) continue;
-    throwIfAborted(options.signal);
-
+  const install = async (item: IQueueItem): Promise<void> => {
     report("resolve", item, `Resolving ${item.name}`);
     let metadata: Awaited<ReturnType<typeof fetchNpmMetadata>>;
     try {
-      metadata = await fetchNpmMetadata(
-        fetchImpl,
-        item.registryName ?? item.name,
-        item.optional,
-        options.signal,
-      );
+      metadata = await requests.take(...metadataRequest(item));
+      // An early request that ran while every edge was optional answers null for
+      // an unpublished package. A required edge needs the registry's error.
+      if (metadata === null && !item.optional)
+        metadata = await requests.take(...metadataRequest(item));
     } catch (error) {
       throwIfAborted(options.signal);
       throw error;
@@ -243,7 +282,7 @@ export async function installPlaygroundDependencies(
           : `Skipped optional ${item.name}`,
         mounted?.version,
       );
-      continue;
+      return;
     }
 
     metadataByName.set(item.name, metadata);
@@ -262,7 +301,7 @@ export async function installPlaygroundDependencies(
     if (version === null) {
       done.set(item.name, mounted?.version ?? "");
       report("skip", item, `Skipped optional ${item.name}`);
-      continue;
+      return;
     }
     if (mounted) {
       done.set(item.name, mounted.version);
@@ -272,7 +311,7 @@ export async function installPlaygroundDependencies(
         `Reused mounted ${item.name}@${mounted.version}`,
         mounted.version,
       );
-      continue;
+      return;
     }
     const versionMetadata = metadata.versions[version];
     const tarball = versionMetadata?.dist?.tarball;
@@ -283,12 +322,7 @@ export async function installPlaygroundDependencies(
     let unpacked: Awaited<ReturnType<typeof unpackNpmTarball>>;
     try {
       report("download", item, `Downloading ${item.name}@${version}`, version);
-      const tgz = await downloadTarball(
-        fetchImpl,
-        tarball,
-        options.signal,
-        maxTarballBytes,
-      );
+      const tgz = await requests.take(...tarballRequest(tarball));
       throwIfAborted(options.signal);
       await verifyTarball(tgz, versionMetadata.dist ?? {}, options.signal);
       throwIfAborted(options.signal);
@@ -337,6 +371,26 @@ export async function installPlaygroundDependencies(
         requester: item.name,
       });
     }
+  };
+
+  try {
+    for (const name of packageNames) {
+      enqueue({ name, range: "*", optional: false, requester: "source" });
+    }
+    for (let index = 0; index < queue.length; index++) {
+      if (done.size >= maxPackages) {
+        throw new Error(
+          `Dependency install stopped after ${maxPackages} packages. Narrow the imports or raise maxPackages.`,
+        );
+      }
+      const item = queue[index]!;
+      if (done.has(item.name)) continue;
+      throwIfAborted(options.signal);
+      lookAhead(index);
+      await install(item);
+    }
+  } finally {
+    requests.close();
   }
 
   const resolved = new Map(installedDependencies);

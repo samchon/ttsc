@@ -2,6 +2,7 @@ package linthost
 
 import (
   "strconv"
+  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -81,7 +82,7 @@ func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
   var bare []bareKey
   anyMustStayQuoted := false
 
-  for _, prop := range members {
+  for i, prop := range members {
     if prop == nil {
       continue
     }
@@ -104,7 +105,8 @@ func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
       continue
     }
     ident := unquotableIdentifier(src[ks:ke])
-    if ident == "" {
+    if ident == "" || unquotedKeyReadsAsKeyword(src, node, ident, ke) ||
+      i > 0 && unquotedKeyReadsAsOperator(src, members[i-1], ident, ks) {
       anyMustStayQuoted = true
       continue
     }
@@ -121,7 +123,12 @@ func (formatQuoteProps) Check(ctx *Context, node *shimast.Node) {
     }
   } else {
     for _, key := range removable {
-      edits = append(edits, TextEdit{Pos: key.start, End: key.end, Text: key.ident})
+      text := key.ident
+      if isBraceContinuationIdentifierByte(src[key.start-1]) {
+        // A modifier touches the quote (`static"a"() {}`).
+        text = " " + text
+      }
+      edits = append(edits, TextEdit{Pos: key.start, End: key.end, Text: text})
     }
   }
   if len(edits) == 0 {
@@ -150,11 +157,11 @@ func quotePropsMembers(node *shimast.Node) ([]*shimast.Node, bool) {
     }
   case shimast.KindClassDeclaration:
     if decl := node.AsClassDeclaration(); decl != nil && decl.Members != nil {
-      return decl.Members.Nodes, false
+      return authoredNodes(decl.Members.Nodes), false
     }
   case shimast.KindClassExpression:
     if expr := node.AsClassExpression(); expr != nil && expr.Members != nil {
-      return expr.Members.Nodes, false
+      return authoredNodes(expr.Members.Nodes), false
     }
   case shimast.KindInterfaceDeclaration:
     if decl := node.AsInterfaceDeclaration(); decl != nil && decl.Members != nil {
@@ -184,6 +191,31 @@ func propertyKeyName(prop *shimast.Node) *shimast.Node {
     return prop.Name()
   }
   return nil
+}
+
+// unquotedKeyReadsAsKeyword reports whether the parser would stop reading the
+// key that ends at end as a name without its quotes. In a type, `new(): T` is a
+// construct signature, and a name like `get` or `static` with nothing behind it on
+// its line becomes a modifier of the next member.
+func unquotedKeyReadsAsKeyword(src string, holder *shimast.Node, ident string, end int) bool {
+  next, _ := scanPastTrivia(src, end)
+  if next >= len(src) {
+    return false
+  }
+  if ident == "new" {
+    return (holder.Kind == shimast.KindInterfaceDeclaration || holder.Kind == shimast.KindTypeLiteral) &&
+      (src[next] == '(' || src[next] == '<')
+  }
+  return isModifierAcrossLines(ident) && !strings.ContainsRune(":?(<;,}", rune(src[next]))
+}
+
+// unquotedKeyReadsAsOperator reports whether the initializer of the class field
+// above would go on with the key at start, since no semicolon ends that field
+// and no modifier stands before the key.
+func unquotedKeyReadsAsOperator(src string, above *shimast.Node, ident string, start int) bool {
+  return (ident == "in" || ident == "instanceof") &&
+    above.Kind == shimast.KindPropertyDeclaration && src[above.End()-1] != ';' &&
+    shimscanner.SkipTrivia(src, above.End()) == start
 }
 
 // unquotableIdentifier returns the bare identifier a quoted string key can

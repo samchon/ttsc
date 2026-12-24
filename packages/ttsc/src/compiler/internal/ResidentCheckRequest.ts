@@ -46,9 +46,11 @@ export interface ResidentCheckRequest {
   invalidate?: boolean;
 
   /**
-   * Ask whether these absolute paths outside the Program could move its
-   * membership, instead of checking. Sent only to a host that declares
-   * `residentCheckCandidates`; the reply carries `membership`.
+   * Ask, instead of checking, whether these absolute paths could move the
+   * Program: one outside it by joining, and one of its files by a text on the
+   * disk other than the one it was parsed from. The reply carries `membership`.
+   * Sent only to a host that declares `residentCheckCandidates`, and about the
+   * Program's own files also to one whose reply had `answersCandidates`.
    */
   candidates?: readonly string[];
 
@@ -65,4 +67,12 @@ export interface ResidentCheckRequest {
    * last watch session releases it and other projects keep the process.
    */
   release?: true;
+
+  /**
+   * Says that the client still holds the last file list this host sent for
+   * {@link project}, so the host may answer that its Program has the same files
+   * instead of naming them again. The transport sets it; a host that does not
+   * know it names them.
+   */
+  programFilesHeld?: true;
 }

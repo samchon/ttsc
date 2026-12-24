@@ -2,6 +2,7 @@ import path from "node:path";
 
 import type { TtscServiceRequestOptions } from "./TtscServiceRequestOptions";
 import type { ResidentTransformProcess } from "./compiler/internal/ResidentTransformProcess";
+import { isOutsideRelativePath } from "./compiler/internal/isOutsideRelativePath";
 import { startResidentTransform } from "./compiler/internal/startResidentTransform";
 import { CompilerContextSnapshot } from "./internal/CompilerContextSnapshot";
 import { resolvePhysicalPath } from "./internal/pathIdentity/resolvePhysicalPath";
@@ -55,10 +56,18 @@ export class TtscService {
    *
    * Plugin JSON conversion, including custom `toJSON`, is captured once before
    * launching the host. Unsupported cyclic or BigInt payloads fail here.
+   *
+   * @param context The project and its plugins.
+   * @param edges Stand-ins for the plugin load and the host start, for ttsc
+   *   itself.
    */
-  public constructor(context: ITtscCompilerContext = {}) {
+  public constructor(
+    context: ITtscCompilerContext = {},
+    edges?: Parameters<typeof startResidentTransform>[1],
+  ) {
     const started = startResidentTransform(
       CompilerContextSnapshot.clone(context),
+      edges,
     );
     this.resident = started.process;
     // The Program keeps this spelling, including a Windows 8.3 component.
@@ -195,9 +204,7 @@ export class TtscService {
     // Compare both sides physically, then address an in-project file exactly as
     // the resident Program names it. Its source lookup compares names, not
     // filesystem identities, and on Windows it may retain an 8.3 root.
-    return relative === ".." ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative)
+    return isOutsideRelativePath(relative)
       ? physical
       : path.join(this.projectRoot, relative);
   }

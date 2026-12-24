@@ -13,7 +13,7 @@ import { OwnedNativeProcess } from "../../../../../packages/ttsc/src/internal/Ow
  *
  * @evidence contracts/testing.md#behavioral-verification Actual run calls reject before executable resolution for pre-abort and unsupported shell, credentials, termination signal and stdin/extra descriptor options. An intentionally absent supervisor cannot be reached in those paths.
  * @evidence contracts/testing.md#independent-expectations Original AbortSignal reason identity and literal option-refusal messages prescribe refusal independently of native execution. The caller environment record must retain its original values.
- * @evidence contracts/testing.md#distinguishing-cases Pre-abort differs from unsupported live requests; shell, uid, gid, nonforced string/numeric signals, inherited/numeric stdin and an extra descriptor each exercise a distinct refused option. Native output, cancellation after admission and descendant joining belong to the shared E2E scenario.
+ * @evidence contracts/testing.md#distinguishing-cases Pre-abort differs from unsupported live requests; shell, uid, gid, nonforced string/numeric signals, inherited/numeric stdin and an extra descriptor each exercise a distinct refused option. Output, cancellation after admission and the proof of joined descendants are judged by test_owned_native_process_judges_every_answer_of_its_supervisor.
  * @evidence contracts/testing.md#execution-ownership One matching source unit invokes the actual owner directly with options that reject before binary resolution or child launch. No native helper, compiler, installed consumer or process protocol runs.
  */
 export async function test_owned_native_process_rejects_uncontained_admission(): Promise<void> {

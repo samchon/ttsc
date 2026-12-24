@@ -129,17 +129,20 @@ func (s *LoadedProgramCheckState) clearResidentLintState() {
 
 func (s *LoadedProgramCheckState) invalidateTypeState() {
   s.fileCache.invalidateTypeFindings()
+  s.projectResults.clear()
   for _, sibling := range s.siblings {
     sibling.invalidateTypeFindings()
+    sibling.projectResults.clear()
   }
   if s.graph != nil {
     s.graph.reset()
   }
 }
 
-// admitTypeEnvironment withdraws every type-scoped result when prog was loaded
-// with other compiler options. Every other difference between two generations
-// is a file, a resolution or a module format, which the graph compares.
+// admitTypeEnvironment withdraws every type-scoped result and every project rule
+// result when prog was loaded with other compiler options. Every other
+// difference between two generations is a file, a resolution or a module format,
+// which the graph compares.
 func (s *LoadedProgramCheckState) admitTypeEnvironment(prog *program) {
   next := typeEnvironmentOf(prog)
   if s.environment != nil && !s.environment.equal(next) {

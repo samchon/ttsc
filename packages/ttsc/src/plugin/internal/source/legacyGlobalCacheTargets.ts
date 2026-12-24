@@ -1,6 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 
+import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 
 /**
@@ -17,6 +18,8 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  * orphan sources for every run without `TTSC_CACHE_DIR` and never collected
  * them.
  *
+ * @param env The environment that names the cache bases.
+ * @param directories The home and temporary directory of the account.
  * @evidence contracts/common.md#principled-implementation The set enumerates historically authored ttsc cache locations, accepting environment cache bases only when absolute.
  * @evidence contracts/common.md#clear-and-simple-design One migration query deduplicates the finite platform-specific candidates without deleting them.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Platform-specific paths represent actual prior layouts, not compensation for a disproven current-root assumption.
@@ -26,15 +29,18 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
  * @evidence contracts/performance.md#efficient-algorithms A fixed candidate count is deduplicated through a call-local Set. Native home/tmp lookup, supplied environment-path text and joined result strings still contribute processing and temporary storage; no directory population is traversed here.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The list is recomputed from the environment on each call and no cache is kept.
  */
-export function legacyGlobalCacheTargets(): string[] {
+export function legacyGlobalCacheTargets(
+  env: NodeJS.ProcessEnv = process.env,
+  directories: Pick<typeof os, "homedir" | "tmpdir"> = os,
+): string[] {
   const roots = new Set<string>();
-  const home = os.homedir();
-  const xdg = process.env.XDG_CACHE_HOME;
+  const home = directories.homedir();
+  const xdg = SidecarEnvironment.read(env, "XDG_CACHE_HOME");
   if (xdg && path.isAbsolute(xdg)) {
     roots.add(path.join(xdg, SourceBuildCacheLayout.TTSC_CACHE_DIRNAME));
   }
   if (process.platform === "win32") {
-    const local = process.env.LOCALAPPDATA;
+    const local = SidecarEnvironment.read(env, "LOCALAPPDATA");
     if (local && path.isAbsolute(local)) {
       roots.add(path.join(local, SourceBuildCacheLayout.TTSC_CACHE_DIRNAME));
     }
@@ -63,7 +69,7 @@ export function legacyGlobalCacheTargets(): string[] {
       path.join(home, ".cache", SourceBuildCacheLayout.TTSC_CACHE_DIRNAME),
     );
   }
-  roots.add(path.join(os.tmpdir(), LEGACY_ORPHAN_CACHE_DIRNAME));
+  roots.add(path.join(directories.tmpdir(), LEGACY_ORPHAN_CACHE_DIRNAME));
   return [...roots];
 }
 

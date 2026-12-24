@@ -18,6 +18,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The notification names the import edit before the dropped source, the order that reached the Program update with a source the new Program no longer contains. TestResidentCacheResolvesChangedSourceAliases covers a single retained source.
 // @evidence contracts/testing.md#execution-ownership Exercises residentProgramCache in the package Go test process with a real temporary project and compiler Program, without a launched editor or daemon.
 func TestResidentCacheSkipsSourcesDroppedByEarlierUpdates(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "import \"./a\";\nexport const main = 1;\n")
   a := filepath.Join(root, "src", "a.ts")
   b := filepath.Join(root, "src", "b.ts")
@@ -26,7 +27,7 @@ func TestResidentCacheSkipsSourcesDroppedByEarlierUpdates(t *testing.T) {
   opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json")}
   cache := newResidentProgramCache()
   defer cache.invalidate()
-  warm, diags, _, err := cache.acquire(opts, true)
+  warm, diags, _, err := cache.acquire(opts)
   if err != nil || warm == nil || len(diags) != 0 || warm.sourceFileByPath(b) == nil {
     t.Fatalf("initial Program: program=%v, diagnostics=%v, error=%v", warm != nil, diags, err)
   }
@@ -35,7 +36,7 @@ func TestResidentCacheSkipsSourcesDroppedByEarlierUpdates(t *testing.T) {
   writeFile(t, a, edited)
   writeFile(t, b, "export const b = 2;\n")
   cache.applyChanges([]string{a, b}, nil)
-  current, diags, _, err := cache.acquire(opts, true)
+  current, diags, _, err := cache.acquire(opts)
   if err != nil || current == nil || len(diags) != 0 {
     t.Fatalf("current Program: program=%v, diagnostics=%v, error=%v", current != nil, diags, err)
   }

@@ -24,6 +24,8 @@ func (*workspaceProjects) configs() (string, []string) { return "", nil }
 
 type pnpmDiscovery struct{}
 
+func (*pnpmDiscovery) clear() {}
+
 func runWorkspaceLint(
   *program,
   *Engine,

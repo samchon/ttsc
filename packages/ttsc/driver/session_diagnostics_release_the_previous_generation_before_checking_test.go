@@ -26,7 +26,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real Session generations answer through the production diagnostic path, observed at the point where the query starts.
 // @evidence contracts/testing.md#independent-expectations Reachability is the Go collector's own answer, and reuse is proven by object identity.
 // @evidence contracts/testing.md#distinguishing-cases In-place, import-changing and reloaded generations release; a deliberately held Program does not, which shows the check can fail.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects with in-process Sessions the test closes; no native binary starts.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over in-memory projects with in-process Sessions the test closes; no native binary starts.
 func TestSessionDiagnosticsReleaseThePreviousGenerationBeforeChecking(t *testing.T) {
   const edited = "export const edited: number = 1;\n"
   for _, c := range []struct {
@@ -50,7 +50,7 @@ func TestSessionDiagnosticsReleaseThePreviousGenerationBeforeChecking(t *testing
     }},
     {"reload", false, func(t *testing.T, root string, session *Session, write func(name, text string) string) *Session {
       write("src/added.ts", "export const added = 1;\n")
-      overlay := NewOverlayFS(DefaultFS())
+      overlay := NewOverlayFS(residentDisk(root))
       loaded, _, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{
         FS: overlay, ForceNoEmit: true, IncrementalDiagnostics: true, LendFrom: session.Program(),
       })
@@ -68,9 +68,9 @@ func TestSessionDiagnosticsReleaseThePreviousGenerationBeforeChecking(t *testing
     }},
   } {
     t.Run(c.name, func(t *testing.T) {
-      root := t.TempDir()
+      root := newMemoryProject(t)
       write := residentFixtureWriter(t, root)
-      write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"types":[]},"include":["src"]}`)
+      write("tsconfig.json", memoryConfig)
       write("src/kept.ts", "export const kept: number = \"kept\";\n")
       write("src/edited.ts", edited)
       session := newIncrementalSession(t, root)

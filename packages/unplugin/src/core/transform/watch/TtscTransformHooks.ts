@@ -33,10 +33,12 @@ import type { TtscWatchInputEvidence } from "./TtscWatchInputEvidence";
 export interface TtscTransformHooks {
   /**
    * Join a shared compiler generation with this module's routing and membership
-   * inputs. The callback can use `affected` to decide if changed paths reach
-   * the module. Returning false requests ordinary per-module registration.
+   * inputs. `owner` names the generation and `project` the project it compiled,
+   * which its later generations share. The callback can use `affected` to
+   * decide if changed paths reach a module of the generation. Returning false
+   * requests ordinary per-module registration.
    *
-   * @evidence contracts/common.md#principled-implementation The callback receives the generation owner and its input set, the module's input set, and the module's own invalidation predicate.
+   * @evidence contracts/common.md#principled-implementation The callback receives the generation owner, its project and its input set, the module's input set, and the generation's invalidation predicate over its modules.
    * @evidence contracts/common.md#clear-and-simple-design The callback separates group registration from module dependency selection and reports whether it accepted the handoff.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal keeps the flat dependency handoff. Joining a group still supplies module-local inputs and the affected predicate.
    * @evidence contracts/common.md#meaningful-documentation The comment explains the two input sets, the predicate and the return value.
@@ -47,9 +49,10 @@ export interface TtscTransformHooks {
    */
   watchGeneration?: (
     owner: string,
+    project: string,
     inputs: readonly TtscWatchInput[],
     local: readonly TtscWatchInput[],
-    affected: (changed: ReadonlySet<string>) => boolean,
+    affected: (file: string, changed: ReadonlySet<string>) => boolean,
   ) => boolean;
 
   /**
@@ -89,6 +92,23 @@ export interface TtscTransformHooks {
    */
   addWatchFiles?: TtscAddWatchFiles;
 
+  /**
+   * Receives each text the transform reports to the user without failing the
+   * module: compile warnings, a module outside the program, an alias that was
+   * not forwarded. Each text ends with a newline. Left unset, they go to
+   * stderr.
+   *
+   * @evidence contracts/common.md#principled-implementation One text per report reaches the host that owns the user's terminal.
+   * @evidence contracts/common.md#clear-and-simple-design One callback takes finished text, so the host formats nothing.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A host receives its own reports without replacing the process's stderr.
+   * @evidence contracts/common.md#meaningful-documentation The comment names the reported texts, their newline and the default.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The callback receives text and performs no native operation.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The declaration has no computation.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each report is delivered once and leaves no work to reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The declaration retains no text.
+   */
+  notice?: (text: string) => void;
+
   /** Accept shared, immutable generation inputs across module deliveries. */
   reuseWatchInputs?: true;
 
@@ -124,6 +144,16 @@ export interface TtscTransformHooks {
   watching?: boolean;
 
   /**
+   * The compile store a session outside a worker pool keeps its generations in,
+   * so the next process serves an unchanged project without a compile
+   * (samchon/ttsc#2666). Only a watching session names one. Nobody waits for
+   * its compile, so it is stored in the background. A one-shot build leaves it
+   * unset: it would write each module for a process that may never come, and
+   * parallel builds of one project would wait for each other's lock.
+   */
+  store?: string;
+
+  /**
    * A build host's registration: the transform writes the project's record
    * below `toolDirectory` (`projectRecordFile`) to the generation's state and
    * hands it over once per delivery, with the generation's inputs for a
@@ -153,6 +183,13 @@ export interface TtscTransformHooks {
      * watches, esbuild, leaves this unset.
      */
     watching?: boolean;
+
+    /**
+     * Whether the session's bridge moves the signal of each module a change
+     * reaches. Left unset, a delivery that writes a new state over the record
+     * moves them (`restoredModules`).
+     */
+    signalsModules?: boolean;
   };
 
   /**

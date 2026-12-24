@@ -1,17 +1,18 @@
-import { spawnSync } from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import util from "node:util";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { spawnNative } from "../../../compiler/internal/spawnNative";
 import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 import { E2ETrace } from "../../../internal/E2ETrace";
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { GoSourceInputs } from "./GoSourceInputs";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import { goCommandFailure } from "./goCommandFailure";
 import { spawnGoTool } from "./spawnGoTool";
 
 /**
@@ -31,7 +32,7 @@ import { spawnGoTool } from "./spawnGoTool";
  * @evidence contracts/portability.md#os-neutral-implementation Native path and platform package resolution choose the host helper; Go's quoted argument grammar is applied without shell expansion on Windows or POSIX.
  * @evidence contracts/performance.md#efficient-algorithms Only cold builds read at most 16 MiB of manifest bytes, hash the bounded value, probe the Go tool once, and request at most eight bounded packs; exact executable hits never call this selector.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shared local pack admission is performed by the helper; this selector retains no memo that could outlive a changed effective environment.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The existing native task owns the bounded helper subprocess and guards its artifact root; the helper owns downloaded staging, while this call retains only bounded JSON and output buffers.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The existing native task owns the bounded helper subprocess and guards its artifact root; the helper owns downloaded staging, while this call reads each command's output once from files that its capture owner removes.
  */
 export namespace SourcePackageArtifacts {
   /**
@@ -57,6 +58,9 @@ export namespace SourcePackageArtifacts {
     pluginName: string;
     projectRoot?: string;
     ttscVersion: string;
+
+    /** The largest package listing to accept; 256 MiB by default. */
+    maximumListingBytes?: number;
   }): {
     env: NodeJS.ProcessEnv;
     actionGraph: string;
@@ -128,9 +132,12 @@ export namespace SourcePackageArtifacts {
     OwnedSynchronousProcess.checkpoint();
     if (listed.error || listed.status !== 0)
       throw new Error(
-        `ttsc: publisher package receipts failed: ${listed.stderr || listed.error}`,
+        `ttsc: publisher package receipts failed: ${listed.error?.message ?? goCommandFailure(listed)}`,
       );
-    if (Buffer.byteLength(listed.stdout, "utf8") > 256 << 20)
+    if (
+      Buffer.byteLength(listed.stdout, "utf8") >
+      (opts.maximumListingBytes ?? 256 << 20)
+    )
       throw new Error("ttsc: publisher package receipts exceed 256 MiB");
     fs.writeFileSync(packages, listed.stdout, { encoding: "utf8", flag: "wx" });
     const program = [helper, "-root", path.join(directory, "overlay")]
@@ -190,11 +197,15 @@ export namespace SourcePackageArtifacts {
     outputDir: string;
   }): void {
     OwnedSynchronousProcess.checkpoint();
-    const result = launch(recording.helper, recording.sealArgs, recording.env);
+    const result = runHelper(
+      recording.helper,
+      recording.sealArgs,
+      recording.env,
+    );
     OwnedSynchronousProcess.checkpoint();
-    if (result.status !== 0)
+    if (result.error || result.status !== 0)
       throw new Error(
-        `ttsc: publisher package sealing failed: ${result.stderr}`,
+        `ttsc: publisher package sealing failed: ${result.error?.message ?? goCommandFailure(result, recording.helper)}`,
       );
     let receipt: unknown;
     try {
@@ -278,6 +289,9 @@ export namespace SourcePackageArtifacts {
     pluginName: string;
     quiet?: boolean;
     ttscVersion: string;
+
+    /** The installed platform package; the one of this system by default. */
+    installed?: InstalledPlatform;
   }): Selection {
     const optedIn =
       SidecarEnvironment.read(opts.env, "TTSC_PACKAGE_ARTIFACTS") === "1";
@@ -296,9 +310,9 @@ export namespace SourcePackageArtifacts {
     if (!optedIn) return ordinary("disabled");
     if (SidecarEnvironment.read(opts.env, "GOCACHEPROG"))
       return ordinary("caller-gocacheprog");
-    const helper = resolveHelper(opts.env);
+    const helper = resolveHelper(opts.env, opts.installed);
     if (helper === null) return ordinary("helper-unavailable");
-    const release = resolveManifest(opts.env);
+    const release = resolveManifest(opts.env, opts.installed);
     if (release === null) return ordinary("manifest-unavailable");
     let raw: Buffer;
     try {
@@ -342,7 +356,7 @@ export namespace SourcePackageArtifacts {
       )
     )
       return ordinary("pack-selection-unsupported");
-    const tuple = launch(helper, ["-tuple", "-go", opts.goBinary], opts.env);
+    const tuple = runHelper(helper, ["-tuple", "-go", opts.goBinary], opts.env);
     if (tuple.status !== 0) return ordinary("go-tuple-unsupported");
     let reported: unknown;
     try {
@@ -361,7 +375,7 @@ export namespace SourcePackageArtifacts {
     if (typeof goVersion !== "string") return ordinary("go-tuple-invalid");
     // The graph is the build's, so it takes the build's artifact flags, which
     // also keep Go away from a repository around the scratch.
-    const listed = launch(
+    const listed = spawnGoTool(
       opts.goBinary,
       [
         "list",
@@ -371,9 +385,7 @@ export namespace SourcePackageArtifacts {
         "{{.ImportPath}}|{{if .Module}}{{.Module.Path}}|{{if .Module.Replace}}{{.Module.Replace.Version}}{{else}}{{.Module.Version}}{{end}}|{{.Module.Main}}{{else}}std||false{{end}}",
         opts.entry,
       ],
-      opts.env,
-      opts.cwd,
-      4 << 20,
+      { cwd: opts.cwd, encoding: "utf8", env: opts.env, windowsHide: true },
     );
     if (listed.status !== 0) return ordinary("package-graph-unavailable");
     const packages = new Set<string>();
@@ -442,7 +454,7 @@ export namespace SourcePackageArtifacts {
     if (matching.length > 8) return ordinary("pack-selection-unsupported");
     SourceNativeRetirement.registerSharedRoot(opts.artifactRoot);
     OwnedSynchronousProcess.checkpoint();
-    const result = launch(
+    const result = runHelper(
       helper,
       [
         "-root",
@@ -560,6 +572,7 @@ export namespace SourcePackageArtifacts {
    * Report the completed Go client's bounded local action counters. A missing
    * or malformed optional receipt never changes build success.
    *
+   * @param write Receives the diagnostic line; standard error by default.
    * @evidence contracts/common.md#principled-implementation The Go helper alone counts exact get outcomes and publishes its receipt after close; preparation counts are not substituted for package hits.
    * @evidence contracts/common.md#clear-and-simple-design A single post-build read emits bounded hit/miss diagnostics and removes the one-use receipt.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing receipt is reported as unavailable, not as zero misses or complete publisher coverage.
@@ -573,6 +586,9 @@ export namespace SourcePackageArtifacts {
     selection: Selection,
     pluginName: string,
     quiet: boolean,
+    write: (line: string) => void = (line) => {
+      process.stderr.write(line);
+    },
   ): void {
     if (selection.usageReceiptPath === undefined) return;
     const location = selection.usageReceiptPath;
@@ -672,15 +688,12 @@ export namespace SourcePackageArtifacts {
             : undefined,
       });
       if (!quiet)
-        process.stderr.write(
+        write(
           `ttsc: package artifacts: ${counts.baseHits} publisher hits, ` +
             `${counts.overlayHits} local hits, ${counts.misses} misses, ${counts.puts} puts.\n`,
         );
     } catch {
-      if (!quiet)
-        process.stderr.write(
-          "ttsc: package artifact usage receipt unavailable.\n",
-        );
+      if (!quiet) write("ttsc: package artifact usage receipt unavailable.\n");
     } finally {
       try {
         fs.rmSync(location, { force: true });
@@ -689,7 +702,24 @@ export namespace SourcePackageArtifacts {
   }
 }
 
-function resolveHelper(env: NodeJS.ProcessEnv): string | null {
+/** Where the platform package with the helper and its manifest is installed. */
+interface InstalledPlatform {
+  platform: NodeJS.Platform;
+
+  /** Locate its package.json, or throw. */
+  manifest: () => string;
+}
+
+const INSTALLED_PLATFORM: InstalledPlatform = {
+  platform: process.platform,
+  manifest: () =>
+    require.resolve(`@ttsc/${process.platform}-${process.arch}/package.json`),
+};
+
+function resolveHelper(
+  env: NodeJS.ProcessEnv,
+  installed: InstalledPlatform = INSTALLED_PLATFORM,
+): string | null {
   const explicit = SidecarEnvironment.read(env, "TTSC_PACKAGE_ARTIFACT_HELPER");
   if (explicit !== undefined) {
     return path.isAbsolute(explicit) && ordinaryFile(explicit)
@@ -697,13 +727,11 @@ function resolveHelper(env: NodeJS.ProcessEnv): string | null {
       : null;
   }
   try {
-    const location = require.resolve(
-      `@ttsc/${process.platform}-${process.arch}/package.json`,
-    );
+    const location = installed.manifest();
     const candidate = path.join(
       path.dirname(location),
       "bin",
-      process.platform === "win32" ? "ttsc-cache.exe" : "ttsc-cache",
+      installed.platform === "win32" ? "ttsc-cache.exe" : "ttsc-cache",
     );
     return ordinaryFile(candidate) ? candidate : null;
   } catch {
@@ -713,6 +741,7 @@ function resolveHelper(env: NodeJS.ProcessEnv): string | null {
 
 function resolveManifest(
   env: NodeJS.ProcessEnv,
+  installed: InstalledPlatform = INSTALLED_PLATFORM,
 ): { path: string; digest: string } | null {
   const explicit = SidecarEnvironment.read(
     env,
@@ -728,9 +757,7 @@ function resolveManifest(
       : null;
   }
   try {
-    const location = require.resolve(
-      `@ttsc/${process.platform}-${process.arch}/package.json`,
-    );
+    const location = installed.manifest();
     const value = ConfigJsonText.parse(fs.readFileSync(location, "utf8"));
     if (
       value === null ||
@@ -765,32 +792,17 @@ function ordinaryFile(location: string): boolean {
   }
 }
 
-function launch(
-  command: string,
+/**
+ * Run the cache helper. It can wait for another preparation and download each
+ * pack, and it bounds both itself, so its output goes to files: pipes would
+ * keep the hosts of a watch from starting meanwhile (samchon/ttsc#2880).
+ */
+function runHelper(
+  helper: string,
   args: string[],
   env: NodeJS.ProcessEnv,
-  cwd?: string,
-  maxBuffer = 64 << 10,
-): { status: number | null; stdout: string; stderr: string } {
-  const options = {
-    encoding: "utf8" as const,
-    env,
-    cwd,
-    maxBuffer,
-    windowsHide: true,
-  };
-  // A child wait keeps a launcher's termination listeners: an interrupt ends
-  // the helper, and then the listeners clean up.
-  const result = HeldTerminationSignals.whileChildRuns(
-    () =>
-      OwnedSynchronousProcess.launch<string>(command, args, options) ??
-      spawnSync(command, args, options),
-  );
-  return {
-    status: result.status,
-    stdout: result.stdout ?? "",
-    stderr: result.stderr ?? "",
-  };
+): SpawnSyncReturns<string> {
+  return spawnNative(helper, args, { env }) as SpawnSyncReturns<string>;
 }
 
 function quoteGoArgument(value: string): string {

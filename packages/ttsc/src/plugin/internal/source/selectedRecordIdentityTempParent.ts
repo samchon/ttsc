@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
+import { isPathWithin } from "./isPathWithin";
 
 /**
  * Return an existing ordinary identities directory below a selected record
@@ -55,14 +56,7 @@ export function selectedRecordIdentityTempParent(
       for (const root of projectRoots) {
         const physicalProject = RuntimeFilesystem.realpathWitness(root);
         if (physicalProject.includes("\0")) continue;
-        const relative = path.relative(physicalProject, physicalIdentities);
-        if (
-          relative === "" ||
-          (!path.isAbsolute(relative) &&
-            relative !== ".." &&
-            !relative.startsWith(`..${path.sep}`))
-        )
-          return undefined;
+        if (isPathWithin(physicalIdentities, physicalProject)) return undefined;
       }
     }
     return physicalIdentities;

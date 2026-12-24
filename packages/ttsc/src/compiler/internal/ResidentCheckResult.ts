@@ -20,6 +20,16 @@ import type { ResidentCheckTelemetry } from "./ResidentCheckTelemetry";
  * @evidence contracts/portability.md#os-neutral-implementation The inherited build-result fields retain their native diagnostic/output/input path conventions; resident telemetry adds numeric producer identity and activity without converting those paths or imposing a platform-specific PID spelling.
  */
 export type ResidentCheckResult = TtscBuildResult & {
+  /**
+   * The host answers {@link ResidentCheckRequest.candidates} about the files its
+   * Program has, without declaring `residentCheckCandidates`.
+   */
+  answersCandidates?: true;
+  /**
+   * The host did nothing, because it cannot answer the command as its process
+   * would. The caller starts that process.
+   */
+  declined?: true;
   /** The host's answer to {@link ResidentCheckRequest.candidates}. */
   membership?: "moved" | "same" | "unknown";
   /** How the sidecar served this cycle. */

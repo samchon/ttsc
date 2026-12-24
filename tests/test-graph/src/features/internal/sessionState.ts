@@ -15,6 +15,8 @@ export interface StatePort {
   retirement: boolean[];
   diagnostic: string;
   live: boolean;
+  /** Report the last write's outcome once more, as a broken pipe would. */
+  written: (error: Error) => void;
 }
 
 /**
@@ -24,6 +26,7 @@ export interface StatePort {
 export function sessionState(
   firstRetirement?: Promise<void>,
   beforeRequest: () => Promise<void> = async () => undefined,
+  afterChange: TtscGraphSessionState.Host["afterChange"] = async () => false,
 ) {
   const ports: StatePort[] = [];
   let closed = 0;
@@ -31,6 +34,7 @@ export function sessionState(
   const session = new TtscGraphSessionState({
     decode: TtscGraphProtocol.decode,
     beforeRequest,
+    afterChange,
     artifacts: () => artifact,
     close: () => {
       closed++;
@@ -42,15 +46,16 @@ export function sessionState(
         retirement: [],
         diagnostic: "",
         live: true,
+        written: undefined!,
         peer: undefined!,
       };
       port.peer = {
         get stderr() {
           return port.diagnostic;
         },
-        alive: () => port.live,
         write: (line, done) => {
           port.writes.push(JSON.parse(line));
+          port.written = done;
           done();
         },
         close: (terminate) => {

@@ -1,0 +1,689 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+
+import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
+import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
+import type { WatchTopologyWorkerProtocol } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopologyWorkerProtocol";
+import { WorkspaceProjectWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch";
+import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies what a delegated project's checks, session and watch are told, in
+ * which order, and what happens when one of them refuses.
+ *
+ * Each row owns one watch whose parts write into one transcript, so a dropped
+ * call, a dropped argument, a changed order and an extra check all differ from
+ * the authored lines. A reply that a part refuses is the word "refused".
+ *
+ * Every row runs even if one fails.
+ *
+ * 1. Both lanes ask a check and a watch for the same project with every option.
+ *    One transcript per lane holds a first cycle, a changed one and a throw.
+ * 2. Only inputs that moved are published again, and a check that reported none
+ *    keeps those of the last one.
+ * 3. A second check that differs in any one part requests a cycle, and one that
+ *    differs only in its files refreshes the watch alone.
+ * 4. A part that may have missed a change withdraws the completeness of every
+ *    later batch. Closing, waiting, a membership question and a terminal
+ *    failure reach the part or the owner they are for.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
+ * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
+ * @evidence contracts/testing.md#distinguishing-cases The resident and the one-shot lane stand beside each other, each moved input beside an unmoved one, and each refusal beside the same step succeeding.
+ * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Its projects are names below one empty temporary folder, and no process, thread or watcher starts.
+ */
+export async function test_workspace_project_watch_answers_for_every_part_it_joins(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-workspace-parts-"),
+  );
+  const failures: Error[] = [];
+  for (const [name, row] of [
+    ...questions(root),
+    ...cycles(root),
+    ...publications(root),
+    ...seconds(root),
+    ...certainty(root),
+    ...owners(root),
+  ])
+    try {
+      await row();
+    } catch (cause) {
+      failures.push(new Error(name, { cause }));
+    }
+  if (failures.length !== 0)
+    throw new AggregateError(
+      failures,
+      failures
+        .map(({ cause, message }) => `${message}: ${String(cause)}`)
+        .join("\n"),
+    );
+}
+
+type Rows = [name: string, row: () => Promise<void>][];
+type Lane = "one-shot" | "resident";
+
+/** What one check of a project reports. */
+interface Report extends Partial<TtscBuildResult> {
+  delegates?: string[];
+  /** Files its project rules read; none when it failed before it knew them. */
+  inputs?: string[];
+  plugins?: string[];
+  throws?: boolean;
+  /** Paths its workspace ownership consulted, by the lane that did. */
+  workspace?: string[][];
+}
+
+/** 1. */
+function questions(root: string): Rows {
+  const base = { cacheDir: "cache", checkers: 3, singleThreaded: true };
+  return (["resident", "one-shot"] as const).map((lane) => [
+    `what the ${lane} lane asks`,
+    async () => {
+      const watch = open(root, lane, {}, base);
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+      const common = {
+        cacheDir: "cache",
+        cwd: path.join(root, "a"),
+        emit: false,
+        tsconfig: watch.config("a"),
+      };
+      assert.deepEqual(watch.opened, [{ ...common, files: [] }]);
+      // The one-shot lane checks once more after it registered the watch.
+      assert.equal(watch.asked.length, lane === "resident" ? 1 : 2);
+      for (const asked of watch.asked)
+        assert.deepEqual(
+          Object.fromEntries(
+            Object.entries(asked).filter(
+              ([, value]) => typeof value !== "function",
+            ),
+          ),
+          {
+            ...common,
+            checkers: 3,
+            quiet: true,
+            reportProgramFiles: true,
+            singleThreaded: true,
+          },
+        );
+    },
+  ]);
+}
+
+/** 2. */
+function cycles(root: string): Rows {
+  const missing: TtscBuildResult["diagnostics"] = [
+    { category: "error", code: 2307, file: null, messageText: "none" },
+  ];
+  return [
+    [
+      "resident cycles",
+      async () => {
+        const watch = open(root, "resident", {
+          a: [
+            { inputs: ["rules.md"], plugins: ["plugin"] },
+            { diagnostics: missing, inputs: ["rules.md"], status: 1 },
+            { throws: true },
+          ],
+        });
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take(), [
+          'a refresh [false,null,null,"reportFollows"]',
+          "a begin",
+          "a check {}",
+          'a plugins ["plugin"]',
+          'a inputs ["rules.md"]',
+          "a end",
+          'a refresh [true,["index.ts"],7]',
+          "a follow 0",
+        ]);
+        watch.edit("a");
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take(), [
+          "change",
+          "a begin",
+          'a check {"changed":["index.ts"],"complete":true}',
+          'a inputs ["rules.md"]',
+          "a end",
+          'a refresh [true,["index.ts"],7]',
+          "a follow 1",
+        ]);
+        watch.edit("a");
+        assert.equal((await watch.cycle(["a"])).status, 2);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take(), [
+          "change",
+          "a begin",
+          'a check {"changed":["index.ts"],"complete":true}',
+          "a end",
+          'a refresh [true,null,7,"reportFailed"]',
+        ]);
+      },
+    ],
+    [
+      "one-shot cycles",
+      async () => {
+        const watch = open(root, "one-shot", {
+          a: [
+            { inputs: ["rules.md"], plugins: ["plugin"] },
+            { inputs: ["rules.md"], plugins: ["plugin"] },
+            { diagnostics: missing, inputs: ["rules.md"], status: 1 },
+            { throws: true },
+          ],
+        });
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take(), [
+          "a check",
+          "a refresh [false]",
+          'a inputs ["rules.md"]',
+          'a plugins ["plugin"]',
+          "a begin",
+          "a check",
+          "a end",
+          "a follow 0",
+        ]);
+        watch.edit("a");
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take(), [
+          "change",
+          "a begin",
+          "a check",
+          "a end",
+          'a refresh [true,["index.ts"],7]',
+          "a follow 1",
+        ]);
+        watch.edit("a");
+        assert.equal((await watch.cycle(["a"])).status, 2);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take(), [
+          "change",
+          "a begin",
+          "a check",
+          "a end",
+          'a refresh [true,null,7,"reportFailed"]',
+        ]);
+      },
+    ],
+    [
+      "a second check that throws",
+      async () => {
+        const watch = open(root, "one-shot", { a: [{}, { throws: true }] });
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take().slice(-4), [
+          "a begin",
+          "a check",
+          "a end",
+          "error a: refused",
+        ]);
+        // Its result does not stand.
+        await watch.cycle(["a"]);
+        assert.ok(watch.take().includes("a check"));
+      },
+    ],
+  ];
+}
+
+/** 3. */
+function publications(root: string): Rows {
+  const known: Report = { inputs: ["rules.md"], plugins: ["plugin"] };
+  return (
+    [
+      ["the same inputs", known, []],
+      [
+        "other project inputs",
+        { ...known, inputs: ["other.md"] },
+        ['a inputs ["other.md"]'],
+      ],
+      [
+        "other plugin inputs",
+        { ...known, plugins: ["other"] },
+        ['a plugins ["other"]'],
+      ],
+      ["a check that ended before it knew its inputs", {}, []],
+      [
+        "ownership inputs of such a check",
+        { workspace: [["package.json"]] },
+        ['a inputs ["rules.md","package.json"]'],
+      ],
+      [
+        "ownership inputs of two reports",
+        { ...known, workspace: [["z.json"], ["package.json"]] },
+        ['a inputs ["rules.md","package.json","z.json"]'],
+      ],
+    ] as [string, Report, string[]][]
+  ).map(([name, report, published]) => [
+    name,
+    async () => {
+      const watch = open(root, "one-shot", {
+        a: [known, known, report, report],
+      });
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+      watch.edit("a");
+      watch.take();
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+      assert.deepEqual(watch.take(), [
+        "a begin",
+        "a check",
+        "a end",
+        ...published,
+        'a refresh [true,["index.ts"],7]',
+        // What the watch hears moved, so the check may have read before it.
+        ...(published.length === 0 ? [] : ["a begin", "a check", "a end"]),
+        "a follow 0",
+      ]);
+    },
+  ]);
+}
+
+/** 4. */
+function seconds(root: string): Rows {
+  return (
+    [
+      ["the same result", {}, []],
+      ["another status", { status: 1 }, ["change"]],
+      ["another output", { stdout: "found\n" }, ["change"]],
+      ["another error output", { stderr: "found\n" }, ["change"]],
+      ["other delegations", { delegates: ["b"] }, ["change"]],
+      [
+        "other files",
+        { programFiles: ["index.ts", "new.ts"] },
+        ['a refresh [true,["index.ts","new.ts"],7]'],
+      ],
+      [
+        "another file",
+        { programFiles: ["new.ts"] },
+        ['a refresh [true,["new.ts"],7]'],
+      ],
+    ] as [string, Report, string[]][]
+  ).map(([name, second, told]) => [
+    `a second check with ${name}`,
+    async () => {
+      const watch = open(root, "one-shot", { a: [{}, second] });
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+      const lines = watch.take();
+      assert.deepEqual(lines.slice(lines.lastIndexOf("a end") + 1), [
+        ...told,
+        "a follow 0",
+      ]);
+      // The next cycle replays the second result without another check of A.
+      const { status, stderr, stdout } = await watch.cycle(["a"]);
+      const head = `ttsc: ${watch.config("a")}\n`;
+      assert.deepEqual(
+        [status, stderr, stdout],
+        [
+          second.status ?? 0,
+          second.stderr === undefined ? "" : head + second.stderr,
+          second.stdout === undefined ? "" : head + second.stdout,
+        ],
+      );
+      assert.deepEqual(
+        watch.take(),
+        second.delegates === undefined ? [] : ["b check"],
+      );
+    },
+  ]);
+}
+
+/** 5. */
+function certainty(root: string): Rows {
+  /** The changes told to the check two edits after something happened. */
+  const later = async (watch: Watch): Promise<void> => {
+    for (let count = 0; count < 2; ++count) {
+      watch.edit("a");
+      watch.take();
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+    }
+  };
+  return (
+    [
+      ["nothing was lost", [], () => {}, [], true],
+      [
+        "an input nobody can watch",
+        [],
+        (watch) => watch.hearing("a").onProjectInputWatchUnavailable!(["docs"]),
+        ['unavailable ["docs"]'],
+        false,
+      ],
+      [
+        "a report the watch refused",
+        ["a refresh true"],
+        () => {},
+        ["error a: refused"],
+        false,
+      ],
+      [
+        "imports the watch refused",
+        ["a follow"],
+        () => {},
+        ["error a: refused"],
+        false,
+      ],
+    ] as [string, string[], (watch: Watch) => void, string[], boolean][]
+  )
+    .map(([name, refusals, act, told, complete]): Rows[number] => [
+      name,
+      async () => {
+        const watch = open(root, "resident", {}, {}, refusals);
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        act(watch);
+        assert.deepEqual(
+          watch.take().filter((line) => /^(error|unavailable) /.test(line)),
+          told,
+        );
+        await later(watch);
+        assert.equal(
+          watch.take().find((line) => line.startsWith("a check")),
+          `a check ${JSON.stringify({ changed: ["index.ts"], ...(complete ? { complete } : {}) })}`,
+        );
+      },
+    ])
+    .concat([
+      [
+        // The cycle that registers after its check, before resident ones follow.
+        "a late registration that was refused",
+        async () => {
+          const watch = open(root, "resident", {}, {}, ["a refresh false"]);
+          watch.watch.checks()(watch.config("consumer"), [watch.config("a")]);
+          await watch.watch.settle();
+          assert.equal(watch.take().at(-1), "error a: refused");
+          await later(watch);
+          assert.equal(
+            watch.take().find((line) => line.startsWith("a check")),
+            'a check {"changed":["index.ts"]}',
+          );
+        },
+      ],
+    ]);
+}
+
+/** 6. */
+function owners(root: string): Rows {
+  return [
+    [
+      "a project nobody reaches any more",
+      async () => {
+        const watch = open(root, "resident", {}, {}, ["a close", "a leave"]);
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        watch.take();
+        await watch.cycle(["b"]);
+        await watch.watch.settle();
+        assert.deepEqual(watch.take().slice(-6), [
+          "a close",
+          "error a: refused",
+          "a leave",
+          "error a: refused",
+          'b refresh [true,["index.ts"],7]',
+          "b follow 0",
+        ]);
+      },
+    ],
+    [
+      "a project an interrupted cycle did not reach",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        watch.take();
+        await watch.watch.settle(false);
+        assert.deepEqual(watch.take(), []);
+      },
+    ],
+    [
+      "an event after the end",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        await watch.watch.close();
+        watch.take();
+        watch.edit("a");
+        watch.hearing("a").onTopologyChange();
+        assert.deepEqual(watch.take(), []);
+      },
+    ],
+    [
+      "a watch still delivering",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a", "b"]);
+        await watch.watch.settle();
+        const delivered = watch.hold("b");
+        let idle = false;
+        const waiting = watch.watch.whenIdle().then(() => (idle = true));
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(idle, false);
+        delivered();
+        await waiting;
+      },
+    ],
+    [
+      "a question about the membership and one about a held text",
+      async () => {
+        for (const [lane, answer] of [
+          ["resident", "moved"],
+          ["one-shot", "unknown"],
+        ] as const) {
+          const watch = open(root, lane);
+          await watch.cycle(["a"]);
+          await watch.watch.settle();
+          watch.take();
+          assert.equal(
+            await watch.hearing("a").onMembershipCandidates!(["new.ts"]),
+            answer,
+          );
+          assert.equal(
+            await watch.hearing("a").onRepeatedRewrite!("index.ts"),
+            lane === "resident",
+          );
+          assert.deepEqual(
+            watch.take(),
+            lane === "resident"
+              ? ['a membership ["new.ts"]', "a holds index.ts"]
+              : [],
+          );
+        }
+      },
+    ],
+    [
+      "a watch thread that died",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a"]);
+        watch.take();
+        watch.hearing("a").onFailure(new Error("lost"));
+        assert.deepEqual(watch.take(), ["failure lost"]);
+      },
+    ],
+  ];
+}
+
+type Watch = ReturnType<typeof open>;
+
+/** Create one watch whose parts write one transcript. */
+function open(
+  root: string,
+  lane: Lane,
+  reports: Record<string, Report[]> = {},
+  options: ConstructorParameters<typeof WorkspaceProjectWatch>[0] = {},
+  refused: string[] = [],
+) {
+  const log: string[] = [];
+  const refusals = new Set(refused);
+  const refuse = (name: string): void => {
+    if (refusals.delete(name)) throw new Error("refused");
+  };
+  const config = (name: string) => path.join(root, name, "tsconfig.json");
+  const nameOf = (file: string) => path.basename(path.dirname(file));
+  const message = (error: unknown) => (error as Error).message;
+
+  // The checks.
+  const asked: RunBuildOptions[] = [];
+  const begin = (given: RunBuildOptions, change?: ResidentCheckWatchChange) => {
+    const name = nameOf(given.tsconfig!);
+    asked.push(given);
+    log.push(
+      `${name} check${change === undefined ? "" : ` ${JSON.stringify(change)}`}`,
+    );
+    const report = reports[name]?.shift() ?? {};
+    if (report.throws === true) throw new Error("refused");
+    if (report.delegates !== undefined)
+      given.checkWorkspaceProjects!(
+        given.tsconfig!,
+        report.delegates.map(config),
+      );
+    for (const files of report.workspace ?? [])
+      given.onWorkspaceInputs?.(
+        Object.fromEntries(files.map((file) => [file, "digest"])),
+      );
+    return report;
+  };
+  const publications = (given: RunBuildOptions, report: Report) => [
+    () =>
+      report.plugins === undefined
+        ? undefined
+        : given.onWatchInputs?.(report.plugins),
+    () =>
+      report.inputs === undefined
+        ? undefined
+        : given.onProjectInputs?.({ files: report.inputs, globs: [], root }),
+  ];
+  const end = ({
+    delegates: _delegates,
+    inputs: _inputs,
+    plugins: _plugins,
+    throws: _throws,
+    workspace: _workspace,
+    ...result
+  }: Report): TtscBuildResult => ({
+    diagnostics: [],
+    programFiles: ["index.ts"],
+    status: 0,
+    stderr: "",
+    stdout: "",
+    ...result,
+  });
+  const check = (given: RunBuildOptions): TtscBuildResult => {
+    const report = begin(given);
+    for (const publish of publications(given, report)) void publish();
+    return end(report);
+  };
+
+  // The watches.
+  const opened: WatchTopologyWorkerProtocol.Options[] = [];
+  const hearings = new Map<string, WatchTopologyWorkerProtocol.Callbacks>();
+  const held = new Map<string, Promise<void>>();
+  const createTopology: WorkspaceProjectWatch.Operations["createTopology"] = (
+    given,
+    callbacks,
+  ) => {
+    const name = nameOf(given.tsconfig!);
+    opened.push(given);
+    hearings.set(name, callbacks);
+    return {
+      beginBuild: () => {
+        log.push(`${name} begin`);
+        return 7;
+      },
+      close: async () => {
+        log.push(`${name} close`);
+        refuse(`${name} close`);
+      },
+      endBuild: () => void log.push(`${name} end`),
+      followUnresolvedImports: async (diagnostics) => {
+        log.push(`${name} follow ${diagnostics.length}`);
+        refuse(`${name} follow`);
+      },
+      membershipRevision: 7,
+      refresh: async (...args) => {
+        const given = [...args];
+        while (given.at(-1) === undefined) given.pop();
+        log.push(`${name} refresh ${JSON.stringify(given)}`);
+        refuse(`${name} refresh ${args[0]}`);
+      },
+      setExtraInputs: async (inputs) =>
+        void log.push(`${name} plugins ${JSON.stringify(inputs)}`),
+      setProjectInputs: async ({ files }) =>
+        void log.push(`${name} inputs ${JSON.stringify(files)}`),
+      whenIdle: async () => held.get(name),
+    };
+  };
+
+  const watch = new WorkspaceProjectWatch(
+    options,
+    {
+      onChange: () => void log.push("change"),
+      onError: (location, error) =>
+        void log.push(`error ${nameOf(location)}: ${message(error)}`),
+      onFailure: (error) => void log.push(`failure ${message(error)}`),
+      onProjectInputWatchUnavailable: (roots) =>
+        void log.push(`unavailable ${JSON.stringify(roots)}`),
+    },
+    {
+      check,
+      checkAsync: async (given) => check(given),
+      createTopology,
+      ...(lane === "resident"
+        ? {
+            createSession: () => {
+              let name = "";
+              return {
+                close: async () => {
+                  log.push(`${name} leave`);
+                  refuse(`${name} leave`);
+                },
+                holdsOtherText: async (file: string) => {
+                  log.push(`${name} holds ${file}`);
+                  return true;
+                },
+                membership: async (paths: readonly string[]) => {
+                  log.push(`${name} membership ${JSON.stringify(paths)}`);
+                  return "moved" as const;
+                },
+                run: async (given: RunBuildOptions, change = {}) => {
+                  name = nameOf(given.tsconfig!);
+                  const report = begin(given, change);
+                  for (const publish of publications(given, report))
+                    await publish();
+                  return end(report);
+                },
+              };
+            },
+          }
+        : {}),
+    },
+  );
+  return {
+    asked,
+    config,
+    /** Run one cycle that reaches these projects. */
+    cycle: async (names: string[]): Promise<TtscBuildResult> =>
+      lane === "resident"
+        ? watch.checksAsync()(config("consumer"), names.map(config))
+        : watch.checks()(config("consumer"), names.map(config)),
+    /** Announce an edit of a project's one source. */
+    edit: (name: string) =>
+      hearings.get(name)!.onInputChange({ kind: "compiler", path: "index.ts" }),
+    hearing: (name: string) => hearings.get(name)!,
+    /** Keep a project's watch delivering until the answer is called. */
+    hold: (name: string): (() => void) => {
+      let release!: () => void;
+      held.set(name, new Promise((resolve) => (release = resolve)));
+      return release;
+    },
+    opened,
+    take: () => log.splice(0),
+    watch,
+  };
+}

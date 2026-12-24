@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule cites the complete Markdown file and excludes its Create section on the same interface, requiring one conflict.
  * @evidence contracts/testing.md#independent-expectations Aggregate positive scope and negative child scope contradict one another even though both discharge selected units.
  * @evidence contracts/testing.md#distinguishing-cases File versus H2 hierarchy detects missed ancestor intersection; this entry checks conflict count, not the full diagnostic set or missing-coverage count.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceAndExclusionScopesConflictOnce is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceAndExclusionScopesConflictOnce is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestEvidenceAndExclusionScopesConflictOnce(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

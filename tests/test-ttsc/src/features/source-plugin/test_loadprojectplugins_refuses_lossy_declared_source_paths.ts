@@ -1,26 +1,48 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
+import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
+import { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
+import { resolvePluginSourcePath } from "../../../../../packages/ttsc/src/plugin/internal/load/resolvePluginSourcePath";
 import { validatePluginContributors } from "../../../../../packages/ttsc/src/plugin/internal/load/validatePluginContributors";
 import type { ITtscPlugin } from "../../../../../packages/ttsc/src/structures/ITtscPlugin";
-import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
 
 /**
  * Verifies source admission cannot change a byte path into a UTF-8 lookalike.
  *
- * 1. Author a Go module with a valid U+FFFD name and admit its contributor.
- * 2. On Linux, expose a distinct raw-name Go module through a readable alias.
- * 3. Require the actual loader and contributor validator to refuse the alias.
+ * 1. Answer the physical path lookup of both declaration kinds with ordinary text,
+ *    a failure and a path that has no text.
+ * 2. Author a Go module with a valid U+FFFD name and admit its contributor.
+ * 3. On Linux, expose a distinct raw-name Go module through a readable alias.
+ * 4. Require the actual loader and contributor validator to refuse the alias.
  *
- * @evidence contracts/testing.md#behavioral-verification The regular loader evaluates a configured CommonJS descriptor. Source and contributor admission refuse the physical byte path before package lookup or builds can open its lookalike.
+ * @evidence contracts/testing.md#behavioral-verification The regular loader admits a configured descriptor's source. Source and contributor admission refuse the physical byte path before package lookup or builds can open its lookalike.
  * @evidence contracts/testing.md#independent-expectations Both modules have independently authored native addresses. The alias can read the actual Go source. Literal diagnostics identify the source or contributor declaration that cannot be used.
- * @evidence contracts/testing.md#distinguishing-cases A valid replacement character is accepted. The Linux fixture has a separate raw directory with the same decoded spelling and uses it in both declaration types.
- * @evidence contracts/testing.md#execution-ownership The fixture owns the descriptor, modules, temporary cache and cleanup. The compiled loader starts its real descriptor process with its adjacent packaged preload and stops at source admission, before Go compilation.
+ * @evidence contracts/testing.md#distinguishing-cases Ordinary, failed and undecodable lookups are told apart on every system. A valid replacement character is accepted. The Linux fixture has a separate raw directory with the same decoded spelling and uses it in both declaration types.
+ * @evidence contracts/testing.md#execution-ownership The fixture owns the modules, temporary cache and cleanup. The descriptor evaluation is answered here and the load stops at source admission, so no process starts.
  */
 export function test_loadprojectplugins_refuses_lossy_declared_source_paths(): void {
+  for (const owner of ["plugin source", "contributor source"] as const) {
+    assert.equal(
+      resolvePluginSourcePath("/declared", owner, (file) => `/physical${file}`),
+      "/physical/declared",
+    );
+    assert.equal(
+      resolvePluginSourcePath("/declared", owner, () => {
+        throw new Error("EACCES");
+      }),
+      "/declared",
+    );
+    assert.throws(
+      () =>
+        resolvePluginSourcePath("/declared", owner, () => "/\0ttsc-raw/736666"),
+      { message: `ttsc: ${owner} has no UTF-8 physical path: /declared` },
+    );
+  }
+
   const root = fs.realpathSync.native(
     fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-raw-source-")),
   );
@@ -57,28 +79,34 @@ export function test_loadprojectplugins_refuses_lossy_declared_source_paths(): v
       message: `ttsc: contributor source has no UTF-8 physical path: ${alias}`,
     });
 
-    fs.writeFileSync(
-      path.join(root, "descriptor.cjs"),
-      `module.exports = ${JSON.stringify({ name: "raw-source", source: alias })};`,
-    );
+    fs.writeFileSync(path.join(root, "descriptor.cjs"), "// descriptor\n");
+    // The runtime's identity is recorded, so it is an authored small file.
+    const node = path.join(root, "node");
+    fs.writeFileSync(node, "authored node");
     const tsconfig = path.join(root, "tsconfig.json");
     fs.writeFileSync(
       tsconfig,
       '{"compilerOptions":{"plugins":[{"transform":"./descriptor.cjs"}]},"files":[]}',
     );
-    const require = createRequire(
-      path.join(TestProject.WORKSPACE_ROOT, "packages", "ttsc", "package.json"),
-    );
-    const { loadProjectPlugins } =
-      require("./lib/plugin/internal/load/loadProjectPlugins.js") as typeof import("../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins");
+    const evaluator = new AuthoredDescriptorEvaluator(() => ({
+      name: "raw-source",
+      source: alias,
+    }));
     assert.throws(
       () =>
-        loadProjectPlugins({
-          binary: "",
-          cwd: root,
-          tsconfig,
-          cacheDir: path.join(root, "cache"),
-        }),
+        evaluator.run(() =>
+          loadProjectPlugins({
+            binary: "",
+            cwd: root,
+            env: SidecarEnvironment.merge(process.env, {
+              NODE_OPTIONS: undefined,
+              TTSC_NODE_BINARY: node,
+            }),
+            print: evaluator.print,
+            tsconfig,
+            cacheDir: path.join(root, "cache"),
+          }),
+        ),
       {
         message: `ttsc: plugin source has no UTF-8 physical path: ${alias}`,
       },

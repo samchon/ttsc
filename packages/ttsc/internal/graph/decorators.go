@@ -43,7 +43,8 @@ type Decorator struct {
 }
 
 // collectDecorators records the decorators on each class plus its methods and
-// properties, descending into namespace bodies. It is syntactic: a decorator's
+// properties, descending into namespace bodies. The decorators of a class
+// expression ride on the variable that binds it. It is syntactic: a decorator's
 // name and literal arguments are read straight from the AST because a consumer
 // keys on the written convention name, not the resolved decorator symbol.
 func (g *Graph) collectDecorators(path string, statements []*shimast.Node) {
@@ -54,6 +55,19 @@ func (g *Graph) collectDecorators(path string, statements []*shimast.Node) {
         g.nodeDecorators(id, path, statement)
       }
       g.memberDecorators(path, statement)
+    case shimast.KindVariableStatement:
+      list := statement.AsVariableStatement().DeclarationList
+      if list == nil || list.AsVariableDeclarationList().Declarations == nil {
+        continue
+      }
+      for _, binding := range list.AsVariableDeclarationList().Declarations.Nodes {
+        if expression := boundClassExpression(binding); expression != nil {
+          if id := topLevelID(path, binding, NodeVariable); id != "" {
+            g.nodeDecorators(id, path, expression)
+          }
+          g.memberDecorators(path, expression)
+        }
+      }
     case shimast.KindModuleDeclaration:
       g.collectDecorators(path, moduleStatements(statement))
     }
@@ -61,7 +75,7 @@ func (g *Graph) collectDecorators(path string, statements []*shimast.Node) {
 }
 
 // memberDecorators records the decorators on the methods and properties of a
-// class declaration, attributed to their member nodes.
+// class, attributed to their member nodes.
 func (g *Graph) memberDecorators(path string, statement *shimast.Node) {
   for _, member := range classMembers(statement) {
     name := methodName(member.Symbol())

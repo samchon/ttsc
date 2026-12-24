@@ -188,6 +188,14 @@ class ControlledTopology implements ReturnType<
     private refuse: boolean,
   ) {}
 
+  public beginBuild(): number {
+    return this.membershipRevision;
+  }
+
+  public endBuild(): void {}
+
+  public async followUnresolvedImports(): Promise<void> {}
+
   public async refresh(): Promise<void> {
     if (!this.refuse) return;
     this.refuse = false;

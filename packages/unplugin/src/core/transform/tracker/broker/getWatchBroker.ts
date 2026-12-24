@@ -76,18 +76,33 @@ import { watchBrokerSource } from "./watchBrokerSource";
  *   clears maps/releases drains; callback exceptions can interrupt it. This
  *   accessor owns no independent cancellation or child-exit deadline.
  */
-export function getWatchBroker(): WatchBroker {
+export function getWatchBroker(
+  /** The system the broker starts on; this one when omitted. */
+  host: {
+    execPath: string;
+    fseventsBinding: () => string | null;
+    platform: NodeJS.Platform;
+    resolveBinary: () => string | null;
+    spawn: typeof traceProcessSpawn;
+  } = {
+    execPath: process.execPath,
+    fseventsBinding: fseventsBindingPath,
+    platform: process.platform,
+    resolveBinary,
+    spawn: traceProcessSpawn,
+  },
+): WatchBroker {
   if (WATCH_BROKER.current !== undefined) {
     return WATCH_BROKER.current;
   }
   const fsevents =
-    process.platform === "darwin" ? fseventsBindingPath() : undefined;
+    host.platform === "darwin" ? host.fseventsBinding() : undefined;
   if (fsevents === null) warnMissingFseventsBinding();
-  const native = process.platform === "win32";
-  const binary = native ? resolveBinary() : process.execPath;
+  const native = host.platform === "win32";
+  const binary = native ? host.resolveBinary() : host.execPath;
   if (binary === null)
     throw new Error("No ttsc native watch helper is available");
-  const child = traceProcessSpawn(
+  const child = host.spawn(
     binary,
     native ? ["__watch"] : ["-e", watchBrokerSource(fsevents)],
     {
@@ -170,6 +185,8 @@ export function getWatchBroker(): WatchBroker {
     output.on("end", lost);
     readline
       .createInterface({ input: output, crlfDelay: Infinity })
+      // Readline repeats an error of its input, which nobody else would hear.
+      .on("error", lost)
       .on("line", (line) => {
         let message: unknown;
         try {

@@ -32,7 +32,7 @@ import (
  *
  */
 func TestFileLinksKeepUnsavedShortPaths(t *testing.T) {
-  fixture := newFileLinkFixture(t, map[string]string{
+  fixture := newLinkableFileFixture(t, map[string]string{
     "review.md":           "## Review\n<!-- @link api/index.ts#value Reads the value. -->\n",
     "api/index.ts":        "export { value } from './nested/value';",
     "api/nested/value.ts": "export const value = 1;",

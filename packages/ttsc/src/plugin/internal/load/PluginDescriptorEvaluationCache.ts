@@ -8,6 +8,7 @@ import { TrustedNodeOptions } from "../../../internal/TrustedNodeOptions";
 import { runtimeExecutableIdentity } from "../../../internal/runtimeExecutableIdentity";
 import type { PluginContentIdentities } from "../source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../source/SourceBuildCacheLayout";
+import type { SourceBuildCachePreparation } from "../source/SourceBuildCachePreparation";
 import { recordCacheFileUse } from "../source/recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "../source/resolveSourceBuildCachePaths";
 import { HostInputObservationPhase } from "./HostInputObservationPhase";
@@ -16,8 +17,8 @@ import { hashHostInputPaths } from "./hashHostInputPaths";
 import { realpathHostInputPaths } from "./realpathHostInputPaths";
 
 /**
- * The persistent answers of isolated CommonJS descriptor evaluations, each
- * recorded with the state it was computed from.
+ * The persistent answers of isolated descriptor evaluations, each recorded with
+ * the state it was computed from.
  *
  * Isolated evaluation loads the descriptor graph in a fresh runtime module
  * cache. Its recorded module/candidate content and physical paths, plus the
@@ -39,14 +40,14 @@ import { realpathHostInputPaths } from "./realpathHostInputPaths";
  * observations refuse a write. The caller also excludes evaluations whose
  * captured diagnostics file is nonempty, since a hit replays no diagnostics.
  * Startup preloads run before these observations and cannot authorize
- * persistence merely through a stable NODE_OPTIONS string. Only
- * `--require`/`-r` preloads whose exact physical paths are listed in
- * `TTSC_CACHE_TRUSTED_PRELOADS` are accepted. The key includes the graph
- * observed by the caller. Publication requires a matching startup graph in the
- * evaluator, which records the files from its startup and final graphs for
- * `read()` to verify on every hit.
+ * persistence merely through a stable NODE_OPTIONS string. Besides options that
+ * load no code, only `--require`/`-r` preloads whose exact physical paths are
+ * listed in `TTSC_CACHE_TRUSTED_PRELOADS` are accepted. The key includes the
+ * graph observed by the caller. Publication requires a matching startup graph
+ * in the evaluator, which records the files from its startup and final graphs
+ * for `read()` to verify on every hit.
  *
- * @evidence contracts/common.md#principled-implementation Persistent evaluation identity includes evaluator format, descriptor/context, working directory, effective environment, actual primary/secondary executable content identities, any trusted `--require` startup preload key part and ttsc version, while the evaluator child records the observed preload module graph into the entry's input proofs verified by `read()`. Acceptance checks recorded input observations and producer-declared external content, not every possible read; untrusted preloads, `--import` and other `NODE_OPTIONS` flags refuse persistence.
+ * @evidence contracts/common.md#principled-implementation Persistent evaluation identity includes evaluator format, descriptor/context, working directory, effective environment, actual primary/secondary executable content identities, any trusted `--require` startup preload key part and ttsc version, while the evaluator child records the observed preload module graph into the entry's input proofs verified by `read()`. Acceptance checks recorded input observations and producer-declared external content, not every possible read; untrusted preloads, `--import` and `NODE_OPTIONS` that load code or change resolution refuse persistence.
  * @evidence contracts/common.md#clear-and-simple-design Locate/read/write separate key construction, proof validation and publication while the loader owns evaluation and its diagnostics.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A descriptor without its explicit external-read declaration is not persisted, and the caller excludes nonempty captured diagnostics because a cache hit cannot replay them.
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains isolation cost, input-proof responsibility, working-directory/environment identity and write refusal in distinct paragraphs; exported operation comments and tag spacing follow the documentation skill.
@@ -92,8 +93,8 @@ export namespace PluginDescriptorEvaluationCache {
   /**
    * Where the answer for one evaluation lives, or `null` when no cache root can
    * be resolved, either runtime cannot be identified, or `NODE_OPTIONS` carries
-   * anything other than trusted `--require`/`-r` preloads
-   * (`TrustedNodeOptions`).
+   * anything other than options that load no code and trusted `--require`/`-r`
+   * preloads (`TrustedNodeOptions`).
    *
    * @param props.projectRoot The project whose cache root holds the entry.
    * @param props.cacheDir The plugin cache directory the caller selected.
@@ -107,7 +108,7 @@ export namespace PluginDescriptorEvaluationCache {
    * @param props.expectedPreloadGraph Evaluator startup paths to match against
    *   the caller's current graph before publication.
    * @param props.version This ttsc build's version.
-   * @evidence contracts/common.md#principled-implementation Canonical identity includes factory context, normalized evaluator working directory, sorted effective environment, fresh content/lexical/physical proof of both actual runtime authorities and the trusted-preload key part when NODE_OPTIONS is non-empty; untrusted preloads, `--import`, other `NODE_OPTIONS` flags and unreadable runtimes cannot select a reusable entry.
+   * @evidence contracts/common.md#principled-implementation Canonical identity includes factory context, normalized evaluator working directory, sorted effective environment, fresh content/lexical/physical proof of both actual runtime authorities and the trusted-preload key part when NODE_OPTIONS is non-empty; untrusted preloads, `--import`, options outside the inert list and unreadable runtimes cannot select a reusable entry.
    * @evidence contracts/common.md#clear-and-simple-design The locator delegates cache-root policy and runtime observation, then constructs only the descriptor entry identity.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unidentifiable runtime/storage returns null for uncached evaluation rather than weakening the key or selecting a fixture-specific runtime.
    * @evidence contracts/common.md#meaningful-documentation Native JSDoc identifies every key premise and null result; parameter entries and separate tags follow the documentation skill.
@@ -117,15 +118,40 @@ export namespace PluginDescriptorEvaluationCache {
    *
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The locator stores no handle or historical entry population; executable observation owns its transient descriptor/close attempt and returns an unproved result on failure. Serialized key/context and returned path transfer without freezing mutable caller authority; persistence/pruning own stored entry lifetime.
    */
-  export function locate(props: {
+  export function locate(
+    props: IEvaluatorProps & {
+      /** Complete JSON-serializable factory context passed to evaluation. */
+      context: unknown;
+
+      /** Resolved descriptor entry module whose evaluation is cached. */
+      request: string;
+    },
+  ): string | null {
+    const selected = evaluator(props);
+    return selected === null ? null : entry(selected, props);
+  }
+
+  /**
+   * Everything an entry is named under besides the descriptor and its context.
+   *
+   * @evidence contracts/common.md#principled-implementation The fields are what the evaluator child receives and what selects its storage.
+   * @evidence contracts/common.md#clear-and-simple-design One record serves every descriptor of a load.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Paths and variables are the real evaluation's, never defaults assumed here.
+   * @evidence contracts/common.md#meaningful-documentation Each member names its part of the evaluation.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The functions that read the record own native semantics.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record type runs no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The functions that read the record own reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the record.
+   */
+  export interface IEvaluatorProps {
     /** Additional actual Node authority used by the descriptor host. */
     additionalRuntime?: string;
 
+    /** The load's shared selection for the same project, root and environment. */
+    cache?: Pick<SourceBuildCachePreparation, "select">;
+
     /** Explicit caller-owned cache root, or default workspace policy. */
     cacheDir: string | undefined;
-
-    /** Complete JSON-serializable factory context passed to evaluation. */
-    context: unknown;
 
     /** Actual evaluator working directory, independent of its factory context. */
     cwd: string;
@@ -135,9 +161,6 @@ export namespace PluginDescriptorEvaluationCache {
 
     /** Project anchoring cache-root selection. */
     projectRoot: string;
-
-    /** Resolved descriptor entry module whose evaluation is cached. */
-    request: string;
 
     /** Executable that runs evaluation, identified by actual bytes and paths. */
     runtime: string;
@@ -153,7 +176,117 @@ export namespace PluginDescriptorEvaluationCache {
 
     /** Sorted startup module paths reported by the evaluator at publication. */
     expectedPreloadGraph?: readonly unknown[];
-  }): string | null {
+  }
+
+  /**
+   * One proven evaluator: the part of an entry's name every descriptor of a
+   * load shares, and the store that holds the entries.
+   *
+   * @evidence contracts/common.md#principled-implementation The identity digests the runtimes, options, environment and directory as they were observed once.
+   * @evidence contracts/common.md#clear-and-simple-design Two fields carry what an entry's path needs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The value claims nothing about a later moment; `holds` observes again.
+   * @evidence contracts/common.md#meaningful-documentation Members state what they were computed from.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The functions that build it own native semantics.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record type runs no algorithm.
+   * @evidence contracts/performance.md#reuse-equivalent-work Every descriptor of one load is named from this one observation.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Two strings owned by the load.
+   */
+  export interface IEvaluator {
+    /** Digest of the format, version, directory, environment and runtimes. */
+    readonly identity: string;
+
+    /** Cache root that holds the entries. */
+    readonly root: string;
+  }
+
+  /**
+   * Observe the evaluator of a load, or `null` for each reason `locate` names.
+   *
+   * WARNING (samchon/ttsc#2482): a load asks once and names every descriptor
+   * from the answer. Asking per descriptor proved the same runtimes and
+   * searched the same root twice for each plugin.
+   *
+   * @evidence contracts/common.md#principled-implementation Options, both runtimes and the environment are observed together; one that cannot be proven yields no evaluator.
+   * @evidence contracts/common.md#clear-and-simple-design The identity and the root are selected separately, so a later proof repeats only the identity.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unproven state means an uncached evaluation, never a weaker name.
+   * @evidence contracts/common.md#meaningful-documentation The warning states the repetition this function removes.
+   * @evidence contracts/portability.md#os-neutral-implementation Root selection and executable identity stay with their native owners.
+   * @evidence contracts/performance.md#efficient-algorithms One proof of each distinct runtime, one serialization of the environment and one root search.
+   * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps the answer for the descriptors of one load and closes it with `holds`.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained here.
+   */
+  export function evaluator(props: IEvaluatorProps): IEvaluator | null {
+    const identity = evaluatorIdentity(props);
+    if (identity === null) return null;
+    try {
+      return {
+        identity,
+        root: (
+          props.cache?.select() ??
+          resolveSourceBuildCachePaths(
+            props.projectRoot,
+            props.cacheDir,
+            SidecarEnvironment.merge(props.env),
+          )
+        ).root,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Whether the evaluator is still the one that was observed. An answer read
+   * between the observation and this proof belongs to that evaluator.
+   *
+   * @evidence contracts/common.md#principled-implementation A new observation of the same authorities must give the same identity.
+   * @evidence contracts/common.md#clear-and-simple-design One comparison closes the bracket around every answer of a load.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The runtimes are observed again, not assumed.
+   * @evidence contracts/common.md#meaningful-documentation The comment states what the proof covers.
+   * @evidence contracts/portability.md#os-neutral-implementation Executable identity stays with its native owner.
+   * @evidence contracts/performance.md#efficient-algorithms The cost of one identity, without the root search.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A proof must observe anew.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function holds(known: IEvaluator, props: IEvaluatorProps): boolean {
+    return evaluatorIdentity(props) === known.identity;
+  }
+
+  /**
+   * The entry of one descriptor under an evaluator.
+   *
+   * @evidence contracts/common.md#principled-implementation The name digests the evaluator, the resolved request and the whole factory context.
+   * @evidence contracts/common.md#clear-and-simple-design A pure function of its arguments.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No part of the context is left out as irrelevant.
+   * @evidence contracts/common.md#meaningful-documentation The comment names both parts.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path operations form the request and the entry.
+   * @evidence contracts/performance.md#efficient-algorithms One digest of the request and its context; no filesystem call.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The evaluator carries the shared part.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function entry(
+    known: IEvaluator,
+    props: { context: unknown; request: string },
+  ): string {
+    const key = crypto
+      .createHash("sha256")
+      .update(
+        JSON.stringify([
+          known.identity,
+          path.resolve(props.request),
+          props.context,
+        ]),
+      )
+      .digest("hex");
+    return path.join(
+      known.root,
+      SourceBuildCacheLayout.DESCRIPTOR_CACHE_DIRNAME,
+      `${key}.json`,
+    );
+  }
+
+  /** The digest `IEvaluator.identity` holds, or `null` when it is unproven. */
+  function evaluatorIdentity(props: IEvaluatorProps): string | null {
     const environment = SidecarEnvironment.merge(props.env);
     const preloadKey = TrustedNodeOptions.key({
       cwd: props.cwd,
@@ -172,24 +305,12 @@ export namespace PluginDescriptorEvaluationCache {
           ? runtime
           : runtimeIdentity(props.additionalRuntime, props.identities);
     if (additionalRuntime === null) return null;
-    let root: string;
-    try {
-      root = resolveSourceBuildCachePaths(
-        props.projectRoot,
-        props.cacheDir,
-        environment,
-      ).root;
-    } catch {
-      return null;
-    }
-    const key = crypto
+    return crypto
       .createHash("sha256")
       .update(
         JSON.stringify([
           FORMAT,
           props.version,
-          path.resolve(props.request),
-          props.context,
           path.resolve(props.cwd),
           // A ttsx child carries its run's own channels, which name that run's
           // directories; keying them missed every evaluation of every run
@@ -210,11 +331,6 @@ export namespace PluginDescriptorEvaluationCache {
         ]),
       )
       .digest("hex");
-    return path.join(
-      root,
-      SourceBuildCacheLayout.DESCRIPTOR_CACHE_DIRNAME,
-      `${key}.json`,
-    );
   }
 
   /**
@@ -242,26 +358,25 @@ export namespace PluginDescriptorEvaluationCache {
           realpaths: Map<string, string | null>;
         },
   ): IEvaluation | null {
-    let entry: unknown;
+    let evaluation: IEvaluation | null;
     try {
-      entry = JSON.parse(fs.readFileSync(file, "utf8"));
+      evaluation = parseEntry(JSON.parse(fs.readFileSync(file, "utf8")));
     } catch {
       return null;
     }
-    if (!isEntry(entry) || entry.format !== FORMAT) return null;
-    const hashed = Object.keys(entry.proof.hashes);
-    if (hashed.length === 0) return null;
+    const proof = evaluation === null ? null : proofOf(evaluation);
+    if (proof === null) return null;
     const phase = HostInputObservationPhase.isPhase(observed)
       ? observed
       : HostInputObservationPhase.create();
     HostInputObservationPhase.observeRecordedFiles(
-      entry.proof.realpaths,
-      entry.proof.hashes,
+      proof.realpaths,
+      proof.hashes,
       phase,
     );
-    const currentHashes = hashHostInputPaths(hashed, phase);
-    const currentRealpaths = sameMap(entry.proof.hashes, currentHashes)
-      ? realpathHostInputPaths(Object.keys(entry.proof.realpaths), phase)
+    const currentHashes = hashHostInputPaths(Object.keys(proof.hashes), phase);
+    const currentRealpaths = sameMap(proof.hashes, currentHashes)
+      ? realpathHostInputPaths(Object.keys(proof.realpaths), phase)
       : null;
     if (
       observed !== undefined &&
@@ -273,11 +388,11 @@ export namespace PluginDescriptorEvaluationCache {
     }
     if (
       currentRealpaths === null ||
-      !sameMap(entry.proof.realpaths, currentRealpaths)
+      !sameMap(proof.realpaths, currentRealpaths)
     )
       return null;
     recordCacheFileUse(file);
-    return entry.evaluation;
+    return evaluation;
   }
 
   /**
@@ -287,8 +402,9 @@ export namespace PluginDescriptorEvaluationCache {
    * taken now: hashing the inputs here would pair the answer with a state it
    * may not have been computed from. An evaluation input without both proofs
    * leaves nothing that could prove the entry later, so nothing is recorded,
-   * and neither is a fingerprint declaration no proof can use, nor the answer
-   * of a descriptor lacking its explicit external-read declaration
+   * and neither is an evaluation that observed a path it does not name as an
+   * input, a fingerprint declaration no proof can use, nor the answer of a
+   * descriptor lacking its explicit external-read declaration
    * (`declaresHostInputReads`). Declaration completeness still depends on the
    * producer; this writer cannot detect omitted reads. The owning runtime must
    * explicitly finish its observations; a partial side channel cannot establish
@@ -306,7 +422,7 @@ export namespace PluginDescriptorEvaluationCache {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Fresh hashing is not used to bless a past answer, and missing or contradictory declaration proof refuses a write rather than compensating with guesses.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain evaluation-time identity, non-persistable inputs, best-effort writing and the caller's default-root authority before the tags.
    * @evidence contracts/portability.md#os-neutral-implementation Native path operations and the shared physical-root marker precede same-directory staging/rename without OS-specific shell publication.
-   * @evidence contracts/performance.md#efficient-algorithms Input path normalization/Set deduplication and declared key/value checks assemble proof without rereading source bytes. Full entry serialization, native root/marker/directory publication, staging write/rename and cleanup still cost path/key/context/record bytes and native queries; copied proof maps and serialized text coexist transiently.
+   * @evidence contracts/performance.md#efficient-algorithms Input path normalization/Set deduplication and declared key/value checks assemble proof without rereading source bytes. The entry names each input once, with only the observations that differ from the usual absent or ordinary file, so its bytes and the parse of every later read grow with the inputs and not with a multiple of them. Serialization, native root/marker/directory publication, staging write/rename and cleanup still cost path/context/record bytes and native queries.
    * @evidence contracts/performance.md#reuse-equivalent-work Recorded evaluation states and producer-declared external content are persisted under the locate key. A declaration conflicting with an observed content value refuses the write; otherwise extra declared content is added without manufacturing a physical observation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Publication transfers the JSON entry to its cache-root owner and finally attempts temporary staging removal. Cleanup errors are tolerated and default pruning has interval/protection/failure limits; explicit roots stay caller-owned. Entry/staging bytes scale with full serialization, with no independent byte/count bound or guaranteed reclamation here.
    */
@@ -320,42 +436,26 @@ export namespace PluginDescriptorEvaluationCache {
       !declaresHostInputReads(evaluation.descriptor)
     )
       return;
-    const hashes: Record<string, string | null> = {};
-    const realpaths: Record<string, string | null> = {};
-    for (const input of new Set(
-      evaluation.inputs.map((input) => path.resolve(input)),
-    )) {
-      if (
-        !Object.prototype.hasOwnProperty.call(
-          evaluation.hostInputHashes,
-          input,
-        ) ||
-        !Object.prototype.hasOwnProperty.call(
-          evaluation.hostInputRealpaths,
-          input,
-        )
-      )
-        return;
-      hashes[input] = evaluation.hostInputHashes[input]!;
-      realpaths[input] = evaluation.hostInputRealpaths[input]!;
-    }
-    const declared = declaredFingerprints(evaluation.descriptor);
-    if (declared === null) return;
-    for (const [input, hash] of Object.entries(declared)) {
-      if (
-        Object.prototype.hasOwnProperty.call(hashes, input) &&
-        hashes[input] !== hash
-      )
-        return;
-      // The descriptor's fingerprint of a file it read itself proves its
-      // content; the physical path is proven only for what the evaluation saw.
-      hashes[input] = hash;
-    }
-    if (Object.keys(hashes).length === 0) return;
-    const entry: IEntry = {
-      evaluation,
+    const inputs = [
+      ...new Set(evaluation.inputs.map((input) => path.resolve(input))),
+    ];
+    if (proofOf({ ...evaluation, inputs }) === null) return;
+    const recorded = new Set(inputs);
+    for (const observations of [
+      evaluation.hostInputHashes,
+      evaluation.hostInputRealpaths,
+    ])
+      if (Object.keys(observations).some((file) => !recorded.has(file))) return;
+    const stored: IEntry = {
+      descriptor: evaluation.descriptor,
       format: FORMAT,
-      proof: { hashes, realpaths },
+      inputs: inputs.map((file) =>
+        inputRow(
+          file,
+          evaluation.hostInputHashes[file]!,
+          evaluation.hostInputRealpaths[file]!,
+        ),
+      ),
     };
     let output = file;
     if (defaultWorkspaceRoot !== undefined) {
@@ -386,7 +486,7 @@ export namespace PluginDescriptorEvaluationCache {
       fs.mkdirSync(path.dirname(output), { recursive: true });
       // Written beside the entry and renamed, so a reader never sees a partial
       // entry that happens to parse.
-      fs.writeFileSync(staging, JSON.stringify(entry), "utf8");
+      fs.writeFileSync(staging, JSON.stringify(stored), "utf8");
       fs.renameSync(staging, output);
     } catch {
       // The cache is an optimization over an evaluation that still works.
@@ -405,15 +505,103 @@ export namespace PluginDescriptorEvaluationCache {
    */
   // Earlier generations could prove a selected file's disappearance as a
   // missing candidate, so their apparently complete proofs are not reusable.
-  const FORMAT = "ttsc-descriptor-evaluation-v8";
+  const FORMAT = "ttsc-descriptor-evaluation-v9";
 
+  /**
+   * The stored form of one evaluation. An evaluation has hundreds of inputs,
+   * most of them absent or their own physical path, so an entry names each
+   * input once. The proof is the inputs and what the descriptor declares, and
+   * is derived from them again instead of being stored beside them.
+   */
   interface IEntry {
-    evaluation: IEvaluation;
+    descriptor: unknown;
     format: string;
-    proof: {
-      hashes: Record<string, string | null>;
-      realpaths: Record<string, string | null>;
+    inputs: InputRow[];
+  }
+
+  /**
+   * One input: `[file]` when it was absent, with neither content nor physical
+   * path; `[file, hash]` when the file is its own physical path; otherwise
+   * `[file, hash, realpath]`.
+   */
+  type InputRow =
+    | [file: string]
+    | [file: string, hash: string | null]
+    | [file: string, hash: string | null, realpath: string | null];
+
+  function inputRow(
+    file: string,
+    hash: string | null,
+    realpath: string | null,
+  ): InputRow {
+    if (realpath === file) return [file, hash];
+    return hash === null && realpath === null ? [file] : [file, hash, realpath];
+  }
+
+  /**
+   * The evaluation an entry of this format stores, or `null` for any other
+   * value.
+   */
+  function parseEntry(value: unknown): IEvaluation | null {
+    if (typeof value !== "object" || value === null) return null;
+    const entry = value as Partial<Record<keyof IEntry, unknown>>;
+    if (entry.format !== FORMAT || !Array.isArray(entry.inputs)) return null;
+    const evaluation: IEvaluation = {
+      descriptor: entry.descriptor,
+      hostInputHashes: {},
+      hostInputRealpaths: {},
+      inputs: [],
+      observationsComplete: true,
     };
+    for (const row of entry.inputs as unknown[]) {
+      if (!Array.isArray(row) || row.length === 0 || row.length > 3)
+        return null;
+      const file: unknown = row[0];
+      const hash: unknown = row.length === 1 ? null : row[1];
+      const realpath: unknown =
+        row.length === 1 ? null : row.length === 2 ? file : row[2];
+      if (typeof file !== "string" || !isState(hash) || !isState(realpath))
+        return null;
+      evaluation.inputs.push(file);
+      evaluation.hostInputHashes[file] = hash;
+      evaluation.hostInputRealpaths[file] = realpath;
+    }
+    return evaluation;
+  }
+
+  /**
+   * Everything that must still hold for an answer to be reused, or `null` when
+   * an input lacks one of its two observations, when the declaration is not one
+   * a proof can use or contradicts an observation, or when nothing is left to
+   * prove.
+   */
+  function proofOf(evaluation: IEvaluation): {
+    hashes: Record<string, string | null>;
+    realpaths: Record<string, string | null>;
+  } | null {
+    const hashes: Record<string, string | null> = {};
+    const realpaths: Record<string, string | null> = {};
+    for (const input of evaluation.inputs) {
+      const hash = evaluation.hostInputHashes[input];
+      const realpath = evaluation.hostInputRealpaths[input];
+      if (hash === undefined || realpath === undefined) return null;
+      hashes[input] = hash;
+      realpaths[input] = realpath;
+    }
+    const declared = declaredFingerprints(evaluation.descriptor);
+    if (declared === null) return null;
+    for (const [input, hash] of Object.entries(declared)) {
+      if (hashes[input] !== undefined && hashes[input] !== hash) return null;
+      // The descriptor's fingerprint of a file it read itself proves its
+      // content; the physical path is proven only for what the evaluation saw.
+      hashes[input] = hash;
+    }
+    return Object.keys(hashes).length === 0 ? null : { hashes, realpaths };
+  }
+
+  /** Whether a stored value is an observation: a text, or `null` when absent. */
+  function isState(value: unknown): value is string | null {
+    return value === null || typeof value === "string";
   }
 
   /**
@@ -436,8 +624,9 @@ export namespace PluginDescriptorEvaluationCache {
   function declaredFingerprints(
     descriptor: unknown,
   ): Record<string, string | null> | null {
-    const declared = (descriptor as { hostInputHashes?: unknown })
-      .hostInputHashes;
+    const declared = (
+      descriptor as { hostInputHashes?: unknown } | null | undefined
+    )?.hostInputHashes;
     if (typeof declared !== "object" || declared === null) return null;
     const output: Record<string, string | null> = {};
     for (const [file, hash] of Object.entries(declared)) {
@@ -446,37 +635,6 @@ export namespace PluginDescriptorEvaluationCache {
       output[path.resolve(file)] = hash;
     }
     return output;
-  }
-
-  function isEntry(value: unknown): value is IEntry {
-    if (typeof value !== "object" || value === null) return false;
-    const entry = value as Partial<IEntry>;
-    const evaluation = entry.evaluation as Partial<IEvaluation> | undefined;
-    return (
-      typeof entry.format === "string" &&
-      typeof entry.proof === "object" &&
-      entry.proof !== null &&
-      isStateMap(entry.proof.hashes) &&
-      isStateMap(entry.proof.realpaths) &&
-      typeof evaluation === "object" &&
-      evaluation !== null &&
-      evaluation.observationsComplete === true &&
-      isStateMap(evaluation.hostInputHashes) &&
-      isStateMap(evaluation.hostInputRealpaths) &&
-      Array.isArray(evaluation.inputs) &&
-      evaluation.inputs.every((input) => typeof input === "string")
-    );
-  }
-
-  function isStateMap(value: unknown): value is Record<string, string | null> {
-    return (
-      typeof value === "object" &&
-      value !== null &&
-      !Array.isArray(value) &&
-      Object.values(value).every(
-        (state) => state === null || typeof state === "string",
-      )
-    );
   }
 
   /**

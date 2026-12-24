@@ -11,6 +11,7 @@ import { compilerSnapshotFailureClassifier } from "../../../../../packages/unplu
 import { createGenerationProofFailures } from "../../../../../packages/unplugin/src/core/transform/generation/createGenerationProofFailures";
 import { recordGenerationProofFailure } from "../../../../../packages/unplugin/src/core/transform/generation/recordGenerationProofFailure";
 import { selectTransformAttemptDisposition } from "../../../../../packages/unplugin/src/core/transform/generation/selectTransformAttemptDisposition";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies coherent compiler output survives a source edit without gaining
@@ -44,7 +45,8 @@ export function test_compiler_snapshot_delivery_preserves_freshness_boundaries()
       },
     },
   };
-  for (const scenario of [
+  const ledger = new TestFailureLedger();
+  const scenarios = [
     "source",
     "project",
     "host-source",
@@ -58,7 +60,8 @@ export function test_compiler_snapshot_delivery_preserves_freshness_boundaries()
     "unknown",
     "unknown-changed",
     "adopted",
-  ] as const) {
+  ] as const;
+  const assertHistory = (scenario: (typeof scenarios)[number]): void => {
     const current = structuredClone(result);
     const failures = createGenerationProofFailures();
     recordGenerationProofFailure(failures, {
@@ -108,7 +111,9 @@ export function test_compiler_snapshot_delivery_preserves_freshness_boundaries()
       moved: 0,
     });
     assert.equal(disposition.kind, admitted ? "accepted" : "retry", scenario);
-  }
+  };
+  for (const scenario of scenarios)
+    ledger.row(scenario, () => assertHistory(scenario));
 
   const native = transformFilesystem(createTtscTransformCache());
   const views: {
@@ -172,7 +177,7 @@ export function test_compiler_snapshot_delivery_preserves_freshness_boundaries()
       },
       admitted: false,
     });
-  for (const scenario of views) {
+  const assertView = (scenario: (typeof views)[number]): void => {
     const current = structuredClone(result);
     TRANSFORM_RESULT_FILESYSTEM.set(current, scenario.view);
     const failures = createGenerationProofFailures(
@@ -193,5 +198,8 @@ export function test_compiler_snapshot_delivery_preserves_freshness_boundaries()
       scenario.admitted,
       scenario.name,
     );
-  }
+  };
+  for (const scenario of views)
+    ledger.row(scenario.name, () => assertView(scenario));
+  ledger.throwIfFailed("a compiler snapshot was admitted wrongly");
 }

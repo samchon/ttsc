@@ -86,7 +86,7 @@ func TestBatchHookRunsOnOneShotCheckAndNotResidentPaths(t *testing.T) {
       cwd:         root,
       tsconfig:    "tsconfig.json",
       pluginsJSON: manifest,
-    }, false)
+    })
     if err != nil || len(diags) != 0 || prog == nil {
       t.Fatalf("resident lsp-serve acquire: prog=%v diags=%v err=%v", prog, diags, err)
     }

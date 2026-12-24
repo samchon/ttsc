@@ -28,10 +28,10 @@ import type { RetireLockDirectoryOperations } from "./RetireLockDirectoryOperati
  *
  * @param source The held generation's directory.
  * @param destination Its tombstone, which a successor's retire can never reuse.
- * @param yieldToPeers Waits once, by the protocol's own polling interval.
- * @param operations Filesystem and platform primitives; the real filesystem and
- *   `process.platform` by default, injectable so the Windows-only probe
- *   branches can be exercised on any host.
+ * @param yieldToPeers Waits once before the next attempt (`createLockPause`).
+ * @param operations Filesystem, clock and platform primitives; the real ones by
+ *   default, injectable so the Windows-only probe branches and the cleanup
+ *   grace can be exercised on any host without waiting.
  * @returns `true` when the generation was retired; `false` when `source` is
  *   reported missing or `destination` is observed occupied. Those outcomes are
  *   treated as peer progress, without proving which actor changed the paths.
@@ -64,8 +64,9 @@ export function retireLockDirectory(
           return false;
         if (!isHeldByPeer(error, source, destination, operations)) throw error;
         if (OwnedSynchronousProcess.cancelled()) {
-          cancelledAt ??= performance.now();
-          if (performance.now() - cancelledAt >= CANCELLED_CLEANUP_GRACE_MS)
+          const now = operations.now();
+          cancelledAt ??= now;
+          if (now - cancelledAt >= CANCELLED_CLEANUP_GRACE_MS)
             throw new Error(
               `ttsc: unable to retire lock generation ${source} after ` +
                 `${CANCELLED_CLEANUP_GRACE_MS}ms of cancelled cleanup contention`,
@@ -162,5 +163,6 @@ const FILESYSTEM_OPERATIONS: RetireLockDirectoryOperations = {
   mkdirSync: (location) => fs.mkdirSync(location),
   rmSync: fs.rmSync,
   existsSync: fs.existsSync,
+  now: () => performance.now(),
   platform: process.platform,
 };

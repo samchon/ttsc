@@ -12,6 +12,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -39,8 +40,16 @@ func (ref *authoredReference) poll(milliseconds int) (bool, error) {
 	if ref.pollResult != nil {
 		return ref.pollResult(milliseconds)
 	}
-	time.Sleep(time.Duration(milliseconds) * time.Millisecond)
+	pass(milliseconds)
 	return false, nil
+}
+
+// pass lets a native slice go by on the clock of the test's bubble.
+func pass(milliseconds int) {
+	if milliseconds > 0 {
+		time.Sleep(time.Duration(milliseconds) * time.Millisecond)
+		synctest.Wait()
+	}
 }
 
 func (ref *authoredReference) close() error {
@@ -71,7 +80,7 @@ func authoredRequest(id, operation string, values map[string]any) string {
 // @evidence contracts/testing.md#behavioral-verification Runs the actual decoder/session protocol, wait and enrollment operations with fixture-owned references; interrupted polls preserve completed observations and request identity, no genuine failure reports retired true, and acquired references release once.
 // @evidence contracts/testing.md#independent-expectations Authored UUIDs and request fields prescribe allowed sessions/targets. Explicit factory, polling and close errors prescribe failure independently of the dispatcher. Scripted EINTR is an incomplete observation; subsequent literal results, real cancellation and elapsed original budget decide the expected result, not an actual delivered OS signal.
 // @evidence contracts/testing.md#distinguishing-cases Invalid protocol authority, genuine backend/release errors and close/EOF cancellation remain failures. Single/repeated/wrapped EINTR precede completed live/retired polls, cancelled zero/positive waits and original budget expiration; enrollment and waited response retain the same reference and target identity.
-// @evidence contracts/testing.md#execution-ownership Executes the test-only protocol directly in this Go test process; the separate native primitive case owns real OS references and SDK consumers stay in E2E.
+// @evidence contracts/testing.md#execution-ownership Executes the test-only protocol directly in this Go test process, with every timed wait in a synctest bubble; the separate native primitive case owns real OS references and SDK consumers stay in E2E.
 func TestProtocolRejectsUnknownLifetimeAuthority(t *testing.T) {
 	acquire := authoredRequest(firstID, "acquire", map[string]any{"pid": 1})
 	closing := authoredRequest(secondID, "close", nil)
@@ -141,42 +150,41 @@ func TestProtocolRejectsUnknownLifetimeAuthority(t *testing.T) {
 	for _, termination := range []struct{ eof, interrupted bool }{
 		{false, false}, {true, false}, {false, true}, {true, true},
 	} {
-		input, writer := io.Pipe()
-		ref := &authoredReference{polling: make(chan struct{})}
-		if termination.interrupted {
-			ref.pollResult = func(milliseconds int) (bool, error) {
-				time.Sleep(time.Duration(milliseconds) * time.Millisecond)
-				return false, syscall.EINTR
+		synctest.Test(t, func(t *testing.T) {
+			input, writer := io.Pipe()
+			ref := &authoredReference{polling: make(chan struct{})}
+			if termination.interrupted {
+				ref.pollResult = func(milliseconds int) (bool, error) {
+					pass(milliseconds)
+					return false, syscall.EINTR
+				}
 			}
-		}
-		output := &protocolOutput{events: make(chan map[string]any, 16)}
-		done := make(chan error, 1)
-		go func() { done <- serve(input, output, testNonce, func(int) (reference, error) { return ref, nil }) }()
-		<-output.events // ready
-		_, _ = io.WriteString(writer, acquire)
-		<-output.events // acquired
-		_, _ = io.WriteString(writer, authoredRequest(secondID, "wait", map[string]any{"targetId": firstID, "timeoutMs": 5000}))
-		<-ref.polling
-		if termination.eof {
-			_ = writer.Close()
-		} else {
-			_, _ = io.WriteString(writer, authoredRequest(thirdID, "close", nil))
-		}
-		select {
-		case err := <-done:
-			if err != nil || ref.released.Load() != 1 {
+			output := &protocolOutput{events: make(chan map[string]any, 16)}
+			done := make(chan error, 1)
+			go func() { done <- serve(input, output, testNonce, func(int) (reference, error) { return ref, nil }) }()
+			<-output.events // ready
+			_, _ = io.WriteString(writer, acquire)
+			<-output.events // acquired
+			_, _ = io.WriteString(writer, authoredRequest(secondID, "wait", map[string]any{"targetId": firstID, "timeoutMs": 5000}))
+			<-ref.polling
+			if termination.eof {
+				_ = writer.Close()
+			} else {
+				_, _ = io.WriteString(writer, authoredRequest(thirdID, "close", nil))
+			}
+			if err := <-done; err != nil || ref.released.Load() != 1 {
 				t.Fatalf("pending close: %v release=%d", err, ref.released.Load())
 			}
-		case <-t.Context().Done():
-			t.Fatal("owning test cancelled before original wait joined")
+			_ = writer.Close()
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		started := time.Now()
+		retired, err := waitOriginal(context.Background(), &authoredReference{}, 50)
+		if err != nil || retired || time.Since(started) != 50*time.Millisecond {
+			t.Fatalf("elapsed wait manufactured retirement after %s: %v %v", time.Since(started), retired, err)
 		}
-		_ = writer.Close()
-	}
-	ref := &authoredReference{}
-	retired, err := waitOriginal(context.Background(), ref, 1)
-	if err != nil || retired {
-		t.Fatalf("elapsed wait manufactured retirement: %v %v", retired, err)
-	}
+	})
 	t.Run("interrupted original observations", func(t *testing.T) {
 		backend := errors.New("authored backend failure")
 		for name, steps := range map[string][]waitResult{
@@ -242,21 +250,23 @@ func TestProtocolRejectsUnknownLifetimeAuthority(t *testing.T) {
 				t.Fatalf("interrupted cancellation: retired=%v error=%v calls=%d", retired, err, calls)
 			}
 		}
-		calls := 0
-		ref = &authoredReference{pollResult: func(int) (bool, error) {
-			calls++
-			if calls == 1 {
-				time.Sleep(3 * time.Millisecond)
-				return false, syscall.EINTR
+		synctest.Test(t, func(t *testing.T) {
+			calls := 0
+			ref := &authoredReference{pollResult: func(int) (bool, error) {
+				calls++
+				if calls == 1 {
+					pass(3)
+					return false, syscall.EINTR
+				}
+				return true, nil
+			}}
+			retired, err := waitOriginal(context.Background(), ref, 1)
+			if retired || err != nil || calls != 1 {
+				t.Fatalf("interruption reset original budget: retired=%v error=%v calls=%d", retired, err, calls)
 			}
-			return true, nil
-		}}
-		retired, err = waitOriginal(context.Background(), ref, 1)
-		if retired || err != nil || calls != 1 {
-			t.Fatalf("interruption reset original budget: retired=%v error=%v calls=%d", retired, err, calls)
-		}
-		calls = 0
-		ref = &authoredReference{pollResult: func(milliseconds int) (bool, error) {
+		})
+		calls := 0
+		ref := &authoredReference{pollResult: func(milliseconds int) (bool, error) {
 			if milliseconds <= 0 || milliseconds > 20 {
 				t.Fatalf("positive wait lost its native slice: %d", milliseconds)
 			}
@@ -266,7 +276,7 @@ func TestProtocolRejectsUnknownLifetimeAuthority(t *testing.T) {
 			}
 			return true, nil
 		}}
-		retired, err = waitOriginal(context.Background(), ref, 5000)
+		retired, err := waitOriginal(context.Background(), ref, 5000)
 		if !retired || err != nil || calls != 2 {
 			t.Fatalf("interrupted positive retirement: retired=%v error=%v calls=%d", retired, err, calls)
 		}

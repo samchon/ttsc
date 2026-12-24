@@ -44,7 +44,7 @@ func TestEmitWithPluginTransformerDistinctProgramsConcurrently(t *testing.T) {
   for index, project := range projects {
     root := t.TempDir()
     writeProjectFile(t, root, "tsconfig.json", fmt.Sprintf(`{
-  "compilerOptions": { "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
   "files": [%s]
 }
 `, `"`+strings.Join(filesList(files), `", "`)+`"`))

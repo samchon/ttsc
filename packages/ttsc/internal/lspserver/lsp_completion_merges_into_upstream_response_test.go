@@ -97,8 +97,8 @@ func TestLSPCompletionMergesIntoUpstreamResponse(t *testing.T) {
 //
 // @evidence contracts/testing.md#behavioral-verification An upstream error response is returned byte for byte, and merging no items leaves the body unchanged.
 // @evidence contracts/testing.md#independent-expectations The expected output is the input body itself.
-// @evidence contracts/testing.md#distinguishing-cases An error body and an empty contribution are the two cases that must not be rewritten.
-// @evidence contracts/testing.md#execution-ownership This Go unit invokes the actual package-local merge function on two authored JSON bodies and compares returned bytes to each original. It substitutes no seam and creates no directory or sidecar; no upstream compiler, editor, process or product host runs. The changing merge cases are owned by TestLSPCompletionMergesIntoUpstreamResponse.
+// @evidence contracts/testing.md#distinguishing-cases An error body, an empty contribution, an unknown list default and a merged format default must not be rewritten.
+// @evidence contracts/testing.md#execution-ownership This Go unit invokes the actual package-local merge function on authored JSON bodies and compares returned bytes to each original. It substitutes no seam and creates no directory or sidecar; no upstream compiler, editor, process or product host runs. The changing merge cases are owned by TestLSPCompletionMergesIntoUpstreamResponse.
 func TestLSPCompletionLeavesUpstreamErrorsAlone(t *testing.T) {
   body := `{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"boom"}}`
   if got := string(mergeCompletionResponse([]byte(body), []LSPCompletionItem{{Insert: "x"}})); got != body {
@@ -109,6 +109,18 @@ func TestLSPCompletionLeavesUpstreamErrorsAlone(t *testing.T) {
   plain := `{"jsonrpc":"2.0","id":1,"result":[]}`
   if got := string(mergeCompletionResponse([]byte(plain), nil)); got != plain {
     t.Errorf("an empty contribution rewrote the body:\n%s", got)
+  }
+
+  // A list default this host does not know, or one merged into every item, could
+  // change what a plugin item inserts.
+  for _, list := range []string{
+    `{"itemDefaults":{"futureDefault":1},"items":[]}`,
+    `{"itemDefaults":{"insertTextFormat":2},"applyKind":{"insertTextFormat":2},"items":[]}`,
+  } {
+    body := `{"jsonrpc":"2.0","id":1,"result":` + list + `}`
+    if got := string(mergeCompletionResponse([]byte(body), []LSPCompletionItem{{Insert: "x"}})); got != body {
+      t.Errorf("a list with an unusable default was rewritten:\n%s", got)
+    }
   }
 }
 

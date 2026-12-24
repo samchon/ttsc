@@ -4,6 +4,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import { CompilerLine } from "../../../../../../packages/ttsc/lib/plugin/internal/source/CompilerLine.js";
 import { CompilerTarget } from "../../../../../../packages/ttsc/lib/plugin/internal/source/CompilerTarget.js";
 import { FixtureFiles } from "../../FixtureFiles";
 import { resolveGraphLauncher, resolveTtscgraphBinary } from "./ttsgraph";
@@ -64,13 +65,18 @@ function prepare(coordinates?: TargetCoordinates | PackedCoordinates) {
   // Two installations of the built @ttsc/graph: one beside its platform
   // package holding a real native copy, one without that package. Neither the
   // target projects nor the launcher's working directory hold a producer, so
-  // only the installation can supply one.
+  // only the installation can supply one. The second also lacks what only the
+  // MCP server loads, so a command or loader that reaches for it cannot start
+  // (samchon/ttsc#2691).
   const installation = TestProject.tmpdir("ttscgraph-installation-");
   const missingInstallation = TestProject.tmpdir(
     "ttscgraph-uninstalled-graph-",
   );
   const installed = installGraph(installation);
-  const missing = installGraph(missingInstallation);
+  const missing = installGraph(missingInstallation, [
+    "@modelcontextprotocol/sdk",
+    "@typia/mcp",
+  ]);
   const platform = `${process.platform}-${process.arch}`;
   const platformDir = path.join(
     installation,
@@ -83,7 +89,7 @@ function prepare(coordinates?: TargetCoordinates | PackedCoordinates) {
   // batch's, uses the workspace compiler catalog.
   const line = packed
     ? CompilerTarget.resolve(root, {})
-    : CompilerTarget.lineOf(
+    : CompilerLine.of(
         (
           require_(
             path.join(
@@ -168,11 +174,11 @@ function prepare(coordinates?: TargetCoordinates | PackedCoordinates) {
 
 /**
  * Lay out an installed `@ttsc/graph` under `directory`: a copy of the built
- * package and links to the dependencies it loads. The copy is a real directory,
- * so Node module resolution for its platform package starts from the
- * installation rather than from the checkout.
+ * package and links to the dependencies it loads, except the `absent` ones. The
+ * copy is a real directory, so Node module resolution for its platform package
+ * starts from the installation rather than from the checkout.
  */
-function installGraph(directory: string) {
+function installGraph(directory: string, absent: readonly string[] = []) {
   const source = path.dirname(require_.resolve("@ttsc/graph/package.json"));
   const target = path.join(directory, "node_modules", "@ttsc", "graph");
   fs.mkdirSync(target, { recursive: true });
@@ -191,6 +197,7 @@ function installGraph(directory: string) {
     ...manifest.dependencies,
     ...manifest.peerDependencies,
   })) {
+    if (absent.includes(name)) continue;
     const link = path.join(directory, "node_modules", ...name.split("/"));
     fs.mkdirSync(path.dirname(link), { recursive: true });
     fs.symlinkSync(

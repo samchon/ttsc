@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The Go unit owns temporary config/response/package files and direct/resident Programs; restored environment channels select real upstream parsing. A marker checks that no mapper protocol method ran; this case does not certify external process startup/joins or an installed consumer.
 func TestLSPMapperPermissionReachesDirectAndResidentLoads(t *testing.T) {
   root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noEmit":true,"target":"ESNext","module":"Preserve","moduleResolution":"bundler"},"contentMappers":[{"package":"unused-mapper","extensions":[".data"]}],"files":["main.ts","query.data"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"noEmit":true,"target":"ESNext","module":"Preserve","moduleResolution":"bundler"},"contentMappers":[{"package":"unused-mapper","extensions":[".data"]}],"files":["main.ts","query.data"]}`)
   writeFile(t, filepath.Join(root, "main.ts"), "export const value = 1;\n")
   writeFile(t, filepath.Join(root, "query.data"), "export const mapped: number = 1;\n")
   marker := filepath.Join(root, "node_modules", "unused-mapper", "mapper-used")
@@ -67,23 +67,23 @@ func TestLSPMapperPermissionReachesDirectAndResidentLoads(t *testing.T) {
   cache := newResidentProgramCache()
   defer cache.invalidate()
   opts := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json"}
-  first, diagnostics, _, err := cache.acquire(opts, false)
+  first, diagnostics, _, err := cache.acquire(opts)
   if err != nil || len(diagnostics) != 0 || first == nil {
     t.Fatalf("resident grant: %v / %v", err, diagnostics)
   }
   _ = os.Remove(marker)
-  again, _, _, err := cache.acquire(opts, false)
+  again, _, _, err := cache.acquire(opts)
   if err != nil || again != first {
     t.Fatal("unchanged permission did not reuse its Program")
   }
   writeFile(t, filepath.Join(root, "args.rsp"), "--strict false\n")
-  changed, diagnostics, _, err := cache.acquire(opts, false)
+  changed, diagnostics, _, err := cache.acquire(opts)
   if err != nil || len(diagnostics) != 0 || changed == nil || changed == first {
     t.Fatalf("changed response file reused its Program: %v / %v", err, diagnostics)
   }
   _ = os.Remove(marker)
   t.Setenv(tsgoArgsEnv, `["--runExternalCode","false","@args.rsp"]`)
-  denied, diagnostics, _, err := cache.acquire(opts, false)
+  denied, diagnostics, _, err := cache.acquire(opts)
   if denied != nil {
     diagnostics = append(diagnostics, denied.programDiagnostics()...)
   }

@@ -6,7 +6,6 @@ import { projectConsumerRoots } from "../compiler/internal/project/projectConsum
 import { resolveProjectIdentity } from "../compiler/internal/project/resolveProjectIdentity";
 import { resolveBinary } from "../compiler/internal/resolveBinary";
 import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvironment";
-import { ConfigJsonText } from "../internal/ConfigJsonText";
 import { E2ETrace } from "../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../internal/OwnedSynchronousProcess";
 import { TrustedNodeOptions } from "../internal/TrustedNodeOptions";
@@ -20,7 +19,10 @@ import { CapabilityResolutionFormat } from "./internal/CapabilityResolutionForma
 import type { ITtscCapabilityResolutionEntry } from "./internal/ITtscCapabilityResolutionEntry";
 import { loadProjectPlugins } from "./internal/load/loadProjectPlugins";
 import { readCapabilityResolution } from "./internal/readCapabilityResolution";
+import { PluginBuildEnvironmentReadings } from "./internal/source/PluginBuildEnvironmentReadings";
 import { PluginContentIdentities } from "./internal/source/PluginContentIdentities";
+import type { processPluginBuildEnvironment } from "./internal/source/processPluginBuildEnvironment";
+import { ttscBuildLabel } from "./internal/source/ttscBuildLabel";
 import { writeCapabilityResolution } from "./internal/writeCapabilityResolution";
 
 /**
@@ -84,6 +86,9 @@ export function resolveCapabilityPlugins(options: {
  * eligibility and publication branches; it adds no authority probe and is not
  * itself a freshness proof.
  *
+ * @param options Which capability of which project.
+ * @param scope Environment and native helper locator, those of this process by
+ *   default.
  * @evidence contracts/common.md#principled-implementation Successful selection preserves the complete configured manifest and opt-in context; missing tools and caught load/publication failures produce degraded results. Dependent reuse requires the recorded input/build projections and authority checks, subject to producer declarations and sequential observation limits.
  * @evidence contracts/common.md#clear-and-simple-design One owner combines discovery and cache acceptance, exposing only selected plugins, outcome and an opaque validity query to downstream consumers.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unproved or unavailable empty answers are never reusable success; consumers do not reconstruct a partial resolver or bypass descriptor-read declarations.
@@ -93,16 +98,19 @@ export function resolveCapabilityPlugins(options: {
  * @evidence contracts/performance.md#reuse-equivalent-work Persistent identity includes project/product version/environment/runtime authority and recorded input/source states. Callback equality compares the accepted serialized generation after current checks; it relies on producer declarations and non-atomic observation premises, not detection of every possible external read.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A reusable result's closure retains serialized proof, captured selector/path strings and authority values while selected entries carry manifest/context text; consumers own release and no independent population/byte ceiling is imposed. Discovery/proof observers own transient processes/files and their cleanup attempts, with no live evaluator intentionally retained in the result. Default disk pruning is subject to its own protection/interval/failure policy and explicit roots remain caller-owned.
  */
-export function resolveCapabilityPluginResolution(options: {
-  /** Capability name that selected sidecars must explicitly declare true. */
-  capability: string;
+export function resolveCapabilityPluginResolution(
+  options: {
+    /** Capability name that selected sidecars must explicitly declare true. */
+    capability: string;
 
-  /** Invocation directory for native project/config resolution. */
-  cwd?: string;
+    /** Invocation directory for native project/config resolution. */
+    cwd?: string;
 
-  /** Explicit config relative to cwd, or the resolver's default discovery. */
-  tsconfig?: string;
-}): ITtscCapabilityPluginResolution {
+    /** Explicit config relative to cwd, or the resolver's default discovery. */
+    tsconfig?: string;
+  },
+  scope: ICapabilityScope = { binary: resolveBinary, env: process.env },
+): ITtscCapabilityPluginResolution {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   // Discovery and an explicit local tsconfig can select different files from
   // the same cwd. NUL cannot occur in a filename, so this discovery key cannot
@@ -110,8 +118,17 @@ export function resolveCapabilityPluginResolution(options: {
   const tsconfig = options.tsconfig ?? DISCOVERED_CONFIG;
   const roots = capabilityConsumerRoots(cwd, tsconfig);
   return OwnedSynchronousProcess.withProjectRoots(roots ?? [], () =>
-    resolveWithinProject(options, cwd, tsconfig, roots),
+    resolveWithinProject(options, cwd, tsconfig, roots, scope),
   );
+}
+
+/** What a resolution takes from its process. */
+interface ICapabilityScope {
+  /** Locates the native helper of this installation. */
+  binary: () => ReturnType<typeof resolveBinary>;
+
+  /** Environment of the resolution and of everything it starts. */
+  env: NodeJS.ProcessEnv;
 }
 
 /** Preserve the selected config boundary before probing any runtime. */
@@ -138,18 +155,25 @@ function resolveWithinProject(
   cwd: string,
   tsconfig: string,
   roots: readonly string[] | undefined,
+  scope: ICapabilityScope,
 ): ITtscCapabilityPluginResolution {
   // WARNING (#1725): every lookup proved the runtime by streaming it, and a hit
   // proved the plugin sources and the whole GOROOT by their bytes, in each
   // process. One store of the project's plugin cache serves every proof of
   // this resolution, opened only once the runtime may be cached at all.
-  const identities = capabilityRecordStore(cwd);
+  const { env } = scope;
+  // An upgrade or a patch of ttsc can change what discovery finds, so an entry
+  // written by another build is not this build's answer.
+  const version = ttscBuildLabel();
+  const identities = capabilityRecordStore(cwd, env);
   const runtimeProved =
-    roots !== undefined && capabilityRuntimeAuthorityComplete(cwd, identities);
+    roots !== undefined &&
+    capabilityRuntimeAuthorityComplete(cwd, identities, env);
   const authority = runtimeProved
     ? CapabilityResolutionFormat.resolutionFile({
         cwd,
         tsconfig,
+        env,
         identities: identities(),
       })
     : null;
@@ -160,7 +184,9 @@ function resolveWithinProject(
           file: authority,
           tsconfig,
           version,
+          env,
           identities: identities(),
+          readEnvironment: buildEnvironmentReader(cwd, env),
         })
       : null;
   E2ETrace.capabilityResolution("lookup", {
@@ -179,15 +205,17 @@ function resolveWithinProject(
       tsconfig,
       authority,
       identities,
+      env,
     );
 
-  const binary = resolveBinary();
+  const binary = scope.binary();
   if (binary === null || binary === undefined)
     return CapabilityPluginResult.unavailable();
   return CapabilityPluginResult.fromTask(() => {
     const loaded = loadProjectPlugins({
       binary,
       cwd: options.cwd,
+      env,
       tsconfig: options.tsconfig,
     });
     // The manifest carries every configured plugin, not only the declaring one.
@@ -243,6 +271,7 @@ function resolveWithinProject(
         CapabilityResolutionFormat.resolutionFile({
           cwd,
           tsconfig,
+          env,
           identities: identities(),
         }) === authority) &&
       loaded.descriptorReadsDeclared &&
@@ -255,7 +284,9 @@ function resolveWithinProject(
               tsconfig,
               version,
               expectedAuthority: authority,
+              env,
               identities: identities(),
+              readEnvironment: buildEnvironmentReader(cwd, env),
             },
             answer,
           )
@@ -295,6 +326,7 @@ function resolveWithinProject(
           tsconfig,
           authority,
           identities,
+          env,
         );
   });
 }
@@ -307,6 +339,7 @@ function resolveWithinProject(
  */
 function capabilityRecordStore(
   cwd: string,
+  env: NodeJS.ProcessEnv,
 ): () => PluginContentIdentities.Store | undefined {
   let opened = false;
   let store: PluginContentIdentities.Store | undefined;
@@ -315,11 +348,26 @@ function capabilityRecordStore(
       opened = true;
       store = PluginContentIdentities.open({
         projectRoot: cwd,
-        env: process.env,
+        env,
       });
     }
     return store;
   };
+}
+
+/**
+ * The reader of the Go environment a build of this resolution is keyed on,
+ * which is the resolution's own environment, like that of the load it proves.
+ */
+function buildEnvironmentReader(
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+): typeof processPluginBuildEnvironment {
+  return (directory, refresh, projectRoot) =>
+    PluginBuildEnvironmentReadings.read(directory, refresh, projectRoot, {
+      cwd: () => cwd,
+      env,
+    });
 }
 
 /**
@@ -328,20 +376,22 @@ function capabilityRecordStore(
  * A direct hook-capable Node executable selects itself for both direct and ttsx
  * evaluation. Bun, wrappers and untrusted or unobservable startup preloads
  * introduce additional authorities that this cache format does not observe, so
- * they are not reused. Trusted `--require`/`-r` preloads (`TrustedNodeOptions`)
- * are admitted and keyed by their observed `require.cache` `module.children`
- * graph digests alongside `NODE_OPTIONS` and `TTSC_CACHE_TRUSTED_PRELOADS`. The
- * caller vouches for the graph's stability during execution and for inputs
- * outside it. Native environment-name lookup preserves Windows aliases on
- * direct and worker calls. POSIX names remain case-sensitive. Private tracing
- * reports this operation's existing decision and preserves short-circuited
- * comparisons as unobserved, without repeating native queries.
+ * they are not reused. `NODE_OPTIONS` that load no code are admitted by their
+ * text. Trusted `--require`/`-r` preloads (`TrustedNodeOptions`) are admitted
+ * and keyed by their observed `require.cache` `module.children` graph digests
+ * alongside `NODE_OPTIONS` and `TTSC_CACHE_TRUSTED_PRELOADS`. The caller
+ * vouches for the graph's stability during execution and for inputs outside it.
+ * Native environment-name lookup preserves Windows aliases on direct and worker
+ * calls. POSIX names remain case-sensitive. Private tracing reports this
+ * operation's existing decision and preserves short-circuited comparisons as
+ * unobserved, without repeating native queries.
  */
 function capabilityRuntimeAuthorityComplete(
   cwd: string,
   identities: () => PluginContentIdentities.Store | undefined,
+  env: NodeJS.ProcessEnv,
 ): boolean {
-  if (TrustedNodeOptions.key({ cwd, env: process.env, identities }) === null) {
+  if (TrustedNodeOptions.key({ cwd, env, identities }) === null) {
     E2ETrace.capabilityResolution("runtime-authority", {
       cwd,
       proved: false,
@@ -350,8 +400,7 @@ function capabilityRuntimeAuthorityComplete(
     return false;
   }
   const runtime =
-    SidecarEnvironment.read(process.env, "TTSC_NODE_BINARY") ??
-    process.execPath;
+    SidecarEnvironment.read(env, "TTSC_NODE_BINARY") ?? process.execPath;
   if (!path.isAbsolute(runtime)) {
     E2ETrace.capabilityResolution("runtime-authority", {
       cwd,
@@ -365,7 +414,7 @@ function capabilityRuntimeAuthorityComplete(
     let runtimeProved = false;
     const capabilities = javascriptRuntimeCapabilities(
       runtime,
-      process.env,
+      env,
       cwd,
       identities(),
       (proved) => {
@@ -410,6 +459,7 @@ function resolved(
   tsconfig: string,
   authority: string | null,
   identities: () => PluginContentIdentities.Store | undefined,
+  env: NodeJS.ProcessEnv,
 ): ITtscCapabilityPluginResolution {
   const proof = JSON.stringify(entry);
   return {
@@ -420,10 +470,11 @@ function resolved(
         if (roots === undefined) return false;
         return OwnedSynchronousProcess.withProjectRoots(roots, () => {
           if (
-            !capabilityRuntimeAuthorityComplete(cwd, identities) ||
+            !capabilityRuntimeAuthorityComplete(cwd, identities, env) ||
             CapabilityResolutionFormat.resolutionFile({
               cwd,
               tsconfig,
+              env,
               identities: identities(),
             }) !== authority
           )
@@ -432,8 +483,10 @@ function resolved(
             cwd,
             file: authority,
             tsconfig,
-            version,
+            version: ttscBuildLabel(),
+            env,
             identities: identities(),
+            readEnvironment: buildEnvironmentReader(cwd, env),
           });
           return current !== null && JSON.stringify(current) === proof;
         });
@@ -447,24 +500,3 @@ function resolved(
 }
 
 const DISCOVERED_CONFIG = "\0discovered";
-
-/**
- * This build, as the resolution cache's key material.
- *
- * A ttsc upgrade can change what discovery finds — a new descriptor field, a
- * different resolution order — so an entry written by another build is not this
- * build's answer.
- */
-const version = ((): string => {
-  try {
-    const manifest = ConfigJsonText.parse(
-      fs.readFileSync(
-        path.resolve(__dirname, "..", "..", "package.json"),
-        "utf8",
-      ),
-    ) as { version?: unknown };
-    return typeof manifest.version === "string" ? manifest.version : "0.0.0";
-  } catch {
-    return "0.0.0";
-  }
-})();

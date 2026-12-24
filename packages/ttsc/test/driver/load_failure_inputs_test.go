@@ -61,7 +61,7 @@ func TestLoadFailureRetainsObservedRecoveryInputs(t *testing.T) {
     t.Fatalf("missing argument read: %#v", read)
   }
   writeProjectFile(t, root, "main.rsp", "@nested.rsp\n")
-  writeProjectFile(t, root, "missing.json", `{"compilerOptions":{"strict":true}}`)
+  writeProjectFile(t, root, "missing.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true}}`)
   calls = 0
   program, diags, err = driver.LoadProgram(root, "tsconfig.json", options)
   if err != nil || program == nil || len(diags) != 0 || calls != 0 {

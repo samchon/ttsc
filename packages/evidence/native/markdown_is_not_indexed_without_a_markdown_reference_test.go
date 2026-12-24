@@ -21,8 +21,8 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestMarkdownIsNotIndexedWithoutAMarkdownReference is a Go unit entry beside the owning evidence package. The repository Go runner executes it in the native test process; fixtures and direct rule calls exercise portable operations without installing a consumer or building a producer.
  */
 func TestMarkdownIsNotIndexedWithoutAMarkdownReference(t *testing.T) {
-  root := writeInventoryFixture(t, "docs/spec.md", "## Pricing {#pricing}\n")
-  inventories, problems := loadMarkdownInventories(root, decodeInventoryConfig(t, root, `{"claims":[{
+  project := newMemoryProject("", map[string]string{"docs/spec.md": "## Pricing {#pricing}\n"})
+  inventories, problems := loadMarkdownInventories(project.root, project.config(t, `{"claims":[{
     "type":"typescript",
     "files":["src/**"],
     "reference":{"type":"typescript","files":["src/**"]}

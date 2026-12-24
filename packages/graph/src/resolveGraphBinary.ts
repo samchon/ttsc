@@ -1,3 +1,5 @@
+import { GraphHost } from "./internal/GraphHost";
+import type { IGraphHost } from "./internal/IGraphHost";
 import { InstalledGraphBinary } from "./internal/InstalledGraphBinary";
 
 /**
@@ -36,6 +38,12 @@ import { InstalledGraphBinary } from "./internal/InstalledGraphBinary";
 export function resolveGraphBinary(
   env: NodeJS.ProcessEnv = process.env,
   cwd?: string,
+  target: Pick<IGraphHost, "platform" | "arch"> = GraphHost.NATIVE,
 ): string | null {
-  return InstalledGraphBinary.resolve(env, __filename, cwd ?? process.cwd());
+  return InstalledGraphBinary.resolve(
+    env,
+    __filename,
+    cwd ?? process.cwd(),
+    target,
+  );
 }

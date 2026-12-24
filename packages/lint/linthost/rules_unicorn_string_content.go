@@ -21,6 +21,7 @@ import (
   "encoding/json"
   "fmt"
   "regexp"
+  "slices"
   "sort"
   "strconv"
   "strings"
@@ -90,7 +91,7 @@ func (unicornStringContent) Check(ctx *Context, root *shimast.Node) {
     return
   }
   source := ctx.File.Text()
-  for _, target := range collectUnicornStringContentTargets(root, options.selectors) {
+  for _, target := range collectUnicornStringContentTargets(ctx, options.selectors) {
     checkUnicornStringContentNode(ctx, source, target, options.patterns)
   }
 }
@@ -339,19 +340,17 @@ func parseUnicornStringContentSelectors(raw json.RawMessage) ([]*astSelector, er
 // target (upstream's `Literal` + `TemplateElement` listener); with selectors
 // only selected nodes of those shapes are, each checked once even when
 // multiple selectors reach it.
-func collectUnicornStringContentTargets(root *shimast.Node, selectors []*astSelector) []*shimast.Node {
+func collectUnicornStringContentTargets(ctx *Context, selectors []*astSelector) []*shimast.Node {
   targets := make([]*shimast.Node, 0)
   if len(selectors) == 0 {
-    walkDescendants(root, func(node *shimast.Node) {
-      if isUnicornStringContentTarget(node) {
-        targets = append(targets, node)
-      }
+    forEachFileNodeOf(ctx, unicornStringContentKinds, func(node *shimast.Node) {
+      targets = append(targets, node)
     })
     return targets
   }
   seen := make(map[*shimast.Node]struct{})
   for _, selector := range selectors {
-    for _, match := range matchASTSelector(root, selector) {
+    for _, match := range matchASTSelector(ctx, selector) {
       if !isUnicornStringContentTarget(match) {
         continue
       }
@@ -368,23 +367,20 @@ func collectUnicornStringContentTargets(root *shimast.Node, selectors []*astSele
   return targets
 }
 
-// isUnicornStringContentTarget mirrors upstream's target node types: ESTree
+// unicornStringContentKinds mirrors upstream's target node types: ESTree
 // `Literal` (only string literals can carry a string value) and
 // `TemplateElement` (TemplateHead/Middle/Tail plus the quasi of a
 // no-substitution template).
+var unicornStringContentKinds = []shimast.Kind{
+  shimast.KindStringLiteral,
+  shimast.KindNoSubstitutionTemplateLiteral,
+  shimast.KindTemplateHead,
+  shimast.KindTemplateMiddle,
+  shimast.KindTemplateTail,
+}
+
 func isUnicornStringContentTarget(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindStringLiteral,
-    shimast.KindNoSubstitutionTemplateLiteral,
-    shimast.KindTemplateHead,
-    shimast.KindTemplateMiddle,
-    shimast.KindTemplateTail:
-    return true
-  }
-  return false
+  return node != nil && slices.Contains(unicornStringContentKinds, node.Kind)
 }
 
 func checkUnicornStringContentNode(
@@ -590,8 +586,9 @@ func unicornStringContentLiteralEdits(source string, node *shimast.Node, fixed s
     if quote == '"' {
       entity = "&quot;"
     }
-    text := string(quote) + strings.ReplaceAll(fixed, string(quote), entity) + string(quote)
-    return []TextEdit{{Pos: start, End: end, Text: text}}
+    // An ampersand of the value would start an entity of its own.
+    text := strings.NewReplacer("&", "&amp;", string(quote), entity).Replace(fixed)
+    return []TextEdit{{Pos: start, End: end, Text: string(quote) + text + string(quote)}}
   }
   return []TextEdit{{Pos: start, End: end, Text: escapeString(fixed, quote)}}
 }

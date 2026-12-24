@@ -1,1 +1,1 @@
-{"compilerOptions":{"target":"es2020","module":"commonjs","outDir":"lib","declaration":true},"files":["index.ts"]}
+{"compilerOptions":{"lib":["es5"],"target":"es2020","module":"commonjs","outDir":"lib","declaration":true},"files":["index.ts"]}

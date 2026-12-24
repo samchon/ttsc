@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { unresolvedImportPlaces } from "../../../../../packages/ttsc/src/launcher/internal/watch/unresolvedImportPlaces";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies the places a watch waits at are read from the trace the pinned
+ * compiler really writes.
+ *
+ * The recorded trace is held against the compiler by the Go unit
+ * `resolution_trace_keeps_its_sentences`, so a sentence that a new compiler
+ * words differently fails there, and this case fails with the updated record
+ * until the reader follows it (samchon/ttsc#2231).
+ *
+ * 1. Lay the recorded trace over a real tree of the same shape. Require the
+ *    missing files, directories and manifest of the unresolved imports, and
+ *    nothing of the resolved one or above the project's tree.
+ * 2. Read an unresolved type reference directive beside a directory of its name:
+ *    the directory counts only when it came after the run began. Read a missing
+ *    extended config.
+ * 3. Require the declarations a JavaScript package lacks, unless its script is a
+ *    member of the Program.
+ * 4. Read the recorded errors of missing references, printed from the project's
+ *    directory and from the one above: exactly the named files are awaited, the
+ *    listed extensions of a bare name, and the configuration a directory would
+ *    hold (samchon/ttsc#2395).
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production reader reads a whole trace beside the files it names.
+ * @evidence contracts/testing.md#independent-expectations The places follow from the authored tree: what a developer would create to repair each import.
+ * @evidence contracts/testing.md#distinguishing-cases A resolved import, a missing file, a missing directory, a missing package, a package without an entry and one without declarations.
+ * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned tree; no compiler starts.
+ */
+export function test_unresolved_import_places_follow_the_compilers_trace(): void {
+  const base = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-trace-"),
+  );
+  const at = (...parts: string[]): string => path.join(base, ...parts);
+  for (const [name, text] of [
+    ["project/tsconfig.json", "{}"],
+    ["project/src/main.ts", ""],
+    ["project/src/present.ts", ""],
+    ["shared/other.ts", ""],
+    ["node_modules/broken-package/package.json", "{}\n"],
+    ["node_modules/untyped-package/index.js", "module.exports = {};\n"],
+    ["node_modules/untyped-package/package.json", "{}\n"],
+  ] as const) {
+    fs.mkdirSync(path.dirname(at(name)), { recursive: true });
+    fs.writeFileSync(at(name), text);
+  }
+  const recorded = (name: string): string[] =>
+    fs
+      .readFileSync(
+        path.join(
+          TestProject.WORKSPACE_ROOT,
+          "packages/ttsc/test/fixtures/unit/compiler-output",
+          name,
+        ),
+        "utf8",
+      )
+      .replaceAll("/ttsc-trace", base.split(path.sep).join("/"))
+      .split(/\r?\n/);
+  const lines = recorded("resolution-trace.txt");
+  const places = unresolvedImportPlaces(
+    lines,
+    at("project"),
+    Date.now() + 5_000,
+  );
+  const named = (kind: string): string[] =>
+    places
+      .filter((place) => place.kind === kind)
+      .map((place) =>
+        path.relative(base, place.path).split(path.sep).join("/"),
+      );
+
+  assert.deepEqual(named("manifest"), [
+    "node_modules/broken-package/package.json",
+    "node_modules/untyped-package/package.json",
+  ]);
+  const files = named("file");
+  for (const file of [
+    "shared/value.ts",
+    "shared/value.d.ts",
+    "node_modules/absent-package.ts",
+    "node_modules/broken-package/index.d.ts",
+    "node_modules/untyped-package/index.d.ts",
+  ])
+    assert.ok(files.includes(file), `${file} is awaited: ${files.join(", ")}`);
+  assert.ok(named("directory").includes("generated/deep"));
+  for (const place of [...files, ...named("directory")]) {
+    assert.doesNotMatch(place, /present/, "a resolved import waits nowhere");
+    assert.doesNotMatch(place, /^\.\./, "nothing above the tree is awaited");
+  }
+
+  assert.ok(named("directory").includes("node_modules/absent-package"));
+  assert.ok(named("directory").includes("project/node_modules"));
+
+  // A directory beside the missing file was entered in vain, unless it came
+  // while the compiler ran. Lines before a section belong to none.
+  fs.mkdirSync(at("shared", "entered"));
+  const directive = [
+    `File '${at("shared", "stray.ts")}' does not exist.`,
+    `======== Resolving type reference directive 'entered', containing file '${at("project", "src", "main.ts")}', root directory '${at("shared")}'. ========`,
+    `File '${at("shared", "entered.d.ts")}' does not exist.`,
+    `Directory '${at("types")}' does not exist, skipping all lookups in it.`,
+    "======== Type reference directive 'entered' was not resolved. ========",
+  ];
+  for (const [since, directories] of [
+    [Date.now() + 5_000, [at("types")]],
+    [0, [at("types"), at("shared", "entered")]],
+  ] as const)
+    assert.deepEqual(unresolvedImportPlaces(directive, at("project"), since), [
+      ...directories.map((location) => ({
+        kind: "directory",
+        path: location,
+      })),
+      { kind: "file", path: at("shared", "entered.d.ts") },
+    ]);
+  assert.deepEqual(
+    unresolvedImportPlaces(
+      ["error TS6053: File '../base/tsconfig.json' not found."],
+      at("project"),
+      0,
+    ),
+    [{ kind: "file", path: at("base", "tsconfig.json") }],
+    "a config that is extended and missing",
+  );
+
+  // With `allowJs` the same file is a member and needs no declarations.
+  for (const place of unresolvedImportPlaces(
+    lines,
+    at("project"),
+    Date.now() + 5_000,
+    [at("node_modules", "untyped-package", "index.js")],
+  ))
+    assert.doesNotMatch(place.path, /untyped/, "a member waits for nothing");
+
+  // References are named by errors, from the directory the compiler ran in.
+  const errors = recorded("missing-references.txt");
+  const awaited = [
+    "library",
+    "library/tsconfig.json",
+    "shared/globals.d.ts",
+    "shared/listed.ts",
+    "shared/plain.ts",
+    "shared/plain.tsx",
+    "shared/plain.d.ts",
+    "shared/plain.cts",
+    "shared/plain.d.cts",
+    "shared/plain.mts",
+    "shared/plain.d.mts",
+  ]
+    .map((name) => ({ kind: "file", path: at(name) }))
+    .sort((x, y) => (x.path < y.path ? -1 : 1));
+  for (const [cwd, reported] of [
+    [undefined, errors],
+    [
+      base,
+      errors.map((line) => line.replace(/^(?=src\/|tsconfig)/, "project/")),
+    ],
+  ] as const)
+    assert.deepEqual(
+      unresolvedImportPlaces(reported, at("project"), 0, [], cwd).sort(
+        (x, y) => (x.path < y.path ? -1 : 1),
+      ),
+      awaited,
+    );
+}

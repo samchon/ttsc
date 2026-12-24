@@ -9,7 +9,9 @@
 export interface ITtscLintFormatJsDoc {
   /**
    * Extra `from → to` tag rewrites layered on the built-in synonym table
-   * (`@return` → `@returns`, `@arg` → `@param`, ...).
+   * (`@return` → `@returns`, `@arg` → `@param`, ...). An entry wins over a
+   * built-in one that would rename its tag back, so `{ returns: "return" }`
+   * settles on `@return`.
    */
   tagSynonyms?: Record<string, string>;
 

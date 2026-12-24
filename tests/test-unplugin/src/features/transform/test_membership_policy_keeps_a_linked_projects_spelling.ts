@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
 import { collectProjectInputHashes } from "../../../../../packages/unplugin/src/core/transform/project/collectProjectInputHashes";
 import { isProjectWalkPath } from "../../../../../packages/unplugin/src/core/transform/project/isProjectWalkPath";
+import { TtscInputLocations } from "../../../../../packages/unplugin/src/core/transform/validation/TtscInputLocations";
 import { readEffectiveTsconfigPaths } from "../../../../../packages/unplugin/src/core/tsconfig/readEffectiveTsconfigPaths";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
@@ -29,11 +31,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Read the policy through the link, and assert its configs, root, output
  *    exclusion, and `paths` targets are all spelled under the link.
  * 3. Assert the walk under the link admits the source and not the emitted file.
+ * 4. Assert an input below the project needs no resolution for the project's link,
+ *    also in a folder whose name begins with two dots, and one beside the
+ *    project does (samchon/ttsc#2708).
  *
  * @evidence contracts/testing.md#behavioral-verification Authored config/policy/paths readers preserve the named project link in roots, exclusions and aliases, and the actual walk admits source while excluding dist output.
  * @evidence contracts/testing.md#independent-expectations Literal base outDir/paths values and expected linked path arrays define lexical anchoring; the independent source/output fixture distinguishes a lost output exclusion.
- * @evidence contracts/testing.md#distinguishing-cases The same project is read through a link and compared with its physical spelling (nothing may be spelled under the physical directory), an ordinary source against an emitted dist file for both the walk predicate and the collected hash keys, and the policy's configs, root and exclusions against the paths mapping.
- * @evidence contracts/testing.md#execution-ownership Unit test: calls the real readProjectMembershipPolicy, readEffectiveTsconfigPaths, isProjectWalkPath and collectProjectInputHashes over real temporary files reached through a directory link (a junction on Windows). No watcher, native compiler or host starts.
+ * @evidence contracts/testing.md#distinguishing-cases The same project is read through a link and compared with its physical spelling (nothing may be spelled under the physical directory), an ordinary source against an emitted dist file for both the walk predicate and the collected hash keys, and the policy's configs, root and exclusions against the paths mapping. Recorded inputs lie in the project, in a folder named with two leading dots and beside the project.
+ * @evidence contracts/testing.md#execution-ownership Unit test: calls the real readProjectMembershipPolicy, readEffectiveTsconfigPaths, isProjectWalkPath, collectProjectInputHashes and TtscInputLocations over real temporary files reached through a directory link (a junction on Windows). No watcher, native compiler or host starts.
  */
 export async function test_membership_policy_keeps_a_linked_projects_spelling(): Promise<void> {
   const physical = fs.realpathSync.native(
@@ -101,4 +106,19 @@ export async function test_membership_policy_keeps_a_linked_projects_spelling():
     ),
     ["src/main.ts"],
   );
+
+  const locations = new TtscInputLocations({
+    projectRoot: linked,
+    result: { diagnostics: [], type: "failure", typescript: {} },
+  } as unknown as TtscCachedProjectTransform);
+  for (const [file, ownLink] of [
+    ["src/main.ts", false],
+    ["..shared/main.ts", false],
+    ["../beside/main.ts", true],
+  ] as const)
+    assert.equal(
+      locations.linked(path.join(linked, file), path.join(physical, file)),
+      ownLink,
+      file,
+    );
 }

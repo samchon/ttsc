@@ -123,9 +123,24 @@ func (c *ruleOptionsCache[T]) get(raw json.RawMessage) (T, error) {
   return value, err
 }
 
+// decodedRuleOptions is what a Context keeps of its decoded payload. The owner
+// tells apart two caches a rule may decode the same payload with.
+type decodedRuleOptions[T any] struct {
+  owner *ruleOptionsCache[T]
+  entry ruleOptionsCacheEntry[T]
+}
+
+// getForContext returns the decoded options of one bound rule. A rule asks at
+// every node it visits, while the payload of its Context never changes, so only
+// the first request hashes the payload and takes the shared lock.
 func (c *ruleOptionsCache[T]) getForContext(ctx *Context) (T, error) {
-  if ctx == nil {
+  if ctx == nil || len(ctx.Options) == 0 {
     return c.get(nil)
   }
-  return c.get(ctx.Options)
+  if decoded, ok := ctx.decodedOptions.(*decodedRuleOptions[T]); ok && decoded.owner == c {
+    return decoded.entry.value, decoded.entry.err
+  }
+  value, err := c.get(ctx.Options)
+  ctx.decodedOptions = &decodedRuleOptions[T]{owner: c, entry: ruleOptionsCacheEntry[T]{value: value, err: err}}
+  return value, err
 }

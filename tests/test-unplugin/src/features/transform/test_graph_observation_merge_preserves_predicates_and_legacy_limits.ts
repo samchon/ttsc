@@ -24,6 +24,7 @@ import { compilerGraphInputProofFailures } from "../../../../../packages/unplugi
 import { nativeInputPredicatesHold } from "../../../../../packages/unplugin/src/core/transform/validation/nativeInputPredicatesHold";
 import { evidencedWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/evidencedWatchInput";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -34,23 +35,23 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * and failed reads do not establish absence; a legacy null is therefore a lossy
  * projection, never a replacement for replaying the original predicates.
  *
- * 1. Combine complementary file predicates and equal repeated observations.
- * 2. Reject conflicting duplicates, changed list order and cross-predicate
- *    contradictions while preserving consistent input records.
- * 3. Compare literal missing/readable/directory and unavailable projections.
- * 4. Replay rich candidate facts against actual files, preserve public not-file
+ * 1. Combine complementary file predicates and equal repeated observations. Reject
+ *    conflicting duplicates, changed list order and cross-predicate
+ *    contradictions while preserving consistent input records. Compare literal
+ *    missing/readable/directory and unavailable projections.
+ * 2. Replay rich candidate facts against actual files, preserve public not-file
  *    evidence and reject contradictory legacy representations without reading
  *    content for a file-existence-only predicate; after refused watch
  *    registration, replay unchanged candidates and distinguish appearance.
- * 5. Release an owned scratch wrapper without invalidating persistent graph
+ * 3. Release an owned scratch wrapper without invalidating persistent graph
  *    inputs, including malformed/conflicting scratch facts. The original config
  *    and a same-prefix sibling remain independently validated.
- * 6. Replay versioned raw file, directory, entry and optional-file witnesses;
+ * 4. Replay versioned raw file, directory, entry and optional-file witnesses;
  *    mutation refuses both direct replay and generation admission while
  *    repaired bytes restore validity. Malformed versions and unstable producer
- *    identity remain refused.
- * 7. Preserve a proof failure on one lexical alias even when another spelling of
- *    the same native file has an independently recorded successful proof.
+ *    identity remain refused. Preserve a proof failure on one lexical alias
+ *    even when another spelling of the same native file has an independently
+ *    recorded successful proof.
  *
  * @evidence contracts/testing.md#behavioral-verification Versioned native predicates preserve independent byte/kind/scope semantics, reject mutation and untrusted identity, and gate cached generation admission even without legacy hashes. The actual directory replay additionally keeps matching/refused verdicts and one directory query with tracing off/on, emits only the existing digest/physical comparison, and preserves refusal when the absolute sink is a regular file. An authored EACCES directory query remains refused with tracing off/on and carries its actual error fields without inventing a current digest. Directly calls normalization, mergeGraphInputObservations, graphInputObservationCompatible and legacyProjectionOfGraphInputObservation. Asserts all six repeated predicates agree or reject, complementary predicates merge, incompatible cross-fields reject and legacy encoding preserves exact supported outputs/failure kinds. Actual envelope indexing, compilerGraphInputProofFailures, captureExternalInputSnapshot and evidencedWatchInput preserve rich speculative predicates/public not-file evidence, reject legacy contradictions and avoid candidate content reads for existence-only observations.
  * @evidence contracts/testing.md#independent-expectations Literal BOM raw bytes, file\0/missing\0 prefixes and sorted directory a\0file\0\0z\0directory\0 records prescribe native predicate digests independently of replay. A distinct literal directory digest prescribes refusal; the receipt must carry the already-authored original digest, exact path and stage rather than a new read-derived oracle. Authored file/directory/missing facts, ordered entry lists, distinct literal hashes and absolute POSIX targets define equality/conflict expectations. Independent Node SHA-256 of the documented directory marker and native file bytes defines legacy digests. Literal graph/proof-conflict path/detail expectations and exact candidate-only read counters distinguish representations without generating expected classifications from the validator.
@@ -266,6 +267,7 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
   const mainHash = createHash("sha256")
     .update(fs.readFileSync(main))
     .digest("hex");
+  const ledger = new TestFailureLedger();
   for (const mode of [
     "rich-only",
     "contradictory-hash",
@@ -419,6 +421,9 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
           );
           assert.equal(candidateReads, 0);
           fs.mkdirSync(path.dirname(absent), { recursive: true });
+          // A name of its own answers the directory's case policy without a
+          // process.
+          fs.writeFileSync(path.join(path.dirname(absent), "kept.txt"), "");
           fs.writeFileSync(absent, "export {};\n");
           assert.deepEqual(compilerGraphInputProofFailures(cached).entries, [
             { domain: "graph", kind: "file-exists-changed", path: absent },
@@ -445,7 +450,10 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
           "only an actual recorded read predicate reads candidate bytes",
         );
       }
+    } catch (cause) {
+      ledger.add(new Error(mode, { cause }));
     } finally {
+      fs.rmSync(absent, { force: true });
       TRANSFORM_RESULT_FILESYSTEM.delete(result);
     }
   }
@@ -580,12 +588,15 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
       );
       fs.writeFileSync(sibling, siblingBytes);
       assert.deepEqual(compilerGraphInputProofFailures(cached).entries, []);
+    } catch (cause) {
+      ledger.add(new Error(`${scratchMode} scratch`, { cause }));
     } finally {
       fs.writeFileSync(original, originalBytes);
       fs.writeFileSync(sibling, siblingBytes);
       fs.rmSync(scratch, { recursive: true, force: true });
     }
   }
+  ledger.throwIfFailed("a graph observation was replayed wrongly");
   const persistentConflict: TtscCachedProjectTransform = {
     projectRoot: scratchRoot,
     tsconfig: original,
@@ -848,7 +859,6 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
     digest: sha("different directory"),
   };
   const traceRoot = TestProject.tmpdir("native-directory-replay-");
-  const previousTrace = process.env.TTSC_E2E_TRACE;
   let directoryQueries = 0;
   const countedView = {
     ...nativeView,
@@ -862,53 +872,20 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
       return nativeView.readdirRaw(location);
     },
   };
-  try {
-    delete process.env.TTSC_E2E_TRACE;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        refusedDirectory,
-        countedView,
-        identities,
-      ),
-      false,
+  const replay = (
+    witness: typeof directoryWitness,
+    view: typeof nativeView,
+    trace?: string,
+  ): boolean =>
+    nativeInputPredicateMatches(
+      nativeDirectory,
+      witness,
+      view,
+      identities,
+      trace === undefined ? {} : { TTSC_E2E_TRACE: trace },
     );
-    assert.equal(directoryQueries, 1);
-    assert.deepEqual(
-      fs.readdirSync(traceRoot),
-      [],
-      "disabled observation performs no trace IO",
-    );
-    process.env.TTSC_E2E_TRACE = traceRoot;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        directoryWitness,
-        countedView,
-        identities,
-      ),
-      true,
-    );
-    assert.deepEqual(
-      fs.readdirSync(traceRoot),
-      [],
-      "matching predicates emit no refusal event",
-    );
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        refusedDirectory,
-        countedView,
-        identities,
-      ),
-      false,
-    );
-    assert.equal(
-      directoryQueries,
-      3,
-      "enabled tracing does not repeat a directory query",
-    );
-    const rows: unknown[] = fs
+  const events = (): { event?: unknown; data?: unknown }[] =>
+    fs
       .readdirSync(traceRoot)
       .filter((name) => name.endsWith(".jsonl"))
       .flatMap((name) =>
@@ -918,114 +895,84 @@ export async function test_graph_observation_merge_preserves_predicates_and_lega
           .split(/\r?\n/)
           .map((line) => JSON.parse(line)),
       );
-    assert.equal(rows.length, 1);
-    const row = rows[0];
-    assert.ok(
-      typeof row === "object" &&
-        row !== null &&
-        "event" in row &&
-        "data" in row,
-    );
-    assert.equal(row.event, "native-directory-replay-refused");
-    assert.deepEqual(row.data, {
-      file: nativeDirectory,
-      version: 1,
-      kind: "directory",
-      identityStable: true,
-      expectedDigest: refusedDirectory.digest,
-      currentDigest: directoryWitness.digest,
-      expectedRealpath: nativeDirectory,
-      currentRealpath: nativeDirectory,
-      stage: "digest-mismatch",
-      error: null,
-      writerRuntime: process.version,
-    });
-    process.env.TTSC_E2E_TRACE = nativeFile;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        refusedDirectory,
-        countedView,
-        identities,
-      ),
-      false,
-      "an unwritable sink cannot turn refusal into success or an exception",
-    );
-    assert.equal(directoryQueries, 4);
-    const queryError = Object.assign(new Error("directory query denied"), {
+  assert.equal(replay(refusedDirectory, countedView), false);
+  assert.equal(directoryQueries, 1);
+  assert.deepEqual(
+    fs.readdirSync(traceRoot),
+    [],
+    "disabled observation performs no trace IO",
+  );
+  assert.equal(replay(directoryWitness, countedView, traceRoot), true);
+  assert.deepEqual(
+    fs.readdirSync(traceRoot),
+    [],
+    "matching predicates emit no refusal event",
+  );
+  assert.equal(replay(refusedDirectory, countedView, traceRoot), false);
+  assert.equal(
+    directoryQueries,
+    3,
+    "enabled tracing does not repeat a directory query",
+  );
+  const rows = events();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.event, "native-directory-replay-refused");
+  assert.deepEqual(rows[0]!.data, {
+    file: nativeDirectory,
+    version: 1,
+    kind: "directory",
+    identityStable: true,
+    expectedDigest: refusedDirectory.digest,
+    currentDigest: directoryWitness.digest,
+    expectedRealpath: nativeDirectory,
+    currentRealpath: nativeDirectory,
+    stage: "digest-mismatch",
+    error: null,
+    writerRuntime: process.version,
+  });
+  assert.equal(
+    replay(refusedDirectory, countedView, nativeFile),
+    false,
+    "an unwritable sink cannot turn refusal into success or an exception",
+  );
+  assert.equal(directoryQueries, 4);
+  const queryError = Object.assign(new Error("directory query denied"), {
+    code: "EACCES",
+  });
+  const deniedView = {
+    ...nativeView,
+    readdir() {
+      throw queryError;
+    },
+    readdirRaw() {
+      throw queryError;
+    },
+  };
+  assert.equal(replay(directoryWitness, deniedView), false);
+  assert.equal(replay(directoryWitness, deniedView, traceRoot), false);
+  const deniedRows = events();
+  assert.equal(
+    deniedRows.length,
+    2,
+    "the disabled failure did not write another event",
+  );
+  assert.deepEqual(deniedRows[1]!.data, {
+    file: nativeDirectory,
+    version: 1,
+    kind: "directory",
+    identityStable: true,
+    expectedDigest: directoryWitness.digest,
+    currentDigest: null,
+    expectedRealpath: nativeDirectory,
+    currentRealpath: nativeDirectory,
+    stage: "directory-read",
+    error: {
+      name: "Error",
+      message: "directory query denied",
       code: "EACCES",
-    });
-    const deniedView = {
-      ...nativeView,
-      readdir() {
-        throw queryError;
-      },
-      readdirRaw() {
-        throw queryError;
-      },
-    };
-    delete process.env.TTSC_E2E_TRACE;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        directoryWitness,
-        deniedView,
-        identities,
-      ),
-      false,
-    );
-    process.env.TTSC_E2E_TRACE = traceRoot;
-    assert.equal(
-      nativeInputPredicateMatches(
-        nativeDirectory,
-        directoryWitness,
-        deniedView,
-        identities,
-      ),
-      false,
-    );
-    const deniedRows: unknown[] = fs
-      .readdirSync(traceRoot)
-      .filter((name) => name.endsWith(".jsonl"))
-      .flatMap((name) =>
-        fs
-          .readFileSync(path.join(traceRoot, name), "utf8")
-          .trim()
-          .split(/\r?\n/)
-          .map((line) => JSON.parse(line)),
-      );
-    assert.equal(
-      deniedRows.length,
-      2,
-      "the disabled failure did not write another event",
-    );
-    const deniedRow = deniedRows[1];
-    assert.ok(
-      typeof deniedRow === "object" &&
-        deniedRow !== null &&
-        "data" in deniedRow,
-    );
-    assert.deepEqual(deniedRow.data, {
-      file: nativeDirectory,
-      version: 1,
-      kind: "directory",
-      identityStable: true,
-      expectedDigest: directoryWitness.digest,
-      currentDigest: null,
-      expectedRealpath: nativeDirectory,
-      currentRealpath: nativeDirectory,
-      stage: "directory-read",
-      error: {
-        name: "Error",
-        message: "directory query denied",
-        code: "EACCES",
-      },
-      writerRuntime: process.version,
-    });
-  } finally {
-    if (previousTrace === undefined) delete process.env.TTSC_E2E_TRACE;
-    else process.env.TTSC_E2E_TRACE = previousTrace;
-  }
+    },
+    writerRuntime: process.version,
+  });
 
   const linkDirectory = path.join(nativeRoot, "links");
   const linkTarget = path.join(nativeDirectory, "z");

@@ -85,17 +85,17 @@ type ProgramResolutionObservation struct {
 // @evidence contracts/common.md#meaningful-documentation Native prose explains transaction scope, compiler ownership, and change detection following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Compiler path/case operations and the actual FS case capability govern alias equality, supported extensions, and envelope keys.
 // @evidence contracts/performance.md#efficient-algorithms Task extraction/sorting and adjacent-owner grouping avoid one replay per individual task. Native module/type discovery, path-reference candidate probes and predicate bytes remain delegated costs; each group indexes its selected targets once in a canonical set so candidate membership and physical-alias checks run in O(1) lookup per observed path with a single observer snapshot before final map/set compaction and path sorting. Costs include task/reference/candidate/selected-target populations, path comparisons and filesystem reads/enumeration; no work or byte ceiling is supplied.
-// @evidence contracts/performance.md#reuse-equivalent-work One observation transaction serves each resolution-owner group; selected graph targets retain content ownership while alias identity is kept without duplicating content responsibility.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Temporary tasks, per-group observers and final input maps/slices grow with resolutions, native predicates, names and path bytes. Replay observations merge into the caller-owned current Program observer and the output transfers to its caller. No previous-generation observation cache is owned here, but neither merged/current data nor returned bytes have a population cap or disposal policy imposed by this function.
+// @evidence contracts/performance.md#reuse-equivalent-work One observation transaction serves each resolution-owner group, and all groups of a call share each file's text; selected graph targets retain content ownership while alias identity is kept without duplicating content responsibility.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Temporary tasks, the shared texts, per-group observers and final input maps/slices grow with resolutions, native predicates, names and path bytes. Replay observations merge into the caller-owned current Program observer and the output transfers to its caller. No previous-generation observation cache is owned here, but neither merged/current data nor returned bytes have a population cap or disposal policy imposed by this function.
 func ObserveProgramResolutions(prog *Program, cwd string) ProgramResolutionObservation {
   observed, _ := observeProgramResolutions(prog, cwd, nil)
   return observed
 }
 
-// observeProgramResolutions replays the resolutions of the files sources names,
-// or with nil sources of every file and of the project as a whole. The count is
-// the number of files replayed.
-func observeProgramResolutions(prog *Program, cwd string, sources map[string]struct{}) (ProgramResolutionObservation, int) {
+// observeProgramResolutions replays the resolutions of sources, or with nil
+// sources of every file and of the project as a whole. The count is the number
+// of files replayed.
+func observeProgramResolutions(prog *Program, cwd string, sources map[*ast.SourceFile]struct{}) (ProgramResolutionObservation, int) {
   output := ProgramResolutionObservation{
     Candidates: map[string][]string{},
     Failures:   map[string]string{},
@@ -105,7 +105,12 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
     return output, 0
   }
   caseSensitivity := shimvfs.CaseSensitivityOf(prog.FS)
-  tasks := shimcompiler.ProgramResolutionTasks(prog.TSProgram)
+  var tasks []shimcompiler.ProgramResolutionTask
+  if sources == nil {
+    tasks = shimcompiler.ProgramResolutionTasks(prog.TSProgram)
+  } else {
+    tasks = shimcompiler.SourceResolutionTasks(prog.TSProgram, sources)
+  }
   sort.Slice(tasks, func(left, right int) bool {
     a, b := tasks[left], tasks[right]
     if a.Universal != b.Universal {
@@ -126,6 +131,7 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
     return a.Mode < b.Mode
   })
 
+  disk := &replayedTexts{FS: prog.FS, reads: map[shimtspath.RootedFilePath]replayedText{}}
   if !prog.TSProgram.Options().NoResolve.IsTrue() {
     observeProgramPathReferences(prog, cwd, caseSensitivity, &output, sources)
   }
@@ -135,7 +141,7 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
   // Replaying it records directory membership itself, so adding a new @types
   // package invalidates a resident program without an importer edit.
   if sources == nil {
-    automatic := newInputObservationFS(prog.FS)
+    automatic := newInputObservationFS(disk)
     shimcompiler.ReplayAutomaticTypeDirectiveDiscovery(prog.TSProgram, automatic)
     output.Universal = appendResolutionPaths(output.Universal, cwd, automatic, nil, caseSensitivity, &output.Inputs)
     prog.inputObserver.mergeFrom(automatic)
@@ -148,21 +154,12 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
     }
     group := tasks[first:last]
     owner := group[0]
-    if sources != nil && (owner.Universal || owner.SourceFile == "") {
-      first = last
-      continue
-    }
-    if sources != nil {
-      sourceKey := TransformOutputKey(cwd, string(owner.SourceFile))
-      if _, wanted := sources[sourceKey]; !wanted {
-        first = last
-        continue
-      }
-    }
     if owner.SourceFile != "" && !owner.Universal {
       owners[string(owner.SourceFile)] = struct{}{}
     }
-    replay := newInputObservationFS(prog.FS)
+    // Upstream does not report which paths a resolution asked, so each owner
+    // resolves again below an observer of its own.
+    replay := newInputObservationFS(disk)
     matches := shimcompiler.ReplayProgramResolutions(group, replay)
     selected := make([]string, 0, len(group))
     for _, task := range group {
@@ -204,6 +201,30 @@ func observeProgramResolutions(prog *Program, cwd string, sources map[string]str
   return output, len(owners)
 }
 
+// replayedTexts reads and digests each file once for all replays of one graph.
+// The compiler filesystem caches metadata only, and the manifest of a package
+// is asked for by every importer (samchon/ttsc#2777). Each observer still
+// compares that read with the compiler's own.
+type replayedTexts struct {
+  shimvfs.FS
+  reads map[shimtspath.RootedFilePath]replayedText
+}
+
+type replayedText struct {
+  text        string
+  observation *TransformInputReadObservation
+}
+
+// read returns one shared observation per file. Observers never write to it.
+func (t *replayedTexts) read(file shimtspath.RootedFilePath) (string, *TransformInputReadObservation) {
+  held, known := t.reads[file]
+  if !known {
+    held.text, held.observation = readObserved(t.FS, file)
+    t.reads[file] = held
+  }
+  return held.text, held.observation
+}
+
 func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) bool {
   return left.Universal == right.Universal && left.SourceFile == right.SourceFile && (left.Universal || left.ContainingFile == right.ContainingFile)
 }
@@ -211,19 +232,17 @@ func sameResolutionTaskOwner(left, right shimcompiler.ProgramResolutionTask) boo
 // observeProgramPathReferences replays the file predicates for triple-slash
 // path references. These use the compiler's supported-extension list directly
 // rather than the module resolver cache covered by ProgramResolutionTasks.
-func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shimtspath.CaseSensitivity, output *ProgramResolutionObservation, sources map[string]struct{}) {
+func observeProgramPathReferences(prog *Program, cwd string, caseSensitivity shimtspath.CaseSensitivity, output *ProgramResolutionObservation, sources map[*ast.SourceFile]struct{}) {
   supported := shimtsoptions.GetSupportedExtensions(prog.TSProgram.Options(), nil)
   supported = shimtsoptions.GetSupportedExtensionsWithJsonIfResolveJsonModule(prog.TSProgram.Options(), supported)
   for _, source := range prog.TSProgram.SourceFiles() {
-    if source == nil || source.FileName() == "" || strings.HasPrefix(string(source.FileName()), bundledScheme) {
+    if source == nil || len(source.ReferencedFiles) == 0 || source.FileName() == "" || strings.HasPrefix(string(source.FileName()), bundledScheme) {
+      continue
+    }
+    if _, wanted := sources[source]; sources != nil && !wanted {
       continue
     }
     sourceKey := TransformOutputKey(cwd, string(source.FileName()))
-    if sources != nil {
-      if _, wanted := sources[sourceKey]; !wanted {
-        continue
-      }
-    }
     for _, reference := range source.ReferencedFiles {
       replay := newInputObservationFS(prog.FS)
       selected := []string(nil)

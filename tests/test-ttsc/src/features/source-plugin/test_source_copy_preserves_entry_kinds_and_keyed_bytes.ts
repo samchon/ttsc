@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { copiesPluginSourceEntry } from "../../../../../packages/ttsc/src/plugin/internal/source/copiesPluginSourceEntry";
+import { SourcePluginWorkspace } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace";
+import { collectPluginSourceFiles } from "../../../../../packages/ttsc/src/plugin/internal/source/collectPluginSourceFiles";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -15,12 +16,16 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * runs.
  *
  * 1. Author regular source files, a worktree file and a backup-shaped directory.
- * 2. Contrast pruned directories, backup files, missing entries and a junction.
- * 3. Copy through the actual filter and compare literal paths and file bytes.
+ *    Contrast pruned directories, backup files and two links, and refuse to key
+ *    the one a build would read, naming its path.
+ * 2. Copy the tree and compare literal paths and file bytes.
+ * 3. Remove the refused link, then compare the collected files and the digest the
+ *    copy returned with a reading of both trees.
+ * 4. Give the copy a regular file as its source, which it refuses.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual copiesPluginSourceEntry filter copies vendor/lib/dist/build source, the worktree .git file and notes~/notes.txt while rejecting repository/cache directories, backup/archive files, a missing entry and a directory link. The copied tree's digest equals its source digest.
+ * @evidence contracts/testing.md#behavioral-verification The actual SourcePluginWorkspace.materialize copies vendor/lib/dist/build source, the worktree .git file and notes~/notes.txt while leaving out repository/cache directories, backup/archive files and a directory link. The digest it returns equals the source's and the copy's.
  * @evidence contracts/testing.md#independent-expectations Authored literal relative paths and file contents define the expected copy independently of the filter and digest. Digest equality supplements these byte assertions and does not generate their expectations.
- * @evidence contracts/testing.md#distinguishing-cases The same .git spelling appears as an accepted file and a rejected nested directory; notes~ is an accepted directory while notes.txt~ is rejected as a file. Ordinary generated Go directories remain selected, named exclusions stay absent and a link cannot import unkeyed bytes; the test checks ttsc snapshot policy, not Go dependency membership.
+ * @evidence contracts/testing.md#distinguishing-cases The same .git spelling appears as an accepted file and a rejected nested directory; notes~ is an accepted directory while notes.txt~ is rejected as a file. Ordinary generated Go directories remain selected, named exclusions stay absent and a link cannot import unkeyed bytes; a contributing link is refused by both readers while one named node_modules is passed over; a source that names a file fails with ENOTDIR; the test checks ttsc snapshot policy, not Go dependency membership.
  * @evidence contracts/testing.md#execution-ownership The source unit calls actual copy and digest operations on one owned temporary filesystem. It starts no compiler, metadata child, installed consumer or native subscription.
  */
 export function test_source_copy_preserves_entry_kinds_and_keyed_bytes(): void {
@@ -69,7 +74,6 @@ export function test_source_copy_preserves_entry_kinds_and_keyed_bytes(): void {
       fs.writeFileSync(location, bytes);
     }
     assert.equal(fs.readFileSync(location, "utf8"), bytes);
-    assert.equal(copiesPluginSourceEntry(source, location), true, relative);
   }
   const omitted = [
     "nested/.git/objects",
@@ -87,40 +91,54 @@ export function test_source_copy_preserves_entry_kinds_and_keyed_bytes(): void {
     }
     assert.equal(fs.readFileSync(location, "utf8"), "excluded\n");
   }
-  for (const relative of [
-    "nested/.git",
-    "node_modules",
-    ".ttsc",
-    "notes.txt~",
-    "archive.tgz",
-    "go.work",
-    "missing",
-  ])
-    assert.equal(
-      copiesPluginSourceEntry(source, path.join(source, relative)),
-      false,
-      relative,
-    );
   const outside = path.join(root, "outside");
   assert.equal(
     fs.readFileSync(path.join(outside, "unkeyed.go"), "utf8"),
     "package outside\n",
   );
   const link = path.join(source, "linked");
-  fs.symlinkSync(
-    outside,
-    link,
-    process.platform === "win32" ? "junction" : "dir",
-  );
-  assert.equal(copiesPluginSourceEntry(source, link), false);
-  // The digest rejects a source link; prove the copy refusal before removing it.
+  for (const name of [link, path.join(source, "nested", "node_modules")])
+    fs.symlinkSync(
+      outside,
+      name,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+  // A key would not cover what the link names, so it is refused by its path.
+  for (const read of [collectPluginSourceFiles, pluginSourceDigest])
+    assert.throws(
+      () => read(source),
+      (error) =>
+        error instanceof Error &&
+        error.message.includes(`contains a link at ${link}.`),
+      read.name,
+    );
+  // A build writes into its copy and removes it, whatever the source allows.
+  const locked = path.join("notes~", "notes.txt");
+  fs.chmodSync(path.join(source, locked), 0o444);
+  const digest = SourcePluginWorkspace.materialize(source, copied);
+  fs.chmodSync(path.join(source, locked), 0o644);
+  assert.notEqual(fs.statSync(path.join(copied, locked)).mode & 0o200, 0);
+  // The copy leaves the link out. Without it the source is read, although the
+  // link under an excluded name is still there.
   fs.rmSync(link, { recursive: false });
-  fs.cpSync(source, copied, {
+  assert.deepEqual(
+    collectPluginSourceFiles(source),
+    expected.map(([relative]) => path.join(source, relative)).sort(),
+  );
+  const entries = fs.readdirSync(copied, {
     recursive: true,
-    filter: (location) => copiesPluginSourceEntry(source, location),
+    withFileTypes: true,
   });
-  const files = fs
-    .readdirSync(copied, { recursive: true, withFileTypes: true })
+  assert.equal(
+    entries.every((entry) => entry.isFile() || entry.isDirectory()),
+    true,
+  );
+  assert.deepEqual(
+    fs.readdirSync(path.join(copied, "nested")),
+    [],
+    "a pruned directory leaves its parent empty",
+  );
+  const files = entries
     .filter((entry) => entry.isFile())
     .map((entry) =>
       path
@@ -136,5 +154,15 @@ export function test_source_copy_preserves_entry_kinds_and_keyed_bytes(): void {
       bytes,
       relative,
     );
-  assert.equal(pluginSourceDigest(copied), pluginSourceDigest(source));
+  assert.equal(digest, pluginSourceDigest(source));
+  assert.equal(digest, pluginSourceDigest(copied));
+  // A source that names a file is refused by its kind, not copied as nothing.
+  assert.throws(
+    () =>
+      SourcePluginWorkspace.materialize(
+        path.join(source, "main.go"),
+        path.join(root, "refused"),
+      ),
+    { code: "ENOTDIR" },
+  );
 }

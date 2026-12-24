@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification For each of `@internal`, `@hidden` and `@ignore` a t.Run subtest runs the graph rule with a function claim over src/api/health.ts, where the hidden-tagged `reset` also carries `@evidence docs/spec.md#contract` beside an untagged `check`; the diagnostics must contain `host kind 'unsupported or non-exported declaration' is not selected` and `Missing acknowledgement for 'docs/spec.md#contract'`.
  * @evidence contracts/testing.md#independent-expectations The expectations are authored from the withdrawal contract: a withdrawn declaration is neither selectable nor able to carry a citation, so the citation is reported rather than ignored and the section stays owed.
  * @evidence contracts/testing.md#distinguishing-cases Three hiding-tag spellings as separate subtests; the untagged `check` keeps the claim active so that refusal, not claim deactivation, explains the diagnostics.
- * @evidence contracts/testing.md#execution-ownership TestGraphRefusesAHiddenDeclarationAsAClaimHost is a Go unit entry in the native test process that owns three t.Run subtests over hiddenTagCases; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphRefusesAHiddenDeclarationAsAClaimHost is a Go unit entry in the native test process that owns three t.Run subtests over hiddenTagCases; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphRefusesAHiddenDeclarationAsAClaimHost(t *testing.T) {
   for _, tag := range hiddenTagCases {

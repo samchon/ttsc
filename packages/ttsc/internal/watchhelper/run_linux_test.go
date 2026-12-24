@@ -14,7 +14,6 @@ import (
   "strconv"
   "strings"
   "testing"
-  "time"
 
   "golang.org/x/sys/unix"
 )
@@ -70,21 +69,14 @@ func (s *session) send(request Request) {
 func (s *session) until(matches func(Response) bool) []Response {
   s.t.Helper()
   var seen []Response
-  deadline := time.After(10 * time.Second)
-  for {
-    select {
-    case response, open := <-s.lines:
-      if !open {
-        s.t.Fatalf("helper exited; saw %+v", seen)
-      }
-      seen = append(seen, response)
-      if matches(response) {
-        return seen
-      }
-    case <-deadline:
-      s.t.Fatalf("timed out; saw %+v", seen)
+  for response := range s.lines {
+    seen = append(seen, response)
+    if matches(response) {
+      return seen
     }
   }
+  s.t.Fatalf("helper exited; saw %+v", seen)
+  return nil
 }
 
 // sync asks for a sync and returns the lines that preceded its answer.
@@ -274,20 +266,15 @@ func TestAddReportsAnUnwatchableDirectory(t *testing.T) {
 
 // The helper exits cleanly once its client closes stdin.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual in-process Run returns code 0 and its session wrapper reports that result within ten seconds after the input pipe is closed. A built child-process exit, output-reader join and descendant shutdown are not exercised.
+// @evidence contracts/testing.md#behavioral-verification Actual in-process Run returns code 0 and its session wrapper reports that result after the input pipe is closed. A built child-process exit, output-reader join and descendant shutdown are not exercised.
 // @evidence contracts/testing.md#independent-expectations Exit code 0 is the documented clean-shutdown status.
-// @evidence contracts/testing.md#distinguishing-cases A helper that kept running would fail the timeout branch.
+// @evidence contracts/testing.md#distinguishing-cases A helper that kept running would hold the test until the limit of go test.
 // @evidence contracts/testing.md#execution-ownership The Linux-only discoverable Go unit runs actual Run in a goroutine over owned input/output pipes and a real inotify instance. Closing the writer delivers EOF; the wrapper closes its output writer before reporting the return code. No temporary filesystem fixture, native child or built product host is started, and the output-reader goroutine's completion is not asserted.
 func TestExitsWhenStdinCloses(t *testing.T) {
   s := start(t)
   s.stdin.Close()
-  select {
-  case code := <-s.exited:
-    if code != 0 {
-      t.Fatalf("exit code %d", code)
-    }
-  case <-time.After(10 * time.Second):
-    t.Fatal("the helper outlived its client")
+  if code := <-s.exited; code != 0 {
+    t.Fatalf("exit code %d", code)
   }
 }
 

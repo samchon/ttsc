@@ -27,7 +27,7 @@ func TestEmitProvenanceRecordsPackageMarkers(t *testing.T) {
     t.Fatal(err)
   }
   for file, text := range map[string]string{
-    config: `{"compilerOptions":{"target":"esnext","module":"nodenext","resolveJsonModule":true,"rootDir":"src","outDir":"dist","types":[]},"files":["src/main.ts"]}`,
+    config: `{"compilerOptions":{"target":"esnext","module":"nodenext","resolveJsonModule":true,"rootDir":"src","outDir":"dist","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"files":["src/main.ts"]}`,
     filepath.Join(source, "main.ts"): `
 import pkg from "./package.json" with { type: "json" };
 import tsconfig from "./tsconfig.json" with { type: "json" };

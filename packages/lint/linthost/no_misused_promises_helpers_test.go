@@ -60,6 +60,7 @@ func runNoMisusedPromisesCase(
   }
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",

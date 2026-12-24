@@ -7,7 +7,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -24,6 +23,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Create a source inside the first and assert its event lists.
  * 3. Create directories that arrive holding a nested source, a manifest, a link or
  *    a type directive name, and assert each lists.
+ * 4. Where each directory needs a watch of its own, remove one of two empty
+ *    directories and declare a file in the other a project input: the watch of
+ *    each is closed. The removed one is heard again once it returns.
+ *
+ * The configuration changes while the first listing runs. What it admits comes
+ * from the one reading before that, and from the next one afterwards.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded directory notifications over real directories; listings counted through its supplied compiler operation are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The compiler reads sources, manifests and what links reach, and nothing in an empty or log directory, so the listing counts are authored from those facts.
@@ -42,12 +47,11 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
     path.join(root, "tsconfig.json"),
     JSON.stringify({ compilerOptions: { noEmit: true }, extends: "./base" }),
   );
-  fs.writeFileSync(
-    path.join(root, "base.json"),
-    JSON.stringify({
-      contentMappers: [{ extensions: [".data", "view.html"], package: "m" }],
-    }),
-  );
+  const base = path.join(root, "base.json");
+  const mapping = JSON.stringify({
+    contentMappers: [{ extensions: [".data", "view.html"], package: "m" }],
+  });
+  fs.writeFileSync(base, mapping);
   const declared = path.join(root, "node_modules", "index.d.ts");
   const typed = path.join(root, "node_modules", "@types", "index.d.ts");
   for (const file of [declared, typed]) fs.writeFileSync(file, "export {};\n");
@@ -72,7 +76,8 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
     recorder.openFileWatch,
     fs.readdirSync,
     () => {
-      listings++;
+      // The mappers come from the reading that found the project.
+      if (++listings === 1) fs.writeFileSync(base, "{}");
       return [source, declared, typed];
     },
   );
@@ -83,8 +88,7 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
   ) => {
     const before = listings;
     deliverWatchEvent(recorder.watchers, directory, "rename");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(listings > before, listed, label);
   };
   const create = (name: string, files: Record<string, string> = {}) => {
@@ -99,7 +103,18 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
+    await expectListing(
+      "a file mapped by the configuration read once",
+      create("early", { "first.data": "x" }),
+      true,
+    );
+    await expectListing(
+      "a file no mapper of the next reading admits",
+      create("unmapped", { "first.data": "x" }),
+      false,
+    );
+    fs.writeFileSync(base, mapping);
 
     // 1. Directories that can hold no input.
     const empty = create("empty");
@@ -159,4 +174,85 @@ export async function test_watch_topology_lists_only_for_directories_that_can_ho
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+  await observe();
+}
+
+/**
+ * Create two empty directories, remove one and create it again, and declare a
+ * file in the other.
+ */
+async function observe(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-observed-directories-"),
+  );
+  const main = path.join(root, "src", "main.ts");
+  fs.mkdirSync(path.dirname(main));
+  fs.writeFileSync(main, "export {};\n");
+  const tsconfig = path.join(root, "tsconfig.json");
+  fs.writeFileSync(
+    tsconfig,
+    JSON.stringify({ compilerOptions: { noEmit: true }, include: ["src"] }),
+  );
+  const { openDirectoryWatch, openFileWatch, watchers } = recordWatchers(
+    watchDirectoryThroughFsWatch,
+  );
+  const topology = new WatchTopology(
+    { cwd: root, emit: false, files: [], projectRoot: root, tsconfig },
+    {
+      onError: (_location, error) => {
+        throw error;
+      },
+      onInputChange: () => undefined,
+      onMembershipCandidates: async () => "same",
+      onTopologyChange: () => undefined,
+    },
+    openDirectoryWatch,
+    openFileWatch,
+    fs.readdirSync,
+    () => [main],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    // Each directory needs a watch of its own.
+    { platform: "linux", streams: () => true },
+  );
+  const announce = async (directory: string): Promise<void> => {
+    deliverWatchEvent(watchers, directory, "rename");
+    await topology.whenIdle();
+  };
+  const create = async (name: string) => {
+    const directory = path.join(root, "src", name);
+    fs.mkdirSync(directory);
+    await announce(directory);
+    const watcher = watchers.find(
+      ({ active, location }) => active && location === directory,
+    );
+    assert.ok(watcher !== undefined, `${name} is heard while it is empty`);
+    return { directory, watcher };
+  };
+  try {
+    topology.refresh(false);
+    await topology.whenIdle();
+    const removed = await create("removed");
+    const declared = await create("declared");
+    fs.rmdirSync(removed.directory);
+    await announce(removed.directory);
+    assert.equal(removed.watcher.active, false, "a removed one is released");
+    assert.equal(declared.watcher.active, true);
+    await create("removed");
+    topology.setProjectInputs({
+      files: [path.join(declared.directory, "data.txt")],
+      globs: [],
+      root,
+    });
+    await topology.whenIdle();
+    assert.equal(
+      declared.watcher.active,
+      false,
+      "the project inputs hear a declared one themselves",
+    );
+  } finally {
+    topology.close();
+  }
 }

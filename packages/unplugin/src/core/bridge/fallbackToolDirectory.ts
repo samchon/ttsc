@@ -44,8 +44,12 @@ import { fallbackToolDirectoryLocation } from "./fallbackToolDirectoryLocation";
  * @evidence contracts/performance.md#reuse-equivalent-work The naming helper reuses a cached address while the qualification observes current storage on every call.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The probe retains no observation or native handle; the naming helper owns its address memo.
  */
-export function fallbackToolDirectory(root: string): string | undefined {
-  const directory = fallbackToolDirectoryLocation(root);
+export function fallbackToolDirectory(
+  root: string,
+  /** Names the fallback of a host root; this user's state by default. */
+  locate: typeof fallbackToolDirectoryLocation = fallbackToolDirectoryLocation,
+): string | undefined {
+  const directory = locate(root);
   return directory !== undefined &&
     fallbackRecordStorage(
       path.join(directory, PROJECT_RECORD_DIRECTORY),

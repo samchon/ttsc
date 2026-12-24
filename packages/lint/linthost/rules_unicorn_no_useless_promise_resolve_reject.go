@@ -6,13 +6,10 @@
 // behind an extra call, and reads as if the author forgot the
 // function was async.
 //
-// AST-only and parent-walking: visit each `ReturnStatement`, find the
-// nearest enclosing function-like ancestor, and require it to carry
-// the `async` modifier. The return's expression after `stripParens`
-// must be a `CallExpression` whose callee is
-// `PropertyAccess(Identifier("Promise"), name)` with
-// `name ∈ {resolve, reject}`. Arrow concise bodies are not handled
-// here because the rule's contract anchors on the `return` keyword.
+// The rule reads the value that an async function returns, by `return` or as
+// the expression body of an arrow, and the value that an async generator
+// yields, since such a `yield` awaits it. `yield*` takes an iterable and is left
+// alone. `Promise` has to be the global.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-promise-resolve-reject.md
 package linthost
 
@@ -24,56 +21,28 @@ func (unicornNoUselessPromiseResolveReject) Name() string {
   return "unicorn/no-useless-promise-resolve-reject"
 }
 func (unicornNoUselessPromiseResolveReject) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindReturnStatement}
+  return []shimast.Kind{shimast.KindReturnStatement, shimast.KindYieldExpression, shimast.KindArrowFunction}
 }
 func (unicornNoUselessPromiseResolveReject) Check(ctx *Context, node *shimast.Node) {
-  ret := node.AsReturnStatement()
-  if ret == nil || ret.Expression == nil {
-    return
-  }
-  if !unicornNoUselessPromiseResolveRejectInAsync(node) {
-    return
-  }
-  expr := stripParens(ret.Expression)
-  if expr == nil || expr.Kind != shimast.KindCallExpression {
-    return
-  }
-  call := expr.AsCallExpression()
-  if call == nil || call.Expression == nil ||
-    call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return
-  }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  if identifierText(access.Expression) != "Promise" {
-    return
-  }
-  switch identifierText(access.Name()) {
-  case "resolve", "reject":
-  default:
-    return
-  }
-  ctx.Report(node, "In `async` functions, `return x` and `throw e` work identically — drop the `Promise.<method>` wrapper.")
-}
-
-// unicornNoUselessPromiseResolveRejectInAsync walks ancestors of `node`
-// and reports whether the nearest enclosing function-like declaration
-// is marked `async`. Crossing a function boundary that is not async
-// stops the walk — a nested non-async function shadows the outer
-// async context.
-func unicornNoUselessPromiseResolveRejectInAsync(node *shimast.Node) bool {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    switch cur.Kind {
-    case shimast.KindFunctionDeclaration,
-      shimast.KindFunctionExpression,
-      shimast.KindArrowFunction,
-      shimast.KindMethodDeclaration:
-      return hasModifier(cur, shimast.KindAsyncKeyword)
+  var reported, value, function *shimast.Node
+  switch node.Kind {
+  case shimast.KindReturnStatement:
+    reported, value, function = node, node.Expression(), nearestFunction(node)
+  case shimast.KindYieldExpression:
+    if yield := node.AsYieldExpression(); yield.AsteriskToken == nil {
+      reported, value, function = node, yield.Expression, nearestFunction(node)
     }
+  case shimast.KindArrowFunction:
+    reported, value, function = node.Body(), node.Body(), node
   }
-  return false
+  value = stripParens(value)
+  if value == nil || value.Kind != shimast.KindCallExpression || !hasModifier(function, shimast.KindAsyncKeyword) {
+    return
+  }
+  callee := value.Expression()
+  if readsGlobalMember(ctx, callee, "Promise", "resolve") || readsGlobalMember(ctx, callee, "Promise", "reject") {
+    ctx.Report(reported, "In `async` functions, `return x` and `throw e` work identically — drop the `Promise.<method>` wrapper.")
+  }
 }
 
 func init() {

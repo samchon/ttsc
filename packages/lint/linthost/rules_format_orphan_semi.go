@@ -51,6 +51,13 @@ func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
   if opts.Semi == nil || *opts.Semi {
     return
   }
+  // The empty body of a loop, an `if` or a label guards nothing.
+  switch node.Parent.Kind {
+  case shimast.KindSourceFile, shimast.KindBlock, shimast.KindModuleBlock,
+    shimast.KindCaseClause, shimast.KindDefaultClause:
+  default:
+    return
+  }
 
   src := ctx.File.Text()
   semiPos := shimscanner.SkipTrivia(src, node.Pos())
@@ -60,7 +67,7 @@ func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
   }
   // The `;` must be the first token on its line, a true orphan guard,
   // not a trailing empty statement after other code.
-  lineStart := lineStartOffset(src, semiPos)
+  lineStart := lineStartOffset(ctx.File, semiPos)
   for i := lineStart; i < semiPos; i++ {
     if src[i] != ' ' && src[i] != '\t' {
       return
@@ -69,19 +76,8 @@ func (formatOrphanSemi) Check(ctx *Context, node *shimast.Node) {
 
   // Find the next significant byte. A comment in the gap is left alone
   // (the merge would have to reposition it).
-  i := semiEnd
-  for i < len(src) {
-    c := src[i]
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      i++
-      continue
-    }
-    if c == '/' && i+1 < len(src) && (src[i+1] == '/' || src[i+1] == '*') {
-      return
-    }
-    break
-  }
-  if i >= len(src) {
+  i := shimscanner.SkipTrivia(src, semiEnd)
+  if i >= len(src) || gapHasComment(src, semiEnd, i) {
     return
   }
   // Merge only when the next statement begins with an ASI-hazard token,

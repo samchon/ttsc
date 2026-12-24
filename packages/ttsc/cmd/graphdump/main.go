@@ -28,11 +28,11 @@ var (
 )
 
 func main() {
-  os.Exit(run(os.Args[1:]))
+  os.Exit(run(os.Args[1:], graph.RunGit))
 }
 
 // preparedCommand owns one loaded Program and the sibling command's deliberately
-// limited producer claims. Ignore acquisition remains at the default adapter.
+// limited producer claims.
 type preparedCommand struct {
   program  *driver.Program
   built    *graph.Graph
@@ -43,15 +43,15 @@ type preparedCommand struct {
   pretty   bool
 }
 
-// run joins actual Git membership with this command's prepared graph and owns
+// run joins the membership git answers with this command's prepared graph and owns
 // its Program until streaming serialization has completed or failed.
-func run(args []string) int {
+func run(args []string, git graph.GitCommand) int {
   prepared, code := prepareCommand(args)
   if prepared == nil {
     return code
   }
   defer func() { _ = prepared.program.Close() }()
-  return prepared.encode(graph.GitIgnoredFiles(prepared.root, prepared.built))
+  return prepared.encode(graph.GitIgnoredFiles(prepared.root, prepared.built, git))
 }
 
 // prepareCommand parses the real grammar and constructs the capability origin

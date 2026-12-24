@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { resolveSourceBuildCachePaths } from "../../../../../../packages/ttsc/src/plugin/internal/source/resolveSourceBuildCachePaths";
+import { resolveSourceBuildCachePaths } from "../../../../../../packages/ttsc/lib/plugin/internal/source/resolveSourceBuildCachePaths.js";
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
 import { isOrdinarilyClosedReadonlyLauncher } from "../../../../../utils/src/isOrdinarilyClosedReadonlyLauncher";
 import { FixtureFiles } from "../../../internal/FixtureFiles";
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
 import { canonicalDecoratorMapProfile } from "../../../internal/ttsc/internal/runtime-canonical-orphan-decorator-map-profile";
 import { runCanonicalRuntimeProfiles } from "../../../internal/ttsc/internal/runtime-canonical-profile-assembly";
 import {
@@ -98,7 +99,7 @@ import {
  * @evidence contracts/e2e.md#preserved-coverage Original ordered a,b,a,b,tools, rawpkg=package-own, entry-ran, configured dirname/template/native identities, absent-output asset/identity/no-adjacent emit, both fresh-source requests and both omitted-source launch routes, mts-runner-ok, 42:OK:7 and cts-runner-ok, the exact extension-detection JSON and both nested-star literal outputs with every ghost rejection, relative-cache identity and independently bound post-exit cleanup eligibility, no nearer boundary creation and the empty nearer boundary after its real first cache publication are retained. Four redundant native cache-path CLI queries are covered by actual cache-dispatch source units and the direct cache placement/marking source unit; the actual public cache transport stays in the compiler corpus. Original first,second rewritten bytes; worker:child-loaded-dependency; child:rescued-from-source; three worker:shared-built-once descendant outputs; actual child statuses; linked-run and the post-close physical index required by raw owner probes; the transferred eight conservative-versus-explicit legacy/malformed clean assertions in runtime-clean-flow.cjs, valid preload status/tag and invalid preload status/root/assignability/no-tag, included/excluded composite values and unchanged output paths, plus both dependency values and two fresh physical-root publications remain. Receipt boundaries occur exactly once; only the original single separator blank is removed, and order is free only among the three identical concurrent receipts. Original readonly default status/marker, excluded failure/path/remedy/no execution and included success/marker now reside in the selected Runtime, with native denied/restored writes and complete input-byte controls. Other unmigrated runtime connections remain disclosed here; legacy baseline execution is not a prerequisite for their replacement.
  */
 export async function test_commonjs_runtime_corpus_preserves_source_ownership_across_project_profiles() {
-  const root = TestProject.createProject(
+  const root = ProjectFixtures.create(
     E2eProcessTrace.fixtureFiles(
       FixtureFiles.read("ttsc/runtime-commonjs-corpus"),
     ),

@@ -5,6 +5,7 @@ import path from "node:path";
 import { CompilerTarget } from "../../../../../packages/ttsc/src/plugin/internal/source/CompilerTarget";
 import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginAdmission";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
  * Verifies that a compiler batch hook adds only its own build tag.
@@ -15,8 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls production CompilerTarget.buildEnv and withoutTag over temporary compiler source directories and a temporary GOENV file, asserting exact GOFLAGS values, input immutability and caller tag preservation.
  * @evidence contracts/testing.md#independent-expectations Expected GOFLAGS values, tag names (ttsc_compiler_batch and ttsc_typescript_7_1) and line results come directly from the compiler batch contract and Go's -tags=a,b flag syntax rather than the implementation under test.
- * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags and lookalike tags in withoutTag.
- * @evidence contracts/testing.md#execution-ownership A TypeScript unit test using temporary directories and a temporary GOENV file; Go runs only go env for stored GOFLAGS when needed, with no compilation or native host started.
+ * @evidence contracts/testing.md#distinguishing-cases Undeclared source, declared source without internal/batch, declared source with a file instead of a directory at internal/batch, and declared source with an internal/batch directory across caller tags, stored GOFLAGS, already-present tags, an empty variable over stored flags, legacy lists whose tags hold a comma, a space, an apostrophe or both quotes, and lookalike tags in withoutTag.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` reports the stored GOFLAGS of the temporary GOENV file.
  */
 export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): void {
   const variable = SourcePluginAdmission.COMPILER_SOURCE_ENV;
@@ -32,9 +33,13 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
   fs.writeFileSync(path.join(withFile, "internal", "batch"), "not a dir\n");
 
   const stored = path.join(root, "go-env");
-  const base: NodeJS.ProcessEnv = { ...process.env, GOENV: stored };
-  delete base.GOFLAGS;
-  delete base[variable];
+  const go = new AuthoredGoTool(path.join(root, "sdk"));
+  const base: NodeJS.ProcessEnv = {
+    GOENV: stored,
+    TTSC_GO_BINARY: go.binary,
+  };
+  const buildEnv = (env: NodeJS.ProcessEnv, line: CompilerTarget.Line) =>
+    go.run(() => CompilerTarget.buildEnv(env, line, root));
 
   // No declared source, declared source without internal/batch, and a non-directory file leave GOFLAGS as before.
   for (const env of [
@@ -42,7 +47,7 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
     { ...base, [variable]: withoutBatch },
     { ...base, [variable]: withFile },
   ]) {
-    assert.equal(CompilerTarget.buildEnv(env, "7.1", root), env);
+    assert.equal(buildEnv(env, "7.1"), env);
   }
 
   // Declared source with internal/batch adds ttsc_compiler_batch on 7.1.
@@ -86,6 +91,29 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
       "-tags=netgo,osusergo,ttsc_compiler_batch",
     ],
     ["7.1", undefined, "-tags='netgo'", "-tags=netgo,ttsc_compiler_batch"],
+    // Go reads an empty variable as an unset one.
+    [
+      "7.1",
+      "-mod=mod -tags=netgo",
+      "",
+      "-mod=mod -tags=netgo,ttsc_compiler_batch",
+    ],
+    // A legacy list keeps a comma, a space or an apostrophe within its tag.
+    ["7.1", undefined, "'-tags=a,b c'", "'-tags= a,b c ttsc_compiler_batch'"],
+    [
+      "7.1",
+      undefined,
+      "\"-tags='a b'\"",
+      "'-tags= \"a b\" ttsc_compiler_batch'",
+    ],
+    [
+      "7.1",
+      undefined,
+      '"-tags=it\'s c"',
+      '"-tags= it\'s c ttsc_compiler_batch"',
+    ],
+    // No Go field holds both quotes, and no constraint can name such a tag.
+    ["7.1", undefined, "-tags=it's\"c", "-tags=ttsc_compiler_batch"],
   ] as const) {
     if (storedFlags === undefined) fs.rmSync(stored, { force: true });
     else fs.writeFileSync(stored, `GOFLAGS=${storedFlags}\n`);
@@ -93,7 +121,7 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
       flags === undefined
         ? { ...declaredBase }
         : { ...declaredBase, GOFLAGS: flags };
-    const built = CompilerTarget.buildEnv(input, line, root);
+    const built = buildEnv(input, line);
     assert.equal(
       built.GOFLAGS,
       expected,
@@ -132,7 +160,7 @@ export function test_compilertarget_adds_compiler_batch_tag_for_batch_source(): 
     );
 
   const malformed = { ...declaredBase, GOFLAGS: "'-tags=unclosed" };
-  assert.equal(CompilerTarget.buildEnv(malformed, "7.1", root), malformed);
+  assert.equal(buildEnv(malformed, "7.1"), malformed);
 
   for (const line of ["7.1"] as const)
     assert.equal(

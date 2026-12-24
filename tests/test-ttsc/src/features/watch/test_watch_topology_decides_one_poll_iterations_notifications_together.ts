@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -26,16 +26,21 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Deliver another notification afterwards: it is decided in a batch of its own.
  * 3. Edit a declared project-input directory's entry and deliver two notifications
  *    in one turn: the directory is rescanned once.
+ * 4. Deliver one and then twenty unrelated files above the project in one turn:
+ *    the larger batch takes as many looks at the filesystem's identities as the
+ *    smaller one (samchon/ttsc#2308).
  *
- * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings and reload-directory reads counted through its supplied operations are the observed behavior.
- * @evidence contracts/testing.md#independent-expectations One decision per batch and a later batch for a later notification follow from the coalescing contract; the authored file fixes what the listing must contain.
- * @evidence contracts/testing.md#distinguishing-cases A compiler-lane pair, a later compiler notification and a project-input pair are separate rows.
+ * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings, reload-directory reads and identity observations counted at its boundaries are the observed behavior.
+ * @evidence contracts/testing.md#independent-expectations One decision per batch and a later batch for a later notification follow from the coalescing contract; the authored file fixes what the listing must contain; the one-file batch fixes what the twenty-file batch may observe.
+ * @evidence contracts/testing.md#distinguishing-cases A compiler-lane pair, a later compiler notification, a project-input pair and unrelated batches of two sizes are separate rows.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_decides_one_poll_iterations_notifications_together(): Promise<void> {
-  const root = TestProject.physicalPath(
+  const workspace = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-notification-batch-"),
   );
+  const root = path.join(workspace, "app");
+  const cache = path.join(root, "absent-cache");
   const source = path.join(root, "src");
   const docs = path.join(root, "docs");
   fs.mkdirSync(source, { recursive: true });
@@ -49,9 +54,12 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
 
   const listings: string[][] = [];
   let docsReads = 0;
+  // Every look at the filesystem's identities starts with its own observations.
+  let looks = 0;
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
     {
+      cacheDir: cache,
       cwd: root,
       files: [],
       projectRoot: root,
@@ -78,12 +86,16 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
       listings.push(members);
       return members;
     },
+    () => {
+      ++looks;
+      return createCaseSensitivityObservations();
+    },
   );
   const checkPhase = () =>
     new Promise<void>((resolve) => setImmediate(resolve));
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     const listed = listings.length;
     const added = path.join(source, "added.ts");
@@ -94,7 +106,7 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
     await checkPhase();
     assert.equal(listings.length, listed + 1, "the pair lists once");
     assert.ok(listings.at(-1)!.includes(added), "the listing follows both");
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     const later = listings.length;
     const another = path.join(source, "another.ts");
@@ -102,7 +114,7 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
     deliverWatchEvent(recorder.watchers, another, "rename");
     await checkPhase();
     assert.ok(listings.length > later, "a later notification lists again");
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     topology.setProjectInputs({
       files: [],
@@ -111,13 +123,39 @@ export async function test_watch_topology_decides_one_poll_iterations_notificati
       reloadFiles: [],
       root,
     });
-    await settleWatchEvents();
+    await topology.whenIdle();
     const reads = docsReads;
     fs.writeFileSync(path.join(docs, "b.md"), "# b\n");
     deliverWatchEvent(recorder.watchers, path.join(docs, "b.md"), "rename");
     deliverWatchEvent(recorder.watchers, path.join(docs, "b.md"), "change");
     await checkPhase();
     assert.equal(docsReads, reads + 1, "the pair rescans the directory once");
+
+    // 4. The lane observes the workspace for the manifest declared there.
+    topology.setProjectInputs({
+      files: [],
+      globs: [],
+      reloadDirectories: [docs],
+      reloadFiles: [path.join(workspace, "package.json")],
+      root,
+    });
+    await topology.whenIdle();
+    const looksFor = async (count: number): Promise<number> => {
+      const files = Array.from({ length: count }, (_, index) =>
+        path.join(workspace, `unrelated-${count}-${index}.log`),
+      );
+      for (const file of files) fs.writeFileSync(file, "log\n");
+      const before = looks;
+      for (const file of files) {
+        deliverWatchEvent(recorder.watchers, file, "rename");
+        deliverWatchEvent(recorder.watchers, file, "change");
+      }
+      await checkPhase();
+      return looks - before;
+    };
+    const one = await looksFor(1);
+    assert.ok(one > 0, "a batch looks at the filesystem");
+    assert.equal(await looksFor(20), one, "twenty events look as one does");
   } finally {
     topology.close();
   }

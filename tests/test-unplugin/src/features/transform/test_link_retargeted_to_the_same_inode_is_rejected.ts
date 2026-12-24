@@ -14,6 +14,7 @@ import { settleProjectMutationEvents } from "../../../../../packages/unplugin/sr
 import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -35,12 +36,12 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    served.
  * 3. Count the resolutions of one quiet round: one for the linked directory, none
  *    for a directory without a link.
- * 4. Replace a linkless directory by a link after one member's drain, and expect
- *    the joined member that hears it to reject.
- * 5. Retarget the link and lose the host proof after one member read its
- *    directory, and expect the other to reject and not to restore the proof.
- * 6. Move the link between one round's reading of its directory and a replay, and
- *    expect a later move back to be rejected.
+ * 4. Move a link within a round, and expect what one member read to stand for no
+ *    other: replace a linkless directory by a link after one member's drain,
+ *    and the joined member that hears it rejects; retarget the link and lose
+ *    the host proof after one member read its directory, and the other rejects
+ *    and does not restore the proof; move the link between the round's reading
+ *    of its directory and a replay, and a later move back is rejected.
  *
  * @evidence contracts/testing.md#behavioral-verification The production settling and validator decide each delivery over real directory links and hard links, through the cache filesystem seam.
  * @evidence contracts/testing.md#independent-expectations The link's target is an input the compile recorded, so a moved one has to reject whatever the stamps say; the authored layout fixes which directories carry a link.
@@ -48,41 +49,19 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership Unit test: literal tracker records run in process; no watcher, compiler or host starts.
  */
 export async function test_link_retargeted_to_the_same_inode_is_rejected(): Promise<void> {
-  for (const form of ["graph", "observed", "universal"] as const)
-    for (const state of [
-      "healthy",
-      "gap",
-      "lost",
-      "failed",
-      "withdrawn",
-    ] as const) {
-      const scene = createScene(form);
-      try {
-        const label = `${form}, ${state}`;
-        assert.equal(await scene.deliver(), true, `${label}: first`);
-        assert.equal(await scene.deliver(), true, `${label}: witnessed`);
-        const { cached, host, project } = scene;
-        const enter = () => {
-          if (state === "gap") project.unverified = true;
-          if (state === "lost") host.unverified = true;
-          if (state === "failed") project.failed = host.failed = true;
-          if (state === "withdrawn") {
-            cached.projectMutationTracker = undefined;
-            cached.hostInputMutationTracker = undefined;
-          }
-        };
-        enter();
-        assert.equal(await scene.deliver(), true, `${label}: unmoved`);
-        scene.retarget("b");
-        enter();
-        assert.equal(await scene.deliver(), false, `${label}: moved`);
-        scene.retarget("a");
-        enter();
-        assert.equal(await scene.deliver(), true, `${label}: restored`);
-      } finally {
-        scene.dispose();
-      }
-    }
+  // Each scene owns its files and trackers, so their clock waits overlap.
+  const retargets = await Promise.allSettled(
+    (["graph", "observed", "universal"] as const).flatMap((form) =>
+      (["healthy", "gap", "lost", "failed", "withdrawn"] as const).map(
+        (state) => assertRetargetRejects(form, state),
+      ),
+    ),
+  );
+  const failures = retargets.flatMap((scene) =>
+    scene.status === "rejected" ? [scene.reason as unknown] : [],
+  );
+  if (failures.length !== 0)
+    throw new AggregateError(failures, "Retargeted link scenes failed");
 
   // 3. A quiet round resolves the linked directory once and no other.
   const quiet = createScene("graph");
@@ -142,7 +121,7 @@ export async function test_link_retargeted_to_the_same_inode_is_rejected(): Prom
     heard.dispose();
   }
 
-  // 5. A directory read before a gap does not close it.
+  // A directory read before a gap does not close it.
   const lost = createScene("observed");
   try {
     for (let count = 0; count < 2; ++count)
@@ -160,7 +139,7 @@ export async function test_link_retargeted_to_the_same_inode_is_rejected(): Prom
     lost.dispose();
   }
 
-  // 6. A round's directory is not paired with a later resolution.
+  // A round's directory is not paired with a later resolution.
   const paired = createScene("graph");
   try {
     for (let count = 0; count < 2; ++count)
@@ -174,6 +153,39 @@ export async function test_link_retargeted_to_the_same_inode_is_rejected(): Prom
     assert.equal(await paired.deliver(), false, "the moved link");
   } finally {
     paired.dispose();
+  }
+}
+
+/** Move and restore the link of one recorded form under one tracker state. */
+async function assertRetargetRejects(
+  form: "graph" | "observed" | "universal",
+  state: "healthy" | "gap" | "lost" | "failed" | "withdrawn",
+): Promise<void> {
+  const scene = createScene(form);
+  try {
+    const label = `${form}, ${state}`;
+    assert.equal(await scene.deliver(), true, `${label}: first`);
+    assert.equal(await scene.deliver(), true, `${label}: witnessed`);
+    const { cached, host, project } = scene;
+    const enter = () => {
+      if (state === "gap") project.unverified = true;
+      if (state === "lost") host.unverified = true;
+      if (state === "failed") project.failed = host.failed = true;
+      if (state === "withdrawn") {
+        cached.projectMutationTracker = undefined;
+        cached.hostInputMutationTracker = undefined;
+      }
+    };
+    enter();
+    assert.equal(await scene.deliver(), true, `${label}: unmoved`);
+    scene.retarget("b");
+    enter();
+    assert.equal(await scene.deliver(), false, `${label}: moved`);
+    scene.retarget("a");
+    enter();
+    assert.equal(await scene.deliver(), true, `${label}: restored`);
+  } finally {
+    scene.dispose();
   }
 }
 
@@ -276,7 +288,7 @@ function createScene(form: "graph" | "observed" | "universal") {
     declaration,
     deliver: async () => {
       // A stamp inside the reference's own tick cannot stand for content yet.
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      nextFilesystemTick();
       return validate(await settleProjectMutationEvents(cached));
     },
     dispose: () => {

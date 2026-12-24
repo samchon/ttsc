@@ -5,6 +5,8 @@ import type { FilesystemPathIdentity } from "./FilesystemPathIdentity";
 import type { FilesystemPathIdentityContext } from "./FilesystemPathIdentityContext";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
 import { createCaseSensitivityObservations } from "./createCaseSensitivityObservations";
+import { filesystemPathIdentityKey } from "./filesystemPathIdentityKey";
+import { foldAsciiCase } from "./foldAsciiCase";
 import { isFilesystemPathIdentityWithin } from "./isFilesystemPathIdentityWithin";
 import { resolveFilesystemPath } from "./resolveFilesystemPath";
 
@@ -27,8 +29,8 @@ import { resolveFilesystemPath } from "./resolveFilesystemPath";
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain missing-suffix semantics, per-key rather than atomic consistency and unknown case evidence; helpers document native probing premises, with separate tag paragraphs.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath, alternate-name observations and read-only Windows fsutil obtain actual case evidence; native path APIs separate Windows and POSIX syntax. OS names select syntax or probe mechanisms, never an unmeasured directory policy.
  * @evidence contracts/performance.md#efficient-algorithms Resolve, lexicalKey and case queries normalize their input once before the shared identity lookup. On a miss, physical resolution visits missing ancestors and only rebuilds the path if it has an unresolved suffix. Lexical keys memoize each normalized directory prefix per transaction, so sibling paths fold only their basename instead of re-walking every ancestor segment. Lexical relations walk components. Default case probes enumerate uncapped immediate entries and inspect folded-name text until the first conclusive alternate. A rejected alternate is conclusive only when its original still exists. Darwin can walk same-device ancestors, while Windows can launch synchronous directory and volume queries. Work includes path and output lengths and native metadata and process costs.
- * @evidence contracts/performance.md#reuse-equivalent-work Each transaction memoizes resolved paths, lexical key prefixes, realpath success or permitted-unavailable observations and case answers by their native keys; repeated questions reuse observations only within that unit of work, not across later filesystem generations. Best-effort cached unavailability is not an absence certificate.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Context-owned maps grow with queried paths and visited ancestors without internal eviction; reclamation requires the caller to release references to the context and its returned methods. Entry snapshots, decoded query text and synchronous fsutil results are transient rather than retained observers; no descriptor or child handle is held between completed observations. A Windows query supplies no explicit timeout, so active synchronous work has no deadline here. This boundary imposes no query-population quota or explicit dispose operation.
+ * @evidence contracts/performance.md#reuse-equivalent-work Each transaction memoizes resolved paths, lexical key prefixes, realpath success or permitted-unavailable observations and case answers by their native keys, and a path that is its own real path also answers the folders above it; repeated questions reuse observations only within that unit of work, not across later filesystem generations. Best-effort cached unavailability is not an absence certificate.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Context-owned maps grow with queried paths and visited ancestors without internal eviction; reclamation requires the caller to release references to the context and its returned methods. Entry snapshots, decoded query text and synchronous fsutil results are transient rather than retained observers; no descriptor or child handle is held between completed observations. spawnSyncPiped bounds the time of a Windows query; other synchronous filesystem calls have no deadline here. This boundary imposes no query-population quota or explicit dispose operation.
  */
 export function createFilesystemPathIdentityContext(
   operations: Partial<FilesystemPathIdentityOperations> = {},
@@ -178,10 +180,12 @@ export function createFilesystemPathIdentityContext(
     if (parent === normalized) {
       key = filesystemPathIdentityKey(normalized, platform);
     } else {
-      const parentKey = lexicalKeyNormalized(parent);
       const base = pathApi.basename(normalized);
+      // The deepest folder is asked first, since its real path can answer the
+      // folders above it.
       const segment =
         directoryCaseSensitive(parent) === false ? foldAsciiCase(base) : base;
+      const parentKey = lexicalKeyNormalized(parent);
       key = parentKey.endsWith(pathApi.sep)
         ? parentKey + segment
         : parentKey + pathApi.sep + segment;
@@ -234,6 +238,18 @@ function cachedRealpath(
   try {
     const physical = resolveFilesystemPath(realpath(location), platform);
     cache.set(location, { found: true, path: physical });
+    // A path that is its own real path has no link in it, so every folder above
+    // it is its own too (#2824). The owner of another `realpath` may record what
+    // it is asked, so it hears every question.
+    if (physical === location && realpath === physicalRealpath) {
+      const { dirname } = platform === "win32" ? path.win32 : path.posix;
+      for (
+        let folder = dirname(location);
+        !cache.has(folder);
+        folder = dirname(folder)
+      )
+        cache.set(folder, { found: true, path: folder });
+    }
     return physical;
   } catch (error) {
     if (throwOnRealpathError && isMissingFilesystemEntry(error) === false) {
@@ -256,21 +272,7 @@ function cachedCaseSensitivity(
 }
 
 function physicalRealpath(location: string): string {
-  return fs.realpathSync.native?.(location) ?? fs.realpathSync(location);
-}
-
-function filesystemPathIdentityKey(
-  location: string,
-  platform: NodeJS.Platform,
-): string {
-  if (platform !== "win32") return location;
-  const root = path.win32.parse(location).root;
-  return `${root.toLowerCase()}${location.slice(root.length)}`;
-}
-
-/** ASCII folding is the case equivalence observed by the read-only probes. */
-function foldAsciiCase(value: string): string {
-  return value.replace(/[A-Z]/g, (character) => character.toLowerCase());
+  return fs.realpathSync.native(location);
 }
 
 function isMissingFilesystemEntry(error: unknown): boolean {

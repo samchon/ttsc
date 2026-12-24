@@ -248,6 +248,7 @@ export function captureExternalInputSnapshot(
         proof.realpath,
         currentRealpath,
         state.identityContext,
+        filesystem,
       );
       if (currentHash !== proof.hash || !realpathMatches) {
         complete = false;
@@ -313,6 +314,7 @@ export function captureExternalInputSnapshot(
           witnessed.realpath,
           realpath,
           state.identityContext,
+          filesystem,
         )
       ) {
         complete = false;

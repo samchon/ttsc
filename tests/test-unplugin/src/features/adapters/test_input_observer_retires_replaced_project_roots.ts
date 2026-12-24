@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies project notification authority follows the current physical root.
@@ -23,7 +24,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  */
 export async function test_input_observer_retires_replaced_project_roots(): Promise<void> {
   const failures: Error[] = [];
-  for (const scenario of [
+  const scenarios = [
     "poll",
     "ancestor",
     "register",
@@ -34,10 +35,13 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
     "error",
     "close-refusal",
     "polling",
-  ] as const) {
+  ] as const;
+  const run = async (scenario: (typeof scenarios)[number]): Promise<void> => {
     const base = fs.realpathSync.native(
       TestProject.tmpdir("ttsc-root-authority-"),
     );
+    // A name of its own answers the directory's case policy without a process.
+    fs.writeFileSync(path.join(base, "kept.txt"), "");
     const parent = path.join(base, "parent");
     const root = path.join(parent, "project");
     const file = path.join(root, "input.d.ts");
@@ -90,7 +94,6 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
         },
       },
     );
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
     try {
       observer.open(root, scenario === "polling");
       observer.replace(owner, [{ file }], false, observer.begin());
@@ -143,13 +146,13 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
         poll?.();
         assert.equal(first!.closed, 1, "lost root authority closes once");
       }
-      await settle();
+      await observerWaves();
       assert.deepEqual(changes, [], "same-byte replacements do not invalidate");
       fs.writeFileSync(file, "replacement edit");
       if (scenario === "reattach" || scenario === "reattach-changed")
         handles[1]!.event("change", file);
       poll?.();
-      await settle();
+      await observerWaves();
       assert.deepEqual(
         changes,
         [owner],
@@ -174,14 +177,14 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
           sequence,
           "retired callbacks cannot advance the current epoch",
         );
-        await settle();
+        await observerWaves();
         assert.deepEqual(
           changes,
           [],
           "old callbacks cannot route current changes",
         );
         handles[1]!.event("change", other);
-        await settle();
+        await observerWaves();
         assert.ok(
           new Set<string>(changes).has(retained),
           "overlapping owner survives fresh attachment",
@@ -214,7 +217,9 @@ export async function test_input_observer_retires_replaced_project_roots(): Prom
           new Error(`${scenario}: poll ownership was not released`),
         );
     }
-  }
+  };
+  // Each scenario owns its directory and observer, so their waits overlap.
+  await Promise.all(scenarios.map(run));
   if (failures.length !== 0)
     throw new AggregateError(failures, "project root notification authority");
 }

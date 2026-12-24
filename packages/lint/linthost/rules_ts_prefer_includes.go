@@ -10,9 +10,10 @@
 // `indexOf` is array-like or string-like, so Context.Checker == nil
 // short-circuits each Check to a no-op the way `no-for-in-array` and
 // `require-array-sort-compare` do. The receiver type must be a
-// provable array, tuple, or string — generic, `any`, `unknown`, and
-// `never` pass through so generic helpers don't explode with false
-// positives.
+// provable array, tuple, or string that has `includes` under the `lib`
+// of the project — `any`, `unknown`, `never` and a type parameter
+// without a constraint pass, because an `indexOf` of an unknown type may
+// have no counterpart.
 package linthost
 
 import (
@@ -34,9 +35,6 @@ func (preferIncludes) Check(ctx *Context, node *shimast.Node) {
     return
   }
   bin := node.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil {
-    return
-  }
   // One side of the comparison must be a `.indexOf(...)` call; the
   // other side must be a numeric sentinel (-1 or 0) and the operator
   // chosen so the boolean meaning is "is the value present".
@@ -86,21 +84,15 @@ func preferIncludesCheckSide(
 ) bool {
   call = stripParens(call)
   sentinel = stripParens(sentinel)
-  if call == nil || sentinel == nil {
-    return false
-  }
   if call.Kind != shimast.KindCallExpression {
     return false
   }
   callExpr := call.AsCallExpression()
-  if callExpr == nil || callExpr.Expression == nil {
-    return false
-  }
   receiver, method, ok := promisePropertyAccessParts(callExpr.Expression)
   if !ok || method != "indexOf" {
     return false
   }
-  if callExpr.Arguments == nil || len(callExpr.Arguments.Nodes) != 1 {
+  if len(callExpr.Arguments.Nodes) != 1 {
     return false
   }
   value, ok := preferIncludesSentinelValue(sentinel)
@@ -114,14 +106,14 @@ func preferIncludesCheckSide(
   if !preferIncludesIsPresenceComparison(effectiveOp, value) {
     return false
   }
-  if receiver == nil {
-    return false
-  }
   t := ctx.Checker.GetTypeAtLocation(receiver)
   if t == nil {
     return false
   }
-  return preferIncludesIsArrayOrString(ctx.Checker, t)
+  return typeDeclares(ctx.Checker, t, "includes") && typeIsAlways(ctx.Checker, t, func(part *shimchecker.Type) bool {
+    return part.Flags()&shimchecker.TypeFlagsStringLike != 0 ||
+      shimchecker.Checker_isArrayType(ctx.Checker, part) || shimchecker.IsTupleType(part)
+  })
 }
 
 // preferIncludesSentinelValue returns the numeric sentinel encoded by
@@ -129,9 +121,6 @@ func preferIncludesCheckSide(
 // constants the rule's shapes reduce to). Returns ok=false for any
 // other expression.
 func preferIncludesSentinelValue(node *shimast.Node) (int, bool) {
-  if node == nil {
-    return 0, false
-  }
   if node.Kind == shimast.KindNumericLiteral {
     switch numericLiteralText(node) {
     case "0":
@@ -145,9 +134,6 @@ func preferIncludesSentinelValue(node *shimast.Node) (int, bool) {
     return 0, false
   }
   prefix := node.AsPrefixUnaryExpression()
-  if prefix == nil || prefix.Operand == nil {
-    return 0, false
-  }
   if prefix.Operand.Kind != shimast.KindNumericLiteral {
     return 0, false
   }
@@ -208,44 +194,6 @@ func preferIncludesIsPresenceComparison(op shimast.Kind, value int) bool {
     return value == 0
   case shimast.KindLessThanEqualsToken:
     return value == -1
-  }
-  return false
-}
-
-// preferIncludesIsArrayOrString reports whether t is provably an
-// array, tuple, or string. The constituent-recursion shape mirrors
-// `requireArraySortCompareIsArrayLike`: a union like `string[] |
-// string` is still accepted because every constituent is rewritable.
-// `any` / `unknown` / `never` are intentionally NOT treated as
-// matching — they leak from generic helpers and would explode the
-// false-positive volume on user-defined `indexOf` methods.
-func preferIncludesIsArrayOrString(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&shimchecker.TypeFlagsStringLike != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !preferIncludesIsArrayOrString(checker, part) {
-        return false
-      }
-    }
-    return true
-  }
-  if shimchecker.Checker_isArrayType(checker, t) {
-    return true
-  }
-  if shimchecker.IsTupleType(t) {
-    return true
   }
   return false
 }

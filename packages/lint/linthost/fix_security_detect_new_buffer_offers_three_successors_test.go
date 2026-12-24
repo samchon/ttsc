@@ -15,9 +15,11 @@ import "testing"
 // memory unless the caller initializes it. This test checks edits, not allocation.
 //
 //  1. Report `new Buffer(input)` and assert three suggestions, each removing
-//     `new`, rewriting the callee, and leaving the argument list intact.
-//  2. Assert no automatic edit is applied, so `ttsc fix` leaves the call.
-//  3. Assert a comment between `new` and `Buffer` survives every suggestion.
+//     `new`, rewriting the callee, and leaving the argument list intact. No
+//     automatic edit is applied, so `ttsc fix` leaves the call.
+//  2. Assert a comment between `new` and `Buffer` survives every suggestion.
+//  3. Assert no suggestion where removing `new` leaves a line break between
+//     `return` and the call.
 //  4. Assert the negative twins stay silent: a literal argument, which the
 //     rule exempts, and a different constructor.
 //
@@ -78,6 +80,12 @@ func TestFixSecurityDetectNewBufferOffersThreeSuccessors(t *testing.T) {
     if applied != 2 || rewritten != want {
       t.Fatalf("commented suggestion %d: applied=%d\nwant %q\ngot  %q", index, applied, want, rewritten)
     }
+  }
+
+  returned := "function read(input) {\n  return new // allocation\n    Buffer(input);\n}\n"
+  _, _, returnedFindings := runRuleFindingsSnapshot(t, "security/detect-new-buffer", returned, nil)
+  if len(returnedFindings) != 1 || len(returnedFindings[0].Suggestions) != 0 {
+    t.Fatalf("returned call = %+v, want one finding without a suggestion", returnedFindings)
   }
 
   assertRuleSkipsSource(

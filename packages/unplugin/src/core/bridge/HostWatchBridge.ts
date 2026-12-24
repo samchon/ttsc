@@ -1,9 +1,10 @@
+import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegistration";
 import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
 
 /**
  * A watching build session's input-observation boundary, which requests host
- * invalidation by moving the project's record (`openHostWatchBridge`). A move
- * is not itself proof that the host observed or rebuilt that project.
+ * invalidation by moving signal files (`openHostWatchBridge`). A move is not
+ * itself proof that the host observed or rebuilt that project.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Sequence capture, input registration and owed-state queries represent the
@@ -11,7 +12,7 @@ import type { TtscWatchInput } from "../transform/watch/TtscWatchInput";
  * @evidence contracts/common.md#clear-and-simple-design
  *   One session boundary exposes record ownership without leaking watcher/timer maps.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
- *   The bridge signals through owned record files rather than modifying host watchers.
+ *   The bridge signals through its own files rather than modifying host watchers.
  * @evidence contracts/common.md#meaningful-documentation
  *   Native member paragraphs explain capture timing, persistence and retry scope;
  *   documented members and tags are separated per documentation guidance.
@@ -61,12 +62,41 @@ export interface HostWatchBridge {
   begin(): number;
 
   /**
-   * Attempt observer cleanup and drop every owed signal. Backend close failures
+   * Hear from the host that a file changed, before the build it starts for it.
+   *
+   * The bridge's own observer reports the same edit, but maybe only once that
+   * build is running. The host has then served modules the edit reaches from
+   * its cache and must build again (samchon/ttsc#2669). A file that is no input
+   * of an observed project is ignored.
+   *
+   * @param file The changed file, as the host spells it.
+   * @evidence contracts/common.md#principled-implementation
+   *   The host's own report starts the same raise an observed event does, so
+   *   both orders of arrival owe the same runs.
+   * @evidence contracts/common.md#clear-and-simple-design
+   *   One path is enough; the generation decides which modules it reaches.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts
+   *   An unknown file raises nothing instead of every module.
+   * @evidence contracts/common.md#meaningful-documentation
+   *   The comment states when the call comes, what it saves and what it ignores.
+   * @evidence contracts/portability.md#os-neutral-implementation
+   *   A native or forward-slash spelling resolves through the native path
+   *   module before it is compared.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms
+   *   The implementing bridge owns the scan of its registered inputs.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work
+   *   A report is an event, not a reusable result.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
+   *   The report retains nothing; the bridge owns the runs it owes.
+   */
+  changed(file: string): void;
+
+  /**
+   * Attempt observer cleanup and drop every owed run. Backend close failures
    * are suppressed by the observer and are not certified as released. The
-   * records stay: a host's persistent cache holds them as dependencies, and the
-   * next session proves them against the disk. A later delivery can register
-   * inputs again on the observer's retained root. Pass counters and the recent
-   * answering-pass window remain; completion does not promise owes() is false.
+   * records and signals stay: a host's persistent cache holds them as
+   * dependencies, and the next session proves them against the disk. A later
+   * delivery can register inputs again on the observer's retained root.
    *
    * @evidence contracts/common.md#principled-implementation
    *   Completion represents clearing bridge registrations/signals and attempting
@@ -95,39 +125,43 @@ export interface HostWatchBridge {
   close(): Promise<void>;
 
   /**
-   * Report the records a compile of the host ended depending on, which the
-   * host's watcher observes until its next compile. The moves after a signal's
-   * first defend that watcher against a baseline taken after the move, so only
-   * a record the watcher observes is moved on the growing schedule; one it does
-   * not observe is still observed here and moved once per change, which a
-   * compile that later depends on it reads through its cache's snapshot. A host
-   * with several compilers opens one bridge per compiler, and each takes every
-   * record of the tool directory at its first pass: a compiler holding no
-   * module of a project never delivers the registration that ends the schedule,
-   * and would otherwise move the record for the rest of the session and run the
-   * compilers that do observe it each time. A record the watcher starts
-   * observing with a signal still owed is moved again at once, on the schedule,
-   * since the watcher took its baseline without that move.
+   * Hear that the build opened by {@link begin} ended. Runs still owed are asked
+   * for from now until the next build begins.
    *
-   * @param depends Whether the compile depends on a record, by its absolute
-   *   path, the one `projectRecordFile` spells and the host was handed.
+   * A host that knows what the build depends on reports it, and the bridge
+   * forgets the modules it no longer holds. A host with several compilers opens
+   * one bridge per compiler, and each takes every record of the tool directory
+   * at its first pass. A compiler that depends on no file of a project would
+   * never deliver what ends the schedule, so the bridge moves a signal of such
+   * a project once per change and does not repeat it. A compile that comes to
+   * depend on the project reads that move through its cache's snapshot.
+   *
+   * A host without that knowledge ran or asked for every module it holds. What
+   * was owed before the build and is still owed belongs to a module outside its
+   * graph, and is not asked for again. A module that returns to the graph is
+   * asked about first ({@link owes}), or runs in every build.
+   *
+   * @param depends Whether the build depends on a record or signal, by the
+   *   absolute path the host was handed.
+   * @param completed False when the build failed before it reached every
+   *   module. Only a change heard during it is then asked for again, since
+   *   another build of the same state fails the same way.
    * @evidence contracts/common.md#principled-implementation
-   *   The host predicate reports current record dependencies, so retries target
-   *   reported recipients. That report alone does not prove watcher health or
-   *   that a recipient will ever deliver a settling registration.
+   *   The end of the build and its actual dependencies decide who is still
+   *   asked. Neither proves watcher health.
    * @evidence contracts/common.md#clear-and-simple-design
    *   One predicate transfers dependency knowledge without a bundler-specific graph type.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts
    *   The predicate reports actual host dependencies rather than guessed compiler names.
    * @evidence contracts/common.md#meaningful-documentation
-   *   Native paragraphs explain unwatched records and resumed retries; parameter
-   *   and acknowledgment spacing follow documentation guidance.
+   *   Native paragraphs explain what each kind of host reports, and what a
+   *   failed build leaves owed.
    * @evidence contracts/portability.md#os-neutral-implementation
-   *   The callback receives the absolute native record spelling delivered to
+   *   The callback receives the absolute native file spelling delivered to
    *   the host. It must report dependencies in that representation; this member
    *   does not certify arbitrary alias equivalence or actual watcher health.
    * @evidenceExclude contracts/performance.md#efficient-algorithms
-   *   The implementing bridge owns the registered-record scan and caller's
+   *   The implementing bridge owns the scan of its modules and the caller's
    *   predicate cost; the signature selects no traversal strategy.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work
    *   Reports one completed host pass's dependencies rather than caching a
@@ -136,58 +170,68 @@ export interface HostWatchBridge {
    *   The bridge owns retry timers and observed records; this callback contract
    *   transfers dependency knowledge without acquiring or retaining a handle.
    */
-  compiled(depends: (record: string) => boolean): void;
+  compiled(depends?: (file: string) => boolean, completed?: boolean): void;
 
   /**
-   * Whether the host has yet to run its modules against a change: a project was
-   * signalled since its record last registered, the one named or any the bridge
-   * observes, or a signal was answered in the current pass, whose other modules
-   * the host would still serve from the cache the signal was about. A signal
-   * raised after that pass settled a module, delivered it or answered that
-   * nothing was owed, also owes the next pass, which runs that module against
-   * the answered state; one raised before the pass settled any module left none
-   * on the old state. A false answer counts as a module served from the cache.
-   * A host whose watcher applies the record's move to the build in progress,
-   * and then keeps that build's cache of the modules, loses the signal; Rollup
-   * does, measured on its watcher (samchon/ttsc#1460), and asks through
-   * `shouldTransformCachedModule` instead, before it serves a module from its
-   * cache, for any project since the module names none.
+   * Whether the host has yet to run modules against a change: one of a project,
+   * the one named or any the bridge observes, or exactly the named module.
+   *
+   * A module is named with the state its delivery was given by {@link register},
+   * which the host keeps with the module's output. Each change that owes the
+   * module a run replaces the state. An output delivered under another state is
+   * stale, whichever build delivered it last: several builds of one plugin
+   * instance keep a cache each, and a failed build keeps the cache of the one
+   * before it.
+   *
+   * Rollup applies a file's move to the build in progress and then keeps that
+   * build's cache of the modules, so it loses a signal (samchon/ttsc#1460). It
+   * asks through `shouldTransformCachedModule` instead, before it serves a
+   * module from its cache. A false answer counts as a module served.
    *
    * @evidence contracts/common.md#principled-implementation
-   *   Per-record or global queries include unsettled signals and the answering
-   *   pass window, preventing earlier stale modules from being reused immediately.
+   *   The module's answer compares the state its cached output was delivered
+   *   under with the current one. A module this session never delivered has none
+   *   and must run.
    * @evidence contracts/common.md#clear-and-simple-design
-   *   One query exposes pass invalidation without exposing signal collections.
+   *   One query answers for a module, a project or the session without exposing
+   *   the owed runs.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts
-   *   The extra pass follows a real host cache baseline race rather than forcing
-   *   all cached modules to transform unconditionally.
+   *   The answer follows the changes that reach the module instead of forcing
+   *   all cached modules to transform.
    * @evidence contracts/common.md#meaningful-documentation
-   *   Native prose explains the pass window and global query's purpose, with
-   *   separated paragraphs/tags per documentation guidance.
+   *   The paragraphs explain the state, why it is compared and which host asks.
    * @evidence contracts/portability.md#os-neutral-implementation
-   *   The optional record uses the absolute native delivered spelling; the
-   *   implementing bridge resolves it before Set lookup. The global pass-window
-   *   answer is separate from record spelling and certifies no native file state.
+   *   Record and module use the absolute native delivered spelling; the
+   *   implementing bridge resolves both. The state is an opaque text.
    * @evidenceExclude contracts/performance.md#efficient-algorithms
-   *   The implementation owns scalar/Set lookup and optional native resolution;
-   *   this member declares the query semantics rather than an algorithm.
+   *   The implementation owns the lookups and native resolution; this member
+   *   declares the query semantics rather than an algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work
-   *   Queries current owed/pass state; it does not coordinate reusable work.
+   *   Queries current state; it does not coordinate reusable work.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
-   *   The implementing bridge owns the owed Set and pass window, while this
+   *   The implementing bridge owns the modules and their states, while this
    *   boolean result acquires no handle or history.
    */
-  owes(record?: string): boolean;
+  owes(
+    record?: string,
+    module?: { file: string; state?: string | undefined },
+  ): boolean;
 
   /**
    * Replace the inputs observed for one project's record with a delivery's, as
-   * the Vite serve watcher does for an importer. The registration answers every
-   * signal still owed to the record, and signals again at once when the
+   * the Vite serve watcher does for an importer. The registration answers the
+   * run owed to the delivered module, and owes it again at once when the
    * delivery read a state a change since `startedAt` has left
    * (samchon/ttsc#1423). Without `startedAt`, every input is proven against the
    * disk now, which is how a record handed over at a build start, read from the
    * file rather than delivered, is taken (`refreshProjectRecordFiles`).
    *
+   * @param delivery The module delivered, the file that runs it, what its
+   *   generation says a change reaches and the digest that names the generation
+   *   in every worker of a pool. Without it the registration speaks for the
+   *   whole project, and every later change runs all of it.
+   * @returns The state the module was delivered under, for {@link owes}, or
+   *   `undefined` when it is owed a run already or no module was named.
    * @evidence contracts/common.md#principled-implementation
    *   Inputs and optional capture sequence replace the record's evidence; without
    *   a token the observer proves inputs now, while failed delivery retains recovery paths.
@@ -222,5 +266,11 @@ export interface HostWatchBridge {
     startedAt?: number,
     privateStorage?: boolean,
     requiredSignal?: boolean,
-  ): void;
+    delivery?: {
+      affected?: TtscProjectRegistration["affected"];
+      digest?: string;
+      file: string;
+      signal: string;
+    },
+  ): string | undefined;
 }

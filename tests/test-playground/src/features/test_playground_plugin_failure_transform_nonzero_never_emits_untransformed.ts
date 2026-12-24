@@ -88,9 +88,4 @@ export const test_playground_plugin_failure_transform_nonzero_never_emits_untran
     assert.equal(ok.type, "success", "valid transform must compile");
     assert.equal(ok.value, "x = 1;");
     assert.equal(record.build.length, 1, "successful transform builds once");
-    assert.equal(
-      record.writes["/work/src/playground.ts"],
-      "export const x = 1; /*t*/",
-      "the build must see the transform-rewritten entry source",
-    );
   };

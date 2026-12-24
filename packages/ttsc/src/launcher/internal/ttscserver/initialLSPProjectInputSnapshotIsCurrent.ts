@@ -1,3 +1,4 @@
+import { resolveProjectInputPath } from "../../../internal/pathIdentity/resolveProjectInputPath";
 import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
 
 /**
@@ -7,10 +8,10 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * sequential.
  *
  * @evidence contracts/common.md#principled-implementation Universal comparison of both reload lanes refuses the snapshot on the first differing digest; comparison uses the same capture functions and declared keys that produced the baseline.
- * @evidence contracts/common.md#clear-and-simple-design Two short-circuiting predicates keep topology and exact-file invalidation visible without duplicating digest framing or physical-path resolution.
+ * @evidence contracts/common.md#clear-and-simple-design Two short-circuiting predicates keep topology and exact-file invalidation visible without duplicating digest framing.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing baselines or changed observations compare unequal rather than being replaced with a current digest to manufacture stability.
  * @evidence contracts/common.md#meaningful-documentation The native comment states the retained selection's validity question; acknowledgment spacing follows the documentation skill and leaves digest details with their documented owner.
- * @evidence contracts/portability.md#os-neutral-implementation Validation uses the same native topology and best-effort leaf-preserving path operations as capture, including their unresolved-path and unavailable-read fallbacks; platform names do not supply filesystem identity.
+ * @evidence contracts/portability.md#os-neutral-implementation Validation uses the same native topology and leaf-preserving entry reads as capture, including their unavailable-read fallbacks; platform names do not supply filesystem identity.
  * @evidence contracts/performance.md#efficient-algorithms Each supplied lane entry is checked at most once, including repeated paths, and a mismatch stops further work. Delegated work includes ancestor/path probes, possible Windows capability queries, topology byte comparisons and framing or whole-file bytes; peak temporary storage belongs to the current digest call.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Fresh filesystem observation is the validity boundary; caching a previous boolean has no independent invalidation proof and would hide an intervening change.
@@ -32,7 +33,7 @@ export function initialLSPProjectInputSnapshotIsCurrent(
       (file) =>
         snapshot.reloadFileDigests[file] ===
         LSPProjectInputDigest.lspProjectInputFileDigest(
-          LSPProjectInputDigest.realLSPProjectInputEntryPath(file),
+          resolveProjectInputPath(file),
         ),
     )
   );

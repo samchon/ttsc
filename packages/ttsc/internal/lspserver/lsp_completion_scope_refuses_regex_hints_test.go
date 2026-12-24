@@ -44,7 +44,7 @@ func completionScopePending(
   line int,
   character int,
 ) pendingCompletionRequest {
-  proxy.documentText = map[string]string{uri: text}
+  proxy.documentText = map[string]*documentLines{uri: newDocumentLines(text)}
   params, _ := json.Marshal(map[string]any{
     "textDocument": map[string]any{"uri": uri},
     "position": map[string]any{

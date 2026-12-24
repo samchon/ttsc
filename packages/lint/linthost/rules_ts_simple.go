@@ -10,15 +10,16 @@
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
 // noArrayForEach reports `arr.forEach(...)` calls and suggests
 // `for ... of` instead. The for-of form supports early termination
 // (`break`/`return`) and `await`, while `forEach` swallows both. The
-// rule does not confirm that the receiver is actually an array — the
-// syntactic shape is the signal, matching the upstream rule's behavior.
-// https://typescript-eslint.io/rules/no-array-for-each/
+// rule does not confirm that the receiver is actually an array: it reads the
+// call as `unicorn/no-array-for-each` does. typescript-eslint has no such rule.
 type noArrayForEach struct{}
 
 func (noArrayForEach) Name() string { return "typescript/no-array-for-each" }
@@ -26,15 +27,9 @@ func (noArrayForEach) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (noArrayForEach) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
+  if iteratesItsReceiver(node) {
+    ctx.Report(node, "Prefer `for ... of` over `Array.forEach()` — `forEach` does not support `await` or `break`.")
   }
-  _, method, ok := promisePropertyAccessParts(call.Expression)
-  if !ok || method != "forEach" {
-    return
-  }
-  ctx.Report(node, "Prefer `for ... of` over `Array.forEach()` — `forEach` does not support `await` or `break`.")
 }
 
 // noExtraneousClass reports class declarations that exist purely as a
@@ -45,9 +40,10 @@ func (noArrayForEach) Check(ctx *Context, node *shimast.Node) {
 // https://typescript-eslint.io/rules/no-extraneous-class/
 //
 // Trigger:
-//   - the class has no `extends` heritage,
-//   - no constructor with a non-empty body, and
-//   - every member is `static` (or the class has no members at all).
+//   - the class has no `extends` or `implements` heritage,
+//   - no constructor with a parameter property, and
+//   - every other member is `static`, a static block included (or the class has
+//     no members at all). A constructor alone is a function.
 type noExtraneousClass struct{}
 
 func (noExtraneousClass) Name() string { return "typescript/no-extraneous-class" }
@@ -66,26 +62,18 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, "Empty class — prefer a plain function or namespace.")
     return
   }
-  hasInstanceMember := false
-  hasNonTrivialConstructor := false
-  for _, member := range members {
-    if member == nil {
-      continue
+  hasInstanceMember := slices.ContainsFunc(members, func(member *shimast.Node) bool {
+    switch member.Kind {
+    case shimast.KindConstructor:
+      // A parameter property is an instance member.
+      return slices.ContainsFunc(member.Parameters(), isParameterProperty)
+    case shimast.KindClassStaticBlockDeclaration, shimast.KindSemicolonClassElement:
+      return false
     }
-    if member.Kind == shimast.KindConstructor {
-      ctor := member.AsConstructorDeclaration()
-      if ctor != nil && ctor.Body != nil && len(ctor.Body.Statements()) > 0 {
-        hasNonTrivialConstructor = true
-      }
-      continue
-    }
-    if !hasModifier(member, shimast.KindStaticKeyword) {
-      hasInstanceMember = true
-      break
-    }
-  }
-  if !hasInstanceMember && !hasNonTrivialConstructor {
-    ctx.Report(node, "Class only declares static members — prefer a namespace or top-level functions.")
+    return !hasModifier(member, shimast.KindStaticKeyword)
+  })
+  if !hasInstanceMember {
+    ctx.Report(node, "Class declares no instance members — prefer a namespace or top-level functions.")
   }
 }
 
@@ -94,50 +82,28 @@ func (noExtraneousClass) Check(ctx *Context, node *shimast.Node) {
 // are intentionally polymorphic at runtime, so noExtraneousClass
 // should not fire on them.
 func classImplementsAnInterface(class *shimast.Node) bool {
-  var clauses []*shimast.Node
-  switch class.Kind {
-  case shimast.KindClassDeclaration:
-    decl := class.AsClassDeclaration()
-    if decl == nil || decl.HeritageClauses == nil {
-      return false
-    }
-    clauses = decl.HeritageClauses.Nodes
-  case shimast.KindClassExpression:
-    expr := class.AsClassExpression()
-    if expr == nil || expr.HeritageClauses == nil {
-      return false
-    }
-    clauses = expr.HeritageClauses.Nodes
-  default:
-    return false
+  var clauses *shimast.NodeList
+  if class.Kind == shimast.KindClassDeclaration {
+    clauses = class.AsClassDeclaration().HeritageClauses
+  } else {
+    clauses = class.AsClassExpression().HeritageClauses
   }
-  for _, clause := range clauses {
-    if clause == nil {
-      continue
-    }
-    hc := clause.AsHeritageClause()
-    if hc == nil || hc.Token != shimast.KindImplementsKeyword {
-      continue
-    }
-    if hc.Types != nil && len(hc.Types.Nodes) > 0 {
-      return true
-    }
-  }
-  return false
+  return clauses != nil && slices.ContainsFunc(clauses.Nodes, func(clause *shimast.Node) bool {
+    return clause.AsHeritageClause().Token == shimast.KindImplementsKeyword
+  })
 }
 
-// noInvalidVoidType reports a `void` type used as a union constituent
-// or as a generic-type argument. `void` is meaningful only as the sole
-// return type of a function — `void | string` and `Promise<void>` are
-// fine, but `string | void` is almost always a confusion with
-// `undefined`.
+// noInvalidVoidType reports a `void` type where no value is returned: of a
+// variable, a parameter, a property, or in a union such as `string | void`,
+// which is almost always a confusion with `undefined`.
 // https://typescript-eslint.io/rules/no-invalid-void-type/
 //
-// Allowed positions:
-//   - the return type annotation of a function-like (Function/Method/
-//     Arrow/Constructor/CallSignature/MethodSignature/FunctionType);
-//   - inside `Promise<void>`, `Generator<void, …, …>`, etc. — these
-//     are the established generic exceptions in typescript-eslint.
+// Allowed positions, by the defaults of the original rule:
+//   - the return type of a function or signature;
+//   - a type argument, as in `Promise<void>` and `new Set<void>()`, but not that
+//     of a call, and the default of a type parameter;
+//   - a union with `never` and generics of `void` alone;
+//   - a union in the return type of an overload implementation.
 type noInvalidVoidType struct{}
 
 func (noInvalidVoidType) Name() string { return "typescript/no-invalid-void-type" }
@@ -148,25 +114,19 @@ func (noInvalidVoidType) Check(ctx *Context, node *shimast.Node) {
   // The `void` keyword shows up both as a type node and as the unary
   // `void X` expression operator. Filter by parent kind — the
   // expression operator's parent is VoidExpression, not a type position.
-  parent := node.Parent
-  if parent == nil || parent.Kind == shimast.KindVoidExpression {
+  if node.Parent.Kind == shimast.KindVoidExpression || isValidVoidPosition(node) {
     return
   }
-  if isValidVoidPosition(node) {
-    return
-  }
-  ctx.Report(node, "`void` is only valid as the return type annotation of a function or as a known generic argument.")
+  ctx.Report(node, "`void` is only valid as the return type annotation of a function or as a type argument.")
 }
 
-// isValidVoidPosition reports whether a `void` type node sits in one
-// of the approved positions: a function return type or an
-// allow-listed generic type argument (Promise/Generator/AsyncGenerator/
-// Iterator/AsyncIterator/IterableIterator).
+// isValidVoidPosition reports whether a `void` type node stands where the type
+// has a meaning.
 func isValidVoidPosition(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil {
-    return false
+  for node.Parent.Kind == shimast.KindParenthesizedType {
+    node = node.Parent
   }
+  parent := node.Parent
   switch parent.Kind {
   case shimast.KindFunctionDeclaration,
     shimast.KindFunctionExpression,
@@ -182,51 +142,57 @@ func isValidVoidPosition(node *shimast.Node) bool {
     shimast.KindConstructorType,
     shimast.KindIndexSignature:
     return parent.Type() == node
-  case shimast.KindTypeReference:
-    // `void` as a generic argument — allowed inside the typescript-
-    // eslint approved set.
-    grand := parent.Parent
-    if grand == nil {
-      return false
-    }
-    if grand.Kind == shimast.KindTypeReference {
-      ref := grand.AsTypeReferenceNode()
-      if ref == nil {
-        return false
-      }
-      name := identifierText(ref.TypeName)
-      switch name {
-      case "Promise", "Generator", "AsyncGenerator", "Iterator", "AsyncIterator", "IterableIterator", "AsyncIterableIterator":
-        return true
-      }
-    }
-  }
-  // Walk up: if the parent chain leads directly to an allow-listed
-  // generic type reference's typeArguments list, accept.
-  for cur := parent; cur != nil; cur = cur.Parent {
-    if cur.Kind == shimast.KindTypeReference {
-      ref := cur.AsTypeReferenceNode()
-      if ref == nil {
-        return false
-      }
-      name := identifierText(ref.TypeName)
-      switch name {
-      case "Promise", "Generator", "AsyncGenerator", "Iterator", "AsyncIterator", "IterableIterator", "AsyncIterableIterator":
-        return true
-      }
-      return false
-    }
-    // Stop walking past statement boundaries — `void` in
-    // `let x: string | void;` should still fire.
-    switch cur.Kind {
-    case shimast.KindVariableDeclaration,
-      shimast.KindParameter,
-      shimast.KindPropertyDeclaration,
-      shimast.KindPropertySignature:
-      return false
-    }
+  case shimast.KindTypeReference,
+    shimast.KindExpressionWithTypeArguments,
+    shimast.KindImportType,
+    shimast.KindTypeQuery,
+    shimast.KindNewExpression:
+    // A type argument. That of a call passes `void` to a function instead of
+    // naming a type, so it is not in the list.
+    return true
+  case shimast.KindTypeParameter:
+    return parent.AsTypeParameterDeclaration().DefaultType == node
+  case shimast.KindUnionType:
+    return !slices.ContainsFunc(parent.AsUnionTypeNode().Types.Nodes, isNoVoidLikeConstituent) ||
+      returnsForOverloads(parent)
   }
   return false
+}
+
+// isNoVoidLikeConstituent reports whether a member of a union is a value beside
+// `void`, and neither `void`, `never` nor a generic of `void`.
+func isNoVoidLikeConstituent(member *shimast.Node) bool {
+  switch member.Kind {
+  case shimast.KindVoidKeyword, shimast.KindNeverKeyword:
+    return false
+  case shimast.KindTypeReference:
+    arguments := member.AsTypeReferenceNode().TypeArguments
+    return arguments == nil || !slices.ContainsFunc(arguments.Nodes, func(argument *shimast.Node) bool {
+      return argument.Kind == shimast.KindVoidKeyword
+    })
+  }
+  return true
+}
+
+// returnsForOverloads reports whether the type stands in the return type of a
+// function that implements overloads: it must cover the results of all of them.
+func returnsForOverloads(node *shimast.Node) bool {
+  fn := node.Parent
+  for fn != nil && !isFunctionLikeKind(fn) {
+    fn = fn.Parent
+  }
+  if fn == nil || fn.Body() == nil || fn.Type() == nil || !nodeHolds(fn.Type(), node) ||
+    fn.Kind != shimast.KindFunctionDeclaration && fn.Kind != shimast.KindMethodDeclaration {
+    return false
+  }
+  overloaded := false
+  fn.Parent.ForEachChild(func(sibling *shimast.Node) bool {
+    overloaded = sibling.Kind == fn.Kind && sibling.Body() == nil && identifierText(fn.Name()) != "" &&
+      identifierText(sibling.Name()) == identifierText(fn.Name()) &&
+      hasModifier(sibling, shimast.KindStaticKeyword) == hasModifier(fn, shimast.KindStaticKeyword)
+    return overloaded
+  })
+  return overloaded
 }
 
 // explicitMemberAccessibility requires every class member declaration
@@ -237,8 +203,8 @@ func isValidVoidPosition(node *shimast.Node) bool {
 // https://typescript-eslint.io/rules/explicit-member-accessibility/
 //
 // Class fields whose name starts with `#` are exempt — the private
-// hash already carries the same meaning. The constructor is exempt;
-// upstream allows omitting accessibility on the constructor itself.
+// hash already carries the same meaning. A constructor is a member like the
+// others, and so is a parameter that `readonly` or `override` makes a property.
 type explicitMemberAccessibility struct{}
 
 func (explicitMemberAccessibility) Name() string {
@@ -250,47 +216,36 @@ func (explicitMemberAccessibility) Visits() []shimast.Kind {
     shimast.KindPropertyDeclaration,
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
+    shimast.KindConstructor,
   }
 }
 func (explicitMemberAccessibility) Check(ctx *Context, node *shimast.Node) {
   // Skip non-class-scoped members.
   parent := node.Parent
-  if parent == nil ||
-    (parent.Kind != shimast.KindClassDeclaration && parent.Kind != shimast.KindClassExpression) {
+  if parent.Kind != shimast.KindClassDeclaration && parent.Kind != shimast.KindClassExpression {
     return
   }
   // Skip private hash identifiers.
   if name := node.Name(); name != nil && name.Kind == shimast.KindPrivateIdentifier {
     return
   }
-  if classMemberHasAccessibility(node) {
-    return
+  const message = "Class member is missing an explicit accessibility modifier (`public`, `private`, or `protected`)."
+  if !classMemberHasAccessibility(node) {
+    ctx.Report(node, message)
   }
-  ctx.Report(node, "Class member is missing an explicit accessibility modifier (`public`, `private`, or `protected`).")
+  if node.Kind == shimast.KindConstructor {
+    for _, parameter := range node.Parameters() {
+      if isParameterProperty(parameter) && !classMemberHasAccessibility(parameter) {
+        ctx.Report(parameter, message)
+      }
+    }
+  }
 }
 
 // classMemberHasAccessibility reports whether the member carries an
 // explicit `public` / `private` / `protected` modifier.
 func classMemberHasAccessibility(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  mods := node.Modifiers()
-  if mods == nil {
-    return false
-  }
-  for _, m := range mods.Nodes {
-    if m == nil {
-      continue
-    }
-    switch m.Kind {
-    case shimast.KindPublicKeyword,
-      shimast.KindPrivateKeyword,
-      shimast.KindProtectedKeyword:
-      return true
-    }
-  }
-  return false
+  return node.ModifierFlags()&(shimast.ModifierFlagsPublic|shimast.ModifierFlagsPrivate|shimast.ModifierFlagsProtected) != 0
 }
 
 // consistentGenericConstructors reports the redundant pattern where a
@@ -301,7 +256,8 @@ func classMemberHasAccessibility(node *shimast.Node) bool {
 //
 // One of the two type-argument lists is enough. The upstream default
 // prefers the constructor form; the annotation form is also valid but
-// stating both is noise.
+// stating both is noise. An annotation with another name or other arguments
+// widens the value on purpose and repeats nothing.
 // https://typescript-eslint.io/rules/consistent-generic-constructors/
 type consistentGenericConstructors struct{}
 
@@ -313,31 +269,35 @@ func (consistentGenericConstructors) Visits() []shimast.Kind {
 }
 func (consistentGenericConstructors) Check(ctx *Context, node *shimast.Node) {
   decl := node.AsVariableDeclaration()
-  if decl == nil || decl.Type == nil || decl.Initializer == nil {
+  if decl.Type == nil || decl.Initializer == nil {
     return
   }
   if decl.Type.Kind != shimast.KindTypeReference {
     return
   }
   typeRef := decl.Type.AsTypeReferenceNode()
-  if typeRef == nil || typeRef.TypeArguments == nil {
+  if typeRef.TypeArguments == nil {
     return
   }
   initializer := stripParens(decl.Initializer)
-  if initializer == nil || initializer.Kind != shimast.KindNewExpression {
+  if initializer.Kind != shimast.KindNewExpression {
     return
   }
   ne := initializer.AsNewExpression()
-  if ne == nil || ne.TypeArguments == nil {
+  if ne.TypeArguments == nil ||
+    nodeText(ctx.File, typeRef.TypeName) != nodeText(ctx.File, ne.Expression) ||
+    !slices.EqualFunc(typeRef.TypeArguments.Nodes, ne.TypeArguments.Nodes, func(left, right *shimast.Node) bool {
+      return nodeText(ctx.File, left) == nodeText(ctx.File, right)
+    }) {
     return
   }
   ctx.Report(initializer, "Redundant generic arguments — the annotation already pins the type parameters; drop them from the constructor or vice versa.")
 }
 
-// preferNumericLiterals reports `parseInt(literal, radix)` calls that
-// could be written as an ES2015+ numeric literal (binary `0b…`, octal
-// `0o…`, hex `0x…`). The literal form is shorter, type-safe, and not
-// subject to runtime radix mismatches.
+// preferNumericLiterals reports `parseInt(literal, radix)` and
+// `Number.parseInt(literal, radix)` calls that could be written as an ES2015+
+// numeric literal (binary `0b…`, octal `0o…`, hex `0x…`). The literal form is
+// shorter, type-safe, and not subject to runtime radix mismatches.
 // https://eslint.org/docs/latest/rules/prefer-numeric-literals
 type preferNumericLiterals struct{}
 
@@ -347,31 +307,18 @@ func (preferNumericLiterals) Visits() []shimast.Kind {
 }
 func (preferNumericLiterals) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil || call.Arguments == nil {
-    return
-  }
-  calleeName := identifierText(call.Expression)
-  if calleeName != "parseInt" && calleeName != "Number" {
-    return
-  }
   args := call.Arguments.Nodes
-  if calleeName == "parseInt" && len(args) != 2 {
+  if len(args) != 2 {
     return
   }
-  if calleeName == "Number" && len(args) != 1 {
+  first, radix := stripParens(args[0]), stripParens(args[1])
+  if first.Kind != shimast.KindStringLiteral && first.Kind != shimast.KindNoSubstitutionTemplateLiteral ||
+    radix.Kind != shimast.KindNumericLiteral {
     return
   }
-  first := stripParens(args[0])
-  if first == nil || first.Kind != shimast.KindStringLiteral {
-    return
-  }
-  if calleeName == "parseInt" {
-    radix := stripParens(args[1])
-    if radix == nil || radix.Kind != shimast.KindNumericLiteral {
-      return
-    }
-    switch numericLiteralText(radix) {
-    case "2", "8", "16":
+  switch numericLiteralText(radix) {
+  case "2", "8", "16":
+    if readsParseInt(ctx, call.Expression) {
       ctx.Report(node, "Use a numeric literal (`0b…` / `0o…` / `0x…`) instead of `parseInt(\""+stringLiteralText(first)+"\", "+numericLiteralText(radix)+")`.")
     }
   }

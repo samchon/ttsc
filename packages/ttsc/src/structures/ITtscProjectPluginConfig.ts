@@ -6,6 +6,11 @@
  * or plugin packages expose through `package.json`. ttsc deliberately keeps it
  * open-ended because plugin packages own their own config fields.
  *
+ * TypeScript shares `compilerOptions.plugins` with its language service, which
+ * selects plugins by `name`. An entry there with a `name` and no `transform`,
+ * such as `{ "name": "next" }`, belongs to the editor, and ttsc passes it
+ * over.
+ *
  * Two properties select whether and where ttsc loads the plugin:
  *
  * - `transform`: the JavaScript module specifier used to load the plugin

@@ -79,6 +79,7 @@ export function matchesRecordedInput(
       externalRealpaths[identity],
       hostInputRealpath(input, filesystem),
       state.identityContext,
+      filesystem,
     )
   ) {
     return false;

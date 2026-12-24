@@ -1,18 +1,19 @@
-import { pluginSourceState, pluginSourceStateHolds } from "ttsc/plugin-source";
+import { pluginSourceState } from "ttsc/plugin-source";
 
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
+import { pluginBuildEnvironments } from "./pluginBuildEnvironments";
 import { pluginSourceFilesDigest } from "./pluginSourceFilesDigest";
 
 /**
  * Whether one plugin source directory still holds the state a transform
  * reported for it: its sources and the environment a build there is keyed on
- * (`pluginSourceStateHolds` from `ttsc/plugin-source`, samchon/ttsc#1493).
+ * (samchon/ttsc#1493).
  *
- * The shared state owner reuses a build-environment reading while its toolchain
- * witnesses hold, and refreshes that environment before rejecting a mismatch.
- * This avoids repeatedly rejecting a new build solely because the consumer
- * retained an older environment reading.
+ * The view's build-environment reading is reused while its toolchain witnesses
+ * hold, and is read again before a mismatch rejects the state. This avoids
+ * repeatedly rejecting a new build solely because the consumer retained an
+ * older environment reading.
  *
  * The source digest is reused only while metadata and fresh clock-separability
  * evidence permit it. Otherwise source bytes are read again. Unavailable source
@@ -29,7 +30,7 @@ import { pluginSourceFilesDigest } from "./pluginSourceFilesDigest";
  * @param projectRoot Project whose plugin cache records prove the sources and
  *   the SDK in a new process (samchon/ttsc#1725).
  * @evidence contracts/common.md#principled-implementation Source-state equality uses ttsc's build-key composition. Synchronous clients retain mismatch-triggered environment refresh; async clients supply current native authority and own fresh preparation separately. Unavailable source or prepared environment rejects proof.
- * @evidence contracts/common.md#clear-and-simple-design This adapter supplies a proven source digest to the shared state comparator, keeping environment composition and refresh in ttsc's owner.
+ * @evidence contracts/common.md#clear-and-simple-design This adapter supplies a proven source digest and the view's environment to ttsc's state composition; only the one refresh before a refusal is decided here.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The fresh environment comparison corrects an actual stale environment witness; unreadable source is not hidden by expected state exceptions or perpetual compensating retries.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain source versus environment proof, failure semantics and refreshed-clock parameters, followed by separated tags under documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation OS-neutral source/environment comparison uses the build's native boundaries. Injected metadata must describe that same native source tree; arbitrary foreign-filesystem views are not established by this adapter.
@@ -50,18 +51,15 @@ export function pluginSourceHolds(
       filesystem,
       projectRoot,
     );
+    const holds = (environment: string): boolean =>
+      pluginSourceState(directory, { environment, sourceDigest }) === state;
     if (prepared !== undefined)
-      return (
-        prepared.environment !== undefined &&
-        pluginSourceState(directory, {
-          environment: prepared.environment,
-          sourceDigest,
-        }) === state
-      );
-    return pluginSourceStateHolds(directory, state, {
-      projectRoot,
-      sourceDigest,
-    });
+      return prepared.environment !== undefined && holds(prepared.environment);
+    const environments = pluginBuildEnvironments(filesystem);
+    return (
+      holds(environments.read(directory, false, projectRoot)) ||
+      holds(environments.read(directory, true, projectRoot))
+    );
   } catch {
     return false;
   }

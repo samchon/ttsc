@@ -88,11 +88,12 @@ func editorFormatOverrides(startDir string, language string) map[string]any {
 // applyEditorSettings reads the recognized editor keys from a settings object
 // (either the top-level document or a language-specific section) and writes the
 // corresponding format-block overrides into out, overwriting earlier values so
-// callers can layer language sections over the top-level defaults.
+// callers can layer language sections over the top-level defaults. A value the
+// `format` block would reject is skipped, since the project never wrote one.
 func applyEditorSettings(out map[string]any, settings map[string]any) {
   if v, ok := settings["editor.tabSize"]; ok {
-    if f, ok := v.(float64); ok {
-      out["tabWidth"] = f
+    if n, err := asInt("editor.tabSize", v); err == nil && n >= 1 {
+      out["tabWidth"] = v
     }
   }
   if v, ok := settings["editor.insertSpaces"]; ok {

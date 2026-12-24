@@ -18,7 +18,7 @@ import { FAKE_API, withBootStubs } from "../../internal/bootHarness";
  * 3. Assert the api and host came back and no unhandled rejection fired.
  *
  * @evidence contracts/testing.md#behavioral-verification bootTtsc resolves Ready while go.run remains pending, returns the exact signaled API and the filesystem the runtime saw, and produces no observed unhandled rejection from the losing branch.
- * @evidence contracts/testing.md#independent-expectations FAKE_API is the independently supplied readiness value, so reference equality verifies returned API identity rather than its own computed shape. The runtime captures its installed fs, which must equal returned host.fs; zero unhandled rejections is bounded to the authored 20ms observation window.
+ * @evidence contracts/testing.md#independent-expectations FAKE_API is the independently supplied readiness value, so reference equality verifies returned API identity rather than its own computed shape. The runtime captures its installed fs, which must equal returned host.fs; zero unhandled rejections is bounded to the turn in which boot settles.
  * @evidence contracts/testing.md#distinguishing-cases Ready with an indefinitely pending runtime is the successful readiness baseline. Unsignaled runtime exit and explicit Failed each have separate negative tests; this case does not claim to instantiate a real Wasm module.
  * @evidence contracts/testing.md#execution-ownership test_boot_ttsc_resolves_normal_host calls bootTtsc using withBootStubs.signalReady and owns its API/host predicates plus a finally-removed unhandledRejection listener. The source-unit loader executes the authored module in Node.
  */
@@ -56,7 +56,9 @@ export const test_boot_ttsc_resolves_normal_host = async (): Promise<void> => {
       result.host.fs === runtimeFs,
     );
 
-    await new Promise<void>((resolve) => setTimeout(resolve, 20));
+    // Node reports an unhandled rejection once the microtask queue is empty, which
+    // is before the next immediate runs.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     TestValidator.equals(
       "the losing go.run branch stays silent",
       rejections.length,

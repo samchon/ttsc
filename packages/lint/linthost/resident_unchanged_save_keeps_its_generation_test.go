@@ -26,7 +26,7 @@ import (
 func TestResidentUnchangedSaveKeepsItsGeneration(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs", "strict": true },
+  "compilerOptions": { "skipDefaultLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },
   "files": ["a.ts", "b.ts"]
 }
 `)
@@ -35,7 +35,7 @@ func TestResidentUnchangedSaveKeepsItsGeneration(t *testing.T) {
   writeFile(t, a, "export const a = 1;\n")
   writeFile(t, b, "\ufeffexport const b = 2;\n")
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true})
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true})
   if err != nil {
     t.Fatalf("loadProgram: %v", err)
   }

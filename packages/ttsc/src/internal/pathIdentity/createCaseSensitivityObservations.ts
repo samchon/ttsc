@@ -1,12 +1,13 @@
-import childProcess from "node:child_process";
+import type { SpawnSyncReturns } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { CommandDeadlineError } from "../CommandDeadlineError";
 import { E2ETrace } from "../E2ETrace";
-import { HeldTerminationSignals } from "../HeldTerminationSignals";
-import { OwnedSynchronousProcess } from "../OwnedSynchronousProcess";
 import { parseWindowsDirectoryCaseSensitivity } from "../parseWindowsDirectoryCaseSensitivity";
+import { spawnSyncPiped } from "../spawnSyncPiped";
 import type { FilesystemPathIdentityOperations } from "./FilesystemPathIdentityOperations";
+import { foldAsciiCase } from "./foldAsciiCase";
 import { resolveFilesystemPath } from "./resolveFilesystemPath";
 
 /**
@@ -29,7 +30,8 @@ import { resolveFilesystemPath } from "./resolveFilesystemPath";
  *
  * Unavailable evidence is `undefined`: an unreadable directory, a failed query,
  * or a platform without a read-only probe for an inconclusive directory. Only
- * observed insensitivity permits ASCII folding.
+ * observed insensitivity permits ASCII folding. A Windows query that does not
+ * answer in time is thrown (`CommandDeadlineError`).
  *
  * @param operations Replaceable filesystem primitives; omitted members use the
  *   host's own.
@@ -40,21 +42,25 @@ import { resolveFilesystemPath } from "./resolveFilesystemPath";
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath, lstat and readdir observe alternate names; darwin and win32 select their read-only volume or directory probes, and the platform's path dialect keys the memo.
  * @evidence contracts/performance.md#efficient-algorithms A miss enumerates the directory's immediate entries and stops at the first conclusive alternate; darwin can walk same-device ancestors and Windows can launch directory and volume fsutil queries. A hit is one map lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work Every context of one unit shares each directory's answer, so a unit asks the filesystem once per directory instead of once per context.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The memo holds one entry per queried directory without eviction for the unit's lifetime; releasing the returned function releases it. Probes hold no handle after returning, and a Windows query has no explicit timeout.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The memo holds one entry per queried directory without eviction for the unit's lifetime; releasing the returned function releases it. Probes hold no handle after returning, and spawnSyncPiped bounds the time of a Windows query.
  */
 export function createCaseSensitivityObservations(
   operations: Partial<
     Pick<
       FilesystemPathIdentityOperations,
       "lstat" | "platform" | "readdir" | "realpath"
-    >
+    > & {
+      /** Run one Windows command and return what it wrote. */
+      run: typeof runWindowsCommand;
+    }
   > = {},
 ): (directory: string) => boolean | undefined {
   const platform = operations.platform ?? process.platform;
   const probes = {
     lstat: operations.lstat ?? fs.lstatSync,
     readdir: operations.readdir ?? fs.readdirSync,
-    realpath: operations.realpath ?? physicalRealpath,
+    realpath: operations.realpath ?? fs.realpathSync.native,
+    run: operations.run ?? runWindowsCommand,
   };
   const answers = new Map<string, boolean | undefined>();
   return (directory) => {
@@ -63,7 +69,10 @@ export function createCaseSensitivityObservations(
     let answer: boolean | undefined;
     try {
       answer = filesystemDirectoryIsCaseSensitive(key, platform, probes);
-    } catch {
+    } catch (error) {
+      // A query that was stopped is no observation. A slow machine would
+      // otherwise compare names by another policy without a word.
+      if (error instanceof CommandDeadlineError) throw error;
       // A failed capability observation is unknown. This does not suppress
       // strict physical identity errors in a context's realpath resolver.
       answer = undefined;
@@ -73,10 +82,6 @@ export function createCaseSensitivityObservations(
   };
 }
 
-function physicalRealpath(location: string): string {
-  return fs.realpathSync.native?.(location) ?? fs.realpathSync(location);
-}
-
 function filesystemDirectoryIsCaseSensitive(
   directory: string,
   platform: NodeJS.Platform,
@@ -84,6 +89,7 @@ function filesystemDirectoryIsCaseSensitive(
     lstat(location: string): fs.Stats | fs.BigIntStats;
     readdir(directory: string): string[];
     realpath(location: string): string;
+    run: typeof runWindowsCommand;
   },
 ): boolean | undefined {
   const pathApi = platform === "win32" ? path.win32 : path.posix;
@@ -172,9 +178,7 @@ function filesystemDirectoryIsCaseSensitive(
   if (platform !== "win32") return undefined;
   // Node does not expose the Windows per-directory flag. Prefer fsutil's
   // read-only answer; unavailable capability remains unknown.
-  const queried = queryWindowsDirectoryCaseSensitivity(directory);
-  if (queried !== undefined) return queried;
-  return undefined;
+  return queryWindowsDirectoryCaseSensitivity(directory, operations.run);
 }
 
 /**
@@ -186,8 +190,9 @@ function filesystemDirectoryIsCaseSensitive(
  */
 function queryWindowsDirectoryCaseSensitivity(
   directory: string,
+  run: typeof runWindowsCommand,
 ): boolean | undefined {
-  const result = queryWindowsDirectoryCaseSensitivityBytes(directory);
+  const result = queryWindowsDirectoryCaseSensitivityBytes(directory, run);
   if (result === undefined) return undefined;
   const volumeRoot = path.win32.parse(directory).root;
   const direct = parseWindowsDirectoryCaseSensitivity(
@@ -196,33 +201,34 @@ function queryWindowsDirectoryCaseSensitivity(
     volumeRoot,
   );
   if (direct !== undefined) return direct;
-  const volume = queryWindowsDirectoryCaseSensitivityBytes(volumeRoot);
+  const volume = queryWindowsDirectoryCaseSensitivityBytes(volumeRoot, run);
   return parseWindowsDirectoryCaseSensitivity(result, volume, volumeRoot);
 }
 
 function queryWindowsDirectoryCaseSensitivityBytes(
   directory: string,
+  run: typeof runWindowsCommand,
 ): Buffer | undefined {
-  const args = ["file", "queryCaseSensitiveInfo", directory];
-  const result = E2ETrace.synchronous(
-    "fsutil.exe",
-    args,
-    {},
-    "path-case-probe",
-    () =>
-      HeldTerminationSignals.whileChildRuns(
-        () =>
-          OwnedSynchronousProcess.launch("fsutil.exe", args, {
-            windowsHide: true,
-          }) ??
-          childProcess.spawnSync("fsutil.exe", args, { windowsHide: true }),
-      ),
-  );
+  const result = run("fsutil.exe", [
+    "file",
+    "queryCaseSensitiveInfo",
+    directory,
+  ]);
   return result.error === undefined &&
     result.status === 0 &&
     Buffer.isBuffer(result.stdout)
     ? result.stdout
     : undefined;
+}
+
+/** The real command, under the process owner of the current task. */
+function runWindowsCommand(
+  command: string,
+  args: readonly string[],
+): Pick<SpawnSyncReturns<string | Buffer>, "error" | "status" | "stdout"> {
+  return E2ETrace.synchronous(command, args, {}, "path-case-probe", () =>
+    spawnSyncPiped(command, args, { windowsHide: true }),
+  );
 }
 
 function alternateCase(value: string): string {
@@ -231,11 +237,6 @@ function alternateCase(value: string): string {
       ? character.toUpperCase()
       : character.toLowerCase(),
   );
-}
-
-/** ASCII folding is the case equivalence observed by the read-only probes. */
-function foldAsciiCase(value: string): string {
-  return value.replace(/[A-Z]/g, (character) => character.toLowerCase());
 }
 
 function isMissingFilesystemEntry(error: unknown): boolean {

@@ -39,7 +39,7 @@ func TestCompilerObservationsReportEveryPredicate(t *testing.T) {
     t.Fatal(err)
   }
   for name, text := range map[string]string{
-    "tsconfig.json":  `{"compilerOptions":{"target":"es2022","module":"commonjs","strict":true,"types":[],"outDir":"dist"},"include":["src"]}`,
+    "tsconfig.json":  `{"compilerOptions":{"target":"es2022","module":"commonjs","strict":true,"types":[],"lib":["es5"],"outDir":"dist"},"include":["src"]}`,
     "src/main.ts":    source,
     "src/helper.tsx": helper,
   } {

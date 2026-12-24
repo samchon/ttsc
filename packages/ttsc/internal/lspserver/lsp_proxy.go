@@ -162,6 +162,10 @@ type Proxy struct {
   upstreamWriteMu sync.Mutex // serializes writes to upstreamIn
   asyncErrCh      chan error
 
+  // selectionTick asks for a check of the polled selection inputs. Without one a
+  // session checks every second.
+  selectionTick <-chan time.Time
+
   // Polling and editor notifications may both find a stale selection. Every
   // shutdown path waits for the result of the same editor write.
   pluginSelectionChangeOnce sync.Once
@@ -185,12 +189,12 @@ type Proxy struct {
   // completion request, keyed by request id, until upstream answers it.
   pendingCompletions map[string]pendingCompletionRequest
 
-  pendingAugmentingActions map[string]struct{}
-  pendingLocalActions      map[string]struct{}
-  pendingCommands          map[string]struct{}
-  pendingClientRequests    map[string]func(Envelope)
-  pendingInitialize        map[string]struct{}
-  clientRequestSequence    atomic.Uint64
+  // pendingLocal holds the requests the proxy answers itself, keyed by request
+  // id, until one side writes the reply.
+  pendingLocal          map[string]*localRequest
+  pendingClientRequests map[string]func(Envelope)
+  pendingInitialize     map[string]struct{}
+  clientRequestSequence atomic.Uint64
 
   capabilityMu               sync.Mutex
   upstreamCodeActionProvider bool
@@ -231,13 +235,25 @@ type Proxy struct {
   // documentText caches the live editor buffer per uri so the
   // textDocument/formatting handler can format the in-memory text instead
   // of the on-disk file. didOpen / full-sync didChange seed it with the full
-  // text, and incremental (ranged) didChange splices each edit into the
-  // cached text so it tracks the live buffer (see cacheDidChangeText).
+  // text, and incremental (ranged) didChange replaces only the lines an edit
+  // touches, so it tracks the live buffer (see cacheDidChangeText).
   // didClose evicts the entry; a ranged change with no cached base, or a
   // position the proxy cannot map, also drops the entry so the formatting
   // handler falls back to a disk read. Guarded by diagnosticsMu like the
   // other per-uri document state.
-  documentText map[string]string
+  documentText map[string]*documentLines
+
+  // decodeParams reads the params of a document notification; nil is
+  // json.Unmarshal.
+  decodeParams func([]byte, any) error
+
+  // savedDocuments holds the last save of each open document by URI, until the
+  // document closes. See rememberSave.
+  savedDocuments map[string]savedDocument
+
+  // starting is true from `initialized` until the editor says something that
+  // can follow a change. See statesStartConfiguration.
+  starting bool
 
   projectRefreshMu                   sync.Mutex
   projectRefreshTimer                *time.Timer
@@ -314,9 +330,7 @@ func NewProxy(opts ProxyOptions) *Proxy {
     executeCommandIDPrefix:         opts.ExecuteCommandIDPrefix,
     asyncErrCh:                     make(chan error, 1),
     pendingActions:                 make(map[string]pendingCodeActionRequest),
-    pendingAugmentingActions:       make(map[string]struct{}),
-    pendingLocalActions:            make(map[string]struct{}),
-    pendingCommands:                make(map[string]struct{}),
+    pendingLocal:                   make(map[string]*localRequest),
     pendingClientRequests:          make(map[string]func(Envelope)),
     pendingInitialize:              make(map[string]struct{}),
     upstreamCodeActionProvider:     true,
@@ -326,7 +340,7 @@ func NewProxy(opts ProxyOptions) *Proxy {
     documentGeneration:             make(map[string]uint64),
     dirtyDocuments:                 make(map[string]struct{}),
     dirtyVersions:                  make(map[string]*int),
-    documentText:                   make(map[string]string),
+    documentText:                   make(map[string]*documentLines),
   }
   // Optional-interface assertion for the same reason pluginCompletionHints uses
   // one: a source that publishes no corpus, NullPluginSource included, simply
@@ -367,7 +381,7 @@ func (p *Proxy) documentOverlays() []DocumentOverlay {
     if !ok {
       continue
     }
-    overlays = append(overlays, DocumentOverlay{URI: uri, Text: text})
+    overlays = append(overlays, DocumentOverlay{URI: uri, Text: text.String()})
   }
   return overlays
 }
@@ -390,7 +404,7 @@ func (p *Proxy) documentOverlays() []DocumentOverlay {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Local answers require actual command/capability ownership; malformed unsupported payloads pass through rather than being repaired into expected responses. Older optional sources use explicit interface capability checks.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain stream termination and the editor-exit exception, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Native disk reads and physical input matching stay behind path helpers; negotiated UTF-16 and protocol URI spelling remain distinct from native bytes and path case capability.
-// @evidence contracts/performance.md#efficient-algorithms Each pump frames and parses an envelope before routing; handlers also decode method payloads and can marshal rewritten responses. A timer exists for selections with POSIX byte paths or workspace metadata. Each initialized tick checks the byte-path files and directory groups, including source listings, and rotates through up to 512 workspace metadata entries, stopping at the first mismatch. Text scans, producer calls, native input probes and registration reconciliation retain their input-dependent costs.
+// @evidence contracts/performance.md#efficient-algorithms Each pump frames and parses an envelope before routing; handlers also decode method payloads and can marshal rewritten responses. A timer exists for selections with POSIX byte paths, workspace or compiler metadata, and for plugins with a binary file. Each initialized tick checks the plugin binaries, the compiler files, the byte-path files and directory groups, including source listings, and rotates through up to 512 workspace metadata entries, stopping at the first mismatch. Text scans, producer calls, native input probes and registration reconciliation retain their input-dependent costs.
 // @evidence contracts/performance.md#reuse-equivalent-work The session retains live text, producer corpora and diagnostic publications under their document/producer guards. Owner-scoped invalidation and refresh coalescing coordinate requests; they do not independently authenticate daemon Program equivalence or a common producer capture. Actual cache validity and native execution remain with their owners.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Session correlation, document text and diagnostic state grow with traffic without a general byte/history budget. Teardown stops pending timer/scheduler admission and requests source closure once; timer callbacks already begun, copied observers and local request tasks are not joined. Stopping the context AfterFunc does not wait for an already-started shutdown callback. Custom streams can block indefinitely; the editor-exit exception can return before its pump completes, and closure errors are ignored.
 func (p *Proxy) Run(ctx context.Context) error {
@@ -403,11 +417,11 @@ func (p *Proxy) Run(ctx context.Context) error {
   go func() { editorDone <- p.pumpEditorToUpstream(ctx) }()
   go func() { upstreamDone <- p.pumpUpstreamToEditor(ctx) }()
 
-  var polledSelectionTick <-chan time.Time
+  polledSelectionTick := p.selectionTick
   var polledSelectionCurrent func() bool
   if source, ok := p.source.(interface{ polledPluginSelectionCheck() func() bool }); ok {
     polledSelectionCurrent = source.polledPluginSelectionCheck()
-    if polledSelectionCurrent != nil {
+    if polledSelectionCurrent != nil && polledSelectionTick == nil {
       ticker := time.NewTicker(time.Second)
       defer ticker.Stop()
       polledSelectionTick = ticker.C
@@ -519,6 +533,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
   if env.IsResponse() && p.handleClientRequestResponse(env) {
     return true, nil
   }
+  startConfiguration := p.statesStartConfiguration(env)
   switch env.Method {
   case methodInitialize:
     if env.IsRequest() {
@@ -526,20 +541,31 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     }
   case methodDidOpen:
     if env.IsNotification() {
-      p.cacheDidOpenText(env)
-      if err := p.publishPluginDiagnosticsForDidOpen(env); err != nil {
-        return false, err
+      if opened, ok := p.decodeDocumentNotification(env); ok {
+        p.cacheDidOpenText(opened)
+        if err := p.publishPluginDiagnosticsForDidOpen(opened); err != nil {
+          return false, err
+        }
       }
     }
   case methodDidSave:
     if env.IsNotification() {
-      p.invalidateResidentPlugins(env)
+      saved, ok := p.decodeDocumentNotification(env)
+      if ok {
+        p.rememberSave(saved.TextDocument.URI)
+        p.invalidateResidentPluginsForURIs(saved.TextDocument.URI)
+      } else {
+        // A save that names no document may be any document.
+        p.invalidateResidentPluginsForURIs()
+      }
       p.refreshPluginCompletionHints()
-      p.publishPluginDiagnosticsForDocumentNotification(env)
+      if ok {
+        p.publishPluginDiagnosticsForSavedDocument(saved)
+      }
       p.resumePendingProjectDiagnosticRefresh()
     }
   case methodDidChangeConfiguration:
-    if env.IsNotification() {
+    if env.IsNotification() && !startConfiguration {
       // A rule can be enabled from editor settings, so the corpus may have gone
       // stale. Watched-file changes schedule the same refresh, but from inside
       // invalidateForWatchedFileChanges, which knows whether anything actually
@@ -555,15 +581,26 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
       // updates the Program incrementally once the edit reaches disk. No corpus
       // refresh either, for the same reason plus a sharper one: a refresh spawns
       // a sidecar per plugin, and completion is on the live-buffer hot path.
-      p.cacheDidChangeText(env)
-      if err := p.markDocumentDirty(env); err != nil {
-        return false, err
+      changed, ok := p.decodeDocumentNotification(env)
+      if uri := changed.TextDocument.URI; uri != "" {
+        if ok {
+          p.cacheDidChangeText(changed)
+        } else {
+          // The edit is lost, so the cached text is no longer the buffer.
+          p.evictDocumentText(uri)
+        }
+        if err := p.markDocumentDirty(uri, changed.TextDocument.Version); err != nil {
+          return false, err
+        }
       }
     }
   case methodDidClose:
     if env.IsNotification() {
-      p.evictDocumentText(env)
-      p.clearDocumentDiagnostics(env)
+      if closed, ok := p.decodeDocumentNotification(env); ok {
+        p.evictDocumentText(closed.TextDocument.URI)
+        delete(p.savedDocuments, closed.TextDocument.URI)
+        p.clearDocumentDiagnostics(closed.TextDocument.URI)
+      }
       p.resumePendingProjectDiagnosticRefresh()
     }
   case methodDidChangeWatchedFiles:
@@ -601,10 +638,10 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     }
   case methodCancelRequest:
     // $/cancelRequest names an in-flight id the editor has given up on.
-    // The proxy drops any pending codeAction entry for that id so the
-    // map cannot grow unbounded across long editor sessions, then lets
-    // the notification continue to upstream.
-    p.forgetCancelledRequest(env)
+    // The proxy answers a request of its own for that id and drops what it
+    // remembers of a forwarded one, then lets the notification continue to
+    // upstream.
+    p.cancelRequest(env)
   }
   return false, nil
 }
@@ -759,12 +796,47 @@ func (p *Proxy) rememberInitializeRequest(env Envelope) {
   p.pendingInitialize[key] = struct{}{}
 }
 
-// forgetCancelledRequest removes pending local or forwarded requests whose id
-// the editor cancelled. The notification still flows to upstream so
-// tsgo can respond with its own cancellation error. The id is keyed
-// through the shared normalizer so a cancel for `1.0` deletes an entry
-// stored under `1` (and vice versa for string-vs-numeric encodings).
-func (p *Proxy) forgetCancelledRequest(env Envelope) {
+// localRequest is a request upstream does not answer, or no longer: one the
+// proxy handles alone, or a code action whose upstream answer the proxy holds
+// while it adds the plugins' actions.
+type localRequest struct {
+  id     json.RawMessage
+  cancel context.CancelFunc
+  // held is the upstream answer, nil for a request the proxy handles alone.
+  held []byte
+}
+
+// beginLocalRequest registers env as a local request. The context ends when the
+// editor cancels it, and finish reports whether the caller still owes the reply.
+// The caller holds pendingMu.
+func (p *Proxy) beginLocalRequest(env Envelope, held []byte) (request context.Context, finish func() bool) {
+  request, cancel := context.WithCancel(context.Background())
+  key := env.IDKey()
+  if key == "" {
+    return request, func() bool { cancel(); return true }
+  }
+  local := &localRequest{id: env.ID, cancel: cancel, held: held}
+  p.pendingLocal[key] = local
+  return request, func() bool {
+    cancel()
+    p.pendingMu.Lock()
+    defer p.pendingMu.Unlock()
+    if p.pendingLocal[key] != local {
+      return false
+    }
+    delete(p.pendingLocal, key)
+    return true
+  }
+}
+
+// cancelRequest ends the pending request whose id the editor cancelled. LSP
+// requires a reply to a cancelled request too, so a local one is answered here:
+// with the upstream answer it holds, or with RequestCancelled
+// (samchon/ttsc#2300). The notification still flows to upstream, which answers
+// the requests it has. The id is keyed through the shared normalizer so a cancel
+// for `1.0` deletes an entry stored under `1` (and vice versa for
+// string-vs-numeric encodings).
+func (p *Proxy) cancelRequest(env Envelope) {
   var params struct {
     ID json.RawMessage `json:"id"`
   }
@@ -776,18 +848,24 @@ func (p *Proxy) forgetCancelledRequest(env Envelope) {
     return
   }
   p.pendingMu.Lock()
-  defer p.pendingMu.Unlock()
-  if _, ok := p.pendingActions[key]; ok {
-    delete(p.pendingActions, key)
-  }
-  delete(p.pendingAugmentingActions, key)
-  delete(p.pendingLocalActions, key)
-  delete(p.pendingCommands, key)
+  local := p.pendingLocal[key]
+  delete(p.pendingLocal, key)
+  delete(p.pendingActions, key)
   delete(p.pendingInitialize, key)
   // Completion is cancelled constantly — every keystroke supersedes the last
   // request — so a pending entry that outlived its cancel would leak per
   // character typed.
   delete(p.pendingCompletions, key)
+  p.pendingMu.Unlock()
+  if local == nil {
+    return
+  }
+  local.cancel()
+  if local.held != nil {
+    p.reportAsyncError(p.writeEditorFrame(local.held))
+    return
+  }
+  p.reportAsyncError(p.writeErrorCode(local.id, lspRequestCancelled, "the request was cancelled"))
 }
 
 func (p *Proxy) handleCodeActionRequest(env Envelope) (bool, error) {
@@ -803,25 +881,22 @@ func (p *Proxy) handleCodeActionRequest(env Envelope) (bool, error) {
   }
   pending.generation = p.documentGenerationFor(pending.uri)
   if !p.shouldForwardCodeActionRequest(pending) {
-    key := env.IDKey()
-    if key != "" {
-      p.pendingMu.Lock()
-      p.pendingLocalActions[key] = struct{}{}
-      p.pendingMu.Unlock()
-    }
+    p.pendingMu.Lock()
+    request, finish := p.beginLocalRequest(env, nil)
+    p.pendingMu.Unlock()
     go func() {
       if !p.isDocumentCleanAt(pending.uri, pending.generation) {
-        if key != "" && !p.takePendingLocalCodeAction(key) {
+        if !finish() {
           return
         }
         p.reportAsyncError(p.writeResult(env.ID, []LSPCodeAction{}))
         return
       }
-      actions := p.source.CodeActions(pending.uri, pending.rng, pending.ctx)
+      actions := p.sourceCodeActions(request, pending)
       if !p.isDocumentCleanAt(pending.uri, pending.generation) {
         actions = []LSPCodeAction{}
       }
-      if key != "" && !p.takePendingLocalCodeAction(key) {
+      if !finish() {
         return
       }
       p.reportAsyncError(p.writeLocalCodeActionsResultIfCurrent(env.ID, actions, pending))
@@ -836,36 +911,6 @@ func (p *Proxy) handleCodeActionRequest(env Envelope) (bool, error) {
   defer p.pendingMu.Unlock()
   p.pendingActions[key] = pending
   return false, nil
-}
-
-func (p *Proxy) takePendingLocalCodeAction(key string) bool {
-  p.pendingMu.Lock()
-  defer p.pendingMu.Unlock()
-  if _, ok := p.pendingLocalActions[key]; !ok {
-    return false
-  }
-  delete(p.pendingLocalActions, key)
-  return true
-}
-
-func (p *Proxy) takePendingAugmentingCodeAction(key string) bool {
-  p.pendingMu.Lock()
-  defer p.pendingMu.Unlock()
-  if _, ok := p.pendingAugmentingActions[key]; !ok {
-    return false
-  }
-  delete(p.pendingAugmentingActions, key)
-  return true
-}
-
-func (p *Proxy) takePendingCommand(key string) bool {
-  p.pendingMu.Lock()
-  defer p.pendingMu.Unlock()
-  if _, ok := p.pendingCommands[key]; !ok {
-    return false
-  }
-  delete(p.pendingCommands, key)
-  return true
 }
 
 type codeActionPositionWire struct {
@@ -979,19 +1024,16 @@ func (p *Proxy) tryExecuteCommand(env Envelope) (bool, error) {
     argumentGenerations: p.documentGenerationsForArguments(params.Arguments),
     documentGenerations: p.documentGenerationSnapshot(),
   }
-  key := env.IDKey()
-  if key != "" {
-    p.pendingMu.Lock()
-    p.pendingCommands[key] = struct{}{}
-    p.pendingMu.Unlock()
-  }
-  go p.completeExecuteCommand(env, key, command, pending)
+  p.pendingMu.Lock()
+  request, finish := p.beginLocalRequest(env, nil)
+  p.pendingMu.Unlock()
+  go p.completeExecuteCommand(request, finish, env, command, pending)
   return true, nil
 }
 
-func (p *Proxy) completeExecuteCommand(env Envelope, key string, command string, pending pendingExecuteCommandRequest) {
-  edit, err := p.source.ExecuteCommand(command, pending.args)
-  if key != "" && !p.takePendingCommand(key) {
+func (p *Proxy) completeExecuteCommand(request context.Context, finish func() bool, env Envelope, command string, pending pendingExecuteCommandRequest) {
+  edit, err := p.sourceExecuteCommand(request, command, pending.args, false, "", false)
+  if !finish() {
     return
   }
   if errors.Is(err, ErrCommandNotHandled) {
@@ -1018,13 +1060,46 @@ type contentExecutor interface {
   ExecuteCommandWithContent(command string, args []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error)
 }
 
+// requestSource is the optional capability of a source that stops working for an
+// editor request once its context ends. A source without it is asked unless the
+// request was already cancelled, and then runs to its end.
+type requestSource interface {
+  codeActionsFor(request context.Context, uri string, rng LSPRange, ctx LSPCodeActionContext) []LSPCodeAction
+  executeCommandFor(request context.Context, command string, args []json.RawMessage, content string, hasContent bool) (*LSPWorkspaceEdit, error)
+}
+
+func (p *Proxy) sourceCodeActions(request context.Context, pending pendingCodeActionRequest) []LSPCodeAction {
+  if request.Err() != nil {
+    return nil
+  }
+  if source, ok := p.source.(requestSource); ok {
+    return source.codeActionsFor(request, pending.uri, pending.rng, pending.ctx)
+  }
+  return p.source.CodeActions(pending.uri, pending.rng, pending.ctx)
+}
+
+// sourceExecuteCommand runs command for request. buffered lets a contentExecutor
+// choose between content and the disk by hasContent.
+func (p *Proxy) sourceExecuteCommand(request context.Context, command string, args []json.RawMessage, buffered bool, content string, hasContent bool) (*LSPWorkspaceEdit, error) {
+  if err := request.Err(); err != nil {
+    return nil, err
+  }
+  if source, ok := p.source.(requestSource); ok {
+    return source.executeCommandFor(request, command, args, content, hasContent)
+  }
+  if source, ok := p.source.(contentExecutor); ok && buffered {
+    return source.ExecuteCommandWithContent(command, args, content, hasContent)
+  }
+  return p.source.ExecuteCommand(command, args)
+}
+
 // handleFormattingRequest answers textDocument/formatting for the ttsc-owned
 // document formatter. Unlike the workspace/executeCommand path, this handler
 // intentionally formats the live (possibly dirty) editor buffer: it reads the
 // cached buffer text and passes it to the sidecar so formatOnSave works before
 // the file is written to disk. Dirty state itself does not reject formatting,
 // but a subsequent edit or close revokes the captured document generation.
-// Local request cancellation shares the executeCommand pending registry.
+// Cancellation shares the registry of local requests.
 //
 // When ttsc does not own ttsc.format.document the request is forwarded to
 // upstream tsgo (return false). The handler never surfaces an error to the
@@ -1044,20 +1119,21 @@ func (p *Proxy) handleFormattingRequest(env Envelope) (bool, error) {
   }
   uri := params.TextDocument.URI
   p.diagnosticsMu.Lock()
-  content, hasContent := p.documentText[uri]
+  content := ""
+  buffer, hasContent := p.documentText[uri]
+  if hasContent {
+    content = buffer.String()
+  }
   generation := p.documentGeneration[uri]
   p.diagnosticsMu.Unlock()
-  key := env.IDKey()
-  if key != "" {
-    p.pendingMu.Lock()
-    p.pendingCommands[key] = struct{}{}
-    p.pendingMu.Unlock()
-  }
-  go p.completeFormattingRequest(env, uri, key, generation, content, hasContent)
+  p.pendingMu.Lock()
+  request, finish := p.beginLocalRequest(env, nil)
+  p.pendingMu.Unlock()
+  go p.completeFormattingRequest(request, finish, env, uri, generation, content, hasContent)
   return true, nil
 }
 
-func (p *Proxy) completeFormattingRequest(env Envelope, uri string, key string, generation uint64, content string, hasContent bool) {
+func (p *Proxy) completeFormattingRequest(request context.Context, finish func() bool, env Envelope, uri string, generation uint64, content string, hasContent bool) {
   // hasContent distinguishes "the proxy has a buffer to format in-memory" from
   // "no buffer; let the sidecar read disk". An empty cached buffer is a valid
   // document state (the user cleared the file), so the empty string must NOT be
@@ -1077,8 +1153,8 @@ func (p *Proxy) completeFormattingRequest(env Envelope, uri string, key string, 
   // empty TextEdit[] regardless of the error. The NativePluginSource already
   // logs the underlying sidecar failure to its own stderr writer, so the proxy
   // does not need a separate log sink here.
-  edit, err := p.executeFormatCommand(uri, content, hasContent)
-  if key != "" && !p.takePendingCommand(key) {
+  edit, err := p.executeFormatCommand(request, uri, content, hasContent)
+  if !finish() {
     return
   }
   edits := []LSPTextEdit{}
@@ -1102,13 +1178,10 @@ func (p *Proxy) completeFormattingRequest(env Envelope, uri string, key string, 
 // executeCommand path the sidecar already implements; --content-stdin makes the
 // sidecar format the piped text instead of the disk file when the source
 // supports it.
-func (p *Proxy) executeFormatCommand(uri string, content string, hasContent bool) (*LSPWorkspaceEdit, error) {
+func (p *Proxy) executeFormatCommand(request context.Context, uri string, content string, hasContent bool) (*LSPWorkspaceEdit, error) {
   arg, _ := json.Marshal(uri)
   args := []json.RawMessage{arg}
-  if executor, ok := p.source.(contentExecutor); ok {
-    return executor.ExecuteCommandWithContent(formatDocumentCommand, args, content, hasContent)
-  }
-  return p.source.ExecuteCommand(formatDocumentCommand, args)
+  return p.sourceExecuteCommand(request, formatDocumentCommand, args, true, content, hasContent)
 }
 
 // formattingTextEdits projects a WorkspaceEdit returned by the formatter onto
@@ -1354,13 +1427,10 @@ func (p *Proxy) pumpUpstreamToEditor(_ context.Context) error {
 // codeAction responses tied to a remembered request it appends ttsc actions.
 //
 // Cancellation and response are handled in two independent goroutines
-// (pumpEditorToUpstream owns $/cancelRequest cleanup, pumpUpstreamToEditor
-// owns response augmentation). When the response wins the race against
-// a pending cancel, pendingActions[env.IDKey()] is still populated and
-// the response is augmented before forgetCancelledRequest runs — the
-// editor is expected to discard the late response per LSP $/cancelRequest
-// semantics. When the cancel wins, the pending entry is gone and
-// augmentation skips cleanly.
+// (pumpEditorToUpstream owns $/cancelRequest, pumpUpstreamToEditor owns
+// response augmentation). A cancel that comes first leaves nothing to augment,
+// and the upstream answer passes as it is. One that comes while the plugins work
+// writes the held upstream answer, and the augmented one is dropped.
 func (p *Proxy) augmentUpstream(env Envelope, body []byte) []byte {
   if env.IsResponse() {
     key := env.IDKey()
@@ -1369,9 +1439,11 @@ func (p *Proxy) augmentUpstream(env Envelope, body []byte) []byte {
     }
     p.pendingMu.Lock()
     pending, ok := p.pendingActions[key]
+    var request context.Context
+    var finish func() bool
     if ok {
       delete(p.pendingActions, key)
-      p.pendingAugmentingActions[key] = struct{}{}
+      request, finish = p.beginLocalRequest(env, body)
     }
     _, pendingInitialize := p.pendingInitialize[key]
     if pendingInitialize {
@@ -1391,22 +1463,22 @@ func (p *Proxy) augmentUpstream(env Envelope, body []byte) []byte {
       }
     }
     if ok {
-      go p.completeCodeActionResponse(env, body, key, pending)
+      go p.completeCodeActionResponse(request, finish, env, body, pending)
       return nil
     }
   }
   return body
 }
 
-func (p *Proxy) completeCodeActionResponse(env Envelope, body []byte, key string, pending pendingCodeActionRequest) {
-  if augmented, ok := p.appendCodeActions(env, pending); ok {
-    if key != "" && !p.takePendingAugmentingCodeAction(key) {
+func (p *Proxy) completeCodeActionResponse(request context.Context, finish func() bool, env Envelope, body []byte, pending pendingCodeActionRequest) {
+  if augmented, ok := p.appendCodeActions(request, env, pending); ok {
+    if !finish() {
       return
     }
     p.reportAsyncError(p.writeAugmentedCodeActionFrameIfCurrent(pending, augmented, body))
     return
   }
-  if key != "" && !p.takePendingAugmentingCodeAction(key) {
+  if !finish() {
     return
   }
   p.reportAsyncError(p.writeEditorFrame(body))
@@ -1434,32 +1506,13 @@ func (p *Proxy) prepareUpstreamPublishDiagnostics(env Envelope) func() {
   }
 }
 
-func (p *Proxy) publishPluginDiagnosticsForDocumentNotification(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI     string `json:"uri"`
-      Version *int   `json:"version,omitempty"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) publishPluginDiagnosticsForSavedDocument(params documentNotification) {
   p.markDocumentClean(params.TextDocument.URI)
   generation, projectGeneration := p.nextDiagnosticsGenerations(params.TextDocument.URI)
   go p.publishMergedPluginDiagnostics(params.TextDocument.URI, params.TextDocument.Version, false, generation, projectGeneration)
 }
 
-func (p *Proxy) publishPluginDiagnosticsForDidOpen(env Envelope) error {
-  var params struct {
-    TextDocument struct {
-      URI     string `json:"uri"`
-      Version *int   `json:"version,omitempty"`
-      Text    string `json:"text"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return nil
-  }
+func (p *Proxy) publishPluginDiagnosticsForDidOpen(params documentNotification) error {
   if !documentTextMatchesDisk(params.TextDocument.URI, params.TextDocument.Text) {
     if p.markDocumentDirtyURI(params.TextDocument.URI, params.TextDocument.Version) {
       return p.writePublishDiagnostics(params.TextDocument.URI, params.TextDocument.Version, []json.RawMessage{})
@@ -1658,41 +1711,24 @@ func (p *Proxy) publishDiagnosticsBody(uri string, version *int, diagnostics []j
   return body
 }
 
-func (p *Proxy) clearDocumentDiagnostics(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI string `json:"uri"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) clearDocumentDiagnostics(uri string) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  delete(p.upstreamDiagnostics, params.TextDocument.URI)
-  delete(p.pluginDiagnostics, params.TextDocument.URI)
-  delete(p.dirtyDocuments, params.TextDocument.URI)
-  delete(p.dirtyVersions, params.TextDocument.URI)
-  p.diagnosticGeneration[params.TextDocument.URI]++
-  p.documentGeneration[params.TextDocument.URI]++
+  delete(p.upstreamDiagnostics, uri)
+  delete(p.pluginDiagnostics, uri)
+  delete(p.dirtyDocuments, uri)
+  delete(p.dirtyVersions, uri)
+  p.diagnosticGeneration[uri]++
+  p.documentGeneration[uri]++
 }
 
 // cacheDidOpenText stores the buffer text the editor opened so the
 // formatting handler can format the live document. didOpen always carries the
 // full text, so the cache is unconditionally trustworthy here.
-func (p *Proxy) cacheDidOpenText(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI  string `json:"uri"`
-      Text string `json:"text"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) cacheDidOpenText(params documentNotification) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  p.documentText[params.TextDocument.URI] = params.TextDocument.Text
+  p.documentText[params.TextDocument.URI] = newDocumentLines(params.TextDocument.Text)
 }
 
 // cacheDidChangeText refreshes the buffer cache from a didChange notification.
@@ -1710,52 +1746,31 @@ func (p *Proxy) cacheDidOpenText(env Envelope) {
 // arrives with no base — never opened, or a gap left the cache stale — the
 // proxy cannot patch reliably, so it drops the entry and the formatting handler
 // falls back to reading disk.
-func (p *Proxy) cacheDidChangeText(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI string `json:"uri"`
-    } `json:"textDocument"`
-    ContentChanges []struct {
-      Range *lspRangeWire `json:"range"`
-      Text  string        `json:"text"`
-    } `json:"contentChanges"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) cacheDidChangeText(params documentNotification) {
   if len(params.ContentChanges) == 0 {
     return
   }
   uri := params.TextDocument.URI
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  text, hasBase := p.documentText[uri]
+  text := p.documentText[uri]
   for _, change := range params.ContentChanges {
     if change.Range == nil {
       // Full-document replacement: overwrite the cached text wholesale. A
       // subsequent ranged change in the same notification patches this value.
-      text = change.Text
-      hasBase = true
+      text = newDocumentLines(change.Text)
+      p.documentText[uri] = text
       continue
     }
-    if !hasBase {
-      // Ranged change with no trustworthy base: drop the entry so formatting
-      // falls back to disk rather than patching against missing text.
+    // Without a trustworthy base there is nothing to patch, and a position the
+    // proxy cannot map (out of range, malformed) means the cache and the editor
+    // have diverged. Drop the entry so the next format reads disk instead of a
+    // corrupted buffer.
+    if text == nil || !text.replace(*change.Range, change.Text) {
       delete(p.documentText, uri)
       return
     }
-    start, okStart := lspPositionToByteOffset(text, change.Range.Start)
-    end, okEnd := lspPositionToByteOffset(text, change.Range.End)
-    if !okStart || !okEnd || start > end {
-      // A position the proxy cannot map (out of range, malformed) means the
-      // cache and the editor have diverged; drop the entry so the next format
-      // reads disk instead of corrupting the buffer.
-      delete(p.documentText, uri)
-      return
-    }
-    text = text[:start] + change.Text + text[end:]
   }
-  p.documentText[uri] = text
 }
 
 // lspPositionWire and lspRangeWire decode an LSP Position/Range from a
@@ -1845,18 +1860,10 @@ func lspPositionToByteOffset(text string, pos lspPositionWire) (int, bool) {
 
 // evictDocumentText drops the cached buffer for a closed document so a later
 // reopen does not format against the previous session's text.
-func (p *Proxy) evictDocumentText(env Envelope) {
-  var params struct {
-    TextDocument struct {
-      URI string `json:"uri"`
-    } `json:"textDocument"`
-  }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
-    return
-  }
+func (p *Proxy) evictDocumentText(uri string) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  delete(p.documentText, params.TextDocument.URI)
+  delete(p.documentText, uri)
 }
 
 // cachedDocumentText returns the cached buffer text for uri and whether an
@@ -1865,24 +1872,30 @@ func (p *Proxy) cachedDocumentText(uri string) (string, bool) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
   text, ok := p.documentText[uri]
-  return text, ok
+  if !ok {
+    return "", false
+  }
+  return text.String(), true
 }
 
-func (p *Proxy) markDocumentDirty(env Envelope) error {
-  var params struct {
-    TextDocument struct {
-      URI     string `json:"uri"`
-      Version *int   `json:"version,omitempty"`
-    } `json:"textDocument"`
+// cachedLinePrefix returns the cached text between the start of a position's
+// line and the position. Unlike cachedDocumentText it does not put an edited
+// document together, which a completion request would cost at every keystroke.
+func (p *Proxy) cachedLinePrefix(uri string, position lspPositionWire) (string, bool) {
+  p.diagnosticsMu.Lock()
+  defer p.diagnosticsMu.Unlock()
+  text, ok := p.documentText[uri]
+  if !ok {
+    return "", false
   }
-  if err := json.Unmarshal(env.Params, &params); err != nil || params.TextDocument.URI == "" {
+  return text.linePrefix(position)
+}
+
+func (p *Proxy) markDocumentDirty(uri string, version *int) error {
+  if !p.markDocumentDirtyURI(uri, version) {
     return nil
   }
-  cleared := p.markDocumentDirtyURI(params.TextDocument.URI, params.TextDocument.Version)
-  if !cleared {
-    return nil
-  }
-  return p.writePublishDiagnostics(params.TextDocument.URI, params.TextDocument.Version, []json.RawMessage{})
+  return p.writePublishDiagnostics(uri, version, []json.RawMessage{})
 }
 
 func (p *Proxy) markDocumentDirtyURI(uri string, version *int) bool {
@@ -2407,29 +2420,6 @@ func (p *Proxy) setUpstreamCodeActionProvider(value any) {
   p.upstreamCodeActionProvider = provides
 }
 
-// invalidateResidentPlugins tells a resident plugin source that a document
-// changed on disk, passing the saved document's URI so the daemon can update
-// that file incrementally; an unparseable notification falls back to a full
-// invalidation. Optional-interface assertion for the same reason
-// pluginCodeActionKinds uses one: a PluginSource without a resident daemon
-// (NullPluginSource, or one built before this) is simply unaffected.
-func (p *Proxy) invalidateResidentPlugins(env Envelope) {
-  source, ok := p.residentInvalidator()
-  if !ok {
-    return
-  }
-  var params struct {
-    TextDocument struct {
-      URI string `json:"uri"`
-    } `json:"textDocument"`
-  }
-  if len(env.Params) > 0 && json.Unmarshal(env.Params, &params) == nil && params.TextDocument.URI != "" {
-    source.InvalidateResidentPrograms(params.TextDocument.URI)
-    return
-  }
-  source.InvalidateResidentPrograms()
-}
-
 // residentInvalidator is the optional capability a PluginSource exposes to
 // refresh its warm compiler state. Optional-interface assertion for the same
 // reason pluginCodeActionKinds uses one: a PluginSource without a resident
@@ -2536,8 +2526,9 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     // per plugin, each loading its own Program.
     return nil
   }
+  matchers := p.projectInputMatchers()
   for _, change := range params.Changes {
-    if p.projectInputReloadMatchesChange(change.URI, change.Type) {
+    if projectInputReloadMatchesChange(matchers, change.URI, change.Type) {
       if err := p.writePluginSelectionChanged(); err != nil {
         return err
       }
@@ -2556,7 +2547,7 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     if change.URI != "" && change.Type != nil && *change.Type == fileChangeTypeDeleted {
       deleted = append(deleted, change.URI)
     }
-    ownerScope, matched := p.projectInputOwnerScope(change.URI)
+    ownerScope, matched := projectInputOwnerScope(matchers, change.URI)
     if matched {
       ownerScope = projectDiagnosticScopeForWatchedInput(
         change.URI,
@@ -2598,8 +2589,14 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   }
   // A completion corpus projects the whole Program, so it cannot be invalidated
   // per URI the way the resident daemon's is: any reported change can change it.
-  if len(externalSet) > 0 || watchedChangesMayAffectProgram(params.Changes) {
-    p.refreshPluginCompletionHints()
+  // The refresh of a save already read what the watcher tells of that save.
+  for index, change := range params.Changes {
+    _, external := externalSet[change.URI]
+    if (external || watchedChangesMayAffectProgram(params.Changes[index:index+1])) &&
+      !p.watcherRepeatsSave(change.URI, change.Type) {
+      p.refreshPluginCompletionHints()
+      break
+    }
   }
   if len(externalSet) > 0 {
     p.refreshProjectInputs()
@@ -2702,10 +2699,20 @@ func (scope projectDiagnosticOwnerScope) list() []string {
   return owners
 }
 
-func (p *Proxy) projectInputOwnerScope(
+// projectInputMatchers is what matches one batch of changes: a view that asks
+// the filesystem each question once, or the source itself when it has none.
+func (p *Proxy) projectInputMatchers() any {
+  if source, ok := p.source.(interface{ projectInputView() *projectInputView }); ok {
+    return source.projectInputView()
+  }
+  return p.source
+}
+
+func projectInputOwnerScope(
+  matchers any,
   uri string,
 ) (projectDiagnosticOwnerScope, bool) {
-  if source, ok := p.source.(projectInputOwnerMatcher); ok {
+  if source, ok := matchers.(projectInputOwnerMatcher); ok {
     owners := source.ProjectInputOwnersForURI(uri)
     if len(owners) != 0 {
       scope := projectDiagnosticOwnerScope{owners: map[string]struct{}{}}
@@ -2715,21 +2722,22 @@ func (p *Proxy) projectInputOwnerScope(
       return scope, true
     }
   }
-  source, ok := p.source.(projectInputMatcher)
+  source, ok := matchers.(projectInputMatcher)
   if !ok || !source.ProjectInputMatchesURI(uri) {
     return projectDiagnosticOwnerScope{}, false
   }
   return projectDiagnosticOwnerScope{all: true}, true
 }
 
-func (p *Proxy) projectInputReloadMatchesChange(
+func projectInputReloadMatchesChange(
+  matchers any,
   uri string,
   changeType *int,
 ) bool {
-  if source, ok := p.source.(projectInputReloadChangeMatcher); ok {
+  if source, ok := matchers.(projectInputReloadChangeMatcher); ok {
     return source.ProjectInputReloadMatchesChange(uri, changeType)
   }
-  source, ok := p.source.(projectInputReloadMatcher)
+  source, ok := matchers.(projectInputReloadMatcher)
   return ok && source.ProjectInputReloadMatchesURI(uri)
 }
 
@@ -3152,7 +3160,7 @@ func copyRawDiagnostics(diagnostics []json.RawMessage) []json.RawMessage {
 // or null for codeAction; anything else means upstream returned a
 // shape ttsc cannot splice into, so the proxy forwards verbatim
 // rather than corrupting it).
-func (p *Proxy) appendCodeActions(env Envelope, pending pendingCodeActionRequest) ([]byte, bool) {
+func (p *Proxy) appendCodeActions(request context.Context, env Envelope, pending pendingCodeActionRequest) ([]byte, bool) {
   if env.IsErrorResponse() {
     return nil, false
   }
@@ -3163,7 +3171,7 @@ func (p *Proxy) appendCodeActions(env Envelope, pending pendingCodeActionRequest
   if len(trimmed) > 0 && trimmed[0] != '[' && !bytes.Equal(trimmed, []byte("null")) {
     return nil, false
   }
-  actions := p.source.CodeActions(pending.uri, pending.rng, pending.ctx)
+  actions := p.sourceCodeActions(request, pending)
   if !p.isDocumentCleanAt(pending.uri, pending.generation) {
     return nil, false
   }
@@ -3260,6 +3268,9 @@ func (p *Proxy) writeResultLocked(id json.RawMessage, result any) error {
 // "Internal error" (spec §5.1).
 const jsonRPCInternalError = -32603
 
+// lspRequestCancelled is the LSP error code of a request the client cancelled.
+const lspRequestCancelled = -32800
+
 // writeError sends a JSON-RPC error response to the editor. message is
 // embedded verbatim in the error object; callers are responsible for
 // keeping it concise and safe to surface in editor UI.
@@ -3270,10 +3281,20 @@ func (p *Proxy) writeError(id json.RawMessage, message string) error {
 }
 
 func (p *Proxy) writeErrorLocked(id json.RawMessage, message string) error {
+  return p.writeErrorCodeLocked(id, jsonRPCInternalError, message)
+}
+
+func (p *Proxy) writeErrorCode(id json.RawMessage, code int, message string) error {
+  p.writeMu.Lock()
+  defer p.writeMu.Unlock()
+  return p.writeErrorCodeLocked(id, code, message)
+}
+
+func (p *Proxy) writeErrorCodeLocked(id json.RawMessage, code int, message string) error {
   errPayload, _ := json.Marshal(struct {
     Code    int    `json:"code"`
     Message string `json:"message"`
-  }{Code: jsonRPCInternalError, Message: message})
+  }{Code: code, Message: message})
   env := Envelope{JSONRPC: "2.0", ID: id, Error: errPayload}
   body, _ := json.Marshal(env)
   return WriteFrame(p.editorOut, body)

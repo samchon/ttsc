@@ -16,9 +16,12 @@ export { OnlyType };
 // expect: typescript/consistent-type-exports error
 export { OnlyType, OnlyAlias };
 
-// At least one exported name (`mixedValue`) is a value declaration in
-// this file, so the rewrite would be wrong. Should NOT fire.
+// `MixedType` belongs into an `export type` of its own.
+// expect: typescript/consistent-type-exports error
 export { MixedType, mixedValue };
+
+// A value stands behind the name.
+export { mixedValue as onlyValue };
 
 // Already `export type { ... }` — never fires.
 export type { OnlyType as AliasA };

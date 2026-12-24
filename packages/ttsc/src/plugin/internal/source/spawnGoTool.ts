@@ -17,6 +17,7 @@ import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProce
 import { spawnSyncResilient } from "../../../internal/spawnSyncResilient";
 import { GO_TOOL_SCRATCH_VARIABLES } from "./GO_TOOL_SCRATCH_VARIABLES";
 import { GoToolResolution } from "./GoToolResolution";
+import { GoToolRuns } from "./GoToolRuns";
 import { windowsGoCommandArgs } from "./windowsGoCommandArgs";
 
 /**
@@ -48,9 +49,13 @@ export function spawnGoTool(
     projectRoot?: string;
     additionalProjectRoots?: readonly string[];
     onStdoutBytes?: (bytes: Buffer) => void;
+
+    /** The system whose launch rules apply; the running one by default. */
+    platform?: NodeJS.Platform;
   },
   captureDirectory?: string,
 ): SpawnSyncReturns<string> {
+  GoToolRuns.begin();
   // The child's streams go to files rather than pipes, so no output ceiling
   // applies: `spawnSync` only bounds what it must hold in this process's
   // memory, and a `go build` that says a great deal is not a failure to invent
@@ -63,7 +68,11 @@ export function spawnGoTool(
     options.additionalProjectRoots,
   );
   const temporary = path.dirname(capture.stdoutPath);
-  const { onStdoutBytes, ...nativeOptions } = options;
+  const {
+    onStdoutBytes,
+    platform = process.platform,
+    ...nativeOptions
+  } = options;
   const spawnOptions = {
     ...nativeOptions,
     // The relay may supervise a Go command with a neutral system-temp cwd.
@@ -80,7 +89,7 @@ export function spawnGoTool(
     stdio: ["ignore", capture.stdoutFd, capture.stderrFd] as StdioOptions,
   };
   try {
-    const result = spawnGoToolProcess(goBinary, args, spawnOptions, {
+    const result = spawnGoToolProcess(platform, goBinary, args, spawnOptions, {
       stderr: capture.stderrPath,
       stdout: capture.stdoutPath,
     });
@@ -109,12 +118,13 @@ export function spawnGoTool(
  * selection.
  */
 function spawnGoToolProcess(
+  platform: NodeJS.Platform,
   goBinary: string,
   args: readonly string[],
   options: SpawnSyncOptionsWithStringEncoding,
   output: { stderr: string; stdout: string },
 ): ReturnType<typeof spawnSync> {
-  if (process.platform !== "win32") {
+  if (platform !== "win32") {
     return spawnSyncResilient(goBinary, args, options, output);
   }
   const inheritedEnv = options.env ?? process.env;

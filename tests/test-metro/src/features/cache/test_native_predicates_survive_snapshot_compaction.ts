@@ -1,31 +1,33 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 import { TestMetroRuntime } from "../../internal/metro-runtime";
 
 /**
- * Retain native requests through persistence and observe current facts on
- * restart.
+ * Verifies native requests survive persistence and observe current facts.
  *
- * 1. Record all four native kinds outside the project walk and compact them.
- * 2. A fresh Node reader must produce the same key from the retained requests.
- * 3. Each native transition moves a stable current key while same-run publication
- *    refuses to replace its immutable baseline. Mismatching generation evidence
- *    taints a reusable run; invalid snapshots withdraw proof.
- * 4. Same-path kind unions and native-admitted volume-root aliases retain all
- *    requested facts in both the immutable baseline and the final key.
- * 5. A failed worker write retains all four requests in recovery storage;
- *    compaction restores them under a new epoch before reuse resumes.
+ * A native plugin's reads lie outside the project walk. A request lost between
+ * runs would leave its input out of the next key, and a stale result would be
+ * reused.
  *
- * @evidence contracts/testing.md#behavioral-verification Exercises actual source recorder, compaction, strict persisted parsing, immutable key-baseline comparison and key assembly over owned external paths; one fresh process reads the same persisted population. Each native transition rejects publication under the original run identity without changing its baseline bytes, while current fingerprint calls without a run identity remain nonnonce, changed and repeatable. A regular-file obstruction forces the actual worker recovery route, whose native requests must survive subsequent compaction and affect the restored key.
+ * 1. Record all four native kinds outside the project walk, compact them, and
+ *    require the same key from a fresh module instance.
+ * 2. Move a stable current key by each native transition while same-run
+ *    publication refuses to replace its immutable baseline. Mismatching
+ *    generation evidence taints a reusable run; invalid snapshots withdraw
+ *    proof.
+ * 3. Retain all requested facts of same-path kind unions and native-admitted
+ *    volume-root aliases in both the immutable baseline and the final key.
+ * 4. Fail a worker write, find all four requests in recovery storage, and restore
+ *    them under a new epoch before reuse resumes.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Exercises actual source recorder, compaction, strict persisted parsing, immutable key-baseline comparison and key assembly over owned external paths; one fresh module instance, which shares no snapshot state with the recorder's, reads the same persisted population. Each native transition rejects publication under the original run identity without changing its baseline bytes, while current fingerprint calls without a run identity remain nonnonce, changed and repeatable. A regular-file obstruction forces the actual worker recovery route, whose native requests must survive subsequent compaction and affect the restored key.
  * @evidence contracts/testing.md#independent-expectations Authored byte framing establishes native digests and literal kind requests. Key equality and inequality follow unchanged versus changed inputs; expected current hashes are computed independently from authored bytes, never copied from recorded producer digests. The immutable-run contract requires same-run withdrawal after mutation and preservation of the independently captured original baseline bytes; it does not permit replacing that baseline with the current observation.
  * @evidence contracts/testing.md#distinguishing-cases Covers cache/watch scope union, every native kind, absent versus created optional input, directory membership, entry-kind replacement, changed raw bytes, stale generation evidence, schema-four migration and malformed kind requests. Same-spelling kind unions run everywhere; distinct volume-root spellings are included only when native realpath admits the same target, without assuming an OS label establishes equality.
- * @evidence contracts/testing.md#execution-ownership The source-loader unit owns isolated root/external directories and one joined Node reader using the same maintained loader. No Metro service, compiler, Go build, installer or normal production emitter runs; the parent retains inputs until child close.
+ * @evidence contracts/testing.md#execution-ownership The source-loader unit owns isolated root/external directories and runs in one process. No Metro service, compiler, Go build, installer or normal production emitter runs; the Metro E2E boundary owns real restarts.
  */
 export async function test_native_predicates_survive_snapshot_compaction(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-metro-native-snapshot-");
@@ -104,7 +106,7 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
   );
   const main = path.join(
     root,
-    "node_modules/.cache/ttsc-metro/graph-inputs.json",
+    "node_modules/.cache/ttsc/metro/snapshot/graph-inputs.json",
   );
   const baselinePath = path.join(
     path.dirname(main),
@@ -118,46 +120,13 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
       .filter((input) => input !== undefined),
     [{ digest: sha(""), realpath: fs.realpathSync.native(directory) }],
   );
-  const childResult = await new Promise<{ stdout: string; pid: number }>(
-    (resolve, reject) => {
-      const child = execFile(
-        process.execPath,
-        [
-          "--import",
-          pathToFileURL(
-            path.join(
-              TestProject.WORKSPACE_ROOT,
-              "config/register-unit-loader.mjs",
-            ),
-          ).href,
-          "--input-type=module",
-          "-e",
-          "const f=await import(process.argv[1]); const root=process.argv[2]; console.log(JSON.stringify({state:f.readSnapshotState(root),key:f.computeProjectFingerprint({projectRoot:root})}));",
-          pathToFileURL(
-            path.join(
-              TestProject.WORKSPACE_ROOT,
-              "packages/metro/src/core/fingerprint.ts",
-            ),
-          ).href,
-          root,
-        ],
-        { windowsHide: true },
-        (error, stdout, stderr) => {
-          if (error)
-            reject(
-              new Error(`Snapshot reader ${child.pid}: ${stderr}`, {
-                cause: error,
-              }),
-            );
-          else resolve({ stdout, pid: child.pid! });
-        },
-      );
-    },
+  const restarted = await TestMetroRuntime.loadFreshFingerprint();
+  assert.notEqual(restarted.prepareSnapshot, fingerprint.prepareSnapshot);
+  assert.equal(restarted.computeProjectFingerprint({ projectRoot: root }), key);
+  assert.deepEqual(
+    restarted.readSnapshotState(root).nativePredicates,
+    retained.nativePredicates,
   );
-  assert.notEqual(childResult.pid, process.pid);
-  const restarted = JSON.parse(childResult.stdout);
-  assert.equal(restarted.key, key);
-  assert.deepEqual(restarted.state.nativePredicates, retained.nativePredicates);
   let previous = key;
   for (const mutate of [
     () => fs.writeFileSync(path.join(directory, "new-member"), "member"),
@@ -278,7 +247,7 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
       fs.readFileSync(
         path.join(
           aliasProjectRoot,
-          "node_modules/.cache/ttsc-metro",
+          "node_modules/.cache/ttsc/metro/snapshot",
           `key-baseline-${aliasRun}.json`,
         ),
         "utf8",
@@ -313,7 +282,7 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
   const originalEpoch = fingerprint.readSnapshotState(recoveryRoot).id;
   const recoveryDirectory = path.join(
     recoveryRoot,
-    "node_modules/.cache/ttsc-metro",
+    "node_modules/.cache/ttsc/metro/snapshot",
   );
   const aside = `${recoveryDirectory}.aside`;
   const recoverable = [
@@ -338,8 +307,7 @@ export async function test_native_predicates_survive_snapshot_compaction(): Prom
     const recoveryFiles = fs
       .readdirSync(path.dirname(recoveryDirectory))
       .filter(
-        (name) =>
-          name.startsWith("ttsc-metro.unhealthy-") && name.endsWith(".json"),
+        (name) => name.startsWith("unhealthy-") && name.endsWith(".json"),
       );
     assert.equal(recoveryFiles.length, 1);
     const recoveredDocument = JSON.parse(

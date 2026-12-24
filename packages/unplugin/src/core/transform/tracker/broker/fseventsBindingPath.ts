@@ -32,9 +32,13 @@ import { createRequire } from "node:module";
  * @evidence contracts/performance.md#efficient-algorithms Package-relative createRequire/resolve delegates module/export/layout lookup and native metadata/path work to Node's resolver. Search depth, package metadata and spelling bytes contribute to cold cost; resolver-owned caches can avoid repeated lookup work without a duration bound from one call. No project tree is enumerated here.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Resolved once per broker start; the broker itself is process-wide.
  */
-export function fseventsBindingPath(): string | null {
+export function fseventsBindingPath(
+  /** Resolver of this package's own dependencies. */
+  resolve: (specifier: string) => string = (specifier) =>
+    createRequire(import.meta.url).resolve(specifier),
+): string | null {
   try {
-    return createRequire(import.meta.url).resolve("fsevents");
+    return resolve("fsevents");
   } catch {
     return null;
   }

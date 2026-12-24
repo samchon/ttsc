@@ -4,8 +4,8 @@
 // `require("node:fs")` additionally bypasses the require cache. This rule
 // enforces explicit built-in spelling supported by modern Node releases.
 //
-// AST-only: visit `ImportDeclaration` for the static-import case and
-// `CallExpression` for the `require(...)` case. Both reduce to a
+// AST-only: visit imports, `export … from`, `import x = require(...)`,
+// `import(...)` and `require(...)`. All reduce to a
 // single string-literal specifier compared against the allowlist of
 // Node built-in module names; matching specifiers (without the
 // `node:` prefix) fire on the literal node itself so the diagnostic
@@ -39,6 +39,7 @@ var unicornPreferNodeProtocolBuiltins = map[string]struct{}{
   "http2":               {},
   "https":               {},
   "inspector":           {},
+  "inspector/promises":  {},
   "module":              {},
   "net":                 {},
   "os":                  {},
@@ -77,44 +78,35 @@ type unicornPreferNodeProtocol struct{}
 
 func (unicornPreferNodeProtocol) Name() string { return "unicorn/prefer-node-protocol" }
 func (unicornPreferNodeProtocol) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindImportDeclaration, shimast.KindCallExpression}
+  return []shimast.Kind{
+    shimast.KindImportDeclaration,
+    shimast.KindExportDeclaration,
+    shimast.KindExternalModuleReference,
+    shimast.KindCallExpression,
+  }
 }
 func (unicornPreferNodeProtocol) Check(ctx *Context, node *shimast.Node) {
+  var specifier *shimast.Node
   switch node.Kind {
   case shimast.KindImportDeclaration:
-    imp := node.AsImportDeclaration()
-    if imp == nil || imp.ModuleSpecifier == nil {
-      return
-    }
-    if imp.ModuleSpecifier.Kind != shimast.KindStringLiteral {
-      return
-    }
-    specifier := stringLiteralText(imp.ModuleSpecifier)
-    if _, ok := unicornPreferNodeProtocolBuiltins[specifier]; !ok {
-      return
-    }
-    ctx.Report(imp.ModuleSpecifier, "Prefer `node:` protocol when importing Node built-ins.")
+    specifier = node.AsImportDeclaration().ModuleSpecifier
+  case shimast.KindExportDeclaration:
+    specifier = node.AsExportDeclaration().ModuleSpecifier
+  case shimast.KindExternalModuleReference:
+    specifier = node.Expression()
   case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil || call.Expression == nil {
+    arguments := node.Arguments()
+    callee := node.Expression()
+    if len(arguments) == 0 || callee.Kind != shimast.KindImportKeyword &&
+      (!readsRequire(callee) || len(arguments) != 1) {
       return
     }
-    if identifierText(call.Expression) != "require" {
-      return
-    }
-    if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
-      return
-    }
-    arg := call.Arguments.Nodes[0]
-    if arg == nil || arg.Kind != shimast.KindStringLiteral {
-      return
-    }
-    specifier := stringLiteralText(arg)
-    if _, ok := unicornPreferNodeProtocolBuiltins[specifier]; !ok {
-      return
-    }
-    ctx.Report(arg, "Prefer `node:` protocol when importing Node built-ins.")
+    specifier = arguments[0]
   }
+  if _, ok := unicornPreferNodeProtocolBuiltins[stringLiteralText(specifier)]; !ok {
+    return
+  }
+  ctx.Report(specifier, "Prefer `node:` protocol when importing Node built-ins.")
 }
 
 func init() {

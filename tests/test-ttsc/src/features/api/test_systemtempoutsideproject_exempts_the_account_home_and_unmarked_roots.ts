@@ -1,9 +1,6 @@
-import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
-
 import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { assert, fs, path, workspaceRoot } from "../../internal/script-unit";
+import { assert, fs, path } from "../../internal/script-unit";
 
 /**
  * Verifies that only real project boundaries refuse a system temporary
@@ -15,17 +12,17 @@ import { assert, fs, path, workspaceRoot } from "../../internal/script-unit";
  *
  * 1. Check that a marker at the exempt account home does not mark its temp
  *    directory, while a marker elsewhere in the ancestry still does.
- * 2. In a Node child, point TEMP into an unmarked invocation directory, then mark
- *    it, and observe the candidate accepted and refused through
+ * 2. Offer a temp directory inside an unmarked invocation directory, then mark
+ *    that one, and observe the candidate accepted and refused through
  *    `invocationRoot`, while the same directory supplied as a selected root or
  *    as the project root always bounds placement.
- * 3. Redirect the profile variables into a marked directory and observe its temp
- *    directories refused.
+ * 3. Offer the temp directory of a marked profile that is not the account's own
+ *    and observe it refused.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the production marker walk directly and the candidate selector and child check in a Node child whose TEMP and profile variables point into owned fixtures.
+ * @evidence contracts/testing.md#behavioral-verification Calls the production marker walk, candidate selector and child check on temp directories of owned fixtures.
  * @evidence contracts/testing.md#independent-expectations The fixture layout defines which directories hold markers and which roots contain the temp directory. The account home is an explicit argument, so the expectation never depends on the real profile.
  * @evidence contracts/testing.md#distinguishing-cases Exempt and unexempt home markers, an unmarked and a marked invocation directory, the same unmarked directory as a selected root and as the project root, a redirected profile, and child checks under each.
- * @evidence contracts/testing.md#execution-ownership A unit test that spawns one bounded Node child running repository source through the unit loader. The test owns the fixture tree and the child environment.
+ * @evidence contracts/testing.md#execution-ownership The test calls repository source in process, starts no process and owns the fixture tree.
  */
 export function test_systemtempoutsideproject_exempts_the_account_home_and_unmarked_roots(): void {
   const root = TestProject.physicalPath(
@@ -57,82 +54,35 @@ export function test_systemtempoutsideproject_exempts_the_account_home_and_unmar
   fs.mkdirSync(project);
   fs.writeFileSync(path.join(project, "tsconfig.json"), "{}\n");
 
-  const selector = JSON.stringify(
-    path.join(
-      workspaceRoot,
-      "packages/ttsc/src/internal/systemTempOutsideProject.ts",
-    ),
-  );
-  const run = (env: NodeJS.ProcessEnv) => {
-    const script = `
-      const { systemTempOutsideProject } = require(${selector});
-      const [project, invocation, ambient] = JSON.parse(process.argv[1]);
-      const listed = (owner, roots) =>
-        [...systemTempOutsideProject.candidates(owner, roots)].map((entry) => entry.directory);
-      process.stdout.write(JSON.stringify({
-        withInvocation: listed(project, systemTempOutsideProject.invocationRoot(invocation)),
-        asSelected: listed(project, [invocation]),
-        asProject: listed(invocation, []),
-        child: systemTempOutsideProject.allowsChild(
-          require("node:path").join(ambient, "child"),
-          systemTempOutsideProject.invocationRoot(invocation),
-        ),
-        selectedChild: systemTempOutsideProject.allowsChild(
-          require("node:path").join(ambient, "child"),
-          [invocation],
-        ),
-      }));
-    `;
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--import",
-        pathToFileURL(
-          path.join(workspaceRoot, "config/register-unit-loader.mjs"),
-        ).href,
-        "-e",
-        script,
-        JSON.stringify([project, invocation, ambient]),
-      ],
-      {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...process.env, ...env },
-        timeout: 60_000,
-      },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout) as {
-      withInvocation: string[];
-      asSelected: string[];
-      asProject: string[];
-      child: boolean;
-      selectedChild: boolean;
+  const observe = (temporary: string) => {
+    const listed = (owner: string, roots: readonly string[]): boolean =>
+      [...systemTempOutsideProject.candidates(owner, roots, [temporary])].some(
+        (entry) => entry.directory === temporary,
+      );
+    const child = path.join(ambient, "child");
+    const roots = systemTempOutsideProject.invocationRoot(invocation);
+    return {
+      withInvocation: listed(project, roots),
+      asSelected: listed(project, [invocation]),
+      asProject: listed(invocation, []),
+      child: systemTempOutsideProject.allowsChild(child, roots),
+      selectedChild: systemTempOutsideProject.allowsChild(child, [invocation]),
     };
   };
-  const ambientEnv = { TEMP: ambient, TMP: ambient, TMPDIR: ambient };
 
-  const unmarked = run(ambientEnv);
-  assert.ok(
-    unmarked.withInvocation.includes(ambient),
-    JSON.stringify(unmarked),
-  );
-  assert.equal(unmarked.asSelected.includes(ambient), false);
-  assert.equal(unmarked.asProject.includes(ambient), false);
-  assert.equal(unmarked.child, true);
-  assert.equal(unmarked.selectedChild, false);
+  assert.deepEqual(observe(ambient), {
+    withInvocation: true,
+    asSelected: false,
+    asProject: false,
+    child: true,
+    selectedChild: false,
+  });
 
   fs.writeFileSync(path.join(invocation, "package.json"), "{}\n");
-  const marked = run(ambientEnv);
-  assert.equal(marked.withInvocation.includes(ambient), false);
+  const marked = observe(ambient);
+  assert.equal(marked.withInvocation, false);
   assert.equal(marked.child, false);
 
-  const redirected = run({
-    TEMP: profileTemp,
-    TMP: profileTemp,
-    TMPDIR: profileTemp,
-    USERPROFILE: home,
-    HOME: home,
-  });
-  assert.equal(redirected.withInvocation.includes(profileTemp), false);
+  // A redirected profile is not the account's own home.
+  assert.equal(observe(profileTemp).withInvocation, false);
 }

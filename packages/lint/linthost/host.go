@@ -109,9 +109,6 @@ type program struct {
   // A resident editor sets an overlay so unsaved buffers and in-memory fix
   // passes reach the compiler without a project copy (#2177, #2178).
   sourceFS vfs.FS
-  // lastParsed is how many SourceFiles the latest applyChangedSources replaced.
-  // A file whose text already matched is not counted.
-  lastParsed int
   // retainIncremental makes programDiagnostics carry upstream per-file
   // semantic diagnostics from one Program generation to the next, as
   // `tsc --watch` does (#2011). Only resident check-serve sets it: a one-shot
@@ -145,8 +142,8 @@ type loadProgramOptions struct {
   forceNoEmit        bool
   outDir             string
   semanticConfigPath string
-  // needsRuleChecker asks loadProgram to create a standalone checker for
-  // rules that need one checker spanning the project.
+  // needsRuleChecker builds the standalone checker with the Program, for a
+  // command whose rules are sure to read it. ruleChecker builds a missing one.
   needsRuleChecker bool
   // singleThreaded mirrors `tsgo --singleThreaded`: one checker, serial
   // parse/check/emit.
@@ -183,6 +180,10 @@ type loadProgramOptions struct {
   // operating system. A resident editor passes the overlay that holds unsaved
   // buffers.
   fs vfs.FS
+  // configOnly reads the project's configuration and builds no Program. The
+  // result knows the selected files and the options, and has nothing to close.
+  // Only a caller that parses each file by itself may set it.
+  configOnly bool
 }
 
 // loadProgram parses the given tsconfig and builds a Program. When
@@ -209,6 +210,10 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if base == nil {
     base = osvfs.FS()
   }
+  cwdDir, ok := rootedDirectory(cwd)
+  if !ok {
+    return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
+  }
   var fs vfs.FS = bundled.WrapFS(cachedvfs.From(base))
   fs, resolved, err := configoverlay.Open(fs, cwd, resolved)
   if err != nil {
@@ -217,10 +222,6 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   configFile, ok := shimtspath.TryRootedFilePathFromAbsolute(resolved)
   if !ok {
     return nil, nil, fmt.Errorf("loadProgram: tsconfig path is not absolute: %s", resolved)
-  }
-  cwdDir, ok := rootedDirectory(cwd)
-  if !ok {
-    return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
   }
 
   var observer *inputObservationFS
@@ -285,6 +286,9 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     overrideOutDir(cwdDir, parsed, options.outDir)
   }
   applyThreading(parsed, options.singleThreaded, options.checkers)
+  if options.configOnly {
+    return &program{cwd: cwd, parsed: parsed}, nil, nil
+  }
   // The parsed project decides whether its content mappers run, so the
   // Program's host is built only now, over the same filesystem.
   var lookups *programLookups
@@ -335,9 +339,15 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   }, nil, nil
 }
 
+// wrapCompilerHost sees the host of every Program below its parse cache. The
+// package's tests replace it, so that hundreds of small projects in one process
+// take the default libraries from one parse.
+var wrapCompilerHost = func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost { return host }
+
 // shareParsedFiles wraps host over cache, or returns host itself when there
 // is no cache.
 func shareParsedFiles(cache *shimcompiler.ParsedFileCache, host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+  host = wrapCompilerHost(host)
   if cache == nil {
     return host
   }
@@ -508,13 +518,15 @@ func resolveProjectPathAncestor(target string) (string, bool) {
 // A consumer wanting only project-rule output, such as a hint corpus, should
 // not pay for a file walk whose findings it discards. Calls sharing the current
 // memo use the same evaluation cycle; resident acquire resets it before a new
-// request so that request evaluates its own engine settings.
+// request so that request evaluates its own engine settings. Retained project
+// results, when the program carries them, stand as in runDocumentLintCycle,
+// which evaluates the same population.
 func (p *program) runProjectCycle(engine *Engine) *projectCycle {
   if p == nil || engine == nil {
     return nil
   }
   if p.projectCycle == nil {
-    p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, p.userSourceFiles(), nil))
+    p.projectCycle = engine.evaluateProjectCycle(p.projectEvaluation(p.identity, p.userSourceFiles(), p.projectResults))
   }
   return p.projectCycle
 }
@@ -632,8 +644,8 @@ func (p *program) runWriteScopedCycle(engine *Engine) []*Finding {
 // command can edit. Sibling findings were discarded by the command after a
 // full file walk; they cannot contribute an edit to this document. Project
 // rules still see all project-owned files and retain their cross-file results.
-// Each cascade pass has a fresh Program and cycle, so fixes never reuse a
-// project result from the preceding document state.
+// An update of the Program between two cascade passes drops its cycle, so fixes
+// never reuse a project result from the preceding document state.
 func (p *program) runDocumentWriteScopedCycle(engine *Engine, target *shimast.SourceFile) []*Finding {
   if p == nil || engine == nil || target == nil {
     return nil
@@ -761,7 +773,7 @@ func (p *program) packageLint(
   fileCache *residentFileLintCache,
   affected affectedFileSet,
 ) *packageLint {
-  checkers := fileCheckers{shared: p.checker}
+  checkers := fileCheckers{standalone: p.ruleChecker}
   if p.tsProgram != nil && !p.borrowedChecker && engine.needsFileChecker && !engine.needsStandaloneFileChecker {
     ctx := context.Background()
     checkers.borrow = func(file *shimast.SourceFile) (*shimchecker.Checker, func()) {
@@ -809,6 +821,16 @@ func (p *program) affectedFiles() affectedFileSet {
     p.affectedComputed = true
   }
   return p.affected
+}
+
+// ruleChecker returns the standalone checker of the current generation, and
+// builds it for the first rule that needs one. Project rules run one after
+// another and lintPackages asks before its workers start, so no two callers meet.
+func (p *program) ruleChecker() *shimchecker.Checker {
+  if p.checker == nil && p.tsProgram != nil && !p.borrowedChecker {
+    p.checker, _ = shimchecker.NewChecker(p.tsProgram, nil)
+  }
+  return p.checker
 }
 
 // checkerForFile lends a checker that can read file, with its release. A host
@@ -902,19 +924,26 @@ func (p *program) sourceFileByPath(absPath string) *shimast.SourceFile {
 
 // changedSourcePaths resolves and deduplicates source notifications before any
 // update changes the Program. Unknown paths require a reload unless the caller
-// identified them as external rule inputs.
+// identified them as external rule inputs. A changed file that decides module
+// resolution or options requires one even when an import made it a source.
 func (p *program) changedSourcePaths(paths []string, external map[string]struct{}) ([]string, bool) {
   changed := make([]string, 0, len(paths))
   seen := make(map[string]struct{}, len(paths))
   for _, path := range paths {
     file := p.sourceFileByPath(path)
     if file == nil {
+      if p.decidesResolution(path) {
+        return nil, false
+      }
       if _, declared := external[canonicalProjectPath("", realProjectPath(path))]; declared {
         continue
       }
       return nil, false
     }
     name := string(file.FileName())
+    if p.decidesResolution(name) && !p.readsAsParsed(file) {
+      return nil, false
+    }
     if _, repeated := seen[name]; !repeated {
       seen[name] = struct{}{}
       changed = append(changed, name)
@@ -923,41 +952,80 @@ func (p *program) changedSourcePaths(paths []string, external map[string]struct{
   return changed, true
 }
 
+// decidesResolution reports whether the Program resolved modules or took its
+// options from the content of the file at path: a package.json, the project's
+// config or one it extends. UpdateProgram replaces the one changed file and
+// keeps both, so an import that reads such a file as a JSON module would
+// otherwise hide a changed `type`, `exports` or option from every other file.
+func (p *program) decidesResolution(path string) bool {
+  if !isJSONDocument(path) {
+    return false
+  }
+  if strings.EqualFold(filepath.Base(path), "package.json") {
+    return true
+  }
+  if p.tsProgram == nil || p.parsed == nil || p.parsed.ConfigFile == nil {
+    return false
+  }
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
+  if !ok {
+    return false
+  }
+  key := shimcompiler.ProgramPathKey(p.tsProgram, name)
+  if config := p.parsed.ConfigFile.SourceFile; config != nil && shimcompiler.ProgramPathKey(p.tsProgram, config.FileName()) == key {
+    return true
+  }
+  return slices.ContainsFunc(p.parsed.ExtendedSourceFiles(), func(extended shimtspath.RootedFilePath) bool {
+    return shimcompiler.ProgramPathKey(p.tsProgram, extended) == key
+  })
+}
+
+// readsAsParsed reports whether file still has the text the Program parsed. The
+// read decodes the file as the host that parsed it did.
+func (p *program) readsAsParsed(file *shimast.SourceFile) bool {
+  text, ok := p.readSource(file.FileName())
+  return ok && text == shimast.SourceFileInputText(file)
+}
+
 // applyChangedSources moves the resident Program to the current contents of
 // the changed sources, one update per distinct source. It reports false, having
-// changed nothing, when a path is neither a source nor a declared external
-// input, which requires a reload. A source dropped by an earlier update in the
-// same call is no longer selected and is skipped. The counts separate in-place
-// updates from full reconstructions that tsgo chose.
+// changed nothing, when changedSourcePaths requires a reload. A source dropped
+// by an earlier update in the same call is no longer selected and is skipped.
+// The counts separate in-place updates from full reconstructions that tsgo
+// chose.
 func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
   changed, ok := p.changedSourcePaths(paths, external)
   if !ok {
     return 0, 0, false
   }
-  hadChecker := p.checker != nil
-  var before []*shimast.SourceFile
-  if p.tsProgram != nil {
-    before = append([]*shimast.SourceFile(nil), p.tsProgram.SourceFiles()...)
-  }
   for _, path := range changed {
     if p.sourceFileByPath(path) == nil {
       continue
     }
-    if p.applyChangeWithChecker(path, false) {
+    if p.applyChange(path) {
       updates++
     } else {
       loads++
     }
   }
-  if hadChecker && p.checker == nil && p.tsProgram != nil {
-    p.checker, _ = shimchecker.NewChecker(p.tsProgram, nil)
-  }
-  after := []*shimast.SourceFile(nil)
-  if p.tsProgram != nil {
-    after = p.tsProgram.SourceFiles()
-  }
-  p.lastParsed = replacedSources(before, after)
   return updates, loads, true
+}
+
+// rememberGeneration returns a function that puts the current generation back
+// after updates, with the checkers and the compiler report that belong to it. A
+// Program never changes, so it answers as before for the texts it was built
+// from. The caller has put those texts back first.
+func (p *program) rememberGeneration() (restore func()) {
+  tsProgram, checker, lookups := p.tsProgram, p.checker, p.lookups
+  diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
+  return func() {
+    if p.tsProgram == tsProgram {
+      return
+    }
+    p.tsProgram, p.checker, p.lookups = tsProgram, checker, lookups
+    p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
+    p.projectCycle = nil
+  }
 }
 
 // readSource reads a file through the program's overlay, or the operating
@@ -982,7 +1050,8 @@ func (p *program) compilerHostFS() vfs.FS {
 
 // replacedSources counts files whose SourceFile pointer changed. The parse
 // cache returns the previous pointer when the text is unchanged, so a new
-// pointer is a file this generation parsed.
+// pointer is a file this generation parsed. It reads the whole list, so only an
+// observed command calls it.
 func replacedSources(before, after []*shimast.SourceFile) int {
   previous := make(map[string]*shimast.SourceFile, len(before))
   for _, file := range before {
@@ -1004,7 +1073,7 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 
 // applyChange incrementally updates the resident Program for one changed file:
 // tsgo re-parses only that file and reuses every other file's AST, and the
-// optional standalone lint checker is rebuilt over the new Program. File
+// standalone lint checker is dropped, for ruleChecker to build again. File
 // checker leases always come from the current Program. The caller has already
 // confirmed absPath is a known source file; a config edit or a new/removed file
 // is handled by a full reload upstream, not here. tsgo returns a rebuilt Program
@@ -1015,10 +1084,6 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 // file name. A file whose disk text, read once more, equals the parsed text
 // keeps the generation and returns true.
 func (p *program) applyChange(absPath string) bool {
-  return p.applyChangeWithChecker(absPath, true)
-}
-
-func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bool {
   if p == nil || p.tsProgram == nil {
     return false
   }
@@ -1027,12 +1092,9 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
     return false
   }
   // A save that left the text as parsed changes nothing; a new generation
-  // would only re-parse the file and withdraw diagnostic reuse (#2011). The
-  // read decodes the file as the host that parsed it did.
-  if file := p.findSourceFile(absPath); file != nil {
-    if text, ok := p.readSource(shimtspath.RootedFilePath(string(file.FileName()))); ok && text == shimast.SourceFileInputText(file) {
-      return true
-    }
+  // would only re-parse the file and withdraw diagnostic reuse (#2011).
+  if file := p.findSourceFile(absPath); file != nil && p.readsAsParsed(file) {
+    return true
   }
   fs := p.compilerHostFS()
   var lookups *programLookups
@@ -1074,13 +1136,7 @@ func (p *program) applyChangeWithChecker(absPath string, rebuildChecker bool) bo
       p.physicalPaths.forget(absoluteProjectPath(p.cwd, absPath))
       p.physicalPaths.forget(absoluteProjectPath(p.cwd, string(name)))
     }
-    if p.checker != nil {
-      if rebuildChecker {
-        p.checker, _ = shimchecker.NewChecker(newProg, nil)
-      } else {
-        p.checker = nil
-      }
-    }
+    p.checker = nil
   }
   // The prior cycle described the pre-edit Program; drop it so the next verb
   // re-evaluates its rules over the updated ASTs.
@@ -1456,11 +1512,17 @@ func (p *program) computeProgramDiagnostics() []*shimast.Diagnostic {
 // from a Windows-authored path) could still fail to match here even after
 // that conversion. Normalize both sides through tspath instead — the same gap
 // this closes in ttsc's resident serve host (samchon/ttsc#319).
+//
+// The compiler's path index answers the exact spelling without the scan, which
+// a cascade would otherwise repeat over the whole Program for each edited file.
 func (p *program) findSourceFile(target string) *shimast.SourceFile {
   if p == nil || p.tsProgram == nil {
     return nil
   }
   want := shimtspath.NormalizePath(target)
+  if file := p.sourceFileByPath(target); file != nil && shimtspath.NormalizePath(string(file.FileName())) == want {
+    return file
+  }
   for _, file := range p.tsProgram.SourceFiles() {
     if shimtspath.NormalizePath(string(file.FileName())) == want {
       return file
@@ -1555,15 +1617,36 @@ func (p *program) projectEvaluation(identity publicrule.ProjectIdentity, files [
   evaluation := &projectEvaluation{
     identity: identity,
     files:    files,
-    checker:  p.checker,
+    checker:  p.ruleChecker,
     reader:   p.inputReader,
     results:  results,
     memo:     p.cycleMemo,
   }
   if p.tsProgram != nil {
     evaluation.physical = p.physicalSource
+    evaluation.modules = p.resolvedModule
   }
   return evaluation
+}
+
+// resolvedModule returns the source file the Program resolved specifier to. The
+// mode only decides which files a target may name, so any recorded one answers.
+func (p *program) resolvedModule(importer string, specifier string) (string, bool) {
+  source := p.sourceFileByPath(importer)
+  if source == nil {
+    return "", false
+  }
+  for _, mode := range []shimcore.ResolutionMode{shimcore.ResolutionModeNone, shimcore.ResolutionModeESM, shimcore.ResolutionModeCommonJS} {
+    resolved := p.tsProgram.GetResolvedModule(source, specifier, mode)
+    if !resolved.IsResolved() || resolved.IsExternalLibraryImport {
+      continue
+    }
+    // A project reference resolves to its output and loads its source.
+    if target := shimcompiler.SourceFileForResolvedModule(p.tsProgram, resolved); target != nil {
+      return string(target.FileName()), true
+    }
+  }
+  return "", false
 }
 
 // physicalSource resolves a file of the Program without links. The index answers

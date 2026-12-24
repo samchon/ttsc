@@ -22,12 +22,16 @@ import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCac
  *    `node_modules/.cache/ttsc/ttsx-configs`.
  * 2. A checked build of a script outside `include` keeps its own config there and
  *    collects the stale one.
- * 3. `ttsc clean` in the package removes the part, and so does
- *    `TtscCompiler.clean`, even with `TTSC_CACHE_DIR` naming another root.
+ * 3. Build it again, after an edit of its config, and beside a second script. An
+ *    unchanged config stays the same file.
+ * 4. `ttsc clean` in the package removes the part, and so does
+ *    `TtscCompiler.clean`, even with `TTSC_CACHE_DIR` naming another root. The
+ *    command, with and without `--cache-dir`, also removes the recorded answers
+ *    in the package's private temporary directory and nothing beside them.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual buildSingleRootProject, runTtsc clean and TtscCompiler.clean on a real workspace layout and observes only the files left in the package's cache.
  * @evidence contracts/testing.md#independent-expectations The expected directory is spelled from the package path and the documented layout names, and a forty-day-old modification time is past the thirty-day entry age by construction.
- * @evidence contracts/testing.md#distinguishing-cases A stale config and the build's own fresh one separate collection from wiping; the CLI and the API, with the default and another cache root, are each clean's own lane.
+ * @evidence contracts/testing.md#distinguishing-cases A stale config and the build's own fresh one separate collection from wiping; an unchanged, an edited and a second root's config are separate; the CLI and the API, with the default and another cache root, are each clean's own lane.
  * @evidence contracts/testing.md#execution-ownership The test owns its temporary workspace; the build is given a compiler path that does not exist, so it stops after keeping its config without starting a compiler, and the root is removed in finally.
  */
 export function test_single_root_kept_configs_are_collected_and_cleaned(): void {
@@ -65,36 +69,89 @@ export function test_single_root_kept_configs_are_collected_and_cleaned(): void 
     fs.writeFileSync(stale, "{}\n");
     const longAgo = new Date(Date.now() - 40 * 24 * 60 * 60 * 1000);
     fs.utimesSync(stale, longAgo, longAgo);
-    assert.throws(() =>
-      buildSingleRootProject({
-        source: script,
-        tsconfig: path.join(pkg, "tsconfig.json"),
-        projectRoot: pkg,
-        key: "kept",
-        emitDir: path.join(root, "run", "emit"),
-        checked: true,
-        role: "entry",
-        options: { binary: path.join(root, "missing-native-compiler") },
-        runtime: {
-          directory: path.join(root, "store"),
-          runDir: path.join(root, "run"),
-          defer: () => undefined,
-        },
-      }),
-    );
-    assert.deepEqual(
-      fs
+    /** Keep the config of a source, and list the kept ones. */
+    const keep = (source: string): string[] => {
+      assert.throws(() =>
+        buildSingleRootProject({
+          source,
+          tsconfig: path.join(pkg, "tsconfig.json"),
+          projectRoot: pkg,
+          key: "kept",
+          emitDir: path.join(root, "run", "emit"),
+          checked: true,
+          role: "entry",
+          options: { binary: path.join(root, "missing-native-compiler") },
+          runtime: {
+            directory: path.join(root, "store"),
+            runDir: path.join(root, "run"),
+            defer: () => undefined,
+          },
+        }),
+      );
+      return fs
         .readdirSync(kept)
-        .filter((name) => name.endsWith(".tsconfig.json"))
-        .map((name) => name === path.basename(stale)),
-      [false],
+        .filter((name) => name.includes(".tsconfig.json"));
+    };
+    const [own, ...others] = keep(script);
+    assert.deepEqual(others, []);
+    assert.notEqual(
+      own,
+      path.basename(stale),
       "the build keeps its own config there and collects the stale one",
     );
 
-    // 3. Both clean lanes remove the part.
-    const cli = withCapturedTtscCacheCommand(root, ["clean", "--cwd", pkg]);
-    assert.equal(cli.status, 0, cli.stderr);
-    assert.equal(fs.existsSync(kept), false, "ttsc clean removes it");
+    // 3. A stored build is proven by the config's stamps, so the same config
+    //    stays the same file. An edited one is replaced, and each root has one.
+    const file = path.join(kept, own!);
+    const written = fs.statSync(file, { bigint: true });
+    const text = fs.readFileSync(file, "utf8");
+    assert.deepEqual(keep(script), [own]);
+    const again = fs.statSync(file, { bigint: true });
+    assert.deepEqual(
+      [again.ino, again.mtimeNs, again.ctimeNs],
+      [written.ino, written.mtimeNs, written.ctimeNs],
+    );
+    fs.writeFileSync(file, "{}\n");
+    assert.deepEqual(keep(script), [own]);
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+    const second = path.join(pkg, "scripts", "second.ts");
+    fs.writeFileSync(second, "export {};\n");
+    assert.equal(keep(second).length, 2);
+    assert.equal(fs.readFileSync(file, "utf8"), text);
+    // Dependencies above that place would join the config's type search.
+    const foreign = path.join(path.dirname(kept), "node_modules");
+    fs.mkdirSync(foreign);
+    fs.rmSync(file);
+    assert.equal(keep(script).includes(own!), false);
+    fs.rmdirSync(foreign);
+
+    // 4. Both clean lanes remove the part, and the command removes the recorded
+    //    answers of the package's installation whatever cache it is given.
+    const temporary = path.join(path.dirname(kept), "temp");
+    const owned = path.join(temporary, "ttsc-owned-p1-00000000-aaaaaa");
+    fs.mkdirSync(owned, { recursive: true });
+    for (const selected of [
+      [],
+      ["--cache-dir", path.join(root, "elsewhere")],
+    ]) {
+      fs.mkdirSync(kept, { recursive: true });
+      for (const name of [
+        "ttsc-evidence-answers",
+        "ttsc-formats",
+        "ttsc-graphs",
+        "ttsc-lint-config-cache",
+      ])
+        fs.mkdirSync(path.join(temporary, name));
+      const cli = withCapturedTtscCacheCommand(root, [
+        "clean",
+        "--cwd",
+        pkg,
+        ...selected,
+      ]);
+      assert.equal(cli.status, 0, cli.stderr);
+      assert.equal(fs.existsSync(kept), false, "ttsc clean removes it");
+      assert.deepEqual(fs.readdirSync(temporary), [path.basename(owned)]);
+    }
     fs.mkdirSync(kept, { recursive: true });
     fs.writeFileSync(path.join(kept, ".ttsx-entry.x.tsconfig.json"), "{}\n");
     new TtscCompiler({

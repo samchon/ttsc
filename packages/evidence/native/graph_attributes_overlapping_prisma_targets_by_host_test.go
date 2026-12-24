@@ -3,6 +3,8 @@ package evidence
 import (
   "fmt"
   "testing"
+
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 /**
@@ -15,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification The actual graph rule admits both valid citations over one parsed schema. Removing only the property citation leaves one id-column obligation.
  * @evidence contracts/testing.md#independent-expectations Authored model/column pairs distinguish owning hosts. The surviving type citation independently satisfies its model claim.
  * @evidence contracts/testing.md#distinguishing-cases The initial clean graph and changed single omission expose indiscriminate cross-claim attribution and silent loss of the property claim.
- * @evidence contracts/testing.md#execution-ownership The Go unit calls the native graph rule on a filesystem fixture and built Prisma loader. It neither installs packages nor starts a native compiler host.
+ * @evidence contracts/testing.md#execution-ownership The Go unit calls the native graph rule over files in memory whose parsed models are authored. It starts no Node parser and no native compiler host.
  */
 func TestGraphAttributesOverlappingPrismaTargetsByHost(t *testing.T) {
   const model = `datasource db {
@@ -32,19 +34,19 @@ model Sale {
     {"name":"DTO columns","type":"typescript","files":["src/Sale.ts"],"symbol":"property",
      "reference":{"type":"prisma","files":["prisma/schema.prisma"],"symbol":"column"}}
   ]}`
-  root := prismaBridgeRoot(t, nil)
-  requireColdPrismaSchemaFixture(t, root, "prisma/schema.prisma", model)
-
   const sale = `/** @evidence prisma:Sale Materializes the Sale model. */
 export interface Sale {
   %sid: string;
 }
 `
   run := func(property string) []string {
-    return runIndexRuleAtRoot(t, root, map[string]string{
+    project := newMemoryProject("", map[string]string{
       "prisma/schema.prisma": model,
       "src/Sale.ts":          fmt.Sprintf(sale, property),
-    }, config)
+    })
+    rememberDecodedPrismaSchema(t, project, []string{"prisma/schema.prisma"},
+      prismaModel{Name: "Sale", Fields: []prismaField{{Name: "id", Symbol: "column"}}})
+    return project.check(config, rule.SeverityError).messages
   }
   assertNoProblems(t, run("/** @evidence prisma:Sale.id Materializes the id column. */\n  "))
   incomplete := run("")

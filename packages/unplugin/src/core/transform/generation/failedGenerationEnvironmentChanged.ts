@@ -1,7 +1,4 @@
-import {
-  PluginBuildEnvironmentReadings,
-  PluginBuildEnvironmentWitness,
-} from "ttsc/plugin-source";
+import { PluginBuildEnvironmentWitness } from "ttsc/plugin-source";
 
 import { refreshProcessClockReference } from "../clock/refreshProcessClockReference";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
@@ -9,6 +6,7 @@ import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransf
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
 import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
+import { pluginBuildEnvironments } from "../inputs/pluginBuildEnvironments";
 import { pluginSourceHolds } from "../inputs/pluginSourceHolds";
 import { pluginSourceState } from "../inputs/pluginSourceState";
 import { usesPreparedPluginBuildEnvironments } from "../inputs/preparePluginBuildEnvironments";
@@ -162,7 +160,11 @@ function environmentChanged(
       const prepared = usesPreparedPluginBuildEnvironments(
         validation.cached.result,
       )
-        ? { environment: PluginBuildEnvironmentReadings.cached(input) }
+        ? {
+            environment: pluginBuildEnvironments(filesystem)
+              .cachedAll([input])
+              .get(input),
+          }
         : undefined;
       if (
         recorded.state === MISSING_INPUT_STATE
@@ -170,6 +172,7 @@ function environmentChanged(
               input,
               prepared,
               validation.cached.projectRoot,
+              filesystem,
             ) !== null
           : !pluginSourceHolds(
               input,

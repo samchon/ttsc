@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates four exact/hierarchical exclusion overlaps; one duplicate, zero conflicts and zero missing coverage are required in each.
  * @evidence contracts/testing.md#independent-expectations Same-intent overlap repeats an exclusion decision rather than creating an evidence/exclusion conflict; acknowledgements still cover their scope.
  * @evidence contracts/testing.md#distinguishing-cases One versus two hosts and both parent orders detect inconsistent overlap accounting; the required named claim/reference fragment preserves obligation attribution.
- * @evidence contracts/testing.md#execution-ownership TestOverlappingExclusionsAreRejectedAcrossHostsAndHierarchy is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestOverlappingExclusionsAreRejectedAcrossHostsAndHierarchy is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestOverlappingExclusionsAreRejectedAcrossHostsAndHierarchy(t *testing.T) {
   cases := map[string]string{

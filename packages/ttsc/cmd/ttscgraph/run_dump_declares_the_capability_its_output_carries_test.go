@@ -33,6 +33,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Run the `dump` subcommand over a project with a tag, capturing stdout; Assert the capability is declared and the tag is present in the output; Run it over a project with no tag and assert the field appears nowhere, while the claim still does.
 // @evidence contracts/testing.md#execution-ownership TestRunDumpDeclaresTheCapabilityItsOutputCarries is a Go source-unit entry. runSourceDumpCommand exercises the real prepareDumpCommand grammar and encode operation; it supplies the dispatch word and does not execute the top-level dispatcher. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestRunDumpDeclaresTheCapabilityItsOutputCarries(t *testing.T) {
+  runAlone(t)
   tagged := runDumpForCapabilityProbe(t, `/** @evidence docs/a.md#x Cited. */
 export function subject(): void {}
 `)
@@ -78,6 +79,8 @@ func runDumpForCapabilityProbe(t *testing.T, source string) string {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "lib": ["es5"],
+    "skipLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,

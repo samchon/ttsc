@@ -12,7 +12,9 @@
 // `stripParens` is either the `undefined` keyword/identifier or the
 // `void 0` shape (a `VoidExpression` whose operand is the numeric
 // literal `0`). Reports on the return statement itself so the
-// diagnostic anchors on the keyword rather than the operand.
+// diagnostic anchors on the keyword rather than the operand. A function
+// with a return type is left alone, because TypeScript may reject a bare
+// `return;` there.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-undefined.md
 package linthost
 
@@ -29,11 +31,14 @@ func (unicornNoUselessUndefined) Check(ctx *Context, node *shimast.Node) {
   if ret == nil || ret.Expression == nil {
     return
   }
+  if fn := nearestFunction(node); fn != nil && fn.Type() != nil {
+    return
+  }
   expr := stripParens(ret.Expression)
   if expr == nil {
     return
   }
-  if expr.Kind == shimast.KindUndefinedKeyword || identifierText(expr) == "undefined" {
+  if expr.Kind == shimast.KindUndefinedKeyword || readsUndefined(expr) {
     ctx.Report(node, "Don't `return undefined;` — `return undefined;` and bare `return;` have the same effect.")
     return
   }

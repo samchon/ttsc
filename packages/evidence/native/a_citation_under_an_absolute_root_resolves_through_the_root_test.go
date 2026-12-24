@@ -3,6 +3,8 @@ package evidence
 import (
   "path/filepath"
   "testing"
+
+  "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 /**
@@ -18,19 +20,19 @@ import (
  *  2. Cite the document by its path inside that root.
  *  3. Assert the graph closes.
  *
- * @evidence contracts/testing.md#behavioral-verification runRootedGraphIn runs the graph rule over a temp workspace holding docs/requirements/pricing.md and project/src/sale.ts, whose interface cites requirements/pricing.md#discounts under a Markdown reference rooted at the absolute workspace docs directory; the test asserts the rule reports no diagnostic.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check runs over a workspace holding docs/requirements/pricing.md and project/src/sale.ts, whose interface cites requirements/pricing.md#discounts under a Markdown reference rooted at the absolute workspace docs directory; the test asserts the rule reports no diagnostic.
  * @evidence contracts/testing.md#independent-expectations The expectation follows from the root contract that a citation is addressed relative to the declared root, not the project: the authored document defines a literal discounts heading and the citation names it by its root-relative path, so any resolver that ignores the absolute root would leave an unresolved citation diagnostic.
  * @evidence contracts/testing.md#distinguishing-cases This is the positive absolute-root case only: one resolvable citation on the one selected heading. The negative case (an uncited heading owing an acknowledgement) is not exercised here, so the silence alone cannot distinguish a resolver that loaded no population.
- * @evidence contracts/testing.md#execution-ownership TestACitationUnderAnAbsoluteRootResolvesThroughTheRoot is a Go unit entry in the native test process; runRootedGraphIn writes the fixture files to a temp directory and calls the graph rule directly, with no installed consumer, built producer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestACitationUnderAnAbsoluteRootResolvesThroughTheRoot is a Go unit entry in the native test process; the graph rule reads a workspace in memory, with no installed consumer, built producer or product host.
  */
 func TestACitationUnderAnAbsoluteRootResolvesThroughTheRoot(t *testing.T) {
-  workspace := t.TempDir()
-  docs := filepath.ToSlash(filepath.Join(workspace, "docs"))
-  messages := runRootedGraphIn(t, workspace, map[string]string{
+  project := newMemoryProject("project", map[string]string{
     "docs/requirements/pricing.md": "## Discounts {#discounts}\n",
     "project/src/sale.ts": "/** @evidence requirements/pricing.md#discounts Discount rules follow this section. */\n" +
       "export interface ISale {}\n",
-  }, `{"claims":[{
+  })
+  docs := filepath.ToSlash(filepath.Join(filepath.Dir(project.root), "docs"))
+  messages := project.check(`{"claims":[{
     "type":"typescript",
     "files":["src/**/*.ts"],
     "symbol":"type",
@@ -40,6 +42,6 @@ func TestACitationUnderAnAbsoluteRootResolvesThroughTheRoot(t *testing.T) {
       "files":["requirements/**"],
       "symbol":"h2"
     }
-  }]}`)
+  }]}`, rule.SeverityError).messages
   assertNoProblems(t, messages)
 }

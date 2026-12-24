@@ -37,10 +37,11 @@ export interface ITtscLintSecurityRules {
   "security/detect-buffer-noassert"?: TtscLintRuleSetting;
 
   /**
-   * Detect `require("child_process")` / `require("node:child_process")` and
-   * recognized `exec`/`execSync` calls whose command cannot be resolved as a
-   * static expression. A bare ES import without a dynamic command is not
-   * reported.
+   * Detect `child_process.exec` calls whose command cannot be resolved as a
+   * static expression, through any import, require or variable that holds the
+   * module. A `require("child_process")` is reported when the code neither
+   * names the module nor reads a member of it. `execSync` and `spawn` are not
+   * checked.
    *
    * Non-literal commands are the canonical shell-injection sink in Node
    * services.
@@ -141,8 +142,12 @@ export interface ITtscLintSecurityRules {
   "security/detect-object-injection"?: TtscLintRuleSetting;
 
   /**
-   * Detect direct equality comparisons involving secret-like identifiers (`if
+   * Detect direct equality comparisons with a variable that names a secret (`if
    * (token === expected)`) — use `crypto.timingSafeEqual` instead.
+   *
+   * The names are `password`, `passwd`, `secret`, `api`, `apiKey`, `api_key`,
+   * `token`, `auth`, `pass` and `hash`, in any letter case. A longer name or a
+   * member, such as `tokenCount` or `token.kind`, is not reported.
    *
    * @reference https://github.com/eslint-community/eslint-plugin-security/blob/main/docs/rules/detect-possible-timing-attacks.md
    */
@@ -154,11 +159,6 @@ export interface ITtscLintSecurityRules {
    *
    * Use the supported `crypto.randomBytes` name. The alias uses the same
    * cryptographically secure generator; this rule reports the deprecated name.
-   *
-   * Type-aware via the Checker, which resolves the object at the use site so an
-   * automatic rewrite is never applied to a shadowed binding. Enabling this
-   * rule therefore puts the whole run on the checker path. The diagnostic
-   * itself stays name-based, so it still reports without one.
    *
    * The member name alone is rewritten to `randomBytes`. The edit is automatic
    * when the object is proven to be an import or require of Node `crypto`, and
@@ -172,7 +172,7 @@ export interface ITtscLintSecurityRules {
 
   /**
    * Detect regex literals with catastrophic backtracking potential (ReDoS) —
-   * typically nested or overlapping quantifiers over the same character set.
+   * groups repeated without bound that repeat a part without bound themselves.
    *
    * Matching caller-controlled input against such a pattern can block the event
    * loop for seconds.

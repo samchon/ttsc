@@ -2,7 +2,6 @@ import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
-import path from "node:path";
 
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
 
@@ -85,11 +84,10 @@ export function test_ttsx_manifest_less_child_runs_the_edited_source_on_the_next
     pids.push(pid!);
   }
 
-  const parent = path.join(os.tmpdir(), "ttsx-dep");
-  const remaining = fs.existsSync(parent) ? fs.readdirSync(parent) : [];
+  const remaining = fs.readdirSync(os.tmpdir());
   for (const pid of pids) {
     assert.deepEqual(
-      remaining.filter((name) => name.startsWith(`process-${pid}-`)),
+      remaining.filter((name) => name.startsWith(`ttsx-dep-p${pid}-`)),
       [],
       `the child ${pid} left its private cache behind`,
     );

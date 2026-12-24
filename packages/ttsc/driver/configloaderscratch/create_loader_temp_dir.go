@@ -31,12 +31,18 @@ func CreateLoaderTempDir(location, systemTemp, recordRoot, prefix string) (strin
   if err != nil {
     return "", err
   }
-  bases := []func() string{
+  return createInFirstBase(location, []func() string{
     func() string { return IdentityTempBase(absolute, systemTemp, recordRoot) },
     func() string { return SystemTempBase(absolute, systemTemp) },
     func() string { return SystemTempBase(absolute, PlatformTempDir()) },
     func() string { return SameVolumeInstallationTemp(absolute) },
-  }
+  }, func(base string) (string, error) { return CreateOwnedTempDir(base, prefix) })
+}
+
+// createInFirstBase calls create for one selected base after another until a
+// base does not refuse. When every base refuses, the first refusal is returned,
+// because it belongs to the preferred base.
+func createInFirstBase(location string, bases []func() string, create func(base string) (string, error)) (string, error) {
   tried := map[string]bool{}
   var refusal error
   for _, selectBase := range bases {
@@ -45,7 +51,7 @@ func CreateLoaderTempDir(location, systemTemp, recordRoot, prefix string) (strin
       continue
     }
     tried[base] = true
-    directory, err := os.MkdirTemp(base, prefix)
+    directory, err := create(base)
     if err == nil {
       return directory, nil
     }

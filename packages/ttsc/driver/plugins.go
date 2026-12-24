@@ -128,7 +128,7 @@ func PluginConfigBaseDir(cwd, tsconfigPath string) string {
 // or arbitrary non-JSON values. Standard Go JSON number decoding applies.
 //
 // @evidence contracts/common.md#principled-implementation Manifest labels/stage and decoded object configuration remain separate; registration pairing uses order rather than treating Name as executable or filesystem identity. The loader's JSON projection/decoding is distinct from preserving an original JavaScript object or its non-JSON values.
-// @evidence contracts/common.md#clear-and-simple-design One serialized registration excludes runtime hook state.
+// @evidence contracts/common.md#clear-and-simple-design The serialized registration excludes runtime hook state; Plugin stays outside JSON.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The schema has no fixture or plugin-package specialization.
 // @evidence contracts/common.md#meaningful-documentation Native field comments and JSON tags explain the boundary following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Name/Stage labels and opaque decoded JSON configuration define no native executable, argument quoting or filesystem-identity policy. Hooks own any path interpretation of their configuration; this schema does not choose platform behavior.
@@ -144,6 +144,10 @@ type PluginEntry struct {
 
   // Stage carries the manifest's requested plugin execution stage.
   Stage string `json:"stage"`
+
+  // Plugin is the entry's implementation when the caller hands it over with
+  // the entry. nil selects the one RegisterPlugin recorded at its position.
+  Plugin any `json:"-"`
 }
 
 // PluginContext is the per-entry context passed to registered linked plugins.
@@ -1363,6 +1367,40 @@ func (state linkedPluginState) contextWithInputs(index int, entry PluginEntry, i
     reportFileComplete:             declaration.addComplete,
     reportEveryFileComplete:        declaration.completeEveryFile,
     readEnvironment:                state.inputs.readEnvironment,
+  }
+}
+
+// PluginInputReports is what the linked plugins of one load reported to have
+// read. A loaded Program answers the same through PluginHostInputs,
+// PluginHostInputHashes, PluginHostInputRealpaths and PluginEnvironmentInputs.
+//
+// @evidence contracts/common.md#principled-implementation The fields come from the ledger of the load that ended, so they name what its hooks met.
+// @evidence contracts/common.md#clear-and-simple-design One value carries the four reports a load without a Program leaves behind.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No Program is made up to carry the reports.
+// @evidence contracts/common.md#meaningful-documentation The comment names the owner of the same reports after a load that succeeded.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The type performs no operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type performs no operation.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The type performs no operation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The value belongs to the caller that receives it.
+type PluginInputReports struct {
+  // HostInputs names every reported file.
+  HostInputs []string
+  // HostInputHashes holds each file's content hash, nil for an absent file. A
+  // file without an agreed report has no entry.
+  HostInputHashes map[string]*string
+  // HostInputRealpaths holds each file's physical path under the same rule.
+  HostInputRealpaths map[string]*string
+  // EnvironmentInputs holds each variable a hook read, nil for an unset one.
+  EnvironmentInputs map[string]*string
+}
+
+// inputReports collects the reports of this generation.
+func (state linkedPluginState) inputReports() PluginInputReports {
+  return PluginInputReports{
+    HostInputs:         state.hostInputs(),
+    HostInputHashes:    state.hostInputHashes(),
+    HostInputRealpaths: state.hostInputRealpaths(),
+    EnvironmentInputs:  state.environmentInputs(),
   }
 }
 

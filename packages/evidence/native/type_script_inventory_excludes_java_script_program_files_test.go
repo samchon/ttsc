@@ -27,7 +27,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestTypeScriptInventoryExcludesJavaScriptProgramFiles runs as a Go unit entry in the native package. loadTypeScriptInventories executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestTypeScriptInventoryExcludesJavaScriptProgramFiles(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject("", nil).root
   parse := func(name string, kind shimcore.ScriptKind) *shimast.SourceFile {
     return shimparser.ParseSourceFile(
       shimast.SourceFileParseOptions{

@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule over a disabled claim `Staged` with nonexistent source and reference roots and an enabled claim `Live` whose Markdown section is uncited; the test requires exactly one message, containing `Claim 2 ('Live')` and `Missing acknowledgement`, and containing neither `missing-source-root` nor `missing-reference-root`.
  * @evidence contracts/testing.md#independent-expectations The expected message is authored from the staging contract: a disabled claim must neither load nor report its unreadable roots, and the enabled sibling keeps its original position in the configuration, so it is reported as Claim 2 rather than renumbered Claim 1.
  * @evidence contracts/testing.md#distinguishing-cases Unreadable roots on the disabled claim distinguish filtering after loading (extra root diagnostics) from skipping it; the second claim's index and name distinguish preserved indexes from a rebuilt claim list.
- * @evidence contracts/testing.md#execution-ownership TestDisabledClaimSkipsLoadingAndPreservesSiblingIndex is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestDisabledClaimSkipsLoadingAndPreservesSiblingIndex is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestDisabledClaimSkipsLoadingAndPreservesSiblingIndex(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

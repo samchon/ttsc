@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
 import { prepareTtscBuildMode } from "../../../../../packages/ttsc/src/launcher/internal/prepareTtscBuildMode";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies the launcher's actual command decisions without compiling a project.
@@ -26,6 +27,7 @@ import { prepareTtscBuildMode } from "../../../../../packages/ttsc/src/launcher/
  * @evidence contracts/testing.md#execution-ownership A unit test that calls parseTtscBuildArgs and prepareTtscBuildMode in process with fresh option objects for each argv; it spawns no CLI and compiles no project, so exit codes and stderr transport are not exercised.
  */
 export function test_build_mode_options_preserve_rejections_and_emit_precedence(): void {
+  const ledger = new TestFailureLedger();
   for (const mode of ["fix", "format"] as const) {
     const cases = [
       {
@@ -49,21 +51,22 @@ export function test_build_mode_options_preserve_rejections_and_emit_precedence(
         message: `ttsc: ${mode} does not support watch mode; use ttsc --noEmit --watch for incremental checks`,
       },
     ];
-    for (const testCase of cases) {
-      assert.throws(
-        () => prepareTtscBuildMode(parseTtscBuildArgs(testCase.argv), mode),
-        {
-          message: testCase.message,
-        },
+    for (const { argv, message } of cases)
+      ledger.row(`${mode} ${argv.join(" ")}`, () =>
+        assert.throws(
+          () => prepareTtscBuildMode(parseTtscBuildArgs(argv), mode),
+          { message },
+        ),
       );
-    }
-    const accepted = prepareTtscBuildMode(
-      parseTtscBuildArgs(["--emit=false"]),
-      mode,
-    );
-    assert.equal(accepted.emit, false);
-    assert.equal(accepted.fix, mode === "fix");
-    assert.equal(accepted.format, mode === "format");
+    ledger.row(`${mode} --emit=false`, () => {
+      const accepted = prepareTtscBuildMode(
+        parseTtscBuildArgs(["--emit=false"]),
+        mode,
+      );
+      assert.equal(accepted.emit, false);
+      assert.equal(accepted.fix, mode === "fix");
+      assert.equal(accepted.format, mode === "format");
+    });
   }
   assert.equal(
     prepareTtscBuildMode(parseTtscBuildArgs([]), "build").emit,
@@ -89,38 +92,40 @@ export function test_build_mode_options_preserve_rejections_and_emit_precedence(
     [["--noEmit=false"], true],
     [["--noEmit=true"], false],
   ] as const)
-    assert.equal(parseTtscBuildArgs(argv).emit, expected);
+    ledger.row(argv.join(" "), () =>
+      assert.equal(parseTtscBuildArgs(argv).emit, expected),
+    );
   for (const [argv, mode] of [
     [["--noEmit", "src/main.ts"], "build"],
     [["src/main.ts"], "check"],
     [["--emit=false", "src/main.ts"], "build"],
     [["--noEmit=true", "src/main.ts"], "build"],
-  ] as const) {
-    const options = prepareTtscBuildMode(parseTtscBuildArgs(argv), mode);
-    assert.deepEqual(
-      {
-        emit: options.emit,
-        files: options.files,
-        passthrough: options.passthrough,
-        watch: options.watch,
-        fix: options.fix,
-        format: options.format,
-      },
-      {
-        emit: false,
-        files: ["src/main.ts"],
-        passthrough: [],
-        watch: false,
-        fix: false,
-        format: false,
-      },
+  ] as const)
+    ledger.row(`${mode} ${argv.join(" ")}`, () => {
+      const options = prepareTtscBuildMode(parseTtscBuildArgs(argv), mode);
+      assert.deepEqual(
+        {
+          emit: options.emit,
+          files: options.files,
+          passthrough: options.passthrough,
+          watch: options.watch,
+          fix: options.fix,
+          format: options.format,
+        },
+        {
+          emit: false,
+          files: ["src/main.ts"],
+          passthrough: [],
+          watch: false,
+          fix: false,
+          format: false,
+        },
+      );
+    });
+  for (const file of ["main.ts", "main.tsx", "main.mts", "main.cts"])
+    ledger.row(file, () =>
+      assert.deepEqual(parseTtscBuildArgs([file]).files, [file]),
     );
-  }
-  for (const extension of ["ts", "tsx", "mts", "cts"]) {
-    assert.deepEqual(parseTtscBuildArgs([`main.${extension}`]).files, [
-      `main.${extension}`,
-    ]);
-  }
   const forwarded = parseTtscBuildArgs([
     "--target",
     "es2020",
@@ -140,4 +145,5 @@ export function test_build_mode_options_preserve_rejections_and_emit_precedence(
   assert.deepEqual(pretty.passthrough, ["--pretty"]);
   assert.equal(forwarded.quiet, true);
   assert.equal(parseTtscBuildArgs(["--verbose", "--quiet"]).quiet, false);
+  ledger.throwIfFailed("Command lines were read or refused wrongly");
 }

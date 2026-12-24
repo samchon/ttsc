@@ -36,7 +36,7 @@ function createStartSignal(): {
  * @evidence contracts/testing.md#behavioral-verification fetchNpmMetadata/downloadTarball/verifyTarball/unpackNpmTarball preserve the exact abort reason through stalled and late handoffs, cancel rejected bodies, suppress post-abort reads and remove listeners from synchronous-abort work.
  * @evidence contracts/testing.md#independent-expectations The authored DOMException identity, fixture cancellation counters, zero post-abort fetch/read counts and empty listener set independently observe resource and error ownership; stalled promises cannot fabricate successful archive results.
  * @evidence contracts/testing.md#distinguishing-cases Metadata fetch/JSON, tar fetch/stream/bodyless read, late response, 404/503 handoff, synchronous throw/rejection, in-flight digest and preaborted stages are distinct sequential controls owned by this case.
- * @evidence contracts/testing.md#execution-ownership Unit-layer entry exported from src/features that owns every start gate and injected Response/stream double and calls the npmRegistry helpers directly; the digest case runs a real Web Crypto SHA-512 over a 16 MiB buffer, and the preaborted unpackNpmTarball case only shows that it rejects with AbortError (it does not observe whether decompression was skipped). No registry network, native build or host runs.
+ * @evidence contracts/testing.md#execution-ownership Unit-layer entry exported from src/features that owns every start gate and injected Response/stream double and calls the npmRegistry helpers directly; the digest case runs a real Web Crypto SHA-512, and the preaborted unpackNpmTarball case only shows that it rejects with AbortError (it does not observe whether decompression was skipped). No registry network, native build or host runs.
  */
 export const test_npm_archive_pipeline_honors_abort_boundaries = async () => {
   const tarball = createNpmFixtureTarball();
@@ -302,7 +302,8 @@ export const test_npm_archive_pipeline_honors_abort_boundaries = async () => {
 
   const digestController = new AbortController();
   const digesting = verifyTarball(
-    new ArrayBuffer(16 * 1024 * 1024),
+    // The abort follows in this turn, before a digest of any size can settle.
+    new ArrayBuffer(1),
     {
       integrity: `sha512-${Buffer.alloc(64).toString("base64")}`,
     },

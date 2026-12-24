@@ -23,7 +23,8 @@ import (
 //
 // The second return value is the `covered` flag: see PrintNode. The
 // callee, optional `?.` token and type arguments are verbatim, so a
-// multi-line callee taints coverage just as a multi-line argument does.
+// multi-line callee taints coverage just as a multi-line argument does. So do
+// multi-line type arguments (see printTypeArguments).
 func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
   if node == nil {
     return Doc{}, true
@@ -45,8 +46,10 @@ func printCallExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     parts = append(parts, verbatim(ctx, call.QuestionDotToken))
   }
   if call.TypeArguments != nil {
-    // Verbatim range covering `<A, B>` punctuation and members.
-    parts = append(parts, verbatimRange(ctx.Source, typeArgsStart(ctx.Source, call.TypeArguments), typeArgsEnd(ctx.Source, call.TypeArguments)))
+    // The copied range covers the `<A, B>` punctuation and members.
+    doc, typesCovered := printTypeArguments(ctx, node, call.TypeArguments)
+    parts = append(parts, doc)
+    covered = covered && typesCovered
   }
   if hasNilEntry(call.Arguments) {
     return verbatim(ctx, node), !nodeSpansMultipleLines(ctx, node)
@@ -99,7 +102,9 @@ func printNewExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     covered = covered && !nodeSpansMultipleLines(ctx, ne.Expression)
   }
   if ne.TypeArguments != nil {
-    parts = append(parts, verbatimRange(ctx.Source, typeArgsStart(ctx.Source, ne.TypeArguments), typeArgsEnd(ctx.Source, ne.TypeArguments)))
+    doc, typesCovered := printTypeArguments(ctx, node, ne.TypeArguments)
+    parts = append(parts, doc)
+    covered = covered && typesCovered
   }
   // A comment in the `new`->constructee gap (`new /* c */ Foo`) or an argument
   // gap would be dropped by the minted `Text("new ")` / fresh separators — those
@@ -120,6 +125,22 @@ func printNewExpression(ctx *PrintContext, node *shimast.Node) (Doc, bool) {
     covered = covered && argCovered
   }
   return Concat(parts...), covered
+}
+
+// printTypeArguments copies the `<A, B>` of the call or `new` expression node.
+//
+// The copy keeps the columns its lines were written at. They stay right while
+// node is what the reflow replaces, because its first line does not move. Inside
+// another node the reflow may indent that line, so a list of several lines is
+// uncovered there.
+func printTypeArguments(ctx *PrintContext, node *shimast.Node, list *shimast.NodeList) (Doc, bool) {
+  start, end := typeArgsStart(ctx.Source, list), typeArgsEnd(ctx.Source, list)
+  if start < 0 || end < start {
+    // `foo<>(a)`: no node marks where the brackets are.
+    return Doc{}, false
+  }
+  doc := verbatimRange(ctx.Source, start, end)
+  return doc, node == ctx.target || !hasLineBreak(ctx.Source[start:end])
 }
 
 // hasNilEntry reports whether any entry of `list` is a nil pointer.
@@ -331,7 +352,7 @@ func isTestCall(node *shimast.Node) bool {
     if args[2] == nil || args[2].Kind != shimast.KindNumericLiteral {
       return false
     }
-    return isBlockBodiedCallback(args[1]) && len(args[1].Parameters()) <= 1
+    return isBlockBodiedCallback(args[1]) && len(authoredNodes(args[1].Parameters())) <= 1
   }
   return isFunctionLikeArg(args[1])
 }
@@ -491,12 +512,8 @@ func isReactHookDepsCall(args []*shimast.Node) bool {
   if len(args) != 2 || args[0] == nil || args[1] == nil {
     return false
   }
-  if args[1].Kind != shimast.KindArrayLiteralExpression {
-    return false
-  }
-  arrow := args[0].AsArrowFunction()
-  return arrow != nil && arrow.Body != nil &&
-    arrow.Body.Kind == shimast.KindBlock &&
+  return args[1].Kind == shimast.KindArrayLiteralExpression &&
+    args[0].Kind == shimast.KindArrowFunction && isBlockBodiedCallback(args[0]) &&
     len(args[0].Parameters()) == 0
 }
 

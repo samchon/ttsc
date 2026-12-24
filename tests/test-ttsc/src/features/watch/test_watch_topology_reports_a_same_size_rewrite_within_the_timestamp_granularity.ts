@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -68,10 +67,10 @@ export async function test_watch_topology_reports_a_same_size_rewrite_within_the
   );
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     changes.length = 0;
     deliverWatchEvent(watchers, source, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(changes.length, 0, "unchanged bytes caused a rebuild");
 
     const before = fs.statSync(source);
@@ -80,7 +79,7 @@ export async function test_watch_topology_reports_a_same_size_rewrite_within_the
     assert.equal(fs.statSync(source).size, before.size);
     assert.equal(fs.statSync(source).mtimeMs, stamp.getTime());
     deliverWatchEvent(watchers, source, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes.map((change) => change.path),
       [source],

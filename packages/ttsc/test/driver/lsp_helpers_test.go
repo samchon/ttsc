@@ -1,16 +1,10 @@
 package driver_test
 
 import (
-  "bytes"
   "context"
   "encoding/json"
   "fmt"
   "io"
-  "os"
-  "os/exec"
-  "path/filepath"
-  "runtime"
-  "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -36,49 +30,6 @@ func buildFrame(t *testing.T, body any) []byte {
     raw = encoded
   }
   return append([]byte(fmt.Sprintf("Content-Length: %d\r\n\r\n", len(raw))), raw...)
-}
-
-// chainFrames concatenates many wire frames into a single byte stream
-// for FrameReader tests that exercise multi-frame consumption.
-func chainFrames(frames ...[]byte) []byte {
-  var out bytes.Buffer
-  for _, frame := range frames {
-    out.Write(frame)
-  }
-  return out.Bytes()
-}
-
-// tsgoBinaryForTest resolves the workspace TypeScript-Go binary for tests that
-// exercise the real upstream LSP process. CI passes TTSC_TSGO_BINARY; local
-// runs fall back to Node's package resolver from packages/ttsc.
-func tsgoBinaryForTest(t *testing.T) string {
-  t.Helper()
-  if binary := os.Getenv("TTSC_TSGO_BINARY"); binary != "" {
-    return binary
-  }
-  _, file, _, ok := runtime.Caller(0)
-  if !ok {
-    t.Fatal("could not resolve test helper path")
-  }
-  packageRoot := filepath.Dir(filepath.Dir(filepath.Dir(file)))
-  script := `
-const path = require("node:path");
-const root = path.dirname(require.resolve("typescript/package.json", { paths: [process.cwd()] }));
-const platformPackage = "@typescript/typescript-" + process.platform + "-" + process.arch;
-const platformRoot = path.dirname(require.resolve(platformPackage + "/package.json", { paths: [root] }));
-process.stdout.write(path.join(platformRoot, "lib", process.platform === "win32" ? "tsc.exe" : "tsc"));
-`
-  cmd := exec.Command("node", "-e", script)
-  cmd.Dir = packageRoot
-  output, err := cmd.CombinedOutput()
-  if err != nil {
-    t.Fatalf("could not resolve tsgo binary: %v\n%s", err, output)
-  }
-  binary := strings.TrimSpace(string(output))
-  if _, err := os.Stat(binary); err != nil {
-    t.Fatalf("resolved tsgo binary is not usable: %s: %v", binary, err)
-  }
-  return binary
 }
 
 // flakyWriter fails the configured byte boundary so write-error paths

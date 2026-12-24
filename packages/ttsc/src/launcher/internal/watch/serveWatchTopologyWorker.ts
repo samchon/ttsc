@@ -13,9 +13,10 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * those earlier barriers to answer before closing the callback channel. The
  * revision reader observes notifications sent even while the launcher is still
  * processing an older build, and the time it last moved, which a matching
- * report carries as a bound on its build's reads. The launcher's answer to a
- * membership question arrives as an operation too, so it keeps its order among
- * the publications around it.
+ * report carries as a bound on its build's reads, beside the later time that
+ * build itself began. The launcher's answer to a membership question arrives as
+ * an operation too, so it keeps its order among the publications around it. The
+ * last reported list is kept here, so a build that moved no member sends none.
  *
  * @evidence contracts/common.md#principled-implementation FIFO requests invoke actual core operations in order. An expected membership revision must match the worker's notifications before a build can publish. Close releases subscriptions before outstanding idle barriers finish and the reply port retires.
  * @evidence contracts/common.md#clear-and-simple-design One dispatcher owns operation correlation and answer lifetime; core callbacks and filesystem decisions remain separate.
@@ -24,7 +25,7 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidenceExclude contracts/portability.md#os-neutral-implementation MessagePort supplies portable FIFO transport; the core owns native work.
  * @evidence contracts/performance.md#efficient-algorithms Dispatch and correlation use constant structural work per message plus cloned reply bytes; delegated topology work retains its original costs. Shutdown visits outstanding promises once.
  * @evidence contracts/performance.md#reuse-equivalent-work A matching membership revision allows the core to reuse a build's reported list, with the time the revision began as a bound on the build's reads; an intervening notification supersedes that report before any listing or reconciliation.
- * @evidence contracts/performance.md#bound-retention-and-release-resources In-flight answers occupy an uncapped set and leave it on completion. Close releases the port after all accepted answers settle; core close failure still reaches the caller, which owns worker termination.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources In-flight answers occupy an uncapped set and leave it on completion. One reported list is retained until the next one replaces it. Close releases the port after all accepted answers settle; core close failure still reaches the caller, which owns worker termination.
  */
 export function serveWatchTopologyWorker(
   topology: WatchTopology,
@@ -34,11 +35,25 @@ export function serveWatchTopologyWorker(
 ): void {
   const active = new Set<Promise<void>>();
   let closing = false;
+  let reported: readonly string[] | undefined;
   port.on("message", (request: WatchTopologyWorkerProtocol.Request) => {
+    // Kept even if a newer notification supersedes the report: the launcher
+    // does not send the same list again.
+    if (
+      request.method === "refresh" &&
+      typeof request.programFiles === "object"
+    )
+      reported = request.programFiles;
     const answering = (
       closing
         ? Promise.reject(new Error("ttsc: watch topology is closing"))
-        : execute(topology, request, readMembershipRevision, answerCandidates)
+        : execute(
+            topology,
+            request,
+            reported,
+            readMembershipRevision,
+            answerCandidates,
+          )
     ).then(
       () => port.postMessage({ id: request.id, ok: true }),
       (error: unknown) =>
@@ -62,6 +77,7 @@ export function serveWatchTopologyWorker(
 async function execute(
   topology: WatchTopology,
   request: WatchTopologyWorkerProtocol.Request,
+  reported: readonly string[] | undefined,
   readMembershipRevision: () => { revision: number; since: number },
   answerCandidates: (question: number, answer: WatchMembershipAnswer) => void,
 ): Promise<void> {
@@ -71,17 +87,20 @@ async function execute(
       // state and applies whatever the revision. A build whose report matches
       // the revision began after the revision last moved.
       const current = readMembershipRevision();
+      const programFiles =
+        request.programFiles === undefined ? undefined : reported;
       if (
-        request.programFiles === undefined ||
+        programFiles === undefined ||
         request.expectedMembershipRevision === undefined
       )
-        topology.refresh(request.notify, request.programFiles, request.mode);
+        topology.refresh(request.notify, programFiles, request.mode);
       else if (request.expectedMembershipRevision === current.revision)
         topology.refresh(
           request.notify,
-          request.programFiles,
+          programFiles,
           request.mode,
           current.since,
+          request.startedAt,
         );
       break;
     }
@@ -95,6 +114,9 @@ async function execute(
       break;
     case "setProjectInputs":
       topology.setProjectInputs(request.inputs);
+      break;
+    case "followUnresolvedImports":
+      topology.followUnresolvedImports(request.imports);
       break;
     case "answerCandidates":
       answerCandidates(request.question, request.answer);

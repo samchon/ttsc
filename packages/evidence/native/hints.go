@@ -41,7 +41,10 @@ type graphCorpus struct {
 // rebuild. The mutex owns only a set membership check; graph data remains
 // immutable.
 type graphCycleState struct {
-  Corpus       graphCorpus
+  Corpus graphCorpus
+  // Pending names the Program sources that can activate a claim whose external
+  // references Corpus leaves out.
+  Pending      []rule.ProjectInput
   Dependencies graphDependencies
   Diagnostics  programDiagnosticGate
 }

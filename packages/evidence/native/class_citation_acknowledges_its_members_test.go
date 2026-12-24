@@ -24,7 +24,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule cites Sale as an aggregate over selected functions and properties; two named Uncited members and a missing-count of two are required.
  * @evidence contracts/testing.md#independent-expectations Scope coverage follows descendants: Sale members are covered, Uncited.rate and Uncited.recalculate remain independent obligations.
  * @evidence contracts/testing.md#distinguishing-cases The sibling field and method detect loss of either selected kind; assertions count missing findings rather than every diagnostic.
- * @evidence contracts/testing.md#execution-ownership TestClassCitationAcknowledgesItsMembers is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClassCitationAcknowledgesItsMembers is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClassCitationAcknowledgesItsMembers(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

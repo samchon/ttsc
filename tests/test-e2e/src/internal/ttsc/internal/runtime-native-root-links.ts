@@ -271,11 +271,9 @@ export function verifyRuntimeCleanup(expected: {
       fs.realpathSync.native(child.cwd),
     );
     assert.ok(
-      [
-        "ttsx-esm-source-load",
-        "ttsx-commonjs-source-load",
-        "ttsx-commonjs-source-import",
-      ].includes(prepared.data.origin),
+      ["ttsx-esm-source-load", "ttsx-commonjs-source-load"].includes(
+        prepared.data.origin,
+      ),
     );
     assert.equal(
       prepared.data.selectedFormat,
@@ -345,10 +343,12 @@ export function verifyRuntimeCleanup(expected: {
   if (ownerNames) {
     const ownerFile = path.join(directory, `owner-${owner}.json`);
     assert.ok(fs.lstatSync(ownerFile).isFile());
-    assert.deepEqual(JSON.parse(fs.readFileSync(ownerFile, "utf8")), {
-      hostname: os.hostname(),
-      pid: owner,
-    });
+    const recorded = JSON.parse(fs.readFileSync(ownerFile, "utf8")) as {
+      hostname: string;
+      pid: number;
+    };
+    assert.equal(recorded.hostname, os.hostname());
+    assert.equal(recorded.pid, owner);
   }
   const retained = assertRuntimeCleanupEligibility(cleanupRows, {
     ...expected,

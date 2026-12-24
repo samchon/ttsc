@@ -82,6 +82,8 @@ Require awaiting `findBy*` and `findAllBy*` queries.
 
 They return a Promise that resolves once the element appears; an unawaited query yields a pending Promise that no matcher can assert against meaningfully.
 
+This rule, `await-async-events` and `await-async-utils` accept a Promise that is awaited, returned or read by `.then(...)`. It may pass through a variable, a conditional expression or `Promise.all([...])`.
+
 Example:
 
 ```ts
@@ -218,6 +220,8 @@ function testCase() {
 Reject `debug`, `prettyDOM`, `logTestingPlaygroundURL`, and related debugging utilities in committed tests.
 
 They print large DOM dumps to CI logs and only exist to help during local authoring.
+
+The rule reads them from a Testing Library import, `screen` or a render result, under any local name. A `debug` function of another package is not reported.
 
 Example:
 

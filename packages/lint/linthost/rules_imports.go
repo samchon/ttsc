@@ -121,6 +121,7 @@ func (noUselessEmptyExport) Check(ctx *Context, node *shimast.Node) {
   }
   emptyExports := []*shimast.Node{}
   foundOtherModuleSyntax := false
+  ambientBlock := node.Kind == shimast.KindModuleBlock && isAmbientDeclaration(node)
   for _, stmt := range statements {
     if stmt == nil {
       continue
@@ -129,7 +130,13 @@ func (noUselessEmptyExport) Check(ctx *Context, node *shimast.Node) {
       emptyExports = append(emptyExports, stmt)
       continue
     }
-    if isModuleSyntaxStatement(stmt) {
+    if ambientBlock {
+      // Every declaration of an ambient block is visible outside unless the
+      // block holds an export list or assignment. `export {}` is that list.
+      if stmt.Kind == shimast.KindExportDeclaration || stmt.Kind == shimast.KindExportAssignment {
+        foundOtherModuleSyntax = true
+      }
+    } else if isModuleSyntaxStatement(stmt) {
       foundOtherModuleSyntax = true
     }
   }
@@ -161,8 +168,14 @@ func isModuleSyntaxStatement(node *shimast.Node) bool {
     return false
   }
   switch node.Kind {
-  case shimast.KindImportDeclaration, shimast.KindImportEqualsDeclaration, shimast.KindExportAssignment:
+  case shimast.KindImportDeclaration, shimast.KindExportAssignment:
     return true
+  case shimast.KindImportEqualsDeclaration:
+    // `import a = b.c` names an entity of a namespace and imports no module.
+    reference := node.AsImportEqualsDeclaration().ModuleReference
+    if reference != nil && reference.Kind == shimast.KindExternalModuleReference {
+      return true
+    }
   case shimast.KindExportDeclaration:
     return !isEmptyExportDeclaration(node)
   }

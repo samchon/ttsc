@@ -138,8 +138,8 @@ const API_KINDS = new Set<string>([
  * edges excluded). Ranking by dependency rather than by which file declares the
  * most exports surfaces the load-bearing types (a DataSource, a
  * SelectQueryBuilder) instead of whichever file bundles the most type aliases;
- * test, typings, and generated files are dropped so they cannot crowd the real
- * surface out.
+ * test, typings, and generated files, and every declaration Git ignores, are
+ * dropped so they cannot crowd the real surface out.
  */
 function publicApi(graph: TtscGraphMemory): ITtscGraphOverview.IPublicApi[] {
   const degree = (id: string): number => {
@@ -152,7 +152,12 @@ function publicApi(graph: TtscGraphMemory): ITtscGraphOverview.IPublicApi[] {
   };
   return graph
     .exported()
-    .filter((node) => API_KINDS.has(node.kind) && !isNoiseFile(node.file))
+    .filter(
+      (node) =>
+        !node.ignored &&
+        API_KINDS.has(node.kind) &&
+        !isPublicApiNoisePath(node.file),
+    )
     .map((node) => ({
       node: nodeOf(node),
       degree: degree(node.id),
@@ -160,16 +165,6 @@ function publicApi(graph: TtscGraphMemory): ITtscGraphOverview.IPublicApi[] {
     .sort((a, b) => b.degree - a.degree)
     .slice(0, 15)
     .map((ranked) => ranked.node);
-}
-
-/**
- * A file whose exports are noise for an architecture overview: a test, a
- * dependency's bundled `.d.ts`/typings, or generated output. The conventions
- * are universal (a `test`/`spec` path, a `typings` file), so excluding them is
- * not framework-specific; it keeps the API surface to authored, used code.
- */
-function isNoiseFile(file: string): boolean {
-  return isPublicApiNoisePath(file);
 }
 
 /** The parent directory of a project-relative path (`.` at the root). */

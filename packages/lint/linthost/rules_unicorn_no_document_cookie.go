@@ -1,16 +1,10 @@
-// unicorn/no-document-cookie: writing to (or reading) `document.cookie`
-// directly mixes name/value parsing, serialization, attribute handling,
-// and quoting concerns into one mutable string. The replacement is the
-// async Cookie Store API (`cookieStore.set`/`cookieStore.get`) or a
-// dedicated cookie wrapper — both surface attribute fields as data
-// instead of string-encoded options.
+// unicorn/no-document-cookie: an assignment to `document.cookie` mixes
+// name/value serialization, attribute handling and quoting into one string.
+// The replacement is the async Cookie Store API (`cookieStore.set`) or a
+// dedicated cookie wrapper; both take the attributes as data. Reading the
+// property is not reported.
 //
-// AST-only and identifier-text-driven: any `PropertyAccessExpression`
-// whose receiver identifier is `document` and whose property name is
-// `cookie` matches, so the same visit handles both the read
-// (`document.cookie`) and the assignment LHS (`document.cookie = "..."`).
-// Shadowed `document` bindings and computed/optional access are out of
-// scope, mirroring `unicorn/no-process-exit`.
+// `document` has to be the global, bare or as a member of the global object.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-document-cookie.md
 package linthost
 
@@ -20,20 +14,12 @@ type unicornNoDocumentCookie struct{}
 
 func (unicornNoDocumentCookie) Name() string { return "unicorn/no-document-cookie" }
 func (unicornNoDocumentCookie) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindPropertyAccessExpression}
+  return []shimast.Kind{shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression}
 }
 func (unicornNoDocumentCookie) Check(ctx *Context, node *shimast.Node) {
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return
+  if readsGlobalMember(ctx, node, "document", "cookie") && isWrittenReference(node) {
+    ctx.Report(node, "Don't assign `document.cookie` directly; use the Cookie Store API or a wrapper.")
   }
-  if identifierText(access.Expression) != "document" {
-    return
-  }
-  if identifierText(access.Name()) != "cookie" {
-    return
-  }
-  ctx.Report(node, "Don't use `document.cookie` directly; use the Cookie Store API or a wrapper.")
 }
 
 func init() {

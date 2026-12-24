@@ -12,8 +12,8 @@ import (
 // An explicit synthetic metadata model makes every target Stat succeed, while the same actual native chain independently checks native-gate behavior.
 // The model never enters a graph or certifies native observations.
 //
-//  1. Author a 33-link chain with real link and terminal-directory metadata.
-//  2. Resolve 31, 32 and 33 links through the explicit policy model.
+//  1. Author a 33-link chain on the disk and the same one in memory.
+//  2. Resolve 31, 32 and 33 links through the tree in memory.
 //  3. Resolve the same heads natively and compare with independently observed native Stat capability.
 //
 // @evidence contracts/testing.md#behavioral-verification resolveLinkedDirectory settles the modeled 31/32-link cases on their authored terminal directory and refuses 33; native traversal either retains an entry rejected by Stat or reaches the same policy result.
@@ -27,7 +27,8 @@ func TestTheResolverFollowsExactlyItsBoundOfLinks(t *testing.T) {
     t.Fatal(err)
   }
   heads := []string{}
-  links := map[string]string{}
+  modeled := linkedInputs{memoryInputs: memoryInputs{}, links: map[string]string{}, kernel: linkKernel{follows: 33}}
+  modeled.directory(target)
   previous := target
   for hop := range 33 {
     link := filepath.Join(workspace, "hop"+decimal(hop))
@@ -35,26 +36,15 @@ func TestTheResolverFollowsExactlyItsBoundOfLinks(t *testing.T) {
       t.Fatalf("this platform refused to create a link: %v", err)
     }
     heads = append(heads, link)
-    links[filepath.ToSlash(link)] = filepath.ToSlash(previous)
+    modeled.links[link] = previous
     previous = link
   }
-  directoryInfo, err := os.Lstat(target)
-  if err != nil {
-    t.Fatal(err)
-  }
-  linkInfo, err := os.Lstat(heads[0])
-  if err != nil {
-    t.Fatal(err)
-  }
-  modeled := evidenceInputReader{host: linkPolicyFixture{
-    links: links, target: filepath.ToSlash(target), directory: directoryInfo, link: linkInfo,
-  }}
   for _, expected := range []struct {
     links   int
     settles bool
   }{{31, true}, {32, true}, {33, false}} {
     head := heads[expected.links-1]
-    resolved, settled := resolveLinkedDirectory(head, modeled)
+    resolved, settled := resolveLinkedDirectory(head, evidenceInputReader{host: modeled})
     if settled != expected.settles {
       t.Fatalf("modeled chain of %d links settled=%v, want %v; resolved=%q", expected.links, settled, expected.settles, resolved)
     }

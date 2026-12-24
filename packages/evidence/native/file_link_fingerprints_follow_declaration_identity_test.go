@@ -18,7 +18,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule compares review fingerprints for Target reached directly and through Public; one accepted review must become stale after the barrel rebinds to an identical-text Other declaration.
  * @evidence contracts/testing.md#independent-expectations Projection aliases must share a declaration identity while a different declaration changes the scope fingerprint. The diagnostic-derived seed is protocol setup, not an independent exact hash oracle.
  * @evidence contracts/testing.md#distinguishing-cases Both references and direct/barrel spellings challenge projection dependence; rebind with unchanged text distinguishes identity from content alone.
- * @evidence contracts/testing.md#execution-ownership TestFileLinkFingerprintsFollowDeclarationIdentity is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestFileLinkFingerprintsFollowDeclarationIdentity is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestFileLinkFingerprintsFollowDeclarationIdentity(t *testing.T) {
   config := `{"claims":[{"type":"markdown","files":["review.md"],"symbol":"h2","reference":[{"type":"typescript","files":["src/b.ts"],"symbol":"type","requireReview":true},{"type":"typescript","files":["src/a.ts","src/b.ts"],"symbol":"type","requireReview":true}]}]}`

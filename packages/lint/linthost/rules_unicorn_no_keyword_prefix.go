@@ -8,9 +8,7 @@
 // positions (parameter, variable, function, class, method, accessor,
 // property, binding-element names). Reads of an already-named binding
 // are NOT flagged — the diagnostic is anchored on the declaration so
-// the rename happens once. Uses the same value-position-gate logic as
-// `prefer-global-this`, inverted: this rule needs the identifier to be
-// in a *name* slot, not a value-expression slot.
+// the rename happens once.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-keyword-prefix.md
 package linthost
 
@@ -91,7 +89,7 @@ func isUnicornDeclarationPositionIdentifier(node *shimast.Node) bool {
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
     shimast.KindPropertyDeclaration:
-    return true
+    return parent.Name() == node
   }
   return false
 }

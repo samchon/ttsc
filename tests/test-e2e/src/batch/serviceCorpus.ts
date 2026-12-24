@@ -19,8 +19,8 @@ import { BatchWorkspace } from "./BatchWorkspace";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual one-shot and resident outputs carry exactly one banner naming the physical Node executable. Repeated, concurrent missing/present, nested/root-link, accepted update, rejected update and terminal requests use real public APIs; a test-only structural read joins the already-created resident child.
  * @evidence contracts/testing.md#independent-expectations Authored SERVICE_BEFORE/SERVICE_AFTER strings, the independently resolved native executable, exact original disk bytes and undefined absence determine answers rather than predicted compiler counts.
- * @evidence contracts/testing.md#distinguishing-cases Present versus missing requests and logical versus physical link paths share one initial generation. A successful overlay contrasts with a type-invalid update that must keep its preceding output. Disposal is distinguished from an actual child-close receipt.
- * @evidence contracts/testing.md#execution-ownership case_compiler_resident_service invokes this body under compiler.resident-service on Linux arm64 (via runCandidateBoundaries). One public transform and one additional actual resident host use the same upfront project/cache; no host is created per request, alias or assertion. Accepted and rejected updates retain their native generation costs.
+ * @evidence contracts/testing.md#distinguishing-cases Present versus missing requests and logical versus physical link paths share one initial generation. A successful overlay contrasts with a type-invalid update that must keep its preceding output. A batch valid only as a whole is accepted, and one with an invalid edit changes neither file. Disposal is distinguished from an actual child-close receipt.
+ * @evidence contracts/testing.md#execution-ownership case_compiler_resident_service invokes this body under compiler.resident-service on Linux arm64 (via runCandidateBoundaries). One public transform and one additional actual resident host use the same upfront project/cache; no host is created per request, alias or assertion. Accepted and rejected updates and batches retain their native generation costs.
  * @evidence contracts/e2e.md#necessary-boundary Real native FIFO replies, compiler-backed updates, executable cwd resolution and filesystem link adaptation cannot be established by reply-parser or path-policy units alone.
  * @evidence contracts/e2e.md#shared-execution One resident owns the whole compatible request matrix. One-shot transformation remains a distinct native connection because that public entry point has different assembly.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The source stays byte-identical while resident-only overlays change. Aliases belong to this cache/project and retire only after actual child close. Close failure retains the shared workspace and prevents later reuse; body and cleanup errors are collected.
@@ -134,6 +134,25 @@ export async function serviceCorpus(
       false,
     );
     assert.equal(await service.transformFile(main), after);
+
+    // A batch is checked together: neither edit is valid without the other.
+    const batch = (value: string, used: string) =>
+      service!.updateFiles([
+        { fileName: main, content: `export const marker: ${value};\n` },
+        {
+          fileName: "src/use.ts",
+          content: `import { marker } from "./main";\nexport const used: ${used} = marker;\n`,
+        },
+      ]);
+    assert.equal(await batch("number = 7", "number"), true);
+    const batched = await service.transformFile(main);
+    const user = await service.transformFile("src/use.ts");
+    assert.match(batched!, /marker: number = 7/);
+    assert.match(user!, /used: number = marker/);
+    // One invalid edit rejects the whole batch.
+    assert.equal(await batch('string = "SERVICE_SPLIT"', "number"), false);
+    assert.equal(await service.transformFile(main), batched);
+    assert.equal(await service.transformFile("src/use.ts"), user);
     service.dispose();
     await assert.rejects(service.transformFile(main));
   } catch (error) {

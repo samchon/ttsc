@@ -4,13 +4,16 @@ import path from "node:path";
 import { readCompilerOptionOccurrence } from "../../../flags/readCompilerOptionOccurrence";
 import { resolveFlagSpec } from "../../../flags/resolveFlagSpec";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
+import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { CompilerArgumentsInspection } from "../CompilerArgumentsInspection";
 import { ensureExecutable } from "../ensureExecutable";
+import { readEffectiveCompilerOptions } from "../readEffectiveCompilerOptions";
 import { spawnNative } from "../spawnNative";
 import { CompilerDiagnostics } from "./CompilerDiagnostics";
 import { PassthroughFlags } from "./PassthroughFlags";
 import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
+import { createPhysicalPathReader } from "./createPhysicalPathReader";
 
 /**
  * Observe emitted-source ownership around the selected external compiler. The
@@ -31,6 +34,13 @@ import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * require provenance pin their output directory and root on the command line,
  * and an output whose name the layout cannot predict stays unowned rather than
  * guessed.
+ *
+ * Such a pinned command needs no compiler to say its layout, so its options
+ * come from the caller's own reading of the config. The compiler alone judges
+ * whether that config is valid. It fails the emitting run over an invalid one,
+ * so only a failed run asks `--showConfig` whether the config was accepted
+ * (samchon/ttsc#2203). A build whose errors gate its output and that wrote
+ * nothing has no owner to refuse, so it asks nothing.
  *
  * An observed host, which cannot report, is listed and resolved before it runs
  * and inspected again after: its effective options and physical source paths
@@ -70,7 +80,7 @@ import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The selected executable and original arguments remain authoritative for the read-only probes and the emitting command. Unknown layouts are reported unknown instead of switching compilers, guessing same-stem ownership or consulting source maps.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain producer preservation, unknown states and the non-atomic observation limitation; the investigation record documents the supported upstream naming subset.
  * @evidence contracts/portability.md#os-neutral-implementation Native node:path and filesystem realpath/stat separate writer spelling from physical source identity. Executables receive separate argv entries through spawnNative, without a shell or OS-based case folding.
- * @evidence contracts/performance.md#efficient-algorithms A reporting producer costs one showConfig query and the emitting run; its sources are resolved only when they own a written output, with one native resolution and one listing per directory and one lstat per owning file. Source and output indexes avoid cross-product matching; changed observed roots add one native source probe and a deduplicated union of the two populations. Response inspection uses an iterative frame stack and active physical-path set. Response/executable observations read and hash complete files; showConfig text, source/output lists, signature JSON, candidate path components and byte buffers are processed at their actual sizes. No native duration or report-size ceiling follows from using one index.
+ * @evidence contracts/performance.md#efficient-algorithms A reporting producer costs the emitting run, preceded by one showConfig query unless its command pins the layout and its caller supplies the config; its sources are resolved only when they own a written output, with one native resolution and one listing per directory and one lstat per owning file. Source and output indexes avoid cross-product matching; changed observed roots add one native source probe and a deduplicated union of the two populations. Response inspection uses an iterative frame stack and active physical-path set. Response/executable observations read and hash complete files; showConfig text, source/output lists, signature JSON, candidate path components and byte buffers are processed at their actual sizes. No native duration or report-size ceiling follows from using one index.
  * @evidence contracts/performance.md#reuse-equivalent-work Each source observation and predicted output index is shared by all outputs in this invocation. Cross-build reuse is unavailable because arbitrary external producer and filesystem dependencies have no invalidation contract.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Response/config/source tokens and predicted owner sets live for this invocation; returned provenance/refusal records transfer to the caller. Retained bytes grow with complete reports, expanded arguments, paths and observations, while individual file reads allocate full file buffers. Probe capture cleanup is delegated and may be best effort; no timeout, output ceiling or descendant-release certification is provided here.
  */
@@ -83,6 +93,21 @@ export function runExternalEmitProvenance(options: {
 
   /** Native working directory shared by probes and the emitting command. */
   cwd: string;
+
+  /**
+   * The configuration `args` selects, already read by a caller whose `binary`
+   * is an installed compiler. A reporting command that fixes its output
+   * directory and root, and names no response file, then reads its options from
+   * it instead of starting `--showConfig` (samchon/ttsc#2203).
+   */
+  project?: ITtscParsedProjectConfig;
+
+  /**
+   * Whether the user's own options list the Program's files, so the listing
+   * stays in the displayed output. The caller says so because the answer of
+   * `--showConfig` omits `listFiles` (samchon/ttsc#2346).
+   */
+  listsFiles?: boolean;
 
   /** Consumer and configuration roots distinct from the invocation cwd. */
   additionalProjectRoots?: readonly string[];
@@ -184,9 +209,7 @@ export function runExternalEmitProvenance(options: {
         : compilerSourceList(lines, options.cwd);
   const sourceLines = new Set(observed ? [] : listed);
   const stdout =
-    probe === undefined ||
-    observed ||
-    probe.config.compilerOptions.listFiles === true
+    probe === undefined || observed || options.listsFiles === true
       ? result.stdout
       : result.stdout
           .split(/(?<=\n)/)
@@ -209,13 +232,24 @@ export function runExternalEmitProvenance(options: {
   const emittedSourceProofFailures: Record<string, string> =
     Object.create(null);
   for (const output of written) emittedSources[output] = [];
-  if (probe === undefined) {
+  // The options read in process say nothing about the config's validity, which
+  // the emitting run reports by failing.
+  const rejected =
+    probe?.readInProcess === true &&
+    result.status !== 0 &&
+    (written.length !== 0 ||
+      options.skipDiagnosticsCheck === true ||
+      options.seededEmit !== undefined) &&
+    readConfig(options) === undefined;
+  if (rejected) refusal = UNSUPPORTED_CONFIGURATION;
+  if (probe === undefined || rejected) {
     for (const output of written) emittedSourceProofFailures[output] = refusal;
     return {
       ...result,
       ...(written.length === 0 ? {} : { emittedSources }),
       emittedSourceProofFailures:
         written.length === 0 ? undefined : emittedSourceProofFailures,
+      stdout,
     };
   }
 
@@ -285,7 +319,12 @@ export function runExternalEmitProvenance(options: {
       const owners = new Map<string, Set<string>>();
       const predictOutputs = createOutputPrediction(probe.config, probe.base);
       const writes = new Set(written);
-      const identity = createSourceIdentity();
+      // A source that no longer resolves has no owner to name, so it fails the
+      // inspection instead of keeping its spelling.
+      const identity = createPhysicalPathReader({
+        list: (directory) => fs.readdirSync(directory, { withFileTypes: true }),
+        resolve: observeSourceIdentity,
+      });
       let predictedSources = 0;
       let sourceExample: string | undefined;
       for (const source of sources) {
@@ -353,12 +392,8 @@ export function runExternalEmitProvenance(options: {
   }
   if (!stable)
     for (const output of written) emittedSourceProofFailures[output] = failure!;
-  // The compiler prints `--explainFiles` in place of that list.
   const programFiles =
-    options.reportProgramFiles === true &&
-    !observed &&
-    listed.length !== 0 &&
-    probe.config.compilerOptions.explainFiles !== true
+    options.reportProgramFiles === true && !observed && listed.length !== 0
       ? listed.map((file) => path.resolve(file))
       : undefined;
   return {
@@ -434,13 +469,16 @@ function prepareProbe(
       "executable",
     );
     stage = "effective configuration inspection";
-    const parsed = readConfig(options);
-    if (parsed === undefined)
-      return unavailable(
-        "Selected producer could not return a supported effective configuration for the original argv.",
-      );
+    const layoutPinned = pinned.size === 2;
+    const resolved =
+      layoutPinned && !listSources && inspected.observations.size === 0
+        ? resolvePinnedConfig(options)
+        : undefined;
+    const parsed = resolved ?? readConfig(options);
+    if (parsed === undefined) return unavailable(UNSUPPORTED_CONFIGURATION);
     const { config } = parsed;
     const compilerOptions = config.compilerOptions;
+    // The compiler prints an `explainFiles` explanation in place of the lists.
     if (
       compilerOptions.outFile ||
       compilerOptions.generateTrace ||
@@ -486,7 +524,8 @@ function prepareProbe(
     return {
       ...parsed,
       base,
-      layoutPinned: pinned.size === 2,
+      layoutPinned,
+      readInProcess: resolved !== undefined,
       binaryObservation,
       binaryPath,
       files,
@@ -551,22 +590,82 @@ function compilerSourceList(lines: readonly string[], cwd: string): string[] {
   );
 }
 
+/** Why a write stays unowned when the compiler refuses its configuration. */
+const UNSUPPORTED_CONFIGURATION =
+  "Selected producer could not return a supported effective configuration for the original argv.";
+
+/** The options that decide an output's name, or refuse its proof. */
+const PROVENANCE_OPTIONS = [
+  "emitDeclarationOnly",
+  "explainFiles",
+  "generateCpuProfile",
+  "generateTrace",
+  "jsx",
+  "noEmit",
+  "outDir",
+  "outFile",
+  "pprofDir",
+  "rootDir",
+] as const;
+
+/** A configuration's settings, and the text that says whether they changed. */
+interface EffectiveConfig {
+  /** Settings in the shape `--showConfig` prints them. */
+  config: {
+    /** Effective values by canonical option name. */
+    compilerOptions: Record<string, unknown>;
+
+    /** The config's project references. */
+    references?: unknown[];
+
+    /** The root files, as the query expanded them. */
+    files?: string[];
+  };
+
+  /** The settings without the expanded root files. */
+  signature: string;
+}
+
+/**
+ * The settings of a command that fixes its output directory and root, read from
+ * the caller's config with the command line applied over it. The command line
+ * owns both paths here, so they are relative to the working directory, not to
+ * the config.
+ *
+ * Returns nothing without that config or a reader for these arguments, and the
+ * compiler is asked as before.
+ */
+function resolvePinnedConfig(
+  options: Parameters<typeof runExternalEmitProvenance>[0],
+): EffectiveConfig | undefined {
+  if (options.project === undefined) return undefined;
+  const effective = readEffectiveCompilerOptions(options.project, options.args);
+  if (effective === null) return undefined;
+  const compilerOptions: Record<string, unknown> = {};
+  for (const name of PROVENANCE_OPTIONS) {
+    const value = effective(name);
+    // The compiler does not show a reset option either.
+    if (value === undefined || value === null || value === "") continue;
+    compilerOptions[name] =
+      typeof value === "string" && (name === "outDir" || name === "rootDir")
+        ? path.resolve(options.cwd, value)
+        : value;
+  }
+  return {
+    config: { compilerOptions },
+    signature: JSON.stringify(compilerOptions),
+  };
+}
+
 /**
  * ShowConfig resolves inherited settings and argv overrides in the producer.
  * Its expanded files describe the current directory, not the completed emit.
  * Root changes are handled separately from settings: reporting producers name
  * their emitting sources, while observed hosts recheck possible contributors.
  */
-function readConfig(options: Parameters<typeof runExternalEmitProvenance>[0]):
-  | {
-      config: {
-        compilerOptions: Record<string, unknown>;
-        references?: unknown[];
-        files?: string[];
-      };
-      signature: string;
-    }
-  | undefined {
+function readConfig(
+  options: Parameters<typeof runExternalEmitProvenance>[0],
+): EffectiveConfig | undefined {
   const runProbe = options.runProbe ?? spawnNative;
   const result = runProbe(
     options.binary,
@@ -853,37 +952,4 @@ function distinctMarkerFiles(source: string, output: string): boolean {
  */
 function observeSourceIdentity(source: string): string {
   return fs.realpathSync.native(source);
-}
-
-/**
- * Resolve sources to physical paths with one native resolution per directory
- * instead of one per file, which cost hundreds of microseconds each and five
- * seconds for one project on Windows (samchon/ttsc#1859).
- *
- * A file that is not itself a link lives at its directory's physical path under
- * its own name, provided that name is the spelling the directory lists: a
- * case-insensitive volume accepts another case, and only the listed spelling is
- * physical. A link, or a name the listing does not hold verbatim, is resolved
- * by itself. Each directory is listed once.
- */
-function createSourceIdentity(): (source: string) => string {
-  const directories = new Map<
-    string,
-    { physical: string; names: ReadonlySet<string> }
-  >();
-  return (source) => {
-    if (fs.lstatSync(source).isSymbolicLink())
-      return fs.realpathSync.native(source);
-    const parent = path.dirname(source);
-    let directory = directories.get(parent);
-    if (directory === undefined) {
-      const physical = fs.realpathSync.native(parent);
-      directory = { physical, names: new Set(fs.readdirSync(physical)) };
-      directories.set(parent, directory);
-    }
-    const name = path.basename(source);
-    return directory.names.has(name)
-      ? path.join(directory.physical, name)
-      : fs.realpathSync.native(source);
-  };
 }

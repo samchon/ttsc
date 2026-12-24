@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies alias-named content events recheck an observed file's actual state.
@@ -43,7 +44,7 @@ export async function test_input_observer_rechecks_alias_named_content_events():
     },
   );
   const settled = async (): Promise<string[][]> => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     return reports.splice(0);
   };
   try {

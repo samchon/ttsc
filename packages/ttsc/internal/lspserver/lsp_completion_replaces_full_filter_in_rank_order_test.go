@@ -2,6 +2,7 @@ package lspserver
 
 import (
   "encoding/json"
+  "slices"
   "testing"
 )
 
@@ -29,6 +30,7 @@ func (rankedCompletionHintSource) CompletionHints() []LSPCompletionHint {
 //  1. Match two ranked hints after a non-BMP character and a CJK path prefix.
 //  2. Merge them into an authored null completion response.
 //  3. Assert both text edits replace the full filter and sort in slice order.
+//  4. Merge eleven items and assert the third still sorts before the eleventh.
 //
 // @evidence contracts/testing.md#behavioral-verification Two ranked hints after a non-BMP character and a CJK path prefix merge into a null upstream response as text edits that replace the full filter, in publisher order.
 // @evidence contracts/testing.md#independent-expectations Literal UTF-16 columns 17..22 and ordered insertion strings docs/stable.md then docs/derived.md are independent expected values; sort-key ordering is compared separately. FilterText equality with NewText is a consistency check, not an independent content oracle.
@@ -39,7 +41,7 @@ func TestLSPCompletionReplacesFullFilterInRankOrder(t *testing.T) {
   const text = "/** 😀 @evidence 文档/sp"
   proxy := &Proxy{
     source:       rankedCompletionHintSource{},
-    documentText: map[string]string{uri: text},
+    documentText: map[string]*documentLines{uri: newDocumentLines(text)},
   }
   params, _ := json.Marshal(map[string]any{
     "textDocument": map[string]any{"uri": uri},
@@ -91,5 +93,17 @@ func TestLSPCompletionReplacesFullFilterInRankOrder(t *testing.T) {
       response.Result.Items[0].SortText,
       response.Result.Items[1].SortText,
     )
+  }
+
+  // A client compares the keys as text, so the eleventh must follow the third.
+  merged = mergeCompletionResponse(
+    []byte(`{"jsonrpc":"2.0","id":1,"result":null}`),
+    slices.Repeat([]LSPCompletionItem{{Insert: "item"}}, 11),
+  )
+  if err := json.Unmarshal(merged, &response); err != nil || len(response.Result.Items) != 11 {
+    t.Fatalf("decode eleven merged items: %v\n%s", err, merged)
+  }
+  if third, last := response.Result.Items[2].SortText, response.Result.Items[10].SortText; third >= last {
+    t.Errorf("sort key %q of the third item is not before %q of the eleventh", third, last)
   }
 }

@@ -1,7 +1,7 @@
 package paths_test
 
 import (
-  "path/filepath"
+  "strings"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -16,13 +16,13 @@ import (
 // out-of-root sources, and empty path configuration.
 //
 // 1. Build a synthetic rewriter with exact, wildcard, fallback, and index targets.
-// 2. Exercise source lookup, rewrite decisions, emitted extensions, and path helpers.
+// 2. Below the root of each platform, exercise source lookup, rewrite decisions, emitted extensions, and path helpers.
 // 3. Assert unresolved aliases and unsafe relative outputs are left unchanged.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls paths helpers on synthetic exact/wildcard/fallback/index sources and asserts source identity, relative JS output, unresolved preservation, containment and extension/path calculations.
 // @evidence contracts/testing.md#independent-expectations Literal source maps and ./lib/message.js or ../exact.js expectations follow alias substitution and emit-path contracts; the rewriter does not compute its own expected answers.
 // @evidence contracts/testing.md#distinguishing-cases Owns nil program/AST guards, exact/fallback/index/missing resolution, JS-to-TS lookup, relative/absolute/empty aliases, missing outDir, outside root, MTS/CTS output, wildcard mismatches, optional paths, inferred roots, normalization and declaration/source suffixes.
-// @evidence contracts/testing.md#execution-ownership Unit entry TestRewriterHelpersCoverResolutionEdges is selected from test/unit by the utility runner unit overlay. Runs pathsNewRewriter(nil), nil traversal adapters and synthetic resolver/path operations in the Go process; the temp root names paths only and no Program is loaded.
+// @evidence contracts/testing.md#execution-ownership Unit entry TestRewriterHelpersCoverResolutionEdges is selected from test/unit by the utility runner unit overlay. Runs pathsNewRewriter(nil), nil traversal adapters and synthetic resolver/path operations in the Go process; no Program is loaded. The roots of POSIX, a Windows volume and a Windows share are literals, so every system proves all three.
 func TestRewriterHelpersCoverResolutionEdges(t *testing.T) {
   if r := pathsNewRewriter(nil); r == nil || len(r.sourceFiles) != 0 {
     t.Fatalf("nil program rewriter mismatch: %#v", r)
@@ -32,11 +32,19 @@ func TestRewriterHelpersCoverResolutionEdges(t *testing.T) {
   pathsVisitModuleSpecifiers(nil, nil, func(*shimast.Node) {
     t.Fatal("nil node should not be visited")
   })
-  if pathsIsModuleSpecifierCall(nil, nil) {
+  if _, ok := pathsModuleSpecifierCall(nil); ok {
     t.Fatal("nil call should not be a module specifier call")
   }
 
-  root := filepath.ToSlash(filepath.Join(t.TempDir(), "repo"))
+  // The answers are the same below the root of every platform.
+  for _, root := range []string{"/work/repo", "C:/work/repo", "//server/share/repo"} {
+    requireResolutionEdges(t, root)
+  }
+}
+
+// requireResolutionEdges runs every helper over one project directory.
+func requireResolutionEdges(t *testing.T, root string) {
+  t.Helper()
   src := root + "/src"
   out := root + "/dist"
   rewriter := &pathsRewriter{
@@ -141,7 +149,7 @@ func TestRewriterHelpersCoverResolutionEdges(t *testing.T) {
   if got := pathsOptionalPath("", root); got != "" {
     t.Fatalf("empty optional path mismatch: %q", got)
   }
-  if got := pathsOptionalPath(src, root); got != src {
+  if got := pathsOptionalPath(strings.ReplaceAll(src, "/", "\\"), "/elsewhere"); got != src {
     t.Fatalf("absolute optional path mismatch: %q", got)
   }
   if got := pathsOptionalPath("src", root); got != src {
@@ -159,8 +167,13 @@ func TestRewriterHelpersCoverResolutionEdges(t *testing.T) {
   if got := pathsNormalizePath(""); got != "" {
     t.Fatalf("empty normalize mismatch: %q", got)
   }
-  if got := pathsNormalizePath(filepath.Join(root, "src", "..", "src", "main.ts")); got != src+"/main.ts" {
+  if got := pathsNormalizePath(strings.ReplaceAll(root, "/", "\\") + `\src\..\src\main.ts`); got != src+"/main.ts" {
     t.Fatalf("normalize mismatch: %q", got)
+  }
+  for input, expected := range map[string]string{root + "/": root, "/": "/", "C:/": "C:/", `C:\`: "C:/"} {
+    if got := pathsNormalizePath(input); got != expected {
+      t.Fatalf("normalize mismatch for %q: %q", input, got)
+    }
   }
   for input, expected := range map[string]string{
     "file.d.ts":  "file",

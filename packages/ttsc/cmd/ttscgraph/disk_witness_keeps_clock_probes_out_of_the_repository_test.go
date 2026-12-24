@@ -1,9 +1,11 @@
 package main
 
 import (
+  "maps"
   "os"
-  "os/exec"
   "path/filepath"
+  "runtime"
+  "strings"
   "testing"
 )
 
@@ -14,20 +16,19 @@ import (
 // files (samchon/ttsc#1888).
 //
 //  1. Author a repository with a package root and a tmp directory beside it.
-//  2. Begin one request in a child process whose TEMP is that tmp directory, and
+//  2. Begin one request of a session whose TEMP is that tmp directory, and
 //     require the directory to stay empty.
-//  3. Begin one in a child whose TEMP lies outside the repository, and require
-//     the clock directory there.
+//     Begin one of another session whose TEMP lies outside the repository, and
+//     require the clock directory there.
+//  3. Begin two requests with TEMP on the project's device and on another one,
+//     the clock turned back between them. Only the second needs the installation.
+//  4. Offer a clock directory everybody can write to, and one that is a link.
 //
-// @evidence contracts/testing.md#behavioral-verification A child process runs the real witness's begin, which mints its references through the filesystem, and the test reads the resulting directories.
+// @evidence contracts/testing.md#behavioral-verification The real witness's begin mints its references through the filesystem, and the test reads the resulting directories.
 // @evidence contracts/testing.md#independent-expectations The repository marker and the two TEMP placements of the fixture decide each expected listing, without consulting the selector under test.
 // @evidence contracts/testing.md#distinguishing-cases A TEMP inside the repository but outside the root, which the previous root-only check accepted, contrasts with an external TEMP that must still serve as the clock parent.
-// @evidence contracts/testing.md#execution-ownership The test binary re-executes itself for this one test with TEMP given to the child as an input, so the test process's own environment is untouched.
+// @evidence contracts/testing.md#execution-ownership The test runs in process and starts nothing. Each session is given its TEMP, so the environment of the test process stays untouched.
 func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
-  if root := os.Getenv("TTSCGRAPH_CLOCK_TEST_ROOT"); root != "" {
-    newDiskWitness(root).begin()
-    return
-  }
   base, err := filepath.EvalSymlinks(t.TempDir())
   if err != nil {
     t.Fatal(err)
@@ -42,15 +43,9 @@ func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
     }
   }
   begin := func(temp string) {
-    t.Helper()
-    command := exec.Command(os.Args[0], "-test.run=^TestDiskWitnessKeepsClockProbesOutOfTheRepository$")
-    command.Env = append(os.Environ(),
-      "TTSCGRAPH_CLOCK_TEST_ROOT="+root,
-      "TMP="+temp, "TEMP="+temp, "TMPDIR="+temp,
-    )
-    if out, err := command.CombinedOutput(); err != nil {
-      t.Fatalf("child request failed: %v: %s", err, out)
-    }
+    witness := newDiskWitness(root)
+    witness.temporary = temp
+    witness.begin()
   }
 
   begin(inside)
@@ -61,5 +56,60 @@ func TestDiskWitnessKeepsClockProbesOutOfTheRepository(t *testing.T) {
   begin(outside)
   if entry, err := os.Stat(filepath.Join(outside, "ttsc-clock-references"+clockOwnerSuffix())); err != nil || !entry.IsDir() {
     t.Fatalf("an external TEMP did not hold the clock directory: %v", err)
+  }
+
+  // The installation serves only a project on another device than TEMP, and
+  // each request reads the clock again, even one that was turned back.
+  modules := filepath.Join(repository, "node_modules")
+  if err := os.Mkdir(modules, 0o755); err != nil {
+    t.Fatal(err)
+  }
+  witness := newDiskWitness(root)
+  witness.temporary = outside
+  for _, request := range []struct {
+    temporaryDevice uint64
+    clock           int64
+    want            map[uint64]int64
+  }{
+    {1, 50, map[uint64]int64{1: 50}},
+    {2, 40, map[uint64]int64{1: 40, 2: 40}},
+  } {
+    witness.metadata = func(path string) diskMetadata {
+      metadata := diskMetadata{status: diskFile, device: 1, modified: request.clock, changed: request.clock}
+      if strings.HasPrefix(path, outside) {
+        metadata.device = request.temporaryDevice
+      }
+      return metadata
+    }
+    witness.begin()
+    if !maps.Equal(witness.references, request.want) {
+      t.Errorf("TEMP on device %d gave the references %v, want %v", request.temporaryDevice, witness.references, request.want)
+    }
+    if _, err := os.Stat(filepath.Join(modules, ".cache")); (err == nil) != (request.temporaryDevice == 2) {
+      t.Errorf("TEMP on device %d and the installation's cache: %v", request.temporaryDevice, err)
+    }
+  }
+
+  // Another user could have placed the directory, or can write to it.
+  name := "ttsc-clock-references" + clockOwnerSuffix()
+  if runtime.GOOS != "windows" {
+    open := filepath.Join(base, "open")
+    if err := os.MkdirAll(filepath.Join(open, name), 0o755); err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Chmod(filepath.Join(open, name), 0o777); err != nil {
+      t.Fatal(err)
+    }
+    if directory := temporaryClockDirectory(open); directory != "" {
+      t.Errorf("a directory everybody can write to was trusted: %s", directory)
+    }
+  }
+  linked := filepath.Join(base, "linked")
+  if err := os.Mkdir(linked, 0o755); err != nil {
+    t.Fatal(err)
+  }
+  createAuxiliaryDirectoryLink(t, outside, filepath.Join(linked, name))
+  if directory := temporaryClockDirectory(linked); directory != "" {
+    t.Errorf("a link was trusted as the clock directory: %s", directory)
   }
 }

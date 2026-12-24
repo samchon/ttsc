@@ -22,7 +22,6 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type preferRegexpExec struct{}
@@ -39,21 +38,15 @@ func (preferRegexpExec) Check(ctx *Context, node *shimast.Node) {
     return
   }
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return
-  }
   receiver, method, ok := promisePropertyAccessParts(call.Expression)
   if !ok || method != "match" {
     return
   }
-  if receiver == nil {
-    return
-  }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+  if len(call.Arguments.Nodes) != 1 {
     return
   }
   arg := stripParens(call.Arguments.Nodes[0])
-  if arg == nil || arg.Kind != shimast.KindRegularExpressionLiteral {
+  if arg.Kind != shimast.KindRegularExpressionLiteral {
     return
   }
   // Skip when the regex literal carries the `g` flag — `String#match`
@@ -62,7 +55,7 @@ func (preferRegexpExec) Check(ctx *Context, node *shimast.Node) {
   if preferRegexpExecHasGlobalFlag(ctx.File, arg) {
     return
   }
-  if !preferRegexpExecIsString(ctx.Checker.GetTypeAtLocation(receiver)) {
+  if !typeIsString(ctx.Checker, ctx.Checker.GetTypeAtLocation(receiver)) {
     return
   }
   ctx.Report(node, preferRegexpExecMessage)
@@ -77,44 +70,7 @@ const preferRegexpExecMessage = "Prefer `RegExp#exec(str)` over `String#match(re
 // suffix is sufficient.
 func preferRegexpExecHasGlobalFlag(file *shimast.SourceFile, node *shimast.Node) bool {
   raw := nodeText(file, node)
-  if len(raw) < 2 || raw[0] != '/' {
-    return false
-  }
-  closing := strings.LastIndexByte(raw, '/')
-  if closing <= 0 {
-    return false
-  }
-  flags := raw[closing+1:]
-  return strings.Contains(flags, "g")
-}
-
-// preferRegexpExecIsString reports whether t is provably string-like.
-// Mirrors `preferStringStartsEndsWithIsString`: `any` / `unknown` /
-// `never` are rejected so generic helpers don't fire. Union and
-// intersection types must have every constituent string-like.
-func preferRegexpExecIsString(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&shimchecker.TypeFlagsStringLike != 0 {
-    return true
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !preferRegexpExecIsString(part) {
-        return false
-      }
-    }
-    return true
-  }
-  return false
+  return strings.Contains(raw[strings.LastIndexByte(raw, '/')+1:], "g")
 }
 
 func init() {

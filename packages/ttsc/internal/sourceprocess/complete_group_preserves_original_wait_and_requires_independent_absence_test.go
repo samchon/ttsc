@@ -12,8 +12,8 @@ import (
 // TestCompleteGroupPreservesOriginalWaitAndRequiresIndependentAbsence verifies
 // original wait authority, signal ordering and independent absence policy.
 //
-// A refused signal or observation cannot certify absence. The native Darwin
-// protocol cases own real kernel behavior; these direct policy cases force
+// A refused signal or observation cannot certify absence.
+// These policy cases force
 // otherwise unsafe permission, reuse and failure combinations without starting
 // a process or replacing any global syscall.
 //
@@ -26,7 +26,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Calls actual completeGroup with local operation capabilities, asserting returned wait and retirement errors, native-cause identity, phase text, selectors, signal order and exact virtual elapsed time.
 // @evidence contracts/testing.md#independent-expectations Literal absence/failure outcomes follow the requirement that only ESRCH proves group absence and that original child identity reserves the final destructive signal. Five seconds and ten-millisecond intervals are the existing cleanup contract, not calculated from policy outputs.
-// @evidence contracts/testing.md#distinguishing-cases Immediate absence contrasts with transient EPERM and presence, persistent permission refusal, live or reused groups, unexpected query errors, reaping errors and combined signal/retirement failures. Successful versus failed original waits and nonzero ExitError remain independent of group absence. Actual cancellation, normal/nonzero/descendant and EOF connections remain in native protocol and installed runtime populations.
+// @evidence contracts/testing.md#distinguishing-cases Immediate absence contrasts with transient EPERM and presence, persistent permission refusal, live or reused groups, unexpected query errors, reaping errors and combined signal/retirement failures. Successful versus failed original waits and nonzero ExitError remain independent of group absence.
 // @evidence contracts/testing.md#execution-ownership One discoverable Go case invokes portable policy in the same process with owned operations and a virtual clock; it builds no native artifact, starts no product process and patches no foreign/global method.
 func TestCompleteGroupPreservesOriginalWaitAndRequiresIndependentAbsence(t *testing.T) {
   signalFailure := errors.New("authored final signal refusal")

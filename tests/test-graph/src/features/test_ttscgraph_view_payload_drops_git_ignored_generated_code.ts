@@ -1,67 +1,89 @@
 import assert from "node:assert/strict";
 
-import { reduce } from "../../../../packages/graph/src/reduce";
+import { loadViewerReducers } from "../internal/viewerReducers";
 
 /**
- * Verifies the view reducer drops git-ignored generated code and external
- * leaves by default and keeps ignored code on request.
+ * Verifies the viewer draws the authored graph, cut to its busiest symbols, and
+ * accounts for every node it leaves out.
  *
- * The viewer shows the authored graph, so a node flagged ignored (generated
- * code) or external is dropped with its edges, and counted, unless the
- * keepIgnored option asks otherwise.
+ * Generated code and dependencies are large and densely connected, so without
+ * the cut and the two filters they are all a reader sees.
  *
- * 1. Reduce a dump holding an authored node, a git-ignored generated node and an
- *    external leaf, with the authored node calling both.
- * 2. Require no surviving node (the authored node loses both of its edges) and the
- *    ignored and external drop counts of one each.
- * 3. Reduce with keepIgnored and require the authored and generated nodes to
- *    survive and no ignored drop.
+ * 1. Reduce one dump with every combination of the two filters.
+ * 2. Cap it at, and below, the number of nodes the filters leave.
  *
- * @evidence contracts/testing.md#behavioral-verification reduce of the three-node dump must return no nodes, with counts.droppedIgnored 1 and counts.droppedExternal 1; reduce with keepIgnored: true must return node ids ["a", "g"] (which requires the a-to-g edge to survive) and counts.droppedIgnored 0.
- * @evidence contracts/testing.md#independent-expectations The node ids, the ignored and external flags, the edge list and the expected counts and surviving ids are literals written in the test from the stated contract that the viewer shows authored connected code by default.
- * @evidence contracts/testing.md#distinguishing-cases The ignored and external nodes are separate drops with separate counters, the authored node is itself removed because it becomes isolated, and keepIgnored false versus true contrasts the two policies. keepExternal and the degree cap are not exercised, and only the package reducer is run in this test.
- * @evidence contracts/testing.md#execution-ownership Calls the pure reduce function from packages/graph in the test process with an in-memory dump; no installed artifact, native build or product process is involved.
+ * @evidence contracts/testing.md#behavioral-verification Each production copy of the reducer answers every row; the drawn nodes with their degree, in order, the links and the three counters are compared.
+ * @evidence contracts/testing.md#independent-expectations The dump is a triangle with two tails, a lone symbol, a generated node, a dependency and an ignored dependency; every expected list and count is written by hand from it.
+ * @evidence contracts/testing.md#distinguishing-cases The quiet nodes come first in the dump, so a cap that keeps the wrong end differs; a cap equal to the population leaves its order alone; the node that is both external and ignored is counted once, by the filter that dropped it.
+ * @evidence contracts/testing.md#execution-ownership Pure reductions of a dump in memory, in this process.
  */
-export function test_ttscgraph_view_payload_drops_git_ignored_generated_code(): void {
+export async function test_ttscgraph_view_payload_drops_git_ignored_generated_code(): Promise<void> {
+  const node = (id: string, facts: object = {}) => ({
+    id,
+    name: id,
+    kind: "function",
+    file: `src/${id}.ts`,
+    ...facts,
+  });
   const raw = {
     project: "fixture",
     nodes: [
-      { id: "a", name: "authored", kind: "function", file: "src/a.ts" },
-      {
-        id: "g",
-        name: "generated",
-        kind: "function",
-        file: "src/generated/client.ts",
-        ignored: true,
-      },
-      {
-        id: "e",
-        name: "external",
-        kind: "function",
-        file: "node_modules/x/index.d.ts",
-        external: true,
-      },
+      node("alone"),
+      node("head"),
+      node("tail"),
+      node("a"),
+      node("b"),
+      node("c"),
+      node("generated", { ignored: true }),
+      node("package", { external: true }),
+      node("vendored", { external: true, ignored: true }),
     ],
     edges: [
-      { from: "a", to: "g", kind: "calls" },
-      { from: "a", to: "e", kind: "calls" },
-    ],
+      ["head", "a"],
+      ["tail", "b"],
+      ["a", "b"],
+      ["b", "c"],
+      ["c", "a"],
+      ["a", "generated"],
+      ["a", "package"],
+      ["a", "vendored"],
+    ].map(([from, to]) => ({ from: from!, to: to!, kind: "calls" })),
   };
-
-  const payload = reduce(raw);
-  assert.deepEqual(
-    payload.nodes.map((n) => n.id),
-    [],
-    "with its only edges pointing at dropped nodes the authored node has degree zero",
-  );
-  assert.equal(payload.counts.droppedIgnored, 1);
-  assert.equal(payload.counts.droppedExternal, 1);
-
-  const kept = reduce(raw, { keepIgnored: true });
-  assert.deepEqual(
-    kept.nodes.map((n) => n.id).sort(),
-    ["a", "g"],
-    "keepIgnored restores the generated node and the edge to it",
-  );
-  assert.equal(kept.counts.droppedIgnored, 0);
+  const authored = "head1 tail1 a3 b3 c2";
+  for (const { name, reduce } of await loadViewerReducers())
+    for (const [options, nodes, links, external, ignored, capped] of [
+      [{}, authored, 5, 2, 1, 0],
+      [{ keepExternal: true }, "head1 tail1 a4 b3 c2 package1", 6, 0, 2, 0],
+      [{ keepIgnored: true }, "head1 tail1 a4 b3 c2 generated1", 6, 2, 0, 0],
+      [
+        { keepExternal: true, keepIgnored: true },
+        "head1 tail1 a6 b3 c2 generated1 package1 vendored1",
+        8,
+        0,
+        0,
+        0,
+      ],
+      [{ maxNodes: 6 }, authored, 5, 2, 1, 0],
+      [{ maxNodes: 3 }, "a2 b2 c2", 3, 2, 1, 3],
+      [{ maxNodes: 2 }, "a1 b1", 1, 2, 1, 4],
+    ] as const) {
+      const label = `${name} ${JSON.stringify(options)}`;
+      const payload = reduce(raw, options);
+      assert.equal(
+        payload.nodes.map(({ id, degree }) => `${id}${degree}`).join(" "),
+        nodes,
+        label,
+      );
+      assert.deepEqual(
+        [
+          payload.links?.length,
+          payload.counts.links,
+          payload.counts.droppedExternal,
+          payload.counts.droppedIgnored,
+          payload.counts.droppedByCap,
+        ],
+        [links, links, external, ignored, capped],
+        label,
+      );
+    }
 }

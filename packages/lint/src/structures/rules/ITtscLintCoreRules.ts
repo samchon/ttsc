@@ -81,6 +81,11 @@ export interface ITtscLintCoreRules {
    * Reject identifier declarations that aren't camelCase or PascalCase —
    * snake_case bindings are flagged.
    *
+   * It checks variables, parameters, functions, classes and their members,
+   * imports and caught errors. Names without a lower-case letter, such as
+   * `MAX_VALUE`, pass. Object keys, assignments, labels, references and the
+   * parameters of types are not checked.
+   *
    * @reference https://eslint.org/docs/latest/rules/camelcase
    */
   camelcase?: TtscLintRuleSetting;
@@ -182,6 +187,10 @@ export interface ITtscLintCoreRules {
   /**
    * Reject identifier names shorter than two characters.
    *
+   * It checks variables, parameters, functions, classes and their members,
+   * renamed imports and caught errors. Object keys, assignments, references and
+   * the parameters of types are not checked.
+   *
    * @reference https://eslint.org/docs/latest/rules/id-length
    */
   "id-length"?: TtscLintRuleSetting;
@@ -217,7 +226,7 @@ export interface ITtscLintCoreRules {
   "max-lines"?: TtscLintRuleSetting;
 
   /**
-   * Reject a function whose body spans more than fifty lines.
+   * Reject a function that spans more than fifty lines.
    *
    * @reference https://eslint.org/docs/latest/rules/max-lines-per-function
    */
@@ -360,7 +369,7 @@ export interface ITtscLintCoreRules {
   "no-cond-assign"?: TtscLintRuleSetting;
 
   /**
-   * Reject calls to `console.*`.
+   * Reject every use of a member of the global `console`, called or not.
    *
    * Typically configured as `"warn"` so leftover logging stays visible without
    * breaking the build.
@@ -403,7 +412,7 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject ASCII control characters (`\x00`–`\x1F`) inside regular expression
-   * literals. Constructor strings passed to `RegExp` are not inspected.
+   * literals and in the pattern strings passed to `RegExp`.
    *
    * They render invisibly in source and almost always indicate an accidental
    * paste or a missed `\t` / `\n` escape.
@@ -567,8 +576,9 @@ export interface ITtscLintCoreRules {
   "no-eq-null"?: TtscLintRuleSetting;
 
   /**
-   * Reject calls whose syntactically recognized callee name is eval. This
-   * native rule does not resolve arbitrary aliases of the eval function.
+   * Reject calls of `eval` and every other read of the global function, such as
+   * `const run = eval` and `globalThis.eval`. The read that makes an alias is
+   * reported, not the calls of the alias.
    *
    * @reference https://eslint.org/docs/latest/rules/no-eval
    */
@@ -668,8 +678,9 @@ export interface ITtscLintCoreRules {
   "no-inner-declarations"?: TtscLintCoreNoInnerDeclarationsRuleSetting;
 
   /**
-   * Reject `this` references outside any function-like, class method, or
-   * class-static-block context.
+   * Reject `this` references outside any function-like, class method, class
+   * field, or class-static-block context. A computed member name and a
+   * decorator belong to the code around the class.
    *
    * @reference https://eslint.org/docs/latest/rules/no-invalid-this
    */
@@ -741,8 +752,9 @@ export interface ITtscLintCoreRules {
   "no-loss-of-precision"?: TtscLintRuleSetting;
 
   /**
-   * Reject inline numeric literals outside `const` initializer position. `0`,
-   * `1`, `-1`, array indices, and enum values are exempt.
+   * Reject inline numeric literals that no `const`, property, or enum member
+   * names. `0`, `1`, `-1`, array indices, and the radix of `parseInt` are
+   * exempt.
    *
    * @reference https://eslint.org/docs/latest/rules/no-magic-numbers
    */
@@ -933,8 +945,8 @@ export interface ITtscLintCoreRules {
   "no-redeclare"?: TtscLintRuleSetting;
 
   /**
-   * Reject more than one consecutive literal space in a regex; use `{N}`
-   * quantifiers for clarity.
+   * Reject more than one consecutive literal space in a regex literal or in a
+   * string given to `RegExp`; use `{N}` quantifiers for clarity.
    *
    * @reference https://eslint.org/docs/latest/rules/no-regex-spaces
    */
@@ -987,6 +999,9 @@ export interface ITtscLintCoreRules {
   /**
    * Reject comparing a value to itself (`x === x`). Use `Number.isNaN(x)` to
    * test for `NaN`.
+   *
+   * Unlike upstream, two calls (`next() === next()`) are accepted, because each
+   * may return another value.
    *
    * @reference https://eslint.org/docs/latest/rules/no-self-compare
    */
@@ -1051,8 +1066,12 @@ export interface ITtscLintCoreRules {
   "no-this-before-super"?: TtscLintRuleSetting;
 
   /**
-   * Reject syntactically recognized literal throw operands such as strings and
-   * numbers. This rule does not type-check every thrown value as an Error.
+   * Reject throwing an expression whose syntax shows that it is no Error, such
+   * as a string, a number or `import()`. This rule does not type-check every
+   * thrown value as an Error.
+   *
+   * Unlike upstream, `throw this` is accepted, because `this` is an Error in a
+   * class that extends one.
    *
    * @reference https://eslint.org/docs/latest/rules/no-throw-literal
    */
@@ -1295,8 +1314,9 @@ export interface ITtscLintCoreRules {
   "prefer-const"?: TtscLintRuleOptionsSetting<ITtscLintCorePreferConstRuleOptions>;
 
   /**
-   * Reject single-property and single-index variable declarations (`const a =
-   * obj.a`, `const x = arr[0]`) that destructuring would replace verbatim.
+   * Reject single-property and single-index variable declarations and
+   * assignments (`const a = obj.a`, `x = arr[0]`) that destructuring would
+   * replace verbatim.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-destructuring
    */
@@ -1311,7 +1331,7 @@ export interface ITtscLintCoreRules {
 
   /**
    * Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)`
-   * loop when the index is never used inside the body.
+   * loop when the body uses the index only to read elements of that array.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-for-of
    */
@@ -1328,18 +1348,20 @@ export interface ITtscLintCoreRules {
   "prefer-object-has-own"?: TtscLintRuleSetting;
 
   /**
-   * Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`. Only
-   * fires when the first argument is an empty object literal — mutating
-   * `Object.assign(target, …)` calls are left alone because the spread form
-   * does not preserve their observable side effects.
+   * Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.
+   *
+   * Fires when the first argument is an object literal, also when it is the
+   * only one. A call that changes an existing object, `Object.assign(target,
+   * a)`, is left alone, as are a call with a spread argument, one with a getter
+   * or a setter in a literal and one that copies a literal with a `__proto__`.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-object-spread
    */
   "prefer-object-spread"?: TtscLintRuleSetting;
 
   /**
-   * Reject regex literals with unnamed capturing groups `(...)` — prefer named
-   * groups `(?<name>...)`.
+   * Reject every unnamed capturing group `(...)` of a regex literal or of a
+   * text given to `RegExp` — prefer named groups `(?<name>...)`.
    *
    * @reference https://eslint.org/docs/latest/rules/prefer-named-capture-group
    */
@@ -1383,7 +1405,8 @@ export interface ITtscLintCoreRules {
   "prefer-template"?: TtscLintRuleSetting;
 
   /**
-   * Require an explicit radix argument for `parseInt(str, radix)`.
+   * Require an explicit radix argument for `parseInt(str, radix)`. A radix
+   * written as a literal must be an integer from 2 to 36.
    *
    * An explicit radix states the intended base without relying on parseInt's
    * decimal/hex prefix inference.
@@ -1410,6 +1433,9 @@ export interface ITtscLintCoreRules {
 
   /**
    * Reject object-literal property keys that aren't alphabetically sorted.
+   *
+   * A spread starts a new order. A computed key takes part when it is a literal
+   * and is skipped otherwise.
    *
    * @reference https://eslint.org/docs/latest/rules/sort-keys
    */

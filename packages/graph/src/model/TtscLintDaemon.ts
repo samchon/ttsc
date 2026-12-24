@@ -1,3 +1,6 @@
+import { GraphHost } from "../internal/GraphHost";
+import type { IGraphHost } from "../internal/IGraphHost";
+import type { ITtscLintDaemonAnswer } from "./ITtscLintDaemonAnswer";
 import type { ITtscLintDaemonTarget } from "./ITtscLintDaemonTarget";
 import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
 import { TtscGraphNativeArguments } from "./TtscGraphNativeArguments";
@@ -16,9 +19,10 @@ import { TtscLintDaemonState } from "./TtscLintDaemonState";
  *
  * Everything here degrades rather than fails. A sidecar built before these
  * verbs joined the daemon rejects them, an older one does not know `lsp-serve`
- * at all, and a daemon can die mid-session; each of those closes this one and
- * leaves the caller to spawn per verb, which is the behaviour that existed
- * before this and is still correct — only slower.
+ * at all; each of those closes this one and leaves the caller to spawn per
+ * verb, which is the behaviour that existed before this and is still correct —
+ * only slower. A sidecar that dies after it answered leaves only its open
+ * question to the caller, and the next one starts another.
  *
  * @evidence contracts/common.md#principled-implementation Serialized line requests match FIFO responses; unsupported or failed daemon replies return null so callers can use the same direct verb contract.
  * @evidence contracts/common.md#clear-and-simple-design This facade owns one sidecar's launch identity; daemon state owns FIFO replies/fallback and the shared line adapter owns its native transport.
@@ -37,6 +41,7 @@ export class TtscLintDaemon {
     private readonly cwd: string,
     private readonly tsconfig: string,
     private readonly environment: NodeJS.ProcessEnv = TtscGraphNativeArguments.environment(),
+    host: Pick<IGraphHost, "spawn" | "schedule"> = GraphHost.NATIVE,
   ) {
     this.state = new TtscLintDaemonState((events) =>
       TtscGraphLinePeer.open(
@@ -53,12 +58,13 @@ export class TtscLintDaemon {
           stderr: "drain",
           env: this.environment,
         },
+        host,
       ),
     );
   }
 
   /**
-   * Ask one verb and return its raw JSON, or `null` when this daemon cannot
+   * Ask one verb and return its answer, or `null` when this daemon cannot
    * answer it.
    *
    * `null` is always "ask the sidecar directly instead", never "the project has
@@ -79,8 +85,31 @@ export class TtscLintDaemon {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The daemon owns one child and reader; close settles pending replies and kills the child, while queued promises remain proportional to submitted caller demand.
    * @evidence contracts/portability.md#os-neutral-implementation spawn passes executable and an argv vector directly with windowsHide, preserving spaces and native executable semantics without shell quoting.
    */
-  public ask(verb: string, invalidate: boolean): Promise<string | null> {
+  public ask(
+    verb: string,
+    invalidate: boolean,
+  ): Promise<ITtscLintDaemonAnswer | null> {
     return this.state.ask(verb, invalidate);
+  }
+
+  /**
+   * Have the sidecar drop its Program, once every earlier request is answered.
+   *
+   * Call it when a publication has its answers: the next one drops the Program
+   * unread, so keeping it would hold a whole project in memory for nobody. The
+   * sidecar and its configuration stay. The promise never rejects.
+   *
+   * @evidence contracts/common.md#principled-implementation The sidecar protocol's own bare invalidate states the release; no other request changes.
+   * @evidence contracts/common.md#clear-and-simple-design release delegates to daemon state, which owns the queue and the reply rules.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The sidecar is not stopped to free its memory, which would cost its plugin load and configuration.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states when to call it, what stays and that it never rejects.
+   * @evidence contracts/performance.md#efficient-algorithms One line is written and one read.
+   * @evidence contracts/performance.md#reuse-equivalent-work Process, plugin load and configuration stay for the next publication.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources An idle sidecar holds no Program of the project.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The request is one protocol line; ask and close own the native process decisions.
+   */
+  public release(): Promise<void> {
+    return this.state.release();
   }
 
   /**

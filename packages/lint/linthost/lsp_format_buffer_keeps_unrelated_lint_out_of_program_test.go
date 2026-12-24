@@ -8,11 +8,15 @@ import (
 )
 
 // TestLSPFormatBufferKeepsUnrelatedLintOutOfProgram verifies a dirty buffer
-// with only builtin formatters needs no compiler Program.
+// and a saved document with only builtin formatters need no compiler Program.
 //
-// 1. Format a dirty buffer with checker rules and an unavailable compiler input.
-// 2. Require the exact editor edit and unchanged disk twin.
-// 3. Reject invalid options for an ordinary lint rule before formatting.
+//  1. Format a dirty buffer with checker rules and an unavailable compiler input.
+//     Require the exact editor edit and unchanged disk twin.
+//  2. Do the same for the saved document, which the command reads from disk, and
+//     count two parses for one settling edit and one for a formatted document.
+//  3. Format a script that names a variable `await` and a JavaScript text with a
+//     type, as `ttsc format` does, and leave a text with a syntax error alone.
+//  4. Reject invalid options for an ordinary lint rule before formatting.
 //
 // @evidence contracts/testing.md#behavioral-verification The real lsp-execute-command validates the lint configuration and returns authored semicolon edits with the disk file unchanged. Configured project callbacks stay at zero, and the compiler config's absent root would fail if unrelated lint forced Program loading.
 // @evidence contracts/testing.md#independent-expectations Authored buffer lines and disk text define separate exact results. The invalid no-var option has a literal expected error and nonzero exit.
@@ -20,7 +24,8 @@ import (
 // @evidence contracts/testing.md#execution-ownership The Go unit drives the actual lint host command with content-stdin and JSON config fixtures in process. No external producer or installed editor participates.
 func TestLSPFormatBufferKeepsUnrelatedLintOutOfProgram(t *testing.T) {
   const (
-    disk   = "const diskOnly = 1;\n"
+    disk   = "const diskOnly = 1\n"
+    saved  = "const diskOnly = 1;\n"
     buffer = "const bufferOnly = 2\n"
     want   = "const bufferOnly = 2;\n"
   )
@@ -42,6 +47,38 @@ func TestLSPFormatBufferKeepsUnrelatedLintOutOfProgram(t *testing.T) {
       t.Fatalf("formatted buffer = %q, want %q", got, want)
     }
     assertFileText(t, target, disk)
+
+    work, previous := &lspCommandWork{}, commandWork
+    commandWork = work
+    t.Cleanup(func() { commandWork = previous })
+    if got := executeLSPCommandAppliedTextForTest(t, root, uri, commandFormatDocument, disk); got != saved {
+      t.Fatalf("formatted document = %q, want %q", got, saved)
+    }
+    assertFileText(t, target, disk)
+    if work.Loads != 0 || work.Copied != 0 || len(work.Parsed) != 2 {
+      t.Fatalf("one edit took %+v, want 2 parses", *work)
+    }
+    *work = lspCommandWork{}
+    writeFile(t, target, saved)
+    if edit := executeLSPCommandEditForTest(t, root, uri, commandFormatDocument); edit != nil && len(edit.Changes) != 0 {
+      t.Fatalf("a formatted document was edited: %+v", edit)
+    }
+    writeFile(t, target, disk)
+    if work.Loads != 0 || work.Copied != 0 || len(work.Parsed) != 1 {
+      t.Fatalf("a formatted document took %+v, want 1 parse", *work)
+    }
+    script := lintTestFileURI(t, filepath.Join(root, "src", "script.js"))
+    for source, want := range map[string]string{
+      "var await = 1\n":         "var await = 1;\n",
+      "let typed: number = 1\n": "let typed: number = 1;\n",
+    } {
+      if got := executeLSPFormatBufferAppliedTextForTest(t, root, script, source, source); got != want {
+        t.Errorf("the script %q became %q, want %q", source, got, want)
+      }
+    }
+    if edit := executeLSPFormatBufferEditForTest(t, root, script, "let a = = 1\n"); edit != nil && len(edit.Changes) != 0 {
+      t.Errorf("a text with a syntax error was edited: %+v", edit)
+    }
     if count := dirtyBufferFormatProjectCalls.Load() - before; count != 0 {
       t.Fatalf("builtin buffer format ran an unrelated project rule %d times", count)
     }

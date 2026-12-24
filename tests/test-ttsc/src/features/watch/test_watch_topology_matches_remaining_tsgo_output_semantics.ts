@@ -12,7 +12,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
-const WATCH_EVENT_DEADLINE_MS = 30_000;
 const subscriptions = new WeakMap<WatchTopology, IRecordedWatcher[]>();
 const membership = new Map<string, string[]>();
 
@@ -61,7 +60,7 @@ export const test_watch_topology_matches_remaining_tsgo_output_semantics =
       });
       fs.writeFileSync(buildInfo, "{}\n", "utf8");
       notify(outFileIncremental, buildInfo);
-      await expectProjectQuiet(outFileIncrementalChanges);
+      await expectProjectQuiet(outFileIncremental, outFileIncrementalChanges);
 
       const outFileTwin = path.join(root, "dist", "bundle.tsbuildinfo");
       outFileIncremental.setProjectInputs({
@@ -73,7 +72,11 @@ export const test_watch_topology_matches_remaining_tsgo_output_semantics =
       const previous = projectChangeCount(outFileIncrementalChanges);
       fs.writeFileSync(outFileTwin, "{}\n", "utf8");
       notify(outFileIncremental, outFileTwin);
-      await waitForProjectChange(outFileIncrementalChanges, previous);
+      await waitForProjectChange(
+        outFileIncremental,
+        outFileIncrementalChanges,
+        previous,
+      );
       assert.deepEqual(outFileIncrementalChanges, [
         { kind: "project", path: outFileTwin },
       ]);
@@ -103,7 +106,11 @@ export const test_watch_topology_matches_remaining_tsgo_output_semantics =
         "utf8",
       );
       notify(declarationOnly, declarationOutput);
-      await waitForProjectChange(declarationOnlyChanges, previous);
+      await waitForProjectChange(
+        declarationOnly,
+        declarationOnlyChanges,
+        previous,
+      );
       assert.deepEqual(declarationOnlyChanges, [
         { kind: "project", invalidate: true, path: declarationOutput },
       ]);
@@ -133,7 +140,10 @@ export const test_watch_topology_matches_remaining_tsgo_output_semantics =
         "utf8",
       );
       notify(explicitDeclarationOnly, declarationOutput);
-      await expectProjectQuiet(explicitDeclarationOnlyChanges);
+      await expectProjectQuiet(
+        explicitDeclarationOnly,
+        explicitDeclarationOnlyChanges,
+      );
     } catch (error) {
       failures.push(new Error("explicit declaration-only", { cause: error }));
     } finally {
@@ -167,7 +177,7 @@ export const test_watch_topology_matches_remaining_tsgo_output_semantics =
         "utf8",
       );
       notify(jsxJavaScriptTopology, javascriptOutput);
-      await expectProjectQuiet(jsxJavaScriptChanges);
+      await expectProjectQuiet(jsxJavaScriptTopology, jsxJavaScriptChanges);
     } catch (error) {
       failures.push(new Error("JSX react", { cause: error }));
     } finally {
@@ -182,7 +192,7 @@ export const test_watch_topology_matches_remaining_tsgo_output_semantics =
       const previous = projectChangeCount(preservedChanges);
       fs.writeFileSync(javascriptTwin, "export const twin = 2;\n", "utf8");
       notify(preserved, javascriptTwin);
-      await waitForProjectChange(preservedChanges, previous);
+      await waitForProjectChange(preserved, preservedChanges, previous);
       assert.deepEqual(preservedChanges, [
         { kind: "project", path: javascriptTwin },
       ]);
@@ -245,10 +255,11 @@ function writeConfig(
 }
 
 async function expectProjectQuiet(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
 ): Promise<void> {
   const count = projectChangeCount(changes);
-  await delay();
+  await topology.whenIdle();
   assert.equal(projectChangeCount(changes), count);
   assert.deepEqual(
     changes,
@@ -258,24 +269,19 @@ async function expectProjectQuiet(
 }
 
 async function waitForProjectChange(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   previous: number,
 ): Promise<void> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  while (projectChangeCount(changes) <= previous) {
-    if (Date.now() >= deadline) {
-      assert.fail(`expected a project change after ${previous}`);
-    }
-    await delay(25);
-  }
+  await topology.whenIdle();
+  assert.ok(
+    projectChangeCount(changes) > previous,
+    `expected a project change after ${previous}`,
+  );
 }
 
 function projectChangeCount(changes: readonly WatchInputChange[]): number {
   return changes.filter((change) => change.kind === "project").length;
-}
-
-function delay(milliseconds = 350): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 /** Deliver the changed entry, or creation of its not-yet-subscribed ancestor. */

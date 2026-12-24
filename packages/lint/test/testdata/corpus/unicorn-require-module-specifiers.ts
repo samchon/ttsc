@@ -1,2 +1,2 @@
 // expect: unicorn/require-module-specifiers error
-import "./side-effect.js";
+import {} from "./side-effect.js";

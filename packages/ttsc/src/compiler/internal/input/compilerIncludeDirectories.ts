@@ -22,8 +22,10 @@ import { readJsoncFile } from "../project/readJsoncFile";
  *
  * @param configPaths The project's config chain, base configs first.
  * @param compilerArgs The compiler arguments the project is compiled with.
- * @returns The include bases with the descent below them, and the listed type
- *   roots.
+ * @param read Gives the parsed config of a path; a caller that has just parsed
+ *   the chain passes its own.
+ * @returns The entries of `files`, the include bases with the descent below
+ *   them, and the listed type roots.
  * @evidence contracts/common.md#principled-implementation Include, exclude, types and typeRoots are read from the config that owns each under the compiler's `extends` merge, resolved as the compiler resolves them; descent is refused only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#clear-and-simple-design One reader of the declarations behind the compiler's directory listing, shared by the build's recorded observations and the watch's registration inspection.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Restated type options and wildcard excludes are never guessed: the former returns undefined, and the latter refuse no descent.
@@ -36,8 +38,10 @@ import { readJsoncFile } from "../project/readJsoncFile";
 export function compilerIncludeDirectories(
   configPaths: readonly string[],
   compilerArgs: readonly string[],
+  read: (file: string) => unknown = readJsoncFile,
 ):
   | {
+      files: string[];
       includes: { base: string; recursive: boolean }[];
       descends: (directory: string, name: string) => boolean;
       typeRoots: string[];
@@ -51,7 +55,7 @@ export function compilerIncludeDirectories(
   const chain = [...configPaths].reverse().map((file) => {
     let config: unknown;
     try {
-      config = readJsoncFile(file);
+      config = read(file);
     } catch {
       config = undefined;
     }
@@ -150,7 +154,14 @@ export function compilerIncludeDirectories(
         directory = parent;
       }
 
+  const filesOwner = owner("files");
   return {
+    files:
+      filesOwner === undefined
+        ? []
+        : strings(filesOwner.declared.files).map((spec) =>
+            resolve(spec, filesOwner.directory),
+          ),
     includes: includes.map(({ base, recursive }) => ({ base, recursive })),
     descends: (directory, name) =>
       !(hidden && name.startsWith(".")) &&

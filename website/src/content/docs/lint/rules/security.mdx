@@ -16,7 +16,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`security/detect-bidi-characters`](#rule-security-detect-bidi-characters): Detect Trojan-Source bidi control characters hidden inside source.
 - [`security/detect-buffer-noassert`](#rule-security-detect-buffer-noassert): Detect Buffer reads/writes called with `noAssert = true`.
-- [`security/detect-child-process`](#rule-security-detect-child-process): Detect any import of `child_process` and any `exec`/`execSync` call.
+- [`security/detect-child-process`](#rule-security-detect-child-process): Detect `child_process.exec` calls with a computed command, and requires of `child_process` that no name keeps.
 - [`security/detect-disable-mustache-escape`](#rule-security-detect-disable-mustache-escape): Detect assignments setting `escapeMarkup = false` (or the equivalent option on Handlebars/Mustache-style engines).
 - [`security/detect-eval-with-expression`](#rule-security-detect-eval-with-expression): Detect `eval(...)` calls whose argument is not a string literal.
 - [`security/detect-new-buffer`](#rule-security-detect-new-buffer): Detect `new Buffer(input)` constructions with non-literal input, historical source of allocation-disclosure bugs.
@@ -66,7 +66,9 @@ buffer.readDoubleLE(0, true);
 
 ### `security/detect-child-process`
 
-Detect any import of `child_process` and any `exec`/`execSync` call whose command argument is not a string literal.
+Detect `child_process.exec` calls whose command the source does not fix, through any import, require or variable that holds the module.
+
+A `require("child_process")` is reported when the code neither names the module nor reads a member of it. `execSync` and `spawn` are not checked.
 
 Non-literal commands are the canonical shell-injection sink in Node services.
 
@@ -159,7 +161,9 @@ express.methodOverride();
 
 ### `security/detect-non-literal-fs-filename`
 
-Detect `fs` calls (`readFile`, `writeFile`, `createReadStream`, ...) whose filename argument is not a string literal.
+Detect `fs` calls (`readFile`, `writeFile`, `createReadStream`, ...) whose filename argument the source does not fix. `rename`, `link`, `symlink` and `copyFile` take two.
+
+A path built from fixed parts is accepted: `path.join(__dirname, "a")`, `fileURLToPath(import.meta.url)`, `require.resolve("a")`, `process.cwd()`, or a variable that keeps such a value.
 
 Dynamic filenames are the standard path-traversal sink; sanitise or allow-list before the call.
 
@@ -225,7 +229,9 @@ object[key];
 
 ### `security/detect-possible-timing-attacks`
 
-Detect direct equality comparisons involving secret-like identifiers (`if (token === expected)`), use `crypto.timingSafeEqual` instead.
+Detect direct equality comparisons with a variable that names a secret (`if (token === expected)`), use `crypto.timingSafeEqual` instead.
+
+The names are `password`, `passwd`, `secret`, `api`, `apiKey`, `api_key`, `token`, `auth`, `pass` and `hash`, in any letter case. A longer name or a member, such as `tokenCount` or `token.kind`, is not reported.
 
 Example:
 
@@ -245,8 +251,6 @@ Detect `crypto.pseudoRandomBytes`, which produces values that are not cryptograp
 
 Tokens, session ids, and key material must use `crypto.randomBytes` (or Web Crypto's `getRandomValues`) instead.
 
-Type-aware via the Checker, which resolves the object at the use site so an automatic rewrite never lands on a shadowed binding. Enabling this rule puts the whole run on the checker path; the diagnostic itself stays name-based and still reports without one.
-
 Node deprecated the name in DEP0115 and the member name alone is rewritten to `randomBytes`, so the API is repaired whether it is called or passed around as a value. The rename is automatic when the source proves `crypto` is an import or require of Node's `crypto` / `node:crypto` module. A name-only match gets the same edit as an editor suggestion instead, because a local application object can also be named `crypto`.
 
 The rule stays untagged for that same reason. Diagnostic tags are rule-level, so `Deprecated` would also strike through a reported member on a user-defined `crypto` object.
@@ -263,7 +267,7 @@ crypto.pseudoRandomBytes;
 
 ### `security/detect-unsafe-regex`
 
-Detect regex literals with catastrophic backtracking potential (ReDoS), typically nested or overlapping quantifiers over the same character set.
+Detect regex literals with catastrophic backtracking potential (ReDoS), which are groups repeated without bound that repeat a part without bound themselves.
 
 Matching caller-controlled input against such a pattern can block the event loop for seconds.
 

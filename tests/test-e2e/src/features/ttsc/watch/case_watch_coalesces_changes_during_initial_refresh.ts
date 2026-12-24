@@ -74,7 +74,7 @@ if (args.includes("--listFilesOnly")) {
   try {
     await session.waitForBuilds(2);
     await session.waitForIdle();
-    await session.waitForSettled();
+    await session.waitForQuiet(2_000);
     const transcript = session.transcript();
     assert.equal(
       transcript.match(/\[ttsc\] rebuilding at/g)?.length,
@@ -118,7 +118,10 @@ if (args.includes("--listFilesOnly")) {
     ].map((match) => JSON.parse(match[1]!) as unknown);
     assert.deepEqual(
       cycles.at(-1),
-      { changed: [path.join(root, "src", "added.ts")], complete: true },
+      {
+        changed: [fs.realpathSync(path.join(root, "src", "added.ts"))],
+        complete: true,
+      },
       session.transcript(),
     );
   } finally {

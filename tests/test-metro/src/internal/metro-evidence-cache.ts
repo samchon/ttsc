@@ -23,7 +23,6 @@ interface MemoryStore {
   clear(): void;
 }
 
-const BRIDGE_KEY = "__ttscMetroEvidenceWorkerBridge";
 const ENV_NAME = "TTSC_METRO_EVIDENCE_TEST";
 
 function createMemoryStore(): MemoryStore {
@@ -65,21 +64,24 @@ function sha1(value: Buffer | string): string {
  * modules across restarts that share one cache store.
  *
  * 1. Run a cold start through the worker wrapper and wrapped cache store, then
- *    restart unchanged and after a snapshot records a new external input; both
+ *    restart unchanged and after a worker delivers a new external input; both
  *    perform zero transforms.
  * 2. Edit an unimported module, a shared type, a global declaration, an
  *    environment value, a node_modules type, a sibling type, an unreachable
  *    external path and a reached external path; assert exact transform calls.
- * 3. Change the shared type between static-key computation and its transform, then
- *    restart unchanged and verify the reused result carries the new state.
- * 4. Add a root file and edit tsconfig; assert both move the static key and
+ *    Change the shared type between static-key computation and its transform,
+ *    then restart unchanged and verify the reused result carries the new
+ *    state.
+ * 3. Add a root file and edit tsconfig; assert both move the static key and
  *    re-transform every module. Restore the shared type and environment and
  *    verify fresh dependent evidence validates again.
+ * 4. Declare one module's output volatile, and assert the next start transforms
+ *    that module alone under an unchanged static key.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives production transformer.getCacheKey, worker.transform, wrapCacheStores and recordTransformEvidence through real temporary files, counting every worker-transform call across repeated starts sharing one cache store.
  * @evidence contracts/testing.md#independent-expectations Exact expected transform counts derive from the authored module dependency map and literal source edits rather than from implementation keys or evidence values.
- * @evidence contracts/testing.md#distinguishing-cases Separates unchanged hits, newly recorded external input, unimported edit, shared type edit, global declaration edit, node_modules and sibling type edits, environment change, reached and unreachable external edits, key-to-transform race, root membership addition, config edit and A-B-A restoration.
- * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary project, sibling directory and cache store in-process, restores the environment variable and removes both roots in finally.
+ * @evidence contracts/testing.md#distinguishing-cases Separates unchanged hits, newly delivered external input, unimported edit, shared type edit, global declaration edit, node_modules and sibling type edits, environment change, reached and unreachable external edits, key-to-transform race, root membership addition, config edit, A-B-A restoration and one volatile module among ordinary ones.
+ * @evidence contracts/testing.md#execution-ownership One source unit owns its temporary project, sibling directory, cache store and environment in-process, and removes its roots in finally.
  */
 export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -91,7 +93,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
   const fixtureRoot = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-metro-evidence-worker-"),
   );
-  const previousEnv = process.env[ENV_NAME];
+  const environment: NodeJS.ProcessEnv = { [ENV_NAME]: "one" };
   const reachedFile = path.join(externalRoot, "reached.txt");
   const unreachableFile = path.join(externalRoot, "unreachable.txt");
   const siblingType = path.join(externalRoot, "sibling-types.d.ts");
@@ -127,8 +129,8 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
     ],
     ["src/unused.ts", [globalType]],
   ]);
-  const holder = globalThis as unknown as Record<string, unknown>;
   let workerTransformCalls: string[] = [];
+  let volatileModule: string | undefined;
   try {
     TestProject.writeFiles(root, {
       "tsconfig.json": JSON.stringify({
@@ -150,24 +152,19 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       "unreachable.txt": "unreachable v1\n",
       "sibling-types.d.ts": "export interface SiblingType { value: number }\n",
     });
-    TestProject.writeFiles(fixtureRoot, {
-      "worker-original.cjs": [
-        `const KEY = ${JSON.stringify(BRIDGE_KEY)};`,
-        "exports.transform = async function (...args) {",
-        "  return globalThis[KEY].transform(...args);",
-        "};",
-        "",
-      ].join("\n"),
-    });
-    const originalWorkerPath = path.join(fixtureRoot, "worker-original.cjs");
-    const config = { __ttscMetroOriginalTransformerPath: originalWorkerPath };
     const store = (
-      wrapCacheStores([createMemoryStore()], root) as MemoryStore[]
+      wrapCacheStores(
+        [createMemoryStore()],
+        root,
+        undefined,
+        undefined,
+        environment,
+      ) as MemoryStore[]
     )[0]!;
     const worker = await TestMetroRuntime.loadWorker();
-    process.env[ENV_NAME] = "one";
-
-    holder[BRIDGE_KEY] = {
+    const originalWorkerPath = path.join(fixtureRoot, "worker-original.cjs");
+    const config = { __ttscMetroOriginalTransformerPath: originalWorkerPath };
+    TestMetroRuntime.writeWorker(originalWorkerPath, {
       transform: async (
         _config: unknown,
         _projectRoot: string,
@@ -183,9 +180,9 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
           buildTransformEvidence(
             dependencyFiles.map(observedInput),
             projectRelativePath === "src/b.ts"
-              ? { [ENV_NAME]: process.env[ENV_NAME] ?? null }
+              ? { [ENV_NAME]: environment[ENV_NAME] ?? null }
               : undefined,
-            false,
+            projectRelativePath === volatileModule,
           ),
         );
         return {
@@ -201,7 +198,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
           ],
         };
       },
-    };
+    });
 
     const runStart = async (
       beforeLoop?: () => void,
@@ -279,13 +276,29 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
     assert.equal(
       afterRecord.staticKey,
       cold.staticKey,
-      "recording a new external input leaves the static key stable",
+      "delivering a new external input leaves the static key stable",
     );
     assert.deepEqual(
       afterRecord.calls,
       [],
-      "the restart after recording a new input performs zero transforms",
+      "the restart after delivering a new input performs zero transforms",
     );
+
+    // `ttsc clean` removes the snapshots and not Metro's store, so the store
+    // still holds every result of the earlier epoch.
+    fs.rmSync(path.join(root, "node_modules/.cache/ttsc/metro"), {
+      recursive: true,
+    });
+    const cleaned = await runStart();
+    assert.notEqual(cleaned.staticKey, cold.staticKey);
+    assert.deepEqual(
+      cleaned.calls,
+      modules,
+      "a start without its snapshot reaches no stored result",
+    );
+    const settled = await runStart();
+    assert.equal(settled.staticKey, cleaned.staticKey);
+    assert.deepEqual(settled.calls, [], "losing the snapshot costs one start");
 
     fs.writeFileSync(
       path.join(root, "src/unused.ts"),
@@ -306,7 +319,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
     });
     assert.equal(
       typeEdit.staticKey,
-      cold.staticKey,
+      settled.staticKey,
       "a content edit changes no project-wide static input",
     );
     assert.deepEqual(
@@ -315,7 +328,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       "changing a type between key computation and transform transforms its dependents and itself",
     );
     const afterTypeEdit = await runStart();
-    assert.equal(afterTypeEdit.staticKey, cold.staticKey);
+    assert.equal(afterTypeEdit.staticKey, settled.staticKey);
     assert.deepEqual(
       afterTypeEdit.calls,
       [],
@@ -340,9 +353,9 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       "editing a global declaration transforms every module that records it",
     );
 
-    process.env[ENV_NAME] = "two";
+    environment[ENV_NAME] = "two";
     const envEdit = await runStart();
-    assert.equal(envEdit.staticKey, cold.staticKey);
+    assert.equal(envEdit.staticKey, settled.staticKey);
     assert.deepEqual(
       envEdit.calls,
       ["src/b.ts"],
@@ -395,7 +408,7 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       "utf8",
     );
     const membershipEdit = await runStart();
-    assert.notEqual(membershipEdit.staticKey, cold.staticKey);
+    assert.notEqual(membershipEdit.staticKey, settled.staticKey);
     assert.deepEqual(
       [...membershipEdit.calls].sort(),
       [...modules].sort(),
@@ -430,17 +443,34 @@ export async function assertMetroReusesUnaffectedModulesAcrossRestarts(): Promis
       "restoring A from B transforms the restored module and its dependents",
     );
 
-    process.env[ENV_NAME] = "one";
+    environment[ENV_NAME] = "one";
     const restoredEnv = await runStart();
     assert.deepEqual(
       restoredEnv.calls,
       ["src/b.ts"],
       "restoring an environment value validates fresh reader evidence",
     );
+
+    fs.writeFileSync(
+      path.join(root, "src/unused.ts"),
+      "export const unused = 3;\n",
+      "utf8",
+    );
+    volatileModule = "src/unused.ts";
+    const declaredVolatile = await runStart();
+    assert.deepEqual(declaredVolatile.calls, ["src/unused.ts"]);
+    const project = resolveProjectView({ projectRoot: root });
+    createSnapshotRecorder(declaredVolatile.runId, undefined, {
+      evidenceKey: true,
+    }).recordVolatile({ project });
+    const afterVolatile = await runStart();
+    assert.equal(afterVolatile.staticKey, declaredVolatile.staticKey);
+    assert.deepEqual(
+      afterVolatile.calls,
+      ["src/unused.ts"],
+      "a volatile module transforms at every start and no other module does",
+    );
   } finally {
-    delete holder[BRIDGE_KEY];
-    if (previousEnv === undefined) delete process.env[ENV_NAME];
-    else process.env[ENV_NAME] = previousEnv;
     fs.rmSync(root, { force: true, recursive: true, maxRetries: 10 });
     fs.rmSync(externalRoot, {
       force: true,

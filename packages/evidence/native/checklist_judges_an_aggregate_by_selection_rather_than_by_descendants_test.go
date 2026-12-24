@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a checklist selecting h2 and h3 over a document with `no-hardcoding` and its child `fixtures`, where one host cites both headings and another cites the whole document; the test requires exactly one `Aggregate @evidence target` diagnostic, for `'docs/rules.md' at src/document.ts`, and no diagnostic naming `'section'`.
  * @evidence contracts/testing.md#independent-expectations The expected single refusal is authored from the aggregate contract that a target is refused because it is not a selected item, not because it has descendants: the h2 is both an item and a scope here, so citing it stays legal while the unselected document is refused.
  * @evidence contracts/testing.md#distinguishing-cases The h2 that also contains a selected h3 (must stay accepted) beside the document citation (must be refused) separates the selection-based rule from a descendant-based one; the same-reference default-selector case is owned by a sibling entry.
- * @evidence contracts/testing.md#execution-ownership TestChecklistJudgesAnAggregateBySelectionRatherThanByDescendants is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestChecklistJudgesAnAggregateBySelectionRatherThanByDescendants is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestChecklistJudgesAnAggregateBySelectionRatherThanByDescendants(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

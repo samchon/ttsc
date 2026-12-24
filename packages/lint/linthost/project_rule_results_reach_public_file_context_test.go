@@ -25,6 +25,7 @@ type projectResultFileRuleTestDouble struct {
   check            func(*publicrule.Context)
   scope            publicrule.FileCacheScope
   needsTypeChecker bool
+  format           bool
 }
 
 func (r projectResultFileRuleTestDouble) Name() string { return r.name }
@@ -62,6 +63,9 @@ func installProjectResultFileRuleTestDouble(t *testing.T, fileRule projectResult
   }
   previous, existed := registered.rules[fileRule.name]
   registered.rules[fileRule.name] = newContributorAdapter(metadata)
+  if fileRule.format {
+    registered.rules[fileRule.name] = formatContributorAdapter{newContributorAdapter(metadata)}
+  }
   t.Cleanup(func() {
     if existed {
       registered.rules[fileRule.name] = previous

@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { isOutsideRelativePath } from "../../compiler/internal/isOutsideRelativePath";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { normalizeCompilerEnumValue } from "../../flags/normalizeCompilerEnumValue";
 import { readCompilerOptionValues } from "../../flags/readCompilerOptionValues";
@@ -55,14 +56,15 @@ export function resolveSingleFileOutput(
 
   if (options.cliOutDir) {
     const relative = path.relative(options.cwd, options.file);
-    const jsRelative = isOutsideSingleFileLayout(relative)
+    const jsRelative = isOutsideRelativePath(relative)
       ? jsBasename
       : relative.slice(0, relative.length - path.extname(relative).length) +
         extension;
     return path.resolve(options.cwd, options.cliOutDir, jsRelative);
   }
 
-  if (project?.outDir !== undefined) {
+  // `--outDir null` clears the configured directory.
+  if (project?.outDir !== undefined && forwarded.get("outDir") !== null) {
     // The project resolves to its physical directory, while the file is spelled
     // as the cwd reaches it. Related as spelled through a link, the file lies
     // outside `rootDir` and its mirrored place is lost, so both are related as
@@ -71,7 +73,7 @@ export function resolveSingleFileOutput(
       resolvePhysicalPath(project.rootDir),
       resolvePhysicalPath(options.file),
     );
-    if (fromRoot !== "" && !isOutsideSingleFileLayout(fromRoot)) {
+    if (fromRoot !== "" && !isOutsideRelativePath(fromRoot)) {
       const jsRelative =
         fromRoot.slice(0, fromRoot.length - path.extname(fromRoot).length) +
         extension;
@@ -116,14 +118,6 @@ function readProjectSettings(
   } catch {
     return null;
   }
-}
-
-function isOutsideSingleFileLayout(relative: string): boolean {
-  return (
-    relative === ".." ||
-    relative.startsWith(`..${path.sep}`) ||
-    path.isAbsolute(relative)
-  );
 }
 
 function singleFileJavaScriptExtension(

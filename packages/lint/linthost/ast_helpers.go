@@ -5,6 +5,7 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
   "github.com/samchon/ttsc/packages/lint/rule/astutil"
 )
@@ -118,32 +119,6 @@ func isTaggedTemplateElement(node *shimast.Node) bool {
   return tagged != nil && tagged.Template == template
 }
 
-// isInsideTaggedTemplate reports whether a whole-template node — a
-// `KindNoSubstitutionTemplateLiteral` or a `KindTemplateExpression` — sits
-// anywhere inside a TaggedTemplateExpression, walking up to three ancestors so
-// a template reached through a substitution span also answers true. Unlike the
-// precise `isTaggedTemplateElement`, which asks only whether a template token's
-// OWN enclosing template is tagged, this treats any enclosing tag as tainting.
-// Used by `typescript/no-unnecessary-template-expression`.
-func isInsideTaggedTemplate(node *shimast.Node) bool {
-  if node == nil || node.Parent == nil {
-    return false
-  }
-  parent := node.Parent
-  if parent.Kind == shimast.KindTaggedTemplateExpression {
-    return true
-  }
-  // Walk up at most two more hops to reach the TaggedTemplateExpression
-  // for the spans family.
-  for i := 0; i < 2 && parent.Parent != nil; i++ {
-    parent = parent.Parent
-    if parent.Kind == shimast.KindTaggedTemplateExpression {
-      return true
-    }
-  }
-  return false
-}
-
 // hasCommentBetween reports whether a comment begins anywhere in the source
 // range [from, to). Fixers whose TextEdit keeps only part of the replaced
 // span use it on the discarded sub-ranges: a comment there would be silently
@@ -211,6 +186,30 @@ func stripParens(node *shimast.Node) *shimast.Node {
     node = next.Expression
   }
   return node
+}
+
+// yieldsPrimitive reports whether the syntax of an expression alone tells that
+// its value is a primitive, so no type is needed to know it is no object.
+func yieldsPrimitive(node *shimast.Node) bool {
+  node = stripParens(node)
+  switch node.Kind {
+  case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral, shimast.KindTemplateExpression,
+    shimast.KindNumericLiteral, shimast.KindBigIntLiteral, shimast.KindTrueKeyword, shimast.KindFalseKeyword,
+    shimast.KindNullKeyword, shimast.KindPrefixUnaryExpression, shimast.KindPostfixUnaryExpression,
+    shimast.KindTypeOfExpression, shimast.KindVoidExpression, shimast.KindDeleteExpression:
+    return true
+  case shimast.KindBinaryExpression:
+    operator := node.AsBinaryExpression().OperatorToken.Kind
+    switch operator {
+    case shimast.KindInKeyword, shimast.KindInstanceOfKeyword, shimast.KindPlusToken, shimast.KindMinusToken,
+      shimast.KindAsteriskToken, shimast.KindAsteriskAsteriskToken, shimast.KindSlashToken, shimast.KindPercentToken,
+      shimast.KindAmpersandToken, shimast.KindBarToken, shimast.KindCaretToken, shimast.KindLessThanLessThanToken,
+      shimast.KindGreaterThanGreaterThanToken, shimast.KindGreaterThanGreaterThanGreaterThanToken:
+      return true
+    }
+    return isComparisonOperator(operator)
+  }
+  return false
 }
 
 // sameReferenceExpression reports whether two expressions denote the same
@@ -328,6 +327,68 @@ func referenceMemberParts(node *shimast.Node) (referenceMember, bool) {
   }
 }
 
+// constantInitializer returns what the `const` that the identifier reads was set
+// to, or nil.
+func constantInitializer(ctx *Context, identifier *shimast.Node) *shimast.Node {
+  binding := lexicalScopesOf(ctx, identifier).bindingOf(identifier)
+  if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
+    return nil
+  }
+  declaration := binding.declaration.AsVariableDeclaration()
+  if declaration.Name() != binding.name || !shimast.IsConst(binding.declaration.Parent) {
+    return nil
+  }
+  return declaration.Initializer
+}
+
+// staticPropertyName returns the key that a property name declares, and whether
+// the syntax alone tells it: `a`, `"a"` and `["a"]` declare one key, `[a]` and
+// `#a` none.
+func staticPropertyName(name *shimast.Node) (string, bool) {
+  if name == nil {
+    return "", false
+  }
+  switch name.Kind {
+  case shimast.KindIdentifier:
+    return identifierText(name), true
+  case shimast.KindComputedPropertyName:
+    return referenceStaticPropertyKey(name.Expression())
+  }
+  return referenceStaticPropertyKey(name)
+}
+
+// namesKey reports whether name declares the key.
+func namesKey(name *shimast.Node, key string) bool {
+  text, known := staticPropertyName(name)
+  return known && text == key
+}
+
+// objectProperty returns the first property of an object literal that declares
+// the key, or nil.
+func objectProperty(object *shimast.Node, key string) *shimast.Node {
+  if object == nil || object.Kind != shimast.KindObjectLiteralExpression {
+    return nil
+  }
+  for _, property := range object.AsObjectLiteralExpression().Properties.Nodes {
+    if namesKey(property.Name(), key) {
+      return property
+    }
+  }
+  return nil
+}
+
+// objectPropertyValue returns the value that an object literal spells for the
+// key, or nil. A shorthand, a method and an accessor spell none.
+func objectPropertyValue(object *shimast.Node, key string) *shimast.Node {
+  property := objectProperty(object, key)
+  if property == nil || property.Kind != shimast.KindPropertyAssignment {
+    return nil
+  }
+  return stripParens(property.AsPropertyAssignment().Initializer)
+}
+
+// referenceStaticPropertyKey returns the property key that an expression in
+// brackets evaluates to, and whether the syntax alone tells it.
 func referenceStaticPropertyKey(node *shimast.Node) (string, bool) {
   node = unwrapReferenceExpression(node)
   if node == nil {
@@ -489,16 +550,19 @@ func numericLiteralText(node *shimast.Node) string {
 }
 
 // stringLiteralText returns the value of a string-shaped literal:
-// StringLiteral or NoSubstitutionTemplateLiteral.
+// StringLiteral or NoSubstitutionTemplateLiteral. The parser leaves the entities
+// in the string of a JSX attribute, which are decoded here as the compiler does.
 func stringLiteralText(node *shimast.Node) string {
   if node == nil {
     return ""
   }
   switch node.Kind {
   case shimast.KindStringLiteral:
-    if lit := node.AsStringLiteral(); lit != nil {
-      return lit.Text
+    text := node.AsStringLiteral().Text
+    if node.Parent != nil && node.Parent.Kind == shimast.KindJsxAttribute {
+      return shimcompiler.DecodeJsxEntities(text)
     }
+    return text
   case shimast.KindNoSubstitutionTemplateLiteral:
     if lit := node.AsNoSubstitutionTemplateLiteral(); lit != nil {
       return lit.Text
@@ -507,7 +571,11 @@ func stringLiteralText(node *shimast.Node) string {
   return ""
 }
 
-// walkDescendants visits node and every child below it, depth-first.
+// walkDescendants visits node and every child the code below it spells,
+// depth-first. It leaves out what the parser copied from a JSDoc comment, as
+// the engine does for built-in rules: a finding there blames a comment, and a
+// fix would rewrite it. A search for the uses of a name takes
+// walkDescendantsWithJSDoc.
 //
 // The naive recursive shape `node.ForEachChild(func(child) bool {
 // walkDescendants(child, visit); return false })` allocates one
@@ -526,9 +594,21 @@ func walkDescendants(node *shimast.Node, visit func(*shimast.Node)) {
   w.walk(node)
 }
 
+// walkDescendantsWithJSDoc visits node and every child below it, also the types
+// of JSDoc comments, which use the names of the code.
+func walkDescendantsWithJSDoc(node *shimast.Node, visit func(*shimast.Node)) {
+  if node == nil {
+    return
+  }
+  w := &descendantsWalker{visit: visit, jsdoc: true}
+  w.childCB = w.visitChild
+  w.walk(node)
+}
+
 type descendantsWalker struct {
   visit   func(*shimast.Node)
   childCB func(*shimast.Node) bool
+  jsdoc   bool
 }
 
 func (w *descendantsWalker) walk(node *shimast.Node) {
@@ -540,7 +620,9 @@ func (w *descendantsWalker) walk(node *shimast.Node) {
 }
 
 func (w *descendantsWalker) visitChild(child *shimast.Node) bool {
-  w.walk(child)
+  if w.jsdoc || !isJSDocGraft(child) {
+    w.walk(child)
+  }
   return false
 }
 
@@ -566,7 +648,11 @@ func assignmentTargetIdentifiers(node *shimast.Node) []*shimast.Node {
     return []*shimast.Node{node}
   }
   var identifiers []*shimast.Node
-  collectAssignmentTargetIdentifiers(node, &identifiers)
+  forEachAssignmentTarget(node, func(target *shimast.Node) {
+    if target.Kind == shimast.KindIdentifier {
+      identifiers = append(identifiers, target)
+    }
+  })
   return identifiers
 }
 
@@ -647,22 +733,6 @@ func writeTargetIdentifiers(node *shimast.Node) []*shimast.Node {
   return nil
 }
 
-// assignmentTargetNames is the text-only projection used by rules that do not
-// need binding identity.
-func assignmentTargetNames(node *shimast.Node) []string {
-  identifiers := assignmentTargetIdentifiers(node)
-  if len(identifiers) == 0 {
-    return nil
-  }
-  names := make([]string, 0, len(identifiers))
-  for _, identifier := range identifiers {
-    if name := identifierText(identifier); name != "" {
-      names = append(names, name)
-    }
-  }
-  return names
-}
-
 // isDestructuringAssignmentTarget reports whether node belongs to the left
 // side of a destructuring assignment. TypeScript-Go represents those targets
 // as array/object literal expressions rather than binding-pattern nodes.
@@ -721,72 +791,42 @@ func isDestructuringAssignmentTarget(node *shimast.Node) bool {
   return false
 }
 
-// collectAssignmentTargetIdentifiers appends to `identifiers` every identifier in a
-// destructuring-assignment target. It descends only through write-target
-// positions so reads (object property keys, computed-member expressions)
-// never count as reassignments.
-func collectAssignmentTargetIdentifiers(node *shimast.Node, identifiers *[]*shimast.Node) {
+// forEachAssignmentTarget visits every reference that an assignment target
+// writes: the identifiers and members at the ends of a destructuring pattern, or
+// the target itself. It descends only through write-target positions, so a
+// property key, a computed member or a default value is never visited.
+func forEachAssignmentTarget(node *shimast.Node, visit func(*shimast.Node)) {
+  node = unwrapReferenceExpression(node)
   if node == nil {
     return
   }
   switch node.Kind {
-  case shimast.KindIdentifier:
-    *identifiers = append(*identifiers, node)
-  case shimast.KindParenthesizedExpression:
-    collectAssignmentTargetIdentifiers(stripParens(node), identifiers)
-  case shimast.KindNonNullExpression:
-    if expression := node.AsNonNullExpression(); expression != nil {
-      collectAssignmentTargetIdentifiers(expression.Expression, identifiers)
-    }
-  case shimast.KindAsExpression:
-    if expression := node.AsAsExpression(); expression != nil {
-      collectAssignmentTargetIdentifiers(expression.Expression, identifiers)
-    }
-  case shimast.KindTypeAssertionExpression:
-    if expression := node.AsTypeAssertion(); expression != nil {
-      collectAssignmentTargetIdentifiers(expression.Expression, identifiers)
-    }
-  case shimast.KindSatisfiesExpression:
-    if expression := node.AsSatisfiesExpression(); expression != nil {
-      collectAssignmentTargetIdentifiers(expression.Expression, identifiers)
-    }
+  case shimast.KindIdentifier, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+    visit(node)
   case shimast.KindArrayLiteralExpression:
-    if arr := node.AsArrayLiteralExpression(); arr != nil && arr.Elements != nil {
-      for _, el := range arr.Elements.Nodes {
-        collectAssignmentTargetIdentifiers(el, identifiers)
-      }
+    for _, element := range node.AsArrayLiteralExpression().Elements.Nodes {
+      forEachAssignmentTarget(element, visit)
     }
   case shimast.KindObjectLiteralExpression:
-    if obj := node.AsObjectLiteralExpression(); obj != nil && obj.Properties != nil {
-      for _, prop := range obj.Properties.Nodes {
-        collectAssignmentTargetIdentifiers(prop, identifiers)
-      }
+    for _, property := range node.AsObjectLiteralExpression().Properties.Nodes {
+      forEachAssignmentTarget(property, visit)
     }
   case shimast.KindSpreadElement:
-    if spread := node.AsSpreadElement(); spread != nil {
-      collectAssignmentTargetIdentifiers(spread.Expression, identifiers)
-    }
+    forEachAssignmentTarget(node.AsSpreadElement().Expression, visit)
   case shimast.KindSpreadAssignment:
-    if spread := node.AsSpreadAssignment(); spread != nil {
-      collectAssignmentTargetIdentifiers(spread.Expression, identifiers)
-    }
+    forEachAssignmentTarget(node.AsSpreadAssignment().Expression, visit)
   case shimast.KindShorthandPropertyAssignment:
-    // `{a}` and `{a = 1}` — the property name is the write target; any
-    // ObjectAssignmentInitializer is a default value, not a target.
-    if short := node.AsShorthandPropertyAssignment(); short != nil {
-      collectAssignmentTargetIdentifiers(short.Name(), identifiers)
-    }
+    // `{a}` and `{a = 1}`: the property name is the write target, and an
+    // ObjectAssignmentInitializer is a default value.
+    forEachAssignmentTarget(node.AsShorthandPropertyAssignment().Name(), visit)
   case shimast.KindPropertyAssignment:
-    // `{key: target}` — only the value (initializer) is written to.
-    if assignment := node.AsPropertyAssignment(); assignment != nil {
-      collectAssignmentTargetIdentifiers(assignment.Initializer, identifiers)
-    }
+    // `{key: target}`: only the value is written to.
+    forEachAssignmentTarget(node.AsPropertyAssignment().Initializer, visit)
   case shimast.KindBinaryExpression:
     // A default inside a pattern (`[a = 1]`, `{key: a = 1}`) parses as an
     // `=` BinaryExpression; only its left side is the write target.
-    if expr := node.AsBinaryExpression(); expr != nil &&
-      expr.OperatorToken != nil && expr.OperatorToken.Kind == shimast.KindEqualsToken {
-      collectAssignmentTargetIdentifiers(expr.Left, identifiers)
+    if expression := node.AsBinaryExpression(); expression.OperatorToken.Kind == shimast.KindEqualsToken {
+      forEachAssignmentTarget(expression.Left, visit)
     }
   }
 }

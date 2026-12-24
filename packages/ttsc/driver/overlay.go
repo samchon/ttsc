@@ -95,6 +95,27 @@ func (o *OverlayFS) Unset(path string) {
   delete(o.overrides, o.key(path))
 }
 
+// Renew forgets what the inner filesystem remembers about files, directories
+// and links, so the next questions reach the disk. A resident host calls it
+// before it builds a Program that must find what was created, deleted or
+// relinked since the last one. Overrides stay. An inner filesystem that
+// DefaultFS did not build remembers nothing this overlay knows of, and is left
+// alone.
+//
+// @evidence contracts/common.md#principled-implementation The metadata cache never expires, so clearing it between two generations is how TypeScript-Go's own build watch follows the disk.
+// @evidence contracts/common.md#clear-and-simple-design One call reaches the cache that DefaultFS keeps below the library adapter.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No path is guessed to have moved and no answer is patched.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the caller, what stays and the filesystems it does not affect.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Clearing in-memory answers performs no native operation.
+// @evidence contracts/performance.md#efficient-algorithms Clearing replaces the cache's maps; later questions ask the disk once each.
+// @evidence contracts/performance.md#reuse-equivalent-work Answers are kept until a caller that builds a Program withdraws them.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The forgotten answers are released.
+func (o *OverlayFS) Renew() {
+  if inner, ok := o.FS.(renewableFS); ok {
+    inner.metadata.ClearCache()
+  }
+}
+
 // ReadFile uses an override when present, including an empty string, otherwise
 // delegates the read and its success flag to the inner filesystem.
 //

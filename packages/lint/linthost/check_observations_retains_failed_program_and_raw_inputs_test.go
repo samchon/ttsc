@@ -59,7 +59,7 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   source := []byte(`import { dependency } from "./dependency"; const value: number = "wrong"; export { value, dependency };`)
   write("index.ts", source)
   write("dependency.ts", []byte(`export const dependency = 1;`))
-  write("tsconfig.json", []byte(`{"compilerOptions":{"strict":true,"noEmit":true},"files":["index.ts"]}`))
+  write("tsconfig.json", []byte(`{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true,"noEmit":true},"files":["index.ts"]}`))
   config := append([]byte{0xef, 0xbb, 0xbf}, []byte(`{"rules":{}}`)...)
   write("lint.config.json", config)
   output := filepath.Join(root, "check.json")
@@ -259,6 +259,23 @@ func TestCheckObservationsRetainsFailedProgramAndRawInputs(t *testing.T) {
   if !prog.inputReader.incomplete {
     t.Fatal("topology-only contributor gained input proof")
   }
+
+  // One path whose answers contradict each other is left out, and the rest is
+  // no complete proof any more.
+  holds := func(observations map[string]transformInputObservation) bool {
+    _, held := observations[document]
+    return held
+  }
+  before, complete := prog.compilerObservations()
+  if !complete || !holds(before) {
+    t.Fatalf("the observations before a contradiction: complete = %t, document = %t", complete, holds(before))
+  }
+  prog.inputObserver.observe(document, observedInput{proof: transformInputObservation{FileExists: boolPointer(false)}})
+  after, complete := prog.compilerObservations()
+  if complete || holds(after) || len(after) != len(before)-1 {
+    t.Fatalf("the observations after a contradiction: complete = %t, document = %t, %d of %d paths", complete, holds(after), len(after), len(before))
+  }
+
   write("index.ts", []byte("const value: number = 1; export { value };"))
   prog.applyChange(filepath.Join(root, "index.ts"))
   if prog.inputObserver != nil || prog.checkGraph() != nil {

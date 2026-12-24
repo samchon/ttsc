@@ -38,8 +38,20 @@ import fs from "node:fs";
  */
 export function traceNativeIncarnation(
   pid: number | undefined,
+  /** The observing process and the proc view it reads. */
+  host: {
+    platform: NodeJS.Platform;
+    pid: number;
+    proc: string;
+    readlink: (file: string) => string;
+  } = {
+    platform: process.platform,
+    pid: process.pid,
+    proc: "/proc",
+    readlink: (file) => fs.readlinkSync(file),
+  },
 ): Record<string, unknown> {
-  if (process.platform !== "linux" || pid === undefined) {
+  if (host.platform !== "linux" || pid === undefined) {
     return { outcome: "unavailable", pid: pid ?? null };
   }
   const readText = (file: string): string => {
@@ -65,10 +77,10 @@ export function traceNativeIncarnation(
     }
   };
   const readView = () => {
-    const proc = fs.statSync("/proc", { bigint: true });
-    const bootId = readText("/proc/sys/kernel/random/boot_id").trim();
-    const pidNamespace = fs.readlinkSync("/proc/self/ns/pid");
-    const mountNamespace = fs.readlinkSync("/proc/self/ns/mnt");
+    const proc = fs.statSync(host.proc, { bigint: true });
+    const bootId = readText(`${host.proc}/sys/kernel/random/boot_id`).trim();
+    const pidNamespace = host.readlink(`${host.proc}/self/ns/pid`);
+    const mountNamespace = host.readlink(`${host.proc}/self/ns/mnt`);
     if (
       !bootId ||
       !/^pid:\[[0-9]+\]$/.test(pidNamespace) ||
@@ -85,7 +97,7 @@ export function traceNativeIncarnation(
     };
   };
   const readChild = () => {
-    const text = readText(`/proc/${pid}/stat`);
+    const text = readText(`${host.proc}/${pid}/stat`);
     const end = text.lastIndexOf(")");
     if (!text.startsWith(`${pid} (`) || end < 0) {
       throw new Error("invalid-proc-record");
@@ -117,8 +129,8 @@ export function traceNativeIncarnation(
     if (
       JSON.stringify(before) !== JSON.stringify(after) ||
       first.startTicks !== second.startTicks ||
-      first.parentPid !== String(process.pid) ||
-      second.parentPid !== String(process.pid)
+      first.parentPid !== String(host.pid) ||
+      second.parentPid !== String(host.pid)
     ) {
       return { outcome: "unstable", pid };
     }

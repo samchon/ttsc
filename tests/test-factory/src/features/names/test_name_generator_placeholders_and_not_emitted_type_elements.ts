@@ -5,6 +5,7 @@ import factory, {
   SyntaxKind,
   TsPrinter,
   type TypeElement,
+  addSyntheticLeadingComment,
 } from "../../../../../packages/factory/src/index";
 import { print } from "../../internal/helpers";
 import { parseClean } from "../../internal/oracle";
@@ -175,6 +176,21 @@ export const test_name_generator_placeholders_and_not_emitted_type_elements =
         c.names,
       );
     }
+
+    TestValidator.equals(
+      "a last placeholder that prints a comment takes no separator",
+      print(
+        f.createInterfaceDeclaration(undefined, "I", undefined, undefined, [
+          a,
+          addSyntheticLeadingComment(
+            slot(),
+            SyntaxKind.MultiLineCommentTrivia,
+            " c ",
+          ),
+        ]),
+      ),
+      "interface I {\n  a: string;\n  /* c */\n}",
+    );
 
     const long = (length: number, kind: SyntaxKind) =>
       member("a".repeat(length), kind);

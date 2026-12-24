@@ -127,14 +127,33 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
   s.projectInputsMu.RLock()
   selection := s.selection
   s.projectInputsMu.RUnlock()
-  if len(selection.rawFiles) == 0 && len(selection.rawDirectories) == 0 && len(selection.workspaceFiles) == 0 {
+  binaries := s.pluginBinaries()
+  if len(selection.rawFiles) == 0 && len(selection.rawDirectories) == 0 &&
+    len(selection.workspaceFiles) == 0 && len(selection.compilerFiles) == 0 &&
+    len(binaries) == 0 {
     return nil
   }
   // A mutable SDK can have many witnesses. Check every entry before startup,
   // then rotate through a fixed number per live poll.
   index := 0
+  replacement := ""
+  removed := false
   return func() bool {
+    // Only a launcher builds a removed plugin binary again. Two polls in a row
+    // tell a removal from a replacement, and without a compiler the next
+    // session could not start (samchon/ttsc#2875).
+    before := removed
+    removed = anyRemoved(binaries) && selection.compilerStands()
+    if removed && before {
+      return false
+    }
     if !selection.rawSelectionCurrent() {
+      return false
+    }
+    // Two polls that agree show an install that has finished writing.
+    previous := replacement
+    replacement = selection.compilerReplacement()
+    if replacement != "" && replacement == previous {
       return false
     }
     for range min(len(selection.workspaceFiles), 512) {
@@ -158,20 +177,11 @@ func (s *NativePluginSource) polledPluginSelectionCheck() func() bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Membership follows declared populations rather than assumed contributor extensions.
 // @evidence contracts/common.md#meaningful-documentation Native prose states declared dependency membership, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Exact keys use native realpath/ancestor fallback and preserve unobserved Windows case distinctions. Glob routing uses owning-directory flags when known and broadens unknown sensitivity; that policy is separate from permission to merge physical identities. Non-Windows globs use case-sensitive normalized spelling without certifying mount-specific case behavior.
-// @evidence contracts/performance.md#efficient-algorithms Exact entries precede globs, but native candidate/file/pattern identity and path-byte work are repeated while holding the snapshot read lock. Component recursion memoizes up to pattern-by-candidate index pairs and consumes recursive depth; each segment allocates rune arrays plus an O(N) DP row for O(MN) rune comparisons. There is no independent input/DP budget, and native IO can block beyond those processing counts.
+// @evidence contracts/performance.md#efficient-algorithms Exact entries precede globs, and each native identity is asked once after the snapshot read lock is released. A batch shares one projectInputView, so its URIs share the declarations' identities. Component recursion memoizes up to pattern-by-candidate index pairs and consumes recursive depth; each segment allocates rune arrays plus an O(N) DP row for O(MN) rune comparisons. There is no independent input/DP budget, and native IO can block beyond those processing counts.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Native identity may change across calls without an immutable filesystem epoch.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Query path/rune/DP/memo state grows with declaration and path dimensions without an independent cap, then becomes reclaimable. Windows identity helpers acquire read-attribute handles and defer CloseHandle with errors ignored. The method keeps no queried-URI history, owns no producer process and adds no native-query deadline.
 func (s *NativePluginSource) ProjectInputMatchesURI(uri string) bool {
-  if s == nil {
-    return false
-  }
-  location, ok := filePathFromURI(uri)
-  if !ok {
-    return false
-  }
-  s.projectInputsMu.RLock()
-  defer s.projectInputsMu.RUnlock()
-  return projectInputSnapshotMatchesCandidate(s.projectInputs, location)
+  return s != nil && s.projectInputView().ProjectInputMatchesURI(uri)
 }
 
 // ProjectInputReloadMatchesURI reports whether uri names an exact reload file,
@@ -195,26 +205,22 @@ func (s *NativePluginSource) ProjectInputReloadMatchesURI(uri string) bool {
   if !ok {
     return false
   }
-  candidate := realProjectInputPath(location)
-  candidateEntry := realProjectInputEntryPath(location)
-  candidateKey := projectInputPathKey(candidate)
-  candidateEntryKey := projectInputPathKey(candidateEntry)
-  s.projectInputsMu.RLock()
-  defer s.projectInputsMu.RUnlock()
-  for _, file := range s.projectInputs.ReloadFiles {
+  snapshot, _ := s.reloadInputs()
+  probes := newProjectInputProbes()
+  candidateEntry := probes.realEntryPath(location)
+  candidateKey := probes.pathKey(probes.realPath(location))
+  candidateEntryKey := probes.pathKey(candidateEntry)
+  for _, file := range snapshot.ReloadFiles {
     // The candidate is resolved physically, so the declaration has to be too;
     // a Windows short component or a symlinked ancestor otherwise never matches.
-    fileKey := projectInputPathKey(realProjectInputPath(file))
+    fileKey := probes.pathKey(probes.realPath(file))
     if fileKey == candidateKey || fileKey == candidateEntryKey {
       return true
     }
   }
-  for _, directory := range s.projectInputs.ReloadDirectories {
-    if projectInputPathKey(realProjectInputEntryPath(directory)) ==
-      candidateEntryKey {
-      return true
-    }
-    if projectInputDirectoryContainsImmediate(directory, candidateEntry) {
+  for _, directory := range snapshot.ReloadDirectories {
+    if probes.pathKey(probes.realEntryPath(directory)) == candidateEntryKey ||
+      probes.containsImmediate(directory, candidateEntry) {
       return true
     }
   }
@@ -243,67 +249,7 @@ func (s *NativePluginSource) ProjectInputReloadMatchesChange(
   uri string,
   changeType *int,
 ) bool {
-  if s == nil {
-    return false
-  }
-  location, ok := filePathFromURI(uri)
-  if !ok {
-    return false
-  }
-  candidate := realProjectInputPath(location)
-  candidateEntry := realProjectInputEntryPath(location)
-  candidateKey := projectInputPathKey(candidate)
-  candidateEntryKey := projectInputPathKey(candidateEntry)
-  snapshot, selection := s.reloadInputs()
-  // What the plugin selection was loaded from is a reload input too.
-  if selection.matchesChange(location) {
-    return true
-  }
-  for _, file := range snapshot.ReloadFiles {
-    // The candidate is resolved physically, so the declaration has to be too;
-    // a Windows short component or a symlinked ancestor otherwise never matches.
-    fileKey := projectInputPathKey(realProjectInputPath(file))
-    if fileKey == candidateKey || fileKey == candidateEntryKey {
-      return true
-    }
-  }
-  matched := false
-  for _, directory := range snapshot.ReloadDirectories {
-    if projectInputPathKey(realProjectInputEntryPath(directory)) ==
-      candidateEntryKey {
-      return true
-    }
-    if !projectInputDirectoryContainsImmediate(directory, candidateEntry) {
-      continue
-    }
-    key := projectInputPathKey(directory)
-    // The digest map is keyed by the declared spelling, so that lookup keeps
-    // it. The identity comparison is against a physically resolved candidate
-    // and has to resolve too, or a directory recreated with identical topology
-    // under an aliased spelling would fall through to the digest compare and
-    // report no change at all.
-    if projectInputPathKey(realProjectInputPath(directory)) ==
-      candidateEntryKey {
-      return true
-    }
-    // A glob root appearing immediately inside a resolution directory is a
-    // data-population transition, not a plugin-selection transition. The data
-    // watcher already reports it and invalidates the Program in the resident
-    // process. Only a root strictly below this directory can explain away its
-    // digest delta; a glob rooted on or above the directory cannot.
-    if projectInputGlobExemptsReloadEntry(
-      snapshot,
-      directory,
-      candidate,
-    ) {
-      continue
-    }
-    if projectInputReloadDirectoryDigest(directory, snapshot.ReloadDirectoryEntries[key]) !=
-      snapshot.ReloadDirectoryDigests[key] {
-      matched = true
-    }
-  }
-  return matched
+  return s != nil && s.projectInputView().ProjectInputReloadMatchesChange(uri, changeType)
 }
 
 // ProjectInputOwnersForURI returns the stable plugin keys whose latest
@@ -317,58 +263,14 @@ func (s *NativePluginSource) ProjectInputReloadMatchesChange(
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Owners follow actual contributor declarations, not filename-to-plugin guesses.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains why ownership survives flattened client registration, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation URI decoding and native helpers observe realpath/owning-directory flags when possible. Lexical fallback and unknown-case glob broadening are conservative notification policies, not authenticated physical snapshot ownership.
-// @evidence contracts/performance.md#efficient-algorithms Transport traversal hashes binary/context-mode key bytes and tests retained records without rerunning producers. Each record repeats candidate/declaration native identity work and glob memo/rune/DP processing under the read lock, with costs depending on path text, component counts and segment lengths rather than producer count alone.
+// @evidence contracts/performance.md#efficient-algorithms Transport traversal hashes binary/context-mode key bytes and tests retained records without rerunning producers. Records share each candidate and declaration identity through one projectInputView, outside the read lock; glob memo/rune/DP processing repeats per record, with costs depending on path text, component counts and segment lengths rather than producer count alone.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Native membership has no immutable epoch permitting cross-call memoization.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Local transport/routing/path/DP state and returned key storage grow with descriptors and declaration dimensions without a separate cap. Windows read-attribute handles are deferred-closed with errors ignored; no query deadline or producer process is owned here. Returned strings transfer to callers and no queried-URI history is retained by this method.
 func (s *NativePluginSource) ProjectInputOwnersForURI(uri string) []string {
   if s == nil {
     return nil
   }
-  location, ok := filePathFromURI(uri)
-  if !ok {
-    return nil
-  }
-  s.projectInputsMu.RLock()
-  defer s.projectInputsMu.RUnlock()
-  owners := []string{}
-  for _, plugin := range selectPluginTransports(
-    s.plugins,
-    nil,
-    s.projectContextJSON,
-  ) {
-    key := pluginKey(plugin, s.projectContextJSON)
-    record, ok := s.pluginProjectInputs[key]
-    if !ok || !projectInputSnapshotMatchesCandidate(record.snapshot, location) {
-      continue
-    }
-    owners = append(owners, key)
-  }
-  return owners
-}
-
-// projectInputSnapshotMatchesCandidate compares each declaration and candidate
-// in one filesystem identity domain.
-//
-// An editor URI may use a Windows short component or a symlinked ancestor such
-// as macOS `/var`. Exact files resolve both spellings physically. Glob matching
-// additionally retains the candidate path so Windows can apply the semantics
-// of the directory that owns each matched segment.
-func projectInputSnapshotMatchesCandidate(
-  snapshot LSPProjectInputSnapshot,
-  candidate string,
-) bool {
-  candidateKey := projectInputPathKey(realProjectInputPath(candidate))
-  for _, file := range snapshot.Files {
-    if projectInputPathKey(realProjectInputPath(file)) == candidateKey {
-      return true
-    }
-  }
-  for _, pattern := range snapshot.Globs {
-    if projectInputGlobMatchesCandidate(pattern, candidate) {
-      return true
-    }
-  }
-  return false
+  return s.projectInputView().ProjectInputOwnersForURI(uri)
 }
 
 // RefreshProjectInputs schedules a coalesced dependency rediscovery after a
@@ -379,7 +281,7 @@ func projectInputSnapshotMatchesCandidate(
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Refresh does not advance executable baselines to conceal selection changes.
 // @evidence contracts/common.md#meaningful-documentation Native prose states asynchronous discovery, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Normalization checks absolute native path syntax and selected-root key equality, using link/ancestor resolution and owning-directory flags when observable. Lexical fallback, unknown case and accepted digest markers remain observation limits rather than proof of physical capture.
-// @evidence contracts/performance.md#efficient-algorithms Each selected transport issues a direct project-inputs query, followed by JSON decoding, path-key/ancestor/case normalization, digest-map fallback searches and potentially selected file-byte/topology hashing. A changed store compares/preserves prior keys and rebuilds/deduplicates/sorts the full aggregate under its write lock, potentially once per producer; observer/log/trace IO add their own costs.
+// @evidence contracts/performance.md#efficient-algorithms Each selected transport asks its resident host for project-inputs, or a one-shot command without one, followed by JSON decoding, path-key/ancestor/case normalization, digest-map fallback searches and potentially selected file-byte/topology hashing. A changed store compares/preserves prior keys and rebuilds/deduplicates/sorts the full aggregate under its write lock, potentially once per producer; observer/log/trace IO add their own costs.
 // @evidence contracts/performance.md#reuse-equivalent-work Notifications share one active cycle and one rerun; flattened accepted snapshots serve matching and watcher consumers.
 // @evidence contracts/performance.md#bound-retention-and-release-resources One active worker and one queued rerun bound simultaneous scheduling, not total cycles or native runtime. Per-command response caps do not independently bound normalized/retained aggregate entries, path bytes or last-good age. File/Windows normalization probes are deferred-closed with errors ignored; Close requests process cancellation and rejects schedules without joining the running refresh/observer or clearing retained snapshots, and no computation deadline is imposed here.
 func (s *NativePluginSource) RefreshProjectInputs() {
@@ -874,67 +776,6 @@ func projectInputSnapshotsEqual(
     }
   }
   return true
-}
-
-func projectInputDirectoryContainsImmediate(
-  directory string,
-  candidate string,
-) bool {
-  // Both operands are resolved physically before they are compared. Callers
-  // pass a candidate that already went through that resolution, so leaving the
-  // declared directory lexical would never match it under a Windows short
-  // component or a symlinked ancestor.
-  resolvedDirectory := realProjectInputPath(directory)
-  relative, within := projectInputPathIdentityRelative(
-    resolvedDirectory,
-    candidate,
-  )
-  return within && !strings.Contains(relative, "/")
-}
-
-func projectInputGlobExemptsReloadEntry(
-  snapshot LSPProjectInputSnapshot,
-  directory string,
-  candidate string,
-) bool {
-  resolvedDirectory := realProjectInputPath(directory)
-  directoryKey := projectInputPathKey(resolvedDirectory)
-  for _, pattern := range snapshot.Globs {
-    globRoot, _ := projectInputGlobRelativePattern(pattern)
-    resolvedGlobRoot := realProjectInputPath(globRoot)
-    if projectInputPathKey(resolvedGlobRoot) == directoryKey {
-      continue
-    }
-    if projectInputPathContains(resolvedDirectory, resolvedGlobRoot) &&
-      projectInputPathContains(resolvedGlobRoot, candidate) {
-      return true
-    }
-  }
-  return false
-}
-
-func projectInputPathContains(
-  directory string,
-  candidate string,
-) bool {
-  _, within := projectInputPathIdentityRelative(directory, candidate)
-  return within
-}
-
-func projectInputPathIdentityRelative(
-  directory string,
-  candidate string,
-) (string, bool) {
-  root := strings.TrimRight(projectInputPathKey(directory), "/")
-  location := strings.TrimRight(projectInputPathKey(candidate), "/")
-  if root == location {
-    return "", true
-  }
-  prefix := root + "/"
-  if !strings.HasPrefix(location, prefix) {
-    return "", false
-  }
-  return strings.TrimPrefix(location, prefix), true
 }
 
 func preserveProjectInputReloadFingerprints(

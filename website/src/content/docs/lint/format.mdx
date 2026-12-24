@@ -12,6 +12,20 @@ Set `format.severity` to `"warn"` or `"error"` to report these findings in `ttsc
 
 The rules cover specific syntax. A clean second run means the enabled rules have no more edits. It does not guarantee byte equality with Prettier or a hard line length limit.
 
+JSDoc comments keep their types as you wrote them. In JavaScript files the compiler reads those types as code, and the formatter still treats them as comment text.
+
+## Files with syntax errors
+
+`ttsc format` leaves a file with a syntax error unchanged, prints the error and exits with code 2. It still formats the other files. `ttsc fix` and the editor's fix and format commands leave such a file unchanged too.
+
+## When a rule fails
+
+Built-in format rules change only layout, commas, semicolons, parentheses and quotes. The import and export rules also reorder and merge declarations, and the JSDoc rule renames tags. If formatting changes anything else, `ttsc format` leaves the file unchanged, prints the rules and the first difference, and exits with code 2. It skips this check when a plugin adds a format rule.
+
+`ttsc fix` first applies the lint fixes of a file and then its configured formatting, with the same check. It reports a refused file in the same way.
+
+A format rule that panics is skipped for the rest of that file. `ttsc format` still writes the edits of the other rules, names the file and the rule, and exits with code 2.
+
 ## When formatting fails to converge
 
 If the tenth pass still writes files, `ttsc format` exits with code 2 and leaves the edits on disk.
@@ -68,7 +82,7 @@ Clause joining covers every clause body Prettier keeps on its header line: the `
 
 Continuation-keyword placement decides where `else`, `catch`, `finally`, and a do-loop's `while` sit relative to the clause before them, which is one decision read in two directions. The clause is a block, so the keyword shares its closing brace's line (`} else {`, `} catch (e) {`, `} finally {`, `} while (ready);`); the clause is not a block, so the keyword starts its own line at the statement's column (`if (a) x();` then `else y();`). A comment sitting between the clause and the keyword makes the pass abstain.
 
-`format.endOfLine` (`"lf"` by default, or `"crlf"`) sets the newline emitted by formatting passes, including import and export sorting. Set `"crlf"` to keep Windows line endings.
+`format.endOfLine` (`"lf"` by default, or `"crlf"`) sets the ending of every line in the file. Lines with the other ending are converted, also inside template literals, where JavaScript reads both as a line feed. Set `"crlf"` to keep Windows line endings.
 
 ### `format.severity`
 
@@ -84,7 +98,7 @@ format: { severity: "off" }
 
 Formatting is configured **only** through the `format` block. The `rules` map is for lint rules; format settings placed there are ignored. Turn a behavior off through its `format` key (for example `trailingComma: "none"`), not a `rules` entry.
 
-When no `format` block is present, VS Code format-on-save reads `editor.tabSize`, `editor.insertSpaces`, and `files.eol` from the nearest `.vscode/settings.json`. Top-level values apply first, matching combined language sections apply in source order, and an exact single-language section such as `[typescript]` takes precedence over combined sections such as `[javascript][typescript]`. A configured `format` block remains authoritative.
+When no `format` block is present, VS Code format-on-save reads `editor.tabSize`, `editor.insertSpaces`, and `files.eol` from the nearest `.vscode/settings.json`. Top-level values apply first, matching combined language sections apply in source order, and an exact single-language section such as `[typescript]` takes precedence over combined sections such as `[javascript][typescript]`. A value the formatter cannot use, such as a tab size of zero, is ignored. A configured `format` block remains authoritative.
 
 ## Individual format keys
 
@@ -106,7 +120,7 @@ Inner spaces in single-line braces. `true` (default) keeps the space inside obje
 
 ### `quoteProps`
 
-Quoting of object keys, class method names, and interface or type-literal members. `"as-needed"` (default) unquotes keys that are valid identifiers. `"consistent"` quotes every identifier key in an object when a sibling needs quotes. `"preserve"` leaves quoting untouched. ttsc deliberately keeps `"__proto__"` and non-ASCII identifier keys quoted: unlike Prettier, unquoting them can change runtime semantics or exceed ttsc's conservative identifier policy. Driven by `format.quoteProps`.
+Quoting of object keys, class method names, and interface or type-literal members. `"as-needed"` (default) unquotes keys that are valid identifiers. `"consistent"` quotes every identifier key in an object when a sibling needs quotes. `"preserve"` leaves quoting untouched. Unlike Prettier, ttsc keeps the quotes of non-ASCII identifier keys. A quoted type member also keeps them where the bare name would read as a construct signature or a modifier. Driven by `format.quoteProps`.
 
 ### `trailingComma`
 
@@ -127,7 +141,7 @@ The `order` array drives grouping. Each entry is a regular expression matched ag
 
 The default `order` is `["<BUILTIN_MODULES>", "<THIRD_PARTY_MODULES>", "^[.]"]`, with **no** blank lines between groups (add `""` entries to insert them). Named specifiers always sort. A block made entirely of erased `import type` declarations is grouped, sorted, and merged according to these options.
 
-Runtime-bearing declarations keep source order by default. Default, namespace, named, and bare imports can all evaluate their dependency modules, so changing their order can change program behavior. `unsafeSortRuntimeImports: true` explicitly permits grouping, sorting, and merging those declarations when every dependency in the block is order-independent. `combineTypeAndValue: true` folds a type-only import into a value import (`import { foo, type Bar } from "m"`) only under that unsafe opt-in. A merge that would produce invalid syntax, such as a type-only default alongside type-only named bindings (`import type D, { A } from "m"` is TS1363), is skipped. Autofixable.
+Runtime-bearing declarations keep source order by default. Default, namespace, named, and bare imports can all evaluate their dependency modules, so changing their order can change program behavior. `unsafeSortRuntimeImports: true` explicitly permits grouping, sorting, and merging those declarations when every dependency in the block is order-independent. `combineTypeAndValue: true` folds a type-only import into a value import (`import { foo, type Bar } from "m"`) only under that unsafe opt-in. A merge that would produce invalid syntax, such as a type-only default alongside type-only named bindings (`import type D, { A } from "m"` is TS1363), is skipped. So is a merge in which one local name stands for two different exports. Autofixable.
 
 ### `sortExports`
 
@@ -149,7 +163,7 @@ Both sorters move comments directly above statements and on the same line after 
 
 Handles:
 
-- Tag synonyms (`@return` → `@returns`, `@desc` → `@description`, ...).
+- Tag synonyms (`@return` → `@returns`, `@desc` → `@description`, ...). Markdown code, `@example` bodies and longer names such as `@return-type` keep their text.
 
 Tag sorting, `@param` column alignment, continuation-space normalization, and description wrapping are on the roadmap, not yet implemented.
 

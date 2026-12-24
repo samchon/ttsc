@@ -256,6 +256,7 @@ func (p *Program) EmitIncremental(buildInfoBytes []byte, writeFile shimcompiler.
     p.ParsedConfig,
     buildInfoBytes,
     shimcompiler.EmitOptions{WriteFile: wf},
+    filterDiagnostics,
   )
   return result, p.convertProgramDiagnostics(rawDiags), checked, nil
 }
@@ -288,6 +289,7 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
     rs = NewRewriteSet()
   }
   cursors := map[string]int{}
+  sources := p.rewrittenOutputs(rs)
   // Native emission may invoke this WriteFile callback concurrently under its
   // selected threading policy. Serialize the
   // whole callback body under wfMu: the `cursors` map would otherwise trip
@@ -307,12 +309,12 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
       }
       return nil
     }
-    // Compiler-selected state keeps its native bytes even when configured with
-    // a JavaScript-looking name. Executable output uses the shared lexical owner.
+    // Only the script of a registered source is patched. Build information keeps
+    // its native bytes even when its name looks like a script.
     patched := text
-    if !p.isBuildInfoOutput(fileName) {
+    if source, ok := sources[shimcompiler.ProgramPathKey(p.TSProgram, fileName)]; ok {
       var err error
-      patched, err = applyRewrites(string(fileName), text, rs, cursors)
+      patched, err = applyRewrites(string(fileName), text, source, rs, cursors)
       if err != nil {
         return err
       }
@@ -343,12 +345,27 @@ func (p *Program) emit(rs *RewriteSet, target *ast.SourceFile, writeFile shimcom
 // whole program, and tsgo's incremental program returns early on a
 // single-file request without writing any, so routing it there would
 // only add a snapshot computation nothing reads.
-func (p *Program) emitProgram(options shimcompiler.EmitOptions) *shimcompiler.EmitResult {
+//
+// The compiler's own noEmitOnError gate knows nothing of the findings this
+// driver withholds. When only those closed it, both lanes ask for the
+// declaration errors the withheld findings hid, and emit with the option off
+// when there are none (samchon/ttsc#2462).
+func (p *Program) emitProgram(emit shimcompiler.EmitOptions) *shimcompiler.EmitResult {
   ctx := context.Background()
-  if shimcompiler.EmitsWholeProgram(options) && p.emitsBuildInfo() {
-    return shimcompiler.EmitFreshWithBuildInfo(ctx, p.TSProgram, options)
+  if shimcompiler.EmitsWholeProgram(emit) && p.emitsBuildInfo() {
+    return shimcompiler.EmitFreshWithBuildInfo(ctx, p.TSProgram, emit, filterDiagnostics)
   }
-  return p.TSProgram.Emit(ctx, options)
+  result := p.TSProgram.Emit(ctx, emit)
+  options := p.TSProgram.Options()
+  if !result.EmitSkipped || options.NoEmit.IsTrue() || !options.NoEmitOnError.IsTrue() || !onlyWithheld(result.Diagnostics) {
+    return result
+  }
+  if closed := closedGate(ctx, p.TSProgram, emit.TargetSourceFiles); closed != nil {
+    return closed
+  }
+  options.NoEmitOnError = shimcore.TSFalse
+  defer func() { options.NoEmitOnError = shimcore.TSTrue }()
+  return p.TSProgram.Emit(ctx, emit)
 }
 
 // emitsBuildInfo reports whether this program's resolved options ask tsgo to
@@ -400,17 +417,14 @@ func defaultWriteFile(fileName, text string) error {
 // parseRewriteOutput uses the same unmodified upstream parser as native
 // compilation. A single tree supplies executable call ranges, emitted import
 // declarations and the directive/header boundary; inert literal and comment
-// text never becomes an executable call candidate.
+// text never becomes an executable call candidate. The parser reads JSX in every
+// JavaScript file, so a .jsx output needs no kind of its own.
 func parseRewriteOutput(outputName, text string) *ast.SourceFile {
   parseName := filepath.ToSlash(outputName)
   if !filepath.IsAbs(outputName) {
     parseName = "/" + strings.TrimPrefix(parseName, "/")
   }
-  kind := shimcore.ScriptKindJS
-  if strings.EqualFold(filepath.Ext(outputName), ".jsx") {
-    kind = shimcore.ScriptKindJSX
-  }
-  return shimparser.ParseSourceFile(ast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(parseName)}, text, kind)
+  return shimparser.ParseSourceFile(ast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(parseName)}, text, shimcore.ScriptKindJS)
 }
 
 // rewriteHeaderStart preserves the byte-order mark and interpreter directive.
@@ -567,19 +581,16 @@ func rewriteCallPaths(rewrite Rewrite, aliases []string) []string {
   return paths
 }
 
-// applyRewrites parses only an associated JavaScript output, then selects
-// executable calls in registration order against the original immutable text.
-// One forward traversal and builder avoid reparsing replacement fragments and
-// copying the complete output for each descriptor. A consuming replacement
-// skips its removed descendants; a callee-only replacement retains them.
-func applyRewrites(outputName, text string, rs *RewriteSet, cursors map[string]int) (string, error) {
+// applyRewrites parses only a JavaScript output, the one srcPath compiles to,
+// then selects executable calls in registration order against the original
+// immutable text. One forward traversal and builder avoid reparsing replacement
+// fragments and copying the complete output for each descriptor. A consuming
+// replacement skips its removed descendants; a callee-only replacement retains
+// them.
+func applyRewrites(outputName, text, srcPath string, rs *RewriteSet, cursors map[string]int) (string, error) {
   switch strings.ToLower(filepath.Ext(outputName)) {
   case ".js", ".jsx", ".mjs", ".cjs":
   default:
-    return text, nil
-  }
-  srcPath, ok := findSourceForOutput(outputName, rs)
-  if !ok || len(rs.byPath[srcPath]) == 0 {
     return text, nil
   }
   rewrites := rs.byPath[srcPath]
@@ -644,88 +655,20 @@ func applyRewrites(outputName, text string, rs *RewriteSet, cursors map[string]i
   return insertSentinel(out.String(), file), nil
 }
 
-// findSourceForOutput recovers which registered source file produced a given
-// emitted output, using the source paths in rs.byPath as the universe.
-//
-// The match is anchored on the source's path relative to the common directory
-// shared by all registered sources. The output's stem must end with that exact
-// relative path (with a leading "/" boundary unless the source sits at the
-// common directory root). This is stricter than a generic suffix match: a
-// barrel file like `lib/api/x/index.js` will not accidentally collide with an
-// unrelated `src/.../y/index.ts` that happens to share the basename; a looser
-// match would steer the rewriter at the wrong source and fail with
-// `driver: could not locate <call>(…) call in …`.
-//
-// Ambiguous matches (two or more registered sources with the same tail) return
-// no match so the caller treats the output as having no rewrites.
-func findSourceForOutput(outputName string, rs *RewriteSet) (string, bool) {
-  if len(rs.byPath) == 0 {
-    return "", false
-  }
-  outStem := strings.TrimSuffix(filepath.ToSlash(outputName), filepath.Ext(outputName))
-  commonDir := commonSourceDirectoryFor(rs)
-  var matched string
-  hits := 0
-  for srcPath := range rs.byPath {
-    tail := sourceTail(srcPath, commonDir)
-    if tail == "" {
-      continue
-    }
-    if outStem == tail || strings.HasSuffix(outStem, "/"+tail) {
-      matched = srcPath
-      hits++
+// rewrittenOutputs maps the script output of each registered source to that
+// source, by the output path the compiler writes. An output's name alone does
+// not tell its source: `src/index.ts` and `src/deep/index.ts` both end in
+// `index.js`. The compiler writes no output that two sources share.
+func (p *Program) rewrittenOutputs(rs *RewriteSet) map[shimtspath.PathKey]string {
+  sources := map[shimtspath.PathKey]string{}
+  host := &pluginEmitHost{program: p.TSProgram}
+  for source, rewrites := range rs.byPath {
+    output := shimcompiler.OutputPathsFor(rewrites[0].File, p.TSProgram.Options(), host).JsFilePath()
+    if output != "" {
+      sources[shimcompiler.ProgramPathKey(p.TSProgram, output)] = source
     }
   }
-  if hits != 1 {
-    return "", false
-  }
-  return matched, true
-}
-
-// commonSourceDirectoryFor returns the deepest directory (with trailing "/")
-// shared by every source path in rs.byPath. When rs has a single source this is
-// just that source's directory.
-func commonSourceDirectoryFor(rs *RewriteSet) string {
-  var dirs [][]string
-  for srcPath := range rs.byPath {
-    dirs = append(dirs, strings.Split(filepath.ToSlash(filepath.Dir(srcPath)), "/"))
-  }
-  if len(dirs) == 0 {
-    return ""
-  }
-  common := dirs[0]
-  for _, other := range dirs[1:] {
-    n := len(common)
-    if len(other) < n {
-      n = len(other)
-    }
-    shared := 0
-    for i := 0; i < n; i++ {
-      if common[i] != other[i] {
-        break
-      }
-      shared++
-    }
-    common = common[:shared]
-    if len(common) == 0 {
-      break
-    }
-  }
-  if len(common) == 0 {
-    return ""
-  }
-  return strings.Join(common, "/") + "/"
-}
-
-// sourceTail returns the source stem (extension dropped) without the common
-// directory prefix. The leading "/" is also stripped so callers can match it as
-// a suffix segment.
-func sourceTail(srcPath, commonDir string) string {
-  stem := strings.TrimSuffix(filepath.ToSlash(srcPath), filepath.Ext(srcPath))
-  if commonDir != "" && strings.HasPrefix(stem, commonDir) {
-    return stem[len(commonDir):]
-  }
-  return strings.TrimPrefix(stem, "/")
+  return sources
 }
 
 type emittedImportKind uint8

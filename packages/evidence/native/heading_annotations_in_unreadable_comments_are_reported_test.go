@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runUnreadableRule runs graphRule.Check over a TypeScript file whose `//` comment carries a heading-form `@evidence` section and requires `Unreadable @evidence at src/contracts.ts:4`; prismaClaimOf scans a model preceded by a `//` heading-form citation and one preceded by a `////` heading-form citation, requiring the line-comment and buried-slash diagnostics respectively.
  * @evidence contracts/testing.md#independent-expectations Line comments are not TypeScript or Prisma documentation and a fourth slash makes the tag content, so each heading-form tag must be reported with the message its line form already receives; the line numbers are the authored fixture's.
  * @evidence contracts/testing.md#distinguishing-cases The TypeScript fixture keeps an attached valid citation as its control; the two Prisma rows differ only by the comment marker. Visible Markdown headings are owned by the Markdown heading entries.
- * @evidence contracts/testing.md#execution-ownership TestHeadingAnnotationsInUnreadableCommentsAreReported is a native Go unit entry; runUnreadableRule writes temporary fixtures and calls the graph rule in-process, and prismaClaimOf scans strings without the Prisma bridge, a consumer install or a product host.
+ * @evidence contracts/testing.md#execution-ownership TestHeadingAnnotationsInUnreadableCommentsAreReported is a native Go unit entry; runUnreadableRule calls the graph rule in-process over files held in memory, and prismaClaimOf scans strings without the Prisma bridge, a consumer install or a product host.
  */
 func TestHeadingAnnotationsInUnreadableCommentsAreReported(t *testing.T) {
   t.Run("typescript line comment", func(t *testing.T) {

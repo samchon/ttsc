@@ -4,10 +4,11 @@ package configloaderscratch
 
 import (
   "os"
-  "os/exec"
   "path/filepath"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestIdentityTempBaseAcceptsAProjectRootStore verifies the record-store
@@ -25,7 +26,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls IdentityTempBase on authored stores and performs a real MkdirTemp and RemoveAll below the selected base.
 // @evidence contracts/testing.md#independent-expectations The authored identities directory resolved by filepath.EvalSymlinks and the project's stat before allocation give the expectations.
 // @evidence contracts/testing.md#distinguishing-cases A project-root store is accepted, while a blocked identities file and a cross-volume store junction are refused.
-// @evidence contracts/testing.md#execution-ownership This Windows Go unit calls the selector in-process on its own tree; cmd mklink /J only creates a junction fixture, and the cross-volume step runs only when the checkout lies on another volume.
+// @evidence contracts/testing.md#execution-ownership This Windows Go unit calls the selector in-process on its own tree and creates its junction fixture in process, and the cross-volume step runs only when the checkout lies on another volume.
 func TestIdentityTempBaseAcceptsAProjectRootStore(t *testing.T) {
   root := t.TempDir()
   project := filepath.Join(root, "project")
@@ -95,8 +96,8 @@ func TestIdentityTempBaseAcceptsAProjectRootStore(t *testing.T) {
     t.Fatal(err)
   }
   alias := filepath.Join(root, "linked-cache-root")
-  if out, err := exec.Command("cmd", "/c", "mklink", "/J", alias, otherPhysical).CombinedOutput(); err != nil {
-    t.Fatalf("cross-volume mklink /J failed: %v: %s", err, out)
+  if err := windowsjunction.Create(alias, otherPhysical); err != nil {
+    t.Fatalf("cross-volume junction failed: %v", err)
   }
   if got := IdentityTempBase(config, otherTemp, alias); got != "" {
     t.Fatalf("cross-volume store junction selected %q", got)

@@ -22,13 +22,14 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Runs actual driver emission, requiring unchanged plugin_99 call, retained ./plugin.js default import and literal export value.
 // @evidence contracts/testing.md#independent-expectations Authored retained plugin import, decoy call and rewritten-esm literal independently distinguish the target and protected expression.
 // @evidence contracts/testing.md#distinguishing-cases A retained ESM import coexists with a same-module CommonJS-shaped helper/require declaration; CommonJS ownership is covered by sibling units.
-// @evidence contracts/testing.md#execution-ownership The Go unit directly emits and inspects its Program; the separate direct compiler/Node-oracle unit TestDriverRewriteRuntimeBatch imports its ESM output and owns decoy/value runtime assertions. This case does not certify that unit's execution or artifact sharing.
+// @evidence contracts/testing.md#execution-ownership The Go driver unit loads, emits and inspects its own Program in process over a temporary project; the end-to-end suite owns running emitted modules in Node.
 func TestDriverRewritePrefersRetainedESMImportOverRequireDecoy(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "package.json", `{"type":"module"}
 `)
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "target": "es2020",

@@ -188,6 +188,21 @@ export const test_printer_parenthesizes_in_else_for_of_and_decorator_hazards =
           ),
       },
       {
+        name: "then-branch ends its else chain in an if without else",
+        elses: [true, false],
+        text: "if (a) {\n  if (b) x; else if (c) z;\n} else y;",
+        tree: () =>
+          f.createIfStatement(
+            id("a"),
+            f.createIfStatement(
+              id("b"),
+              expression("x"),
+              f.createIfStatement(id("c"), expression("z")),
+            ),
+            expression("y"),
+          ),
+      },
+      {
         name: "negative: an outer if without else needs no block",
         elses: [false, false],
         text: "if (a) if (b) x;",

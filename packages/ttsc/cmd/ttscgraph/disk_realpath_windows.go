@@ -54,3 +54,10 @@ func diskRealpath(path string) string {
     buffer = make([]uint16, length+1)
   }
 }
+
+// diskRealpathBelow is diskRealpath(path). The opened object answers for all
+// directories in one call and spells every name as the disk does, which the
+// path of its directory would not tell.
+func diskRealpathBelow(path string, _ func(string) (string, error), _ func(string) string) string {
+  return diskRealpath(path)
+}

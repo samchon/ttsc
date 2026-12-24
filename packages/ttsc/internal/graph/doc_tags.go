@@ -417,7 +417,7 @@ func (g *Graph) docRefEdge(checker *shimchecker.Checker, from string, name *shim
   if target == nil || target.Symbol == nil {
     return
   }
-  to := g.ensureTargetNode(target)
+  to := g.ensureTargetNode(target, anyMeaning)
   if to == "" || to == from {
     return
   }

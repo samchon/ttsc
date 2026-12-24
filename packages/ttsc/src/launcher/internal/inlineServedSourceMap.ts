@@ -3,6 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { isClosingLineComment } from "./isClosingLineComment";
+import { skipComments } from "./skipComments";
+
 /**
  * Rewrite a recognized trailing source-map line comment to inline metadata,
  * anchoring native source paths to file URLs while preserving qualified URLs. A
@@ -21,9 +24,14 @@ import { pathToFileURL } from "node:url";
  *
  * Reuse requires unchanged served text, source anchor, map location and map
  * bytes. The module cache retains at most 128 recent entries; individual map
- * sizes are not capped. Only actual trailing line comments are rewritten.
- * Strings, templates and regular-expression contents cannot supply a directive;
- * unsupported lexical input is left for the runtime loader to diagnose.
+ * sizes are not capped. A CommonJS source that an ES module imports is served
+ * twice, once to link its importer and once to run. Node links a whole graph
+ * before it runs any of it, so all those modules lie between the two. Beyond
+ * the limit a module only pays for its rewrite again.
+ *
+ * Only actual trailing line comments are rewritten. Strings, templates and
+ * regular-expression contents cannot supply a directive; unsupported lexical
+ * input is left for the runtime loader to diagnose.
  *
  * @param source - The emitted JavaScript text served under the source URL.
  * @param emittedFile - On-disk path of the emitted `.js`, used to find its map.
@@ -74,7 +82,7 @@ export function inlineServedSourceMap(
     inlineCache.set(emittedPath, cached);
     return cached.rewritten;
   }
-  const rewritten = rewrite(source, sourcePath, match, map);
+  const rewritten = rewrite(source, sourcePath, match, map, compilerEmitted);
   inlineCache.delete(emittedPath);
   inlineCache.set(emittedPath, {
     source,
@@ -107,15 +115,43 @@ const inlineCache = new Map<
  * last comment whether tsgo emitted it with a newline, none, or a CRLF line
  * ending.
  */
-const SOURCE_MAPPING_URL = /\/\/[#@] sourceMappingURL=([^\r\n]*)[ \t\r\n]*$/;
+const SOURCE_MAPPING_URL =
+  /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/;
+
+/**
+ * The same comment with nothing but white space and other comments behind it,
+ * such as the footer a bundler appends. The rewrite drops them with the old
+ * directive.
+ */
+function lastSourceMapComment(source: string): RegExpExecArray | null {
+  for (let before = source.length; before >= 0; ) {
+    const start = Math.max(
+      source.lastIndexOf("//# sourceMappingURL=", before),
+      source.lastIndexOf("//@ sourceMappingURL=", before),
+    );
+    if (start < 0) return null;
+    const directive = /\/\/[#@] sourceMappingURL=([^\r\n]*)/y;
+    directive.lastIndex = start;
+    const match = directive.exec(source)!;
+    // Inside a block comment it is no directive, and one before it can be.
+    if (
+      !match[1]!.includes("*/") &&
+      skipComments(source, directive.lastIndex) === source.length
+    )
+      return match;
+    before = source.lastIndexOf("/*", start) - 1;
+  }
+  return null;
+}
 
 /**
  * Locate a real trailing line comment without treating string/regex text as
  * code.
  */
 function trailingSourceMapComment(source: string): RegExpExecArray | null {
-  const candidate = SOURCE_MAPPING_URL.exec(source);
+  const candidate = lastSourceMapComment(source);
   if (candidate === null) return null;
+  if (isClosingLineComment(source, candidate.index)) return candidate;
   let recognized = false;
   try {
     const lexer = tokenizer(source, {
@@ -139,6 +175,7 @@ function rewrite(
   sourceFile: string | undefined,
   match: RegExpExecArray | null,
   map: ReturnType<typeof readSourceMap>,
+  compilerEmitted: boolean,
 ): string {
   if (match === null) {
     return source;
@@ -156,11 +193,34 @@ function rewrite(
       ? source
       : source.slice(0, match.index).replace(/\r?\n$/, "");
   }
-  const inlined = inlineComment(map.json, path.dirname(map.anchor), sourceFile);
-  if (inlined === null) {
+  const anchored =
+    (compilerEmitted && sourceFile !== undefined
+      ? anchorCompilerMap(map.json, sourceFile)
+      : null) ?? anchorMap(map.json, path.dirname(map.anchor), sourceFile);
+  if (anchored === null) {
     return source;
   }
-  return source.slice(0, match.index) + inlined;
+  return `${source.slice(0, match.index)}//# sourceMappingURL=data:application/json;charset=utf-8;base64,${Buffer.from(anchored, "utf8").toString("base64")}`;
+}
+
+/**
+ * The head of a map TypeScript-Go writes for one source. The names and mappings
+ * after it do not depend on where the source lies.
+ */
+const COMPILER_MAP_HEAD =
+  /^(\{"version":3,"file":"(?:[^"\\]|\\.)*",)(?:"sourceRoot":"(?:[^"\\]|\\.)*",)?"sources":\["(?:[^"\\]|\\.)*"\](?=,"names":)/;
+
+/**
+ * Anchor the map of a runtime emit at its head, or `null` for another form.
+ *
+ * Every served module pays this in every process, and parsing the whole map
+ * cost more the longer its mappings were (samchon/ttsc#2520).
+ */
+function anchorCompilerMap(json: string, sourceFile: string): string | null {
+  const head = COMPILER_MAP_HEAD.exec(json);
+  return head === null
+    ? null
+    : `${head[1]!}"sources":[${JSON.stringify(pathToFileURL(sourceFile).href)}]${json.slice(head[0].length)}`;
 }
 
 /** Read map JSON and retain the path that owns its relative source entries. */
@@ -205,8 +265,8 @@ function decodeDataUri(url: string): string | null {
   }
 }
 
-/** Parse the map, absolutize its `sources`, and re-encode it as a `data:` URI. */
-function inlineComment(
+/** Parse the map and absolutize its `sources`. */
+function anchorMap(
   json: string,
   mapDir: string,
   sourceFile: string | undefined,
@@ -231,8 +291,7 @@ function inlineComment(
     // original metadata rather than silently become a native path.
     return null;
   }
-  const encoded = Buffer.from(JSON.stringify(map), "utf8").toString("base64");
-  return `//# sourceMappingURL=data:application/json;charset=utf-8;base64,${encoded}`;
+  return JSON.stringify(map);
 }
 
 /**

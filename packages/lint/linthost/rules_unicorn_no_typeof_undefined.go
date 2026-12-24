@@ -13,18 +13,17 @@
 //     Literal, so it is excluded), and
 //   - a global operand is skipped unless `checkGlobalVariables` is enabled,
 //     because rewriting `typeof window === "undefined"` to `window ===
-//     undefined` throws a ReferenceError when the global is undeclared. A
-//     global is an identifier that resolves to no local binding, which the
-//     checker answers; every other operand (member access, call, `this`,
-//     literal) is never a global identifier and stays checked.
+//     undefined` throws a ReferenceError when the global is undeclared. A name
+//     that an ambient declaration only says to exist can be absent as well.
+//     Every other operand (member access, call, `this`, literal) is never a
+//     global identifier and stays checked.
 //
 // The autofix removes the `typeof` keyword, upgrades `==` / `!=` to their
 // strict form, and replaces the `"undefined"` literal with the `undefined`
-// identifier. Removing a leading keyword can create an ASI hazard, so the fix
-// is declined (the diagnostic still reports) when `typeof` and its operand span
-// different lines or the operand begins with a continuation character; upstream
-// inserts a guarding `;` or parentheses there, which this port conservatively
-// avoids emitting rather than risk a wrong edit. When `checkGlobalVariables`
+// identifier. Where the operand alone would continue the line before, open a
+// block or a declaration, or leave a `return` without its value, the diagnostic
+// reports without a fix (`replaceExpression`); upstream inserts a guarding `;`
+// or parentheses in some of these places. When `checkGlobalVariables`
 // surfaces a global, the same edits are offered as an opt-in suggestion instead
 // of an automatic fix, matching upstream.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-typeof-undefined.md
@@ -53,11 +52,6 @@ func (unicornNoTypeofUndefined) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression}
 }
 
-// The global guard is scope analysis, not syntax: resolving the operand to its
-// binding is what separates a shadowing `let window` (checked) from the
-// ambient `window` global (skipped by default).
-func (unicornNoTypeofUndefined) NeedsTypeChecker() bool { return true }
-
 var unicornNoTypeofUndefinedOptionsCache = newRuleOptionsCache(decodeUnicornNoTypeofUndefinedOptions)
 
 func (unicornNoTypeofUndefined) ValidateOptions(raw json.RawMessage) error {
@@ -66,7 +60,7 @@ func (unicornNoTypeofUndefined) ValidateOptions(raw json.RawMessage) error {
 }
 
 func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || ctx.Checker == nil || node == nil {
+  if ctx == nil || ctx.File == nil || node == nil {
     return
   }
   options, err := unicornNoTypeofUndefinedOptionsCache.getForContext(ctx)
@@ -104,9 +98,10 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // Parentheses are elided in ESTree, so `typeof (foo)` reads through to `foo`
-  // for the global-identifier test.
+  // for the global-identifier test. Any other operand, such as a member or a
+  // call, stays checked.
   operand := stripParens(typeofExpr.Expression)
-  isGlobal := unicornNoTypeofUndefinedIsGlobal(ctx, operand)
+  isGlobal := operand.Kind == shimast.KindIdentifier && namesGlobal(ctx, operand)
   if isGlobal && !options.checkGlobalVariables {
     return
   }
@@ -120,7 +115,7 @@ func (unicornNoTypeofUndefined) Check(ctx *Context, node *shimast.Node) {
   }
 
   const message = "Compare with `undefined` directly instead of using `typeof`."
-  edits, safe := unicornNoTypeofUndefinedFix(text, expr, typeofExpr, typeofStart, typeofEnd)
+  edits, safe := unicornNoTypeofUndefinedFix(text, expr, typeofStart, typeofEnd)
   if !safe {
     ctx.ReportRange(typeofStart, typeofEnd, message)
     return
@@ -173,62 +168,16 @@ func decodeUnicornNoTypeofUndefinedOptions(raw json.RawMessage) (unicornNoTypeof
   return options, nil
 }
 
-// unicornNoTypeofUndefinedIsGlobal ports upstream's `isGlobalIdentifier`: an
-// identifier that resolves to no local binding — either unresolved (an implicit
-// global) or declared only outside this file (a lib/ambient global). Any other
-// operand shape (member access, call, `this`, a literal) is never a global
-// identifier and returns false so it stays checked.
-func unicornNoTypeofUndefinedIsGlobal(ctx *Context, operand *shimast.Node) bool {
-  if operand == nil || operand.Kind != shimast.KindIdentifier {
-    return false
-  }
-  symbol := ctx.Checker.GetSymbolAtLocation(operand)
-  if symbol == nil {
-    return true
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if declaration == nil {
-      continue
-    }
-    if shimast.GetSourceFileOfNode(declaration) == ctx.File {
-      return false
-    }
-  }
-  return true
-}
-
 // unicornNoTypeofUndefinedFix builds the upstream autofix edits and reports
 // whether they are safe to apply. The three edits — remove `typeof` plus the
 // whitespace after it, upgrade `==`/`!=`, and replace the literal — reproduce
-// upstream's non-hazard rewrite. Removing the leading `typeof` is declined
-// (safe=false) when the operand sits on a different line than `typeof` or
-// begins with an ASI-continuation character, the two shapes where upstream
-// instead emits a guarding `;` or wrapping parentheses.
+// upstream's non-hazard rewrite. `replaceExpression` decides whether the
+// operand can stand where `typeof` stood.
 func unicornNoTypeofUndefinedFix(
   text string,
   expr *shimast.BinaryExpression,
-  typeofExpr *shimast.TypeOfExpression,
   typeofStart, typeofEnd int,
 ) ([]TextEdit, bool) {
-  operandStart := shimscanner.SkipTrivia(text, typeofExpr.Expression.Pos())
-  if operandStart < typeofEnd || operandStart >= len(text) {
-    return nil, false
-  }
-  // (A) A line break between `typeof` and its operand (a newline or a
-  // multi-line comment) risks ASI once `typeof` is gone, notably inside a
-  // `return`/`throw` argument.
-  if bytes.ContainsAny([]byte(text[typeofEnd:operandStart]), "\n\r") {
-    return nil, false
-  }
-  // (B) An operand that begins with a continuation character could merge with a
-  // preceding token: `foo⏎typeof [] === "undefined"` would become `foo⏎[] ===
-  // undefined`, i.e. `foo[]`.
-  switch text[operandStart] {
-  case '[', '(', '`', '+', '-', '*', '/', ',', '.':
-    return nil, false
-  }
-
-  edits := make([]TextEdit, 0, 3)
   // Drop `typeof` and the whitespace run that follows it, mirroring
   // `fixer.remove(typeofToken)` + `removeSpacesAfter(typeofToken)`. The run
   // stops at the operand or an intervening comment, so a same-line comment is
@@ -237,7 +186,12 @@ func unicornNoTypeofUndefinedFix(
   for removeEnd < len(text) && (text[removeEnd] == ' ' || text[removeEnd] == '\t') {
     removeEnd++
   }
-  edits = append(edits, TextEdit{Pos: typeofStart, End: removeEnd, Text: ""})
+  removal, ok := replaceExpression(text, expr.Left, typeofStart, removeEnd, "")
+  if !ok {
+    return nil, false
+  }
+  edits := make([]TextEdit, 0, 3)
+  edits = append(edits, removal)
 
   if expr.OperatorToken.Kind == shimast.KindEqualsEqualsToken ||
     expr.OperatorToken.Kind == shimast.KindExclamationEqualsToken {

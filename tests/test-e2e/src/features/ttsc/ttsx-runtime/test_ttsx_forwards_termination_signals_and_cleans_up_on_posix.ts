@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { E2eProcessTrace } from "../../../../../utils/src/E2eProcessTrace";
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
 
 const child_process = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
 
@@ -37,19 +38,15 @@ const child_process = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
  * @evidence contracts/testing.md#execution-ownership The named async E2E entry owns three POSIX detached launcher/program sessions and their assertions; program and signaling helpers are not separate test entries.
  * @evidence contracts/e2e.md#necessary-boundary Real process-group delivery and native termination reporting require actual launcher/program lifetimes; a signal-listener unit cannot establish kernel delivery or resulting cleanup.
  * @evidence contracts/e2e.md#shared-execution The three sessions share one project and existing compiler artifacts, but distinct termination modes require separate lifetimes; current preparation still repeats checked compilation for those sessions.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The fixture declares its own workspace boundary so an ancestor installation cannot select an external cache. Each launcher owns a distinct POSIX process group; only its authenticated complete stdout readiness line gates signaling. Close, error and timeout clear the timer and terminate that owned group before settlement; stderr supplies diagnostics only.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity ProjectFixtures places the project outside the checkout, so its default cache is its own. Each launcher owns a distinct POSIX process group; only its authenticated complete stdout readiness line gates signaling. Close, error and timeout clear the timer and terminate that owned group before settlement; stderr supplies diagnostics only.
  * @evidence contracts/e2e.md#preserved-coverage Handled codes/output, unhandled native signal, exactly-once group delivery and all three empty runtime-index assertions remain; the Windows capability condition is unchanged and returns false without claiming POSIX coverage.
  */
 export async function test_ttsx_forwards_termination_signals_and_cleans_up_on_posix(): Promise<
   void | false
 > {
   if (process.platform === "win32") return false;
-  const root = TestProject.createProject({
-    "package.json": JSON.stringify({
-      name: "signals",
-      private: true,
-      workspaces: ["packages/*"],
-    }),
+  const root = ProjectFixtures.create({
+    "package.json": JSON.stringify({ name: "signals", private: true }),
     "tsconfig.json": JSON.stringify({
       compilerOptions: {
         target: "ES2022",

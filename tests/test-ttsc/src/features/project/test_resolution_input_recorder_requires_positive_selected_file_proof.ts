@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import { createRequire } from "node:module";
@@ -35,7 +34,10 @@ const RECORDER_PATH = fileURLToPath(
 const { createResolutionInputRecorder } = createRequire(import.meta.url)(
   RECORDER_PATH,
 ) as {
-  createResolutionInputRecorder(options: { extensions: string[] }): Recorder;
+  createResolutionInputRecorder(options: {
+    extensions: string[];
+    now: () => bigint;
+  }): Recorder;
 };
 
 /**
@@ -49,13 +51,13 @@ const { createResolutionInputRecorder } = createRequire(import.meta.url)(
  *    files are absent or removed.
  * 2. Compare a present selected file, a failed lookup and a non-file URL.
  * 3. Assert only the absent selected files lose reusable proof in both caches.
- * 4. On POSIX, check FIFO candidates and physical proofs for byte paths that
- *    cannot be represented as UTF-8.
+ * 4. On POSIX, check candidates that are devices and physical proofs for byte
+ *    paths that cannot be represented as UTF-8.
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises the production recorder's begin/end/finish seam with a custom resolver's possible selected values, then passes its exact observations to the real descriptor and capability cache writers/readers: vanished selections never replay while stable selections do.
  * @evidence contracts/testing.md#independent-expectations Literal selected paths outside the ordinary package candidates and native file existence define the oracle; SHA-256 over authored bytes and native realpath define the healthy proof independently of the recorder.
- * @evidence contracts/testing.md#distinguishing-cases Covers absent and vanished selections, a present file, a failed lookup, a builtin URL, POSIX FIFO candidates, and Linux same-content raw symlink targets whose decoded spellings collide. The descriptor cache accepts the unchanged raw target and rejects a retarget.
- * @evidence contracts/testing.md#execution-ownership This discoverable unit calls the shared recorder over one owned temporary tree. The POSIX case uses bounded direct mkfifo and Node children. It installs no global resolver hook and starts no compiler; finally removes its tree.
+ * @evidence contracts/testing.md#distinguishing-cases Covers absent and vanished selections, a present file, a failed lookup, a builtin URL, POSIX device candidates, and Linux same-content raw symlink targets whose decoded spellings collide. The descriptor cache accepts the unchanged raw target and rejects a retarget.
+ * @evidence contracts/testing.md#execution-ownership This discoverable unit calls the shared recorder over one owned temporary tree. It starts no process, installs no global resolver hook and starts no compiler; finally removes its tree.
  */
 export function test_resolution_input_recorder_requires_positive_selected_file_proof(): void {
   const root = fs.realpathSync.native(
@@ -64,8 +66,12 @@ export function test_resolution_input_recorder_requires_positive_selected_file_p
   const parent = path.join(root, "entry.cjs");
   fs.writeFileSync(parent, "// importer\n");
   fs.writeFileSync(path.join(root, "package.json"), "{}");
+  // A clock far ahead makes every fixture old enough to be proven.
   const recorder = (): Recorder =>
-    createResolutionInputRecorder({ extensions: [".cjs", ".js"] });
+    createResolutionInputRecorder({
+      extensions: [".cjs", ".js"],
+      now: () => 1n << 62n,
+    });
   const refused = (result: Observation, selected: string): void => {
     assert.equal(result.complete, true);
     assert.ok(result.inputs.includes(selected), selected);
@@ -131,9 +137,16 @@ export function test_resolution_input_recorder_requires_positive_selected_file_p
       descriptorEvaluation(proven),
     );
 
+    // The key hashes the Node runtime at every call, so a small file stands
+    // for it.
+    const runtime = path.join(root, "authored-node");
+    fs.writeFileSync(runtime, "node");
     const capabilityKey = {
       cwd: root,
-      env: { TTSC_CACHE_DIR: path.join(root, "capability-cache") },
+      env: {
+        TTSC_CACHE_DIR: path.join(root, "capability-cache"),
+        TTSC_NODE_BINARY: runtime,
+      },
       tsconfig: "tsconfig.json",
       version: "selected-proof-fixture",
     };
@@ -181,41 +194,26 @@ export function test_resolution_input_recorder_requires_positive_selected_file_p
     );
 
     if (process.platform !== "win32") {
-      const base = path.join(root, "fifo-candidate");
+      const base = path.join(root, "device-candidate");
       const manifest = path.join(base, "package.json");
       const candidate = `${base}.js`;
       const selection = path.join(base, "index.cjs");
       fs.mkdirSync(base);
       fs.writeFileSync(selection, contents);
-      const created = spawnSync("mkfifo", [manifest, candidate], {
-        encoding: "utf8",
-        timeout: 5_000,
-      });
-      assert.equal(created.error, undefined);
-      assert.equal(created.status, 0, created.stderr);
-      const observed = spawnSync(
-        process.execPath,
-        [
-          "-e",
-          `const [recorder, parent, selected] = process.argv.slice(1);
-           const { createResolutionInputRecorder } = require(recorder);
-           const inputs = createResolutionInputRecorder({ extensions: [".cjs", ".js"] });
-           inputs.endResolution(inputs.beginResolution("./fifo-candidate", parent), selected);
-           process.stdout.write(JSON.stringify(inputs.finish()));`,
-          RECORDER_PATH,
-          parent,
-          selection,
-        ],
-        { encoding: "utf8", timeout: 5_000 },
+      // Not regular files, although each opens and reads as an empty one.
+      for (const device of [manifest, candidate])
+        fs.symlinkSync("/dev/null", device);
+      const devices = recorder();
+      devices.endResolution(
+        devices.beginResolution("./device-candidate", parent),
+        selection,
       );
-      assert.equal(observed.error, undefined);
-      assert.equal(observed.status, 0, observed.stderr);
-      const result = JSON.parse(observed.stdout) as Observation;
+      const result = devices.finish();
       assert.equal(result.complete, true);
-      for (const fifo of [manifest, candidate]) {
-        assert.ok(result.inputs.includes(fifo), fifo);
-        assert.equal(result.hashes[fifo], null, fifo);
-        assert.equal(result.realpaths[fifo], fs.realpathSync.native(fifo));
+      for (const device of [manifest, candidate]) {
+        assert.ok(result.inputs.includes(device), device);
+        assert.equal(result.hashes[device], null, device);
+        assert.equal(result.realpaths[device], "/dev/null");
       }
       assert.equal(result.hashes[selection], proven.hashes[present]);
       assert.equal(

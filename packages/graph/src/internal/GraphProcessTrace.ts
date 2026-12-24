@@ -20,8 +20,26 @@ import path from "node:path";
  * @internal
  */
 export namespace GraphProcessTrace {
-  export const spawn = observeSpawn as typeof nativeSpawn;
-  export const spawnSync = observeSpawnSync as typeof nativeSpawnSync;
+  /** The starts that are observed, and where the observations go, if anywhere. */
+  export interface IEdge {
+    spawn: typeof nativeSpawn;
+    spawnSync: typeof nativeSpawnSync;
+    root: () => string | undefined;
+  }
+
+  /** Observe the starts of an edge. */
+  export const over = (edge: IEdge): Pick<IEdge, "spawn" | "spawnSync"> => ({
+    spawn: ((...args: Parameters<typeof nativeSpawn>) =>
+      observeSpawn(edge, args)) as typeof nativeSpawn,
+    spawnSync: ((...args: Parameters<typeof nativeSpawnSync>) =>
+      observeSpawnSync(edge, args)) as typeof nativeSpawnSync,
+  });
+
+  export const { spawn, spawnSync } = over({
+    spawn: nativeSpawn,
+    spawnSync: nativeSpawnSync,
+    root: () => process.env.TTSC_E2E_TRACE,
+  });
 }
 
 /**
@@ -44,8 +62,7 @@ export namespace GraphProcessTrace {
  * capped at64MiB and writer output at256MiB, plus one overwritten bounded
  * integrity marker. The coordinator retains these files until writers join.
  */
-function begin() {
-  const root = process.env.TTSC_E2E_TRACE;
+function begin(root: string | undefined) {
   if (!root || !path.isAbsolute(root)) return undefined;
   try {
     instance ??= randomUUID();
@@ -108,9 +125,12 @@ function begin() {
  * reference change, kill or independent wait is added. Existing owners release
  * the child, and no foreign process export is patched.
  */
-function observeSpawn(...args: Parameters<typeof nativeSpawn>) {
-  const trace = begin();
-  if (!trace) return Reflect.apply(nativeSpawn, undefined, args);
+function observeSpawn(
+  edge: GraphProcessTrace.IEdge,
+  args: Parameters<typeof nativeSpawn>,
+) {
+  const trace = begin(edge.root());
+  if (!trace) return Reflect.apply(edge.spawn, undefined, args);
   const options = (Array.isArray(args[1]) ? args[2] : args[1]) as
     | SpawnOptions
     | undefined;
@@ -123,7 +143,7 @@ function observeSpawn(...args: Parameters<typeof nativeSpawn>) {
   trace("process-attempt", { ...selected, pid: null, startLowerBound });
   let child: ReturnType<typeof nativeSpawn>;
   try {
-    child = Reflect.apply(nativeSpawn, undefined, args);
+    child = Reflect.apply(edge.spawn, undefined, args);
   } catch (error) {
     trace("process-result", {
       pid: null,
@@ -194,9 +214,12 @@ function observeSpawn(...args: Parameters<typeof nativeSpawn>) {
  * One correlation remains until native return, append handles close per write
  * and original callers still release their captures.
  */
-function observeSpawnSync(...args: Parameters<typeof nativeSpawnSync>) {
-  const trace = begin();
-  if (!trace) return Reflect.apply(nativeSpawnSync, undefined, args);
+function observeSpawnSync(
+  edge: GraphProcessTrace.IEdge,
+  args: Parameters<typeof nativeSpawnSync>,
+) {
+  const trace = begin(edge.root());
+  if (!trace) return Reflect.apply(edge.spawnSync, undefined, args);
   const options = (Array.isArray(args[1]) ? args[2] : args[1]) as
     | SpawnSyncOptions
     | undefined;
@@ -209,7 +232,7 @@ function observeSpawnSync(...args: Parameters<typeof nativeSpawnSync>) {
   trace("process-attempt", { ...selected, pid: null, startLowerBound });
   let result: ReturnType<typeof nativeSpawnSync>;
   try {
-    result = Reflect.apply(nativeSpawnSync, undefined, args);
+    result = Reflect.apply(edge.spawnSync, undefined, args);
   } catch (error) {
     trace("process-result", {
       pid: null,

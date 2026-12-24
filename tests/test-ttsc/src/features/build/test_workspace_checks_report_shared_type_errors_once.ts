@@ -16,6 +16,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Add another shared error, errors with different details, a global error and a
  *    lint finding to the delegated reports.
  * 3. Verify diagnostics, rendered output and status in both check lanes.
+ * 4. Fail the consumer, a delegated project, both and neither.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs synchronous and asynchronous workspace completion through their production hooks with supplied check results and verifies the resulting reports, output and status.
  * @evidence contracts/testing.md#independent-expectations Authored compiler output identifies the same file from three project directories. The expected codes and report counts follow the intended one-per-error rule.
@@ -116,5 +117,37 @@ export async function test_workspace_checks_report_shared_type_errors_once(): Pr
       result.stdout,
       `ttsc: ${second}\nttsc: independent output\r\n`,
     );
+  }
+
+  // A project another one checks fails the build as its own errors would.
+  const ended = (status: number): TtscBuildResult => ({
+    diagnostics: [],
+    status,
+    stderr: "",
+    stdout: "",
+    workspaceConfigs: [first],
+  });
+  for (const [own, other, status] of [
+    [0, 0, 0],
+    [0, 3, 3],
+    [2, 0, 2],
+    [2, 3, 2],
+  ] as const) {
+    const options = { checkWorkspaceProjects: () => ended(other) };
+    for (const result of [
+      BuildExecution.completeWorkspaceChecks(
+        ended(own),
+        ended(own),
+        options,
+        consumer,
+      ),
+      await BuildExecution.completeWorkspaceChecksAsync(
+        ended(own),
+        ended(own),
+        options,
+        consumer,
+      ),
+    ])
+      assert.equal(result.status, status, `${own} beside ${other}`);
   }
 }

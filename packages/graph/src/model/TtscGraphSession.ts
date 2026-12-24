@@ -1,5 +1,8 @@
-import { CapabilityPluginResolver } from "ttsc";
+import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 
+import { GraphHost } from "../internal/GraphHost";
+import type { IGraphHost } from "../internal/IGraphHost";
 import { InstalledGraphBinary } from "../internal/InstalledGraphBinary";
 import { ensureExecutable } from "../nativeExecutable";
 import { resolveGraphBinary } from "../resolveGraphBinary";
@@ -14,6 +17,7 @@ import { TtscGraphSessionState } from "./TtscGraphSessionState";
 import { TtscLintDaemon } from "./TtscLintDaemon";
 import {
   artifactsAreStaleResident,
+  artifactsMayGrow,
   publishArtifactsResident,
 } from "./publishedArtifacts";
 
@@ -54,7 +58,10 @@ export class TtscGraphSession {
    * session can notice.
    */
   private artifacts: IPublishedArtifactsResident | undefined;
-  private readonly resolver = new CapabilityPluginResolver();
+
+  /** Names the files only this session writes, and only its server reads. */
+  private readonly exchange = randomUUID();
+  private readonly resolver: ReturnType<IGraphHost["resolver"]>;
 
   /**
    * One resident `@ttsc/lint` sidecar per plugin binary, opened lazily.
@@ -71,16 +78,21 @@ export class TtscGraphSession {
   private readonly shutdown = new AbortController();
   private readonly retiredDaemons = new Set<Promise<void>>();
 
-  public constructor(options: TtscGraphSessionOptions) {
+  public constructor(
+    options: TtscGraphSessionOptions,
+    private readonly host: IGraphHost = GraphHost.NATIVE,
+  ) {
     TtscGraphNativeArguments.permission(options.runExternalCode);
     this.runExternalCode = options.runExternalCode;
     // The producer belongs to this package's installation, so an MCP server
     // started from any directory spawns a binary of its own release: the one
     // of the graphed project's TypeScript line.
     const binary =
-      options.binary ?? resolveGraphBinary(process.env, options.cwd);
-    if (binary === null) throw new Error(InstalledGraphBinary.missingMessage());
-    ensureExecutable(binary);
+      options.binary ?? resolveGraphBinary(host.env, options.cwd, host);
+    if (binary === null)
+      throw new Error(InstalledGraphBinary.missingMessage(host));
+    ensureExecutable(binary, host.platform);
+    this.resolver = host.resolver();
     this.cwd = options.cwd;
     this.tsconfig = options.tsconfig;
     this.binary = binary;
@@ -88,6 +100,7 @@ export class TtscGraphSession {
       open: (events) => this.open(events),
       decode: TtscGraphProtocol.decode,
       beforeRequest: (signal) => this.republishArtifacts(signal),
+      afterChange: (changes, signal) => this.completeArtifacts(changes, signal),
       artifacts: () =>
         this.artifacts === undefined ? undefined : (this.artifacts.file ?? ""),
       close: async () => {
@@ -98,7 +111,9 @@ export class TtscGraphSession {
           ...this.retiredDaemons,
           this.resolver.close(),
         ]);
+        const published = this.artifacts;
         this.artifacts = undefined;
+        this.removeExchange(published);
         const failures = results
           .filter(
             (result): result is PromiseRejectedResult =>
@@ -179,18 +194,52 @@ export class TtscGraphSession {
    * evaluation per verb. An already-cancelled request does not start one.
    */
   private async republishArtifacts(signal?: AbortSignal): Promise<void> {
-    const active =
-      signal === undefined
-        ? this.shutdown.signal
-        : AbortSignal.any([signal, this.shutdown.signal]);
-    active.throwIfAborted();
-    await Promise.all(this.retiredDaemons);
-    active.throwIfAborted();
+    const active = this.admitPublication(signal);
     if (
       this.artifacts !== undefined &&
       !(await artifactsAreStaleResident(this.artifacts, { signal: active }))
     )
       return;
+    await this.publish(active);
+  }
+
+  /**
+   * Ask again after a source changed that can add to the published set, and say
+   * whether the native session must read the answer.
+   *
+   * No other change asks: a source edit moves none of the documents, and asking
+   * costs the sidecar a Program.
+   */
+  private async completeArtifacts(
+    changes: readonly TtscGraphSessionState.IChange[],
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    if (
+      this.artifacts === undefined ||
+      !artifactsMayGrow(this.artifacts, changes)
+    )
+      return false;
+    const partial = this.artifacts.file !== null;
+    await this.publish(this.admitPublication(signal));
+    // A session closed meanwhile holds none, and its next request says so.
+    return partial || this.artifacts?.file !== null;
+  }
+
+  /**
+   * Bound a publication by the session's life. The one before it has joined
+   * every sidecar it retired, so none is waited for here.
+   */
+  private admitPublication(signal?: AbortSignal): AbortSignal {
+    const active =
+      signal === undefined
+        ? this.shutdown.signal
+        : AbortSignal.any([signal, this.shutdown.signal]);
+    active.throwIfAborted();
+    return active;
+  }
+
+  /** Replace the published set, its discovery proof and its sidecars. */
+  private async publish(active: AbortSignal): Promise<void> {
     const publishers = new Set<string>();
     let next: IPublishedArtifactsResident | undefined;
     let failure: unknown;
@@ -200,6 +249,7 @@ export class TtscGraphSession {
           cwd: this.cwd,
           tsconfig: this.tsconfig,
           runExternalCode: this.runExternalCode,
+          exchange: this.exchange,
           signal: active,
         },
         (plugin, environment) => {
@@ -207,26 +257,32 @@ export class TtscGraphSession {
           return this.daemon(plugin, environment);
         },
         this.resolver,
+        this.host,
       );
       for (const [binary, daemon] of this.daemons) {
         if (publishers.has(binary)) continue;
-        await this.retireDaemon(daemon);
         this.daemons.delete(binary);
         this.daemonIdentities.delete(binary);
+        await Promise.allSettled([this.retireDaemon(daemon)]);
       }
       active.throwIfAborted();
       // Successful absence replaces the old overlay too. The exact old proof
       // is released before the new one becomes this session's authority.
       await this.artifacts?.discovery.release();
       active.throwIfAborted();
+      const replaced = this.artifacts;
       this.artifacts = next;
       next = undefined;
+      this.removeExchange(replaced);
     } catch (error) {
       failure = error;
       throw error;
     } finally {
       const closing: Promise<void>[] = [];
-      if (next !== undefined) closing.push(next.discovery.release());
+      if (next !== undefined) {
+        closing.push(next.discovery.release());
+        this.removeExchange(next);
+      }
       if (active.aborted) {
         for (const binary of publishers) {
           const daemon = this.daemons.get(binary);
@@ -247,6 +303,19 @@ export class TtscGraphSession {
           [...(failure === undefined ? [] : [failure]), ...failures],
           "@ttsc/graph: artifact cleanup failed",
         );
+    }
+  }
+
+  /** Remove a set's file, unless the current set is in the same one. */
+  private removeExchange(
+    published: IPublishedArtifactsResident | undefined,
+  ): void {
+    const file = published?.file ?? null;
+    if (file === null || file === this.artifacts?.file) return;
+    try {
+      fs.rmSync(file, { force: true });
+    } catch {
+      // A retiring server may still read it; the process removes it at exit.
     }
   }
 
@@ -272,30 +341,27 @@ export class TtscGraphSession {
       this.daemonIdentities.get(plugin.binary) === identity
     )
       return open;
-    if (open !== undefined) {
-      const closing = this.retireDaemon(open);
-      await closing;
-    }
+    // The successor waits for the end of the old sidecar, however it ends.
+    if (open !== undefined) await Promise.allSettled([this.retireDaemon(open)]);
     this.shutdown.signal.throwIfAborted();
     const created = new TtscLintDaemon(
       plugin,
       this.cwd,
       this.tsconfig,
       environment,
+      this.host,
     );
     this.daemons.set(plugin.binary, created);
     this.daemonIdentities.set(plugin.binary, identity);
     return created;
   }
 
-  /** Keep failures visible to shutdown, releasing fulfilled historical owners. */
+  /** Close a sidecar, tracking it for a shutdown that comes meanwhile. */
   private retireDaemon(daemon: TtscLintDaemon): Promise<void> {
     const closing = daemon.close();
     this.retiredDaemons.add(closing);
-    void closing.then(
-      () => this.retiredDaemons.delete(closing),
-      () => undefined,
-    );
+    const forget = () => void this.retiredDaemons.delete(closing);
+    void closing.then(forget, forget);
     return closing;
   }
 
@@ -314,6 +380,7 @@ export class TtscGraphSession {
       ),
       events,
       { stderr: "capture" },
+      this.host,
     );
   }
 }

@@ -14,9 +14,8 @@ import (
 //
 // 1. Seed a project whose `var` keyword appears after a non-BMP character.
 // 2. Execute `ttsc.lint.fixAll` through the LSP command path.
-// 3. Apply the returned WorkspaceEdit with the test helper.
-// 4. Assert the command rewrite preserves every other source byte.
-// 5. Apply a literal partial keyword range after the emoji with the test helper.
+// 3. Apply the returned WorkspaceEdit with the test helper and assert the rewrite preserves every other source byte.
+// 4. Apply a literal partial keyword range after the emoji with the test helper.
 //
 // @evidence contracts/testing.md#behavioral-verification Fix-all preserves the authored astral-prefix source while changing var to let. A separate literal UTF-16 keyword range on that same source makes the test applier replace var rather than adjacent bytes.
 // @evidence contracts/testing.md#independent-expectations The authored full source with only var changed to let is the independent answer key. Literal line-zero columns 19 through 22 count the emoji as two UTF-16 units; byte and scalar columns differ.

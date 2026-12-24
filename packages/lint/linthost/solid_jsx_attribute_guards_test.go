@@ -14,7 +14,7 @@ import "testing"
 //  3. Assert each rule reports its authored attribute pattern.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual owning engine verifies ten exact findings identify duplicate/React/unsafe/namespaced/array-handler attributes; the assertions below retain the observable identity of every expected result.
-// @evidence contracts/testing.md#independent-expectations Authored lint expectations require event-name casing, reject case-insensitive duplicate names, React-style prop names, array handlers, innerHTML, script URLs and the foo namespace. Literal rule/severity/line triples are independent of findings; callable handler types or actual DOM behavior are not asserted.
+// @evidence contracts/testing.md#independent-expectations Authored lint expectations require event-name casing, reject duplicate names (of events in any casing), React-style prop names, array handlers, innerHTML, script URLs and the foo namespace. Literal rule/severity/line triples are independent of findings; callable handler types or actual DOM behavior are not asserted.
 // @evidence contracts/testing.md#distinguishing-cases Case variants onclick/onClick and repeated id attributes are independently reported; normal event, class, for, href and singleton id form the accepted control.
 // @evidence contracts/testing.md#execution-ownership TestSolidJSXAttributeGuards owns the explicit variants below as one discoverable Go unit entry; its parsed-source engine calls, with an in-process checker when required, execute in the shared process without a Solid installation or native product host.
 func TestSolidJSXAttributeGuards(t *testing.T) {

@@ -96,11 +96,13 @@ var shimDirs = map[string]string{
   "vfs/osvfs":        "vfs/osvfs",
 }
 
-// linknameShimDirs maps deliberately partial go:linkname bridges. They are
-// scanned for their actual references and are covered by the directory gate,
-// but do not claim to re-export every public symbol in the upstream package.
+// linknameShimDirs maps deliberately partial bridges: go:linkname ones, and
+// compiler/command, which only the native helper imports. They are scanned for
+// their actual references and are covered by the directory gate, but do not
+// claim to re-export every public symbol in the upstream package.
 var linknameShimDirs = map[string]string{
-  "astnav": "astnav",
+  "astnav":           "astnav",
+  "compiler/command": "compiler/command",
 }
 
 // auditOnlyInternal lists upstream internal packages that shim sources
@@ -924,7 +926,7 @@ func main() {
   }
   // A linked declaration whose signature drifted from its compiler target
   // still links, then corrupts arguments at run time; refuse it outright.
-  if err := checkLinknameSignatures(*shimRoot); err != nil {
+  if err := checkLinknameSignatures(*shimRoot, loadBridge); err != nil {
     fmt.Fprintln(os.Stderr, "shim_audit:", err)
     os.Exit(2)
   }

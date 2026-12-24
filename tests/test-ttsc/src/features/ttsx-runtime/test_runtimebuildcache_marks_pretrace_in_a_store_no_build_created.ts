@@ -1,9 +1,7 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 
@@ -21,13 +19,13 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
  *    mark keeps the existing marker.
  * 2. Prepare a store under a guard that admits it, one that refuses it and one
  *    that is a link, and observe the guard's argument and each answer.
- * 3. In a child with cache explanation on, mark a refused and a linked store:
- *    neither is written, and each refusal is reported with its reason.
+ * 3. Mark a refused store, a linked one and one below a file: none is written, and
+ *    each refusal names its reason.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the production markPretrace and prepareDirectory on owned stores and asserts the created entries, the answers and, through a child's stderr, the reported explanation.
- * @evidence contracts/testing.md#independent-expectations The documented store layout, the fixture's own guard and link, and the explanation's documented `not-recorded` outcome and reason codes define every expectation.
- * @evidence contracts/testing.md#distinguishing-cases An absent store, an existing marker, an admitted, a refused and a linked store. Whether a later build records and reuses through the marker is owned by the real cross-device run this change was verified with.
- * @evidence contracts/testing.md#execution-ownership A unit test that calls repository source in-process and in one child through the unit loader on its own temporary tree, removing its link before cleanup.
+ * @evidence contracts/testing.md#behavioral-verification Calls the production markPretrace and prepareDirectory on owned stores and asserts the created entries, the answers and the reported reasons.
+ * @evidence contracts/testing.md#independent-expectations The documented store layout, the fixture's own guard and link, and the documented reason codes define every expectation.
+ * @evidence contracts/testing.md#distinguishing-cases An absent store, an existing marker, an admitted, a refused, a linked and an unwritable store.
+ * @evidence contracts/testing.md#execution-ownership A unit test that calls repository source in-process on its own temporary tree, removing its link before cleanup.
  */
 export function test_runtimebuildcache_marks_pretrace_in_a_store_no_build_created(): void {
   const root = fs.realpathSync.native(
@@ -38,10 +36,16 @@ export function test_runtimebuildcache_marks_pretrace_in_a_store_no_build_create
     const project = path.join(root, "tsconfig.json");
     const store = path.join(root, "cache", "runtime-builds");
     const marker = path.join(store, "pretrace-identity");
-    RuntimeBuildCache.markPretrace(marker, undefined, project);
+    assert.equal(
+      RuntimeBuildCache.markPretrace(marker, undefined, project),
+      undefined,
+    );
     assert.equal(fs.lstatSync(store).isDirectory(), true);
     assert.equal(fs.readFileSync(marker, "utf8"), "");
-    RuntimeBuildCache.markPretrace(marker, undefined, project);
+    assert.equal(
+      RuntimeBuildCache.markPretrace(marker, undefined, project),
+      undefined,
+    );
     assert.deepEqual(fs.readdirSync(store), ["pretrace-identity"]);
 
     const asked: string[] = [];
@@ -68,59 +72,20 @@ export function test_runtimebuildcache_marks_pretrace_in_a_store_no_build_create
     links.push(linked);
     assert.equal(RuntimeBuildCache.prepareDirectory(linked), "aliased");
 
-    const source = fileURLToPath(
-      new URL(
-        "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache.ts",
-        import.meta.url,
-      ),
-    );
-    const loader = new URL(
-      "../../../../../config/register-unit-loader.mjs",
-      import.meta.url,
-    ).href;
-    const run = childProcess.spawnSync(
-      process.execPath,
-      [
-        "--import",
-        loader,
-        "-e",
-        [
-          `const { RuntimeBuildCache } = require(${JSON.stringify(source)});`,
-          `RuntimeBuildCache.markPretrace(${JSON.stringify(path.join(refused, "pretrace-identity"))}, () => false, ${JSON.stringify(project)});`,
-          `RuntimeBuildCache.markPretrace(${JSON.stringify(path.join(linked, "pretrace-identity"))}, undefined, ${JSON.stringify(project)});`,
-        ].join("\n"),
-      ],
-      {
-        encoding: "utf8",
-        env: { ...process.env, TTSC_EXPLAIN_CACHE: "1" },
-        timeout: 120_000,
-        windowsHide: true,
-      },
-    );
-    assert.equal(run.status, 0, run.stderr);
-    const reasons = run.stderr
-      .split("\n")
-      .filter((line) => line.startsWith("ttsx cache: "))
-      .map(
-        (line) =>
-          JSON.parse(line.slice("ttsx cache: ".length)) as {
-            outcome: string;
-            reason: string;
-            project: string;
-          },
+    const unwritable = path.join(marker, "runtime-builds");
+    for (const [directory, canChange, reason] of [
+      [refused, () => false, "pretrace-marker-refused"],
+      [linked, undefined, "aliased-cache-directory"],
+      [unwritable, undefined, "pretrace-marker-unwritable"],
+    ] as const)
+      assert.equal(
+        RuntimeBuildCache.markPretrace(
+          path.join(directory, "pretrace-identity"),
+          canChange,
+          project,
+        ),
+        reason,
       );
-    assert.deepEqual(reasons, [
-      {
-        outcome: "not-recorded",
-        reason: "pretrace-marker-refused",
-        project,
-      },
-      {
-        outcome: "not-recorded",
-        reason: "aliased-cache-directory",
-        project,
-      },
-    ]);
     assert.equal(fs.existsSync(path.dirname(refused)), false);
     assert.deepEqual(fs.readdirSync(target), []);
   } finally {

@@ -3,8 +3,10 @@ package evidence
 import (
   "crypto/sha256"
   "encoding/hex"
+  "slices"
   "strings"
   "sync"
+  "unicode/utf8"
 )
 
 // swaggerCacheLimit bounds the cache so a resident host cannot grow without
@@ -66,11 +68,16 @@ var swaggerRemoteDocuments = newSwaggerCache()
 // non-empty. Inferring rejection from the message would turn a reason-less
 // failure into zero operations and no diagnostic — a rejected document that
 // reads exactly like an empty but passing one, which is the shape
-// `TestSwaggerReportsARejectionThatCarriesNoReason` exists to forbid.
+// `TestSwaggerReusesUnchangedDocuments` exists to forbid.
+//
+// References are the documents it read by name, itself included when it names its
+// own file. The bytes of the document alone decide the outcome only when there
+// are none.
 type swaggerDocumentOutcome struct {
   Operations []swaggerOperation
   Rejected   bool
   Problem    string
+  References []swaggerReference
 }
 
 func newSwaggerCache() *swaggerCache {
@@ -95,11 +102,8 @@ func (cache *swaggerCache) lookup(digest string) (swaggerDocumentOutcome, bool) 
   }
   // Copied out because the caller builds units from it while another cycle
   // may be reading the same entry.
-  return swaggerDocumentOutcome{
-    Operations: append([]swaggerOperation(nil), outcome.Operations...),
-    Rejected:   outcome.Rejected,
-    Problem:    outcome.Problem,
-  }, true
+  outcome.Operations = append([]swaggerOperation(nil), outcome.Operations...)
+  return outcome, true
 }
 
 func (cache *swaggerCache) store(digest string, outcome swaggerDocumentOutcome) {
@@ -108,56 +112,56 @@ func (cache *swaggerCache) store(digest string, outcome swaggerDocumentOutcome) 
   }
   cache.mutex.Lock()
   defer cache.mutex.Unlock()
-  if _, exists := cache.entries[digest]; exists {
-    return
+  // An outcome read from other documents is replaced once one of them changed.
+  if _, exists := cache.entries[digest]; !exists {
+    if len(cache.order) >= swaggerCacheLimit {
+      delete(cache.entries, cache.order[0])
+      cache.order = cache.order[1:]
+    }
+    cache.order = append(cache.order, digest)
   }
-  if len(cache.order) >= swaggerCacheLimit {
-    delete(cache.entries, cache.order[0])
-    cache.order = cache.order[1:]
-  }
-  cache.entries[digest] = swaggerDocumentOutcome{
-    Operations: append([]swaggerOperation(nil), outcome.Operations...),
-    Rejected:   outcome.Rejected,
-    Problem:    outcome.Problem,
-  }
-  cache.order = append(cache.order, digest)
+  outcome.Operations = append([]swaggerOperation(nil), outcome.Operations...)
+  cache.entries[digest] = outcome
 }
 
-// swaggerContentDigests hashes each local source's bytes.
+// swaggerDocumentLimit is the largest document the normalizer accepts, in bytes.
+const swaggerDocumentLimit = 16 * 1024 * 1024
+
+// readSwaggerSource hashes a local source's bytes, or says why the normalizer
+// could not take them.
 //
 // The digest is the whole cache key, which is what makes staleness structural
 // rather than improbable: identical bytes normalize to identical operations, so
 // a hit returns what the current file means to the normalizer that first read
 // it. The key names no project root and no normalizer installation. An edit, a
-// truncation, or a same-length replacement all change the digest and miss. A
-// missing or unreadable file yields no digest and is normalized as before, which
-// keeps the normalizer's own diagnostic for it.
+// truncation, or a same-length replacement all change the digest and miss.
 //
-// An HTTP(S) source never participates. A URL has no validator without a
+// A refusal is decided here because it has no key to be remembered under. The
+// normalizer would only repeat it, once per cycle and at the price of a process,
+// for as long as a document that was never generated stays missing.
+//
+// An HTTP(S) source gets neither answer. A URL has no validator without a
 // fetch, and the fetch is most of what the normalizer costs, so a remote
 // document cannot be shown unchanged without paying the price of finding out.
-func swaggerContentDigests(root string, sources []string, readers ...evidenceInputReader) map[string]string {
-  inputs := inputReader(readers)
-  digests := map[string]string{}
-  for _, source := range sources {
-    digest := swaggerContentDigest(root, source, inputs)
-    if digest != "" {
-      digests[source] = digest
-    }
+func readSwaggerSource(root string, source string, readers ...evidenceInputReader) (digest string, refusal string) {
+  if isRemoteSwaggerSource(source) {
+    return "", ""
   }
-  return digests
+  content, err := inputReader(readers).ReadFile(swaggerSourcePath(root, source))
+  switch {
+  case err != nil:
+    return "", err.Error()
+  case len(content) > swaggerDocumentLimit:
+    return "", "the document exceeds the " + decimal(swaggerDocumentLimit) + " byte limit"
+  case !utf8.Valid(content):
+    return "", "the document is not valid UTF-8"
+  }
+  return swaggerDigestOf(content), ""
 }
 
 func swaggerContentDigest(root string, source string, readers ...evidenceInputReader) string {
-  inputs := inputReader(readers)
-  if isRemoteSwaggerSource(source) {
-    return ""
-  }
-  content, err := inputs.ReadFile(swaggerSourcePath(root, source))
-  if err != nil {
-    return ""
-  }
-  return swaggerDigestOf(content)
+  digest, _ := readSwaggerSource(root, source, readers...)
+  return digest
 }
 
 func swaggerDigestOf(content []byte) string {
@@ -182,7 +186,11 @@ func swaggerSourcePath(root string, source string) string {
 //
 // A source is skipped when the normalizer reports no digest, which is how a
 // remote document stays out of the cache no matter what it returns.
+//
+// A refusal that read a URL is skipped too. The served document may be what is
+// wrong, and no local byte would tell that it was repaired (samchon/ttsc#2817).
 func rememberSwaggerDocument(
+  root string,
   source string,
   digest string,
   outcome swaggerDocumentOutcome,
@@ -193,10 +201,63 @@ func rememberSwaggerDocument(
     }
     return
   }
-  if digest == "" {
+  if outcome.Rejected && refersToRemoteSwagger(outcome.References) {
     return
   }
-  swaggerDocuments.store(digest, outcome)
+  swaggerDocuments.store(swaggerDocumentKey(root, source, digest, outcome.References), outcome)
+}
+
+// refersToRemoteSwagger reports whether an outcome was read from a URL.
+func refersToRemoteSwagger(references []swaggerReference) bool {
+  return slices.ContainsFunc(references, func(reference swaggerReference) bool {
+    return isRemoteSwaggerSource(reference.Location)
+  })
+}
+
+// swaggerDocumentKey is what a local outcome is remembered under, and empty for
+// one without a digest.
+func swaggerDocumentKey(root string, source string, digest string, references []swaggerReference) string {
+  if digest == "" || len(references) == 0 {
+    return digest
+  }
+  return locatedSwaggerDigest(root, source, digest)
+}
+
+// lastingSwaggerOutcomes selects what the next launch may read of one answer, by
+// its key. A document that is or refers to a URL is fetched by each launch, and
+// a refused one is asked again.
+func lastingSwaggerOutcomes(root string, result swaggerNormalizationResult) map[string]any {
+  lasting := map[string]any{}
+  for _, document := range result.Documents {
+    if document.Digest == "" || isRemoteSwaggerSource(document.Source) || refersToRemoteSwagger(document.References) {
+      continue
+    }
+    lasting[swaggerDocumentKey(root, document.Source, document.Digest, document.References)] = swaggerDocumentOutcome{
+      Operations: document.Operations,
+      References: document.References,
+    }
+  }
+  return lasting
+}
+
+// recallSwaggerDocument puts the outcome an earlier launch kept into memory,
+// where lookupSwaggerDocument judges the files it refers to.
+func recallSwaggerDocument(kept *bridgeAnswers, root string, source string, digest string) bool {
+  for _, key := range []string{digest, locatedSwaggerDigest(root, source, digest)} {
+    outcome := swaggerDocumentOutcome{}
+    if kept.find(key, &outcome) {
+      swaggerDocuments.store(key, outcome)
+      return true
+    }
+  }
+  return false
+}
+
+// locatedSwaggerDigest keys a document that refers to other files. The same
+// bytes in another directory refer to other files, so its place is part of the
+// key.
+func locatedSwaggerDigest(root string, source string, digest string) string {
+  return digest + "\x00" + swaggerSourcePath(root, source)
 }
 
 // lookupSwaggerDocument answers from whichever memory owns this source.
@@ -206,14 +267,37 @@ func rememberSwaggerDocument(
 // to this", which stays true forever, while a remote entry means "this address
 // answered this, once", which is a decision about freshness rather than a fact
 // about content.
+//
+// An outcome read from other files holds while each of them still has the bytes
+// it was read from. Those reads go through the host's reader, which makes every
+// such file an input of the cycle. A referred URL is fetched once per process,
+// as a configured one is, and like it lets no cycle stand for the next.
 func lookupSwaggerDocument(
+  root string,
   source string,
   digest string,
+  inputs evidenceInputReader,
 ) (swaggerDocumentOutcome, bool) {
   if isRemoteSwaggerSource(source) {
     return swaggerRemoteDocuments.lookup(source)
   }
-  return swaggerDocuments.lookup(digest)
+  if outcome, hit := swaggerDocuments.lookup(digest); hit || digest == "" {
+    return outcome, hit
+  }
+  outcome, hit := swaggerDocuments.lookup(locatedSwaggerDigest(root, source, digest))
+  if !hit {
+    return swaggerDocumentOutcome{}, false
+  }
+  for _, reference := range outcome.References {
+    if isRemoteSwaggerSource(reference.Location) {
+      inputs.unrepeatable()
+      continue
+    }
+    if current, _ := readSwaggerSource("", reference.Location, inputs); current != reference.Digest {
+      return swaggerDocumentOutcome{}, false
+    }
+  }
+  return outcome, true
 }
 
 // swaggerUnitsFromOutcome rebuilds one source's units from a remembered

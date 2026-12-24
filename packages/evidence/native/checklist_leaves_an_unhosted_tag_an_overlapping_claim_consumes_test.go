@@ -14,7 +14,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function checklist claim and a type claim over the same files and document, where an interface carries `@evidenceExclude docs/rules.md` and a function cites both checklist items; assertNoProblems requires an empty diagnostic list.
  * @evidence contracts/testing.md#independent-expectations The expectation is authored from the overlap contract: a tag on a declaration that another claim selects as its host is that claim's answer, so the checklist claim must not report it as unhosted; every checklist item is answered by the function, so nothing is owed.
  * @evidence contracts/testing.md#distinguishing-cases Two claims selecting different host kinds over the same file set; the unhosted report without any consuming claim is owned by a sibling entry, and silence here would fail if the checklist claim refused a tag another claim owns.
- * @evidence contracts/testing.md#execution-ownership TestChecklistLeavesAnUnhostedTagAnOverlappingClaimConsumes is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestChecklistLeavesAnUnhostedTagAnOverlappingClaimConsumes is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestChecklistLeavesAnUnhostedTagAnOverlappingClaimConsumes(t *testing.T) {
   assertNoProblems(t, runIndexRule(t, map[string]string{

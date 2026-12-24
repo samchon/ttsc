@@ -2,13 +2,17 @@ package evidence
 
 import (
   "path/filepath"
+  "slices"
   "sort"
   "strings"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-type graphRule struct{}
+type graphRule struct {
+  // bridge asks the JavaScript loaders of a check.
+  bridge evidenceBridgeEdge
+}
 
 func (graphRule) Name() string { return graphRuleName }
 
@@ -31,7 +35,7 @@ func (graphRule) NeedsTypeChecker() bool { return false }
 // separate stages so selectors never invent declarations or decide identity.
 // Successful publication reuses those inventories for editor hints; diagnostics
 // and Program-cycle coordination remain owned by the host's project-rule API.
-func (graphRule) Check(ctx *rule.ProjectContext) {
+func (graph graphRule) Check(ctx *rule.ProjectContext) {
   if ctx == nil {
     return
   }
@@ -48,7 +52,9 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
     return
   }
   inputs := newGraphInputs(ctx.Inputs)
+  defer inputs.base.release()
   config.inputs = evidenceInputReader{host: inputs}
+  config.bridge = graph.bridge
   resolveGraphSeverities(&config, ctx.Severity)
   config = enabledGraphConfig(config)
   if len(config.Claims) == 0 {
@@ -96,11 +102,23 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
     claimPopulationConfig(config, artifactMarkdown),
     markdownSnapshot,
   )
+  // Prisma parses one schema, so the files of a claim are not parsed without the
+  // files a reference adds. Only a Prisma claim waits for that parse to know
+  // whether it is active.
+  settled := activeGraphConfig(withoutPrismaClaims(config), markdownClaims, nil, typescript)
+  prismaConfig := prismaPopulationConfig(config, settled)
+  prismaSnapshot := newPrismaCapture(config.inputs)
+  prisma, prismaProblems := loadPrismaInventories(root, prismaConfig, prismaSnapshot)
+  // A reference that failed may belong to a claim that turns out inactive, so
+  // the claims are then judged by their own files. A refused schema costs a
+  // second process here, because only the parser can say what those files hold.
+  // The text spares it when a model stands in the files of every claim.
+  prismaClaims, prismaClaimProblems := prisma, prismaProblems
   prismaClaimConfig := claimPopulationConfig(config, artifactPrisma)
-  prismaClaims, prismaClaimProblems := loadPrismaInventories(
-    root,
-    prismaClaimConfig,
-  )
+  if len(prismaProblems) != 0 && !samePrismaPopulations(prismaClaimConfig, prismaConfig) &&
+    !prismaSnapshot.provesClaims(prismaClaimConfig, prisma) {
+    prismaClaims, prismaClaimProblems = loadPrismaInventories(root, prismaClaimConfig, prismaSnapshot)
+  }
   diagnostics = append(
     diagnostics,
     typeScriptBaseProblems(
@@ -109,7 +127,6 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
     )...,
   )
   diagnostics = append(diagnostics, markdownClaimProblems...)
-  diagnostics = append(diagnostics, prismaClaimProblems...)
   // Governance is judged against the configuration as declared, before
   // activation drops a claim whose population materialized no unit of its
   // symbol kind. The question is whether an author put this file in a
@@ -120,18 +137,19 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
   // population before activation, only active local TypeScript references need
   // a second scan over ctx.Sources.
   declared := config
-  config = activeGraphConfig(config, markdownClaims, prismaClaims, typescript)
+  config = withActivePrismaClaims(config, settled, prismaClaims)
+  cycle.Pending = pendingGraphInputs(declared, config)
   if tsRefConfig := localTypeScriptReferenceConfig(config); len(tsRefConfig.Claims) != 0 {
     cycle.Dependencies.include(tsRefConfig, root, sourcePaths)
     extendTypeScriptInventoriesMatched(root, ctx.Sources, tsRefConfig, typescript, governed, sourcePaths)
   }
   markdown, markdownProblems := loadMarkdownInventories(root, config, markdownSnapshot)
-  var prisma map[string]*artifactInventory
-  var prismaProblems graphDiagnostics
-  if samePrismaPopulations(prismaClaimConfig, config) {
-    prisma = prismaClaims
-  } else {
-    prisma, prismaProblems = loadPrismaInventories(root, config)
+  if !samePrismaPopulations(prismaConfig, config) {
+    // Only here did the claims' own load decide anything. When every
+    // population stays, the first load has judged them all, and a relation the
+    // claims cannot resolve among their own files is no fault of the schema.
+    diagnostics = append(diagnostics, prismaClaimProblems...)
+    prisma, prismaProblems = loadPrismaInventories(root, config, prismaSnapshot)
   }
   swagger, swaggerProblems := loadSwaggerInventories(root, config)
   diagnostics = append(diagnostics, markdownProblems...)
@@ -148,11 +166,13 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
     prisma,
     swagger,
   )
+  inputs.base.keepFiles()
   evalDiagnostics, proof, hit := graphEvaluations.lookup(root, evalDigest)
-  if !hit || !proof.stands(root, ctx.Sources, ctx.PhysicalSource, inputs.base) {
+  if !hit || !proof.stands(root, ctx, inputs.base) {
     graphEvaluations.count()
     loader := newTypeScriptLoaderWithSources(root, typescript, ctx.Sources, config.inputs)
     loader.physical = ctx.PhysicalSource
+    loader.target = ctx.ResolvedModule
     evalDiagnostics = nil
     trace := inputs.recorded(func() {
       states, stateProblems := materializeClaimStates(
@@ -166,7 +186,7 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
       evalDiagnostics = append(evalDiagnostics, stateProblems...)
       evalDiagnostics = append(evalDiagnostics, evaluateEvidenceGraph(states, loader)...)
     })
-    proof = newGraphEvaluationProof(trace, loader.modules, ctx.Sources, ctx.PhysicalSource)
+    proof = newGraphEvaluationProof(trace, loader.modules, ctx)
     graphEvaluations.store(root, evalDigest, evalDiagnostics, proof)
   }
   cycle.Dependencies.modules = &loadedModules{indexed: proof.indexed, names: proof.names}
@@ -191,7 +211,7 @@ func (graphRule) Check(ctx *rule.ProjectContext) {
 }
 
 func init() {
-  rule.RegisterProject(graphRule{})
+  rule.RegisterProject(graphRule{bridge: nativeEvidenceBridgeEdge()})
 }
 
 func evidenceProjectRoot(identity rule.ProjectIdentity) string {
@@ -230,7 +250,7 @@ func claimPopulationConfig(
     claim.References = nil
     claims = append(claims, claim)
   }
-  return graphConfig{Claims: claims, inputs: config.inputs}
+  return graphConfig{Claims: claims, inputs: config.inputs, bridge: config.bridge}
 }
 
 // localTypeScriptReferenceConfig extracts only non-package TypeScript
@@ -257,27 +277,91 @@ func localTypeScriptReferenceConfig(config graphConfig) graphConfig {
   return graphConfig{Claims: claims, inputs: config.inputs}
 }
 
-// samePrismaPopulations reports whether active config selects the exact same
-// Prisma claim populations as prismaClaimConfig with no Prisma references,
-// allowing Check to reuse the claim-pass Prisma load without a second walk.
-func samePrismaPopulations(prismaClaimConfig graphConfig, active graphConfig) bool {
-  claimIndex := 0
-  for _, claim := range active.Claims {
-    for _, reference := range claim.References {
-      if reference.Type == artifactPrisma {
-        return false
-      }
-    }
+// withoutPrismaClaims keeps the claims whose own population needs no schema.
+func withoutPrismaClaims(config graphConfig) graphConfig {
+  claims := make([]claimSpec, 0, len(config.Claims))
+  for _, claim := range config.Claims {
     if claim.Type != artifactPrisma {
+      claims = append(claims, claim)
+    }
+  }
+  config.Claims = claims
+  return config
+}
+
+// prismaPopulationConfig selects every Prisma population that can still take
+// part: the Prisma claims, and the Prisma references of these claims and of the
+// claims already settled as active.
+func prismaPopulationConfig(config graphConfig, settled graphConfig) graphConfig {
+  active := claimIndexes(settled)
+  claims := []claimSpec{}
+  for _, claim := range config.Claims {
+    if claim.Type != artifactPrisma && !active[claim.Index] {
       continue
     }
-    if claimIndex >= len(prismaClaimConfig.Claims) ||
-      prismaClaimConfig.Claims[claimIndex].Index != claim.Index {
-      return false
+    references := []referenceSpec{}
+    for _, reference := range claim.References {
+      if reference.Type == artifactPrisma {
+        references = append(references, reference)
+      }
     }
-    claimIndex++
+    if claim.Type != artifactPrisma && len(references) == 0 {
+      continue
+    }
+    claim.References = references
+    claims = append(claims, claim)
   }
-  return claimIndex == len(prismaClaimConfig.Claims)
+  config.Claims = claims
+  return config
+}
+
+// withActivePrismaClaims completes the settled claims with the Prisma claims
+// that own a selected unit, in their declared order.
+func withActivePrismaClaims(
+  config graphConfig,
+  settled graphConfig,
+  prisma map[string]*artifactInventory,
+) graphConfig {
+  kept := claimIndexes(settled)
+  active := make([]claimSpec, 0, len(config.Claims))
+  for _, claim := range config.Claims {
+    if kept[claim.Index] || claim.Type == artifactPrisma && !claimIsInactive(claim, prisma) {
+      active = append(active, claim)
+    }
+  }
+  config.Claims = active
+  return config
+}
+
+func claimIndexes(config graphConfig) map[int]bool {
+  indexes := map[int]bool{}
+  for _, claim := range config.Claims {
+    indexes[claim.Index] = true
+  }
+  return indexes
+}
+
+// samePrismaPopulations reports whether two selections of one configuration
+// load the same Prisma populations, so that one load answers for both.
+func samePrismaPopulations(left graphConfig, right graphConfig) bool {
+  return slices.Equal(prismaPopulations(left), prismaPopulations(right))
+}
+
+// prismaPopulations names each population by its claim and reference. The own
+// population of a claim has no reference.
+func prismaPopulations(config graphConfig) [][2]int {
+  populations := [][2]int{}
+  for _, claim := range config.Claims {
+    if claim.Type == artifactPrisma {
+      populations = append(populations, [2]int{claim.Index, -1})
+    }
+    for _, reference := range claim.References {
+      if reference.Type == artifactPrisma {
+        populations = append(populations, [2]int{claim.Index, reference.Index})
+      }
+    }
+  }
+  return populations
 }
 
 // activeGraphConfig omits healthy claim populations that contain no own unit
@@ -1563,6 +1647,19 @@ func declarationResolutionUncertain(owners []claimState) bool {
   return false
 }
 
+// codeResolutionUncertain is the same question for an inline link, which any
+// claim's TypeScript reference can answer and no other artifact can.
+func codeResolutionUncertain(states []claimState) bool {
+  for _, state := range states {
+    for _, reference := range state.References {
+      if reference.Spec.Type == artifactTypeScript && !reference.Healthy {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 // materializeEntryReference builds a population by walking an entry module's
 // export graph rather than by matching paths.
 //
@@ -1582,6 +1679,8 @@ func materializeEntryReference(
   }
   entry, problem := resolveReferenceEntry(claim, reference, loader)
   if problem != "" {
+    // What the package publishes is unknown, not empty.
+    state.Healthy = false
     return state, []string{problem}
   }
   state.Paths = []string{entry}
@@ -1592,9 +1691,7 @@ func materializeEntryReference(
   state.Code = population.Code
   if failure := loader.failure(entry); failure != "" {
     state.Healthy = false
-    return state, []string{
-      claimLabel(claim) + " " + referenceLabel(reference) + " could not read TypeScript entry '" + entry + "': " + causeReason(failure) + ". Fix filesystem access or the package installation; coverage cannot be evaluated from a partial entry graph.",
-    }
+    return state, []string{unreadableEntryModuleProblem(claim, reference, entry, failure)}
   }
   if len(state.Units) == 0 {
     return state, []string{
@@ -1603,6 +1700,10 @@ func materializeEntryReference(
   }
   applyTraversedScopes(&state, population.Reached)
   return state, nil
+}
+
+func unreadableEntryModuleProblem(claim claimSpec, reference referenceSpec, entry string, failure string) string {
+  return claimLabel(claim) + " " + referenceLabel(reference) + " could not read TypeScript entry '" + entry + "': " + causeReason(failure) + ". Fix filesystem access or the package installation; coverage cannot be evaluated from a partial entry graph."
 }
 
 // applyTraversedScopes gives a traversed population its containment closure.
@@ -1724,6 +1825,7 @@ func materializePackageGlobReference(
     }
   }
   problems := []string{}
+  unread := map[string]bool{}
   for _, candidate := range candidates {
     relative := strings.TrimPrefix(strings.TrimPrefix(candidate, base), "/")
     if !reference.Files.matches(relative) {
@@ -1731,6 +1833,7 @@ func materializePackageGlobReference(
     }
     if loader.inventory(candidate) == nil {
       state.Healthy = false
+      unread[candidate] = true
       problems = append(
         problems,
         claimLabel(claim)+" "+referenceLabel(reference)+" could not read TypeScript source '"+candidate+"': "+causeReason(loader.failure(candidate))+". Fix filesystem access or reinstall the package; coverage cannot be evaluated from a partial population.",
@@ -1763,6 +1866,12 @@ func materializePackageGlobReference(
       materializeEntryUnits(loader, []string{entry}, reference.Symbols),
       membership,
     )
+    // An entry that cannot be read publishes nothing, which says nothing about
+    // the modules the globs matched.
+    if failure := loader.failure(entry); failure != "" && !unread[entry] {
+      state.Healthy = false
+      problems = append(problems, unreadableEntryModuleProblem(claim, reference, entry, failure))
+    }
   }
   state.Units = population.Units
   state.Hidden = population.Hidden
@@ -1787,7 +1896,7 @@ func resolveReferenceEntry(
 ) (string, string) {
   entry := loader.packageEntryModule(reference.Package)
   if entry == "" {
-    return "", claimLabel(claim) + " " + referenceLabel(reference) + " could not resolve the declaration entry of package '" + reference.Package + "'. Install it, or select its declarations with 'files'; the entry is read from the 'types' condition of 'exports', then 'typesVersions', then 'types' or 'typings'. A package with none of those resolves only when its 'exports' target or 'main' names TypeScript source itself."
+    return "", claimLabel(claim) + " " + referenceLabel(reference) + " could not resolve the declaration entry of package '" + reference.Package + "'. Install it, or select its declarations with 'files'; the entry is read from the 'types' condition of 'exports', then from 'types' or 'typings' as a matching 'typesVersions' range redirects it. A package with none of those resolves only when its 'exports' target or 'main' names TypeScript source itself."
   }
   return entry, ""
 }
@@ -1887,6 +1996,11 @@ func resolveInlineLinkDeclaration(
       target: name,
     }]; hidden != nil {
       return "", hiddenTargetProblem(declaration, hidden, context)
+    }
+    // A reference that could not be read may hold the unit, and its own
+    // diagnostic already names the repair.
+    if codeResolutionUncertain(states) {
+      return "", ""
     }
     return "", "Unreachable evidence target '" + displayTarget(declaration.Target) + "' at " + declaration.location() + " for " + context + ": '" + resolvedPath + "' declares no selected unit named '" + name + "'. Correct the target, or widen the named reference's files and symbol selection so that unit is configured evidence."
   case 1:

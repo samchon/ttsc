@@ -26,7 +26,7 @@ func (r testingLibraryRule) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (r testingLibraryRule) Check(ctx *Context, node *shimast.Node) {
-  state := collectTestingLibraryState(ctx)
+  state := testingLibraryStateOf(ctx)
   if !state.hasTestingLibrary && r.name != "no-dom-import" {
     return
   }
@@ -113,6 +113,20 @@ type testingLibraryState struct {
   renderResultVars map[string]bool
   containerNames   map[string]bool
   renderQueries    map[string]bool
+  debugNames       map[string]bool
+}
+
+type testingLibraryStateKey struct{}
+
+// testingLibraryStateOf returns the state every rule of the family reads. No rule
+// changes it, so the walk of a file builds it once.
+func testingLibraryStateOf(ctx *Context) *testingLibraryState {
+  if cached, ok := ctx.fileValue(testingLibraryStateKey{}); ok {
+    return cached.(*testingLibraryState)
+  }
+  state := collectTestingLibraryState(ctx)
+  ctx.setFileValue(testingLibraryStateKey{}, state)
+  return state
 }
 
 func collectTestingLibraryState(ctx *Context) *testingLibraryState {
@@ -128,6 +142,7 @@ func collectTestingLibraryState(ctx *Context) *testingLibraryState {
     renderResultVars: map[string]bool{},
     containerNames:   map[string]bool{},
     renderQueries:    map[string]bool{},
+    debugNames:       map[string]bool{},
   }
   if ctx == nil || ctx.File == nil {
     return state
@@ -139,24 +154,19 @@ func collectTestingLibraryState(ctx *Context) *testingLibraryState {
     state.imports = append(state.imports, stmt)
     state.collectImport(stmt)
   }
-  walkDescendants(ctx.File.AsNode(), func(child *shimast.Node) {
-    if child == nil {
-      return
-    }
-    switch child.Kind {
-    case shimast.KindCallExpression:
-      state.calls = append(state.calls, child)
-    case shimast.KindPropertyAccessExpression:
-      state.propertyAccesses = append(state.propertyAccesses, child)
-    case shimast.KindVariableDeclaration:
-      state.variables = append(state.variables, child)
-      state.collectVariable(child)
-    case shimast.KindBindingElement:
-      state.bindingElements = append(state.bindingElements, child)
-    case shimast.KindJsxAttribute:
-      state.jsxAttributes = append(state.jsxAttributes, child)
-    }
-  })
+  if !state.hasTestingLibrary {
+    // Only no-dom-import runs here, and it reads the imports alone.
+    return state
+  }
+  nodes := fileNodesOf(ctx)
+  state.calls = nodes.ofKind(shimast.KindCallExpression)
+  state.propertyAccesses = nodes.ofKind(shimast.KindPropertyAccessExpression)
+  state.variables = nodes.ofKind(shimast.KindVariableDeclaration)
+  state.bindingElements = nodes.ofKind(shimast.KindBindingElement)
+  state.jsxAttributes = nodes.ofKind(shimast.KindJsxAttribute)
+  for _, variable := range state.variables {
+    state.collectVariable(variable)
+  }
   return state
 }
 
@@ -220,6 +230,13 @@ func (s *testingLibraryState) collectImport(node *shimast.Node) {
     local := identifierText(ns.Name())
     if local != "" {
       s.imported[local] = "*"
+      if strings.Contains(module, "jest-dom") {
+        return
+      }
+      // A member of the namespace is called by its own name: `rtl.render()`.
+      for _, name := range []string{"screen", "fireEvent", "userEvent", "render", "cleanup", "waitFor", "waitForElementToBeRemoved"} {
+        s.markTestingLibraryName(name, name)
+      }
     }
   }
 }
@@ -242,6 +259,9 @@ func (s *testingLibraryState) markTestingLibraryName(local, imported string) {
   if isTestingLibraryQueryName(imported) {
     s.renderQueries[local] = true
   }
+  if isDebugUtility(imported) {
+    s.debugNames[local] = true
+  }
 }
 
 func (s *testingLibraryState) collectVariable(node *shimast.Node) {
@@ -259,7 +279,9 @@ func (s *testingLibraryState) collectVariable(node *shimast.Node) {
       s.userEventSetups[local] = true
     }
   }
-  if name == nil || name.Kind != shimast.KindObjectBindingPattern || !s.isRenderCall(init) {
+  source := identifierText(init)
+  if name == nil || name.Kind != shimast.KindObjectBindingPattern ||
+    !s.isRenderCall(init) && !s.renderResultVars[source] && !s.screenNames[source] {
     return
   }
   binding := name.AsBindingPattern()
@@ -279,10 +301,17 @@ func (s *testingLibraryState) collectVariable(node *shimast.Node) {
     if local == "" {
       continue
     }
+    if isDebugUtility(imported) {
+      s.debugNames[local] = true
+    }
+    if s.screenNames[source] {
+      // The queries of `screen` are the ones the rules ask for.
+      continue
+    }
     if imported == "container" {
       s.containerNames[local] = true
     }
-    if isTestingLibraryQueryName(imported) || imported == "debug" {
+    if isTestingLibraryQueryName(imported) {
       s.renderQueries[local] = true
     }
   }
@@ -291,7 +320,7 @@ func (s *testingLibraryState) collectVariable(node *shimast.Node) {
 func (s *testingLibraryState) reportUnhandledAsyncQueries(ctx *Context) {
   for _, node := range s.calls {
     call := node.AsCallExpression()
-    if call == nil || !s.isQueryCall(call, queryAsync) || isPromiseHandled(node) {
+    if call == nil || !s.isQueryCall(call, queryAsync) || isPromiseHandled(ctx, node) {
       continue
     }
     ctx.Report(node, "Handle the Promise returned by async Testing Library queries.")
@@ -301,7 +330,7 @@ func (s *testingLibraryState) reportUnhandledAsyncQueries(ctx *Context) {
 func (s *testingLibraryState) reportUnhandledAsyncEvents(ctx *Context) {
   for _, node := range s.calls {
     call := node.AsCallExpression()
-    if call == nil || !s.isUserEventCall(call) || isPromiseHandled(node) {
+    if call == nil || !s.isUserEventCall(call) || isPromiseHandled(ctx, node) {
       continue
     }
     ctx.Report(node, "Handle the Promise returned by async user-event methods.")
@@ -311,7 +340,7 @@ func (s *testingLibraryState) reportUnhandledAsyncEvents(ctx *Context) {
 func (s *testingLibraryState) reportUnhandledAsyncUtils(ctx *Context) {
   for _, node := range s.calls {
     call := node.AsCallExpression()
-    if call == nil || !s.isAsyncUtilCall(call) || isPromiseHandled(node) {
+    if call == nil || !s.isAsyncUtilCall(call) || isPromiseHandled(ctx, node) {
       continue
     }
     ctx.Report(node, "Handle the Promise returned by async Testing Library utilities.")
@@ -381,10 +410,8 @@ func (s *testingLibraryState) reportDebuggingUtils(ctx *Context) {
   for _, node := range s.calls {
     call := node.AsCallExpression()
     info := callInfoFromCall(call)
-    if info.name == "" {
-      continue
-    }
-    if isDebugUtility(info.name) && (info.receiver == "" || s.screenNames[info.receiver] || s.renderQueries[info.receiver]) {
+    if info.receiver == "" && s.debugNames[info.name] ||
+      isDebugUtility(info.name) && (s.screenNames[info.receiver] || s.renderResultVars[info.receiver] || s.imported[info.receiver] == "*") {
       ctx.Report(node, "Remove Testing Library debugging utilities from committed tests.")
     }
   }
@@ -517,18 +544,18 @@ func (s *testingLibraryState) reportUnnecessaryAct(ctx *Context) {
 }
 
 func (s *testingLibraryState) reportWaitForMultipleAssertions(ctx *Context) {
-  s.forEachWaitFor(func(_, body *shimast.Node) {
+  s.forEachWaitFor(func(name, body *shimast.Node) {
     count := countCalls(body, func(call *shimast.CallExpression) bool {
       return callInfoFromCall(call).name == "expect"
     })
     if count > 1 {
-      reportTestingLibraryCallBefore(ctx, body, "waitFor", "Keep only one assertion inside waitFor().")
+      ctx.Report(name, "Keep only one assertion inside waitFor().")
     }
   })
 }
 
 func (s *testingLibraryState) reportWaitForSideEffects(ctx *Context) {
-  s.forEachWaitFor(func(_, body *shimast.Node) {
+  s.forEachWaitFor(func(name, body *shimast.Node) {
     if containsNode(body, func(child *shimast.Node) bool {
       if child == nil || child.Kind != shimast.KindCallExpression {
         return false
@@ -539,28 +566,28 @@ func (s *testingLibraryState) reportWaitForSideEffects(ctx *Context) {
       }
       return s.isFireEventCall(call) || s.isUserEventCall(call) || s.isRenderCall(child)
     }) {
-      reportTestingLibraryCallBefore(ctx, body, "waitFor", "Do not run side effects inside waitFor().")
+      ctx.Report(name, "Do not run side effects inside waitFor().")
     }
   })
 }
 
 func (s *testingLibraryState) reportWaitForSnapshot(ctx *Context) {
-  s.forEachWaitFor(func(_, body *shimast.Node) {
+  s.forEachWaitFor(func(name, body *shimast.Node) {
     if containsCall(body, func(call *shimast.CallExpression) bool {
-      name := callInfoFromCall(call).name
-      return name == "toMatchSnapshot" || name == "toMatchInlineSnapshot"
+      matcher := callInfoFromCall(call).name
+      return matcher == "toMatchSnapshot" || matcher == "toMatchInlineSnapshot"
     }) {
-      reportTestingLibraryCallBefore(ctx, body, "waitFor", "Do not create snapshots inside waitFor().")
+      ctx.Report(name, "Do not create snapshots inside waitFor().")
     }
   })
 }
 
 func (s *testingLibraryState) reportPreferFindBy(ctx *Context) {
-  s.forEachWaitFor(func(_, body *shimast.Node) {
+  s.forEachWaitFor(func(name, body *shimast.Node) {
     if containsCall(body, func(call *shimast.CallExpression) bool {
       return s.isQueryCall(call, queryGet)
     }) {
-      reportTestingLibraryCallBefore(ctx, body, "waitFor", "Use findBy* queries instead of waitFor() around getBy* queries.")
+      ctx.Report(name, "Use findBy* queries instead of waitFor() around getBy* queries.")
     }
   })
 }
@@ -626,7 +653,7 @@ func (s *testingLibraryState) reportPreferPresenceQueries(ctx *Context) {
 }
 
 func (s *testingLibraryState) reportPreferQueryByDisappearance(ctx *Context) {
-  s.forEachWaitFor(func(_, body *shimast.Node) {
+  s.forEachWaitFor(func(name, body *shimast.Node) {
     if containsNode(body, func(child *shimast.Node) bool {
       if child == nil || child.Kind != shimast.KindCallExpression {
         return false
@@ -649,7 +676,7 @@ func (s *testingLibraryState) reportPreferQueryByDisappearance(ctx *Context) {
       inner := arg.AsCallExpression()
       return matcherCallIsNegated(child) && inner != nil && s.isQueryCall(inner, queryGet|queryAsync)
     }) {
-      reportTestingLibraryCallBefore(ctx, body, "waitFor", "Use queryBy* queries when waiting for disappearance.")
+      ctx.Report(name, "Use queryBy* queries when waiting for disappearance.")
     }
   })
 }
@@ -802,16 +829,23 @@ func (o testingLibraryConsistentDataTestIDOptions) testIDAttributes() map[string
   return attrs
 }
 
-func (s *testingLibraryState) forEachWaitFor(visit func(_, body *shimast.Node)) {
+// forEachWaitFor visits the callback body of each waitFor with the name that is
+// called.
+func (s *testingLibraryState) forEachWaitFor(visit func(name, body *shimast.Node)) {
   for _, node := range s.calls {
     call := node.AsCallExpression()
     if call == nil || !s.isWaitForCall(call) || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
       continue
     }
     body := functionBody(call.Arguments.Nodes[0])
-    if body != nil {
-      visit(node, body)
+    if body == nil {
+      continue
     }
+    name := stripParens(call.Expression)
+    if name.Kind == shimast.KindPropertyAccessExpression {
+      name = name.Name()
+    }
+    visit(name, body)
   }
 }
 
@@ -883,7 +917,8 @@ func (s *testingLibraryState) isAsyncUtilCall(call *shimast.CallExpression) bool
 }
 
 func (s *testingLibraryState) isWaitForCall(call *shimast.CallExpression) bool {
-  return callInfoFromCall(call).name == "waitFor" && s.isAsyncUtilCall(call)
+  name := callInfoFromCall(call).name
+  return (name == "waitFor" || s.imported[name] == "waitFor") && s.isAsyncUtilCall(call)
 }
 
 func (s *testingLibraryState) isRenderCall(node *shimast.Node) bool {
@@ -979,18 +1014,81 @@ func isDebugUtility(name string) bool {
   return false
 }
 
-func isPromiseHandled(node *shimast.Node) bool {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    switch cur.Kind {
-    case shimast.KindParenthesizedExpression, shimast.KindPropertyAccessExpression, shimast.KindCallExpression:
+// isPromiseHandled reports whether the promise of node is awaited or returned,
+// alone, through a Promise combinator or by way of the variable that keeps it.
+func isPromiseHandled(ctx *Context, node *shimast.Node) bool {
+  end, handled := promiseDestination(node)
+  if handled || end.Parent == nil || end.Parent.Kind != shimast.KindVariableDeclaration {
+    return handled
+  }
+  name := end.Parent.Name()
+  if identifierText(name) == "" || end.Parent.AsVariableDeclaration().Initializer != end {
+    return false
+  }
+  scopes := lexicalScopesOf(ctx, node)
+  binding := scopes.bindingOf(name)
+  for _, reference := range fileNodesOf(ctx).ofKind(shimast.KindIdentifier) {
+    if identifierText(reference) != identifierText(name) || !isValueReference(reference) || scopes.bindingOf(reference) != binding {
       continue
-    case shimast.KindAwaitExpression, shimast.KindReturnStatement:
+    }
+    if _, handled := promiseDestination(reference); handled {
       return true
-    default:
-      return false
     }
   }
   return false
+}
+
+// promiseDestination follows the value of node through the expressions that pass
+// it on. It returns the last of them and whether that one is awaited or
+// returned.
+func promiseDestination(node *shimast.Node) (*shimast.Node, bool) {
+  for {
+    child, parent := outsideWrappers(node)
+    if parent == nil {
+      return child, false
+    }
+    switch parent.Kind {
+    case shimast.KindPropertyAccessExpression:
+      if identifierText(parent.Name()) == "then" && isCalleeOfCall(parent) {
+        // The callback runs once the promise settles.
+        return parent, true
+      }
+    case shimast.KindCallExpression:
+    case shimast.KindArrayLiteralExpression:
+      if promiseCombinatorOf(parent) == nil {
+        return child, false
+      }
+    case shimast.KindConditionalExpression:
+      if parent.AsConditionalExpression().Condition == child {
+        return child, false
+      }
+    case shimast.KindAwaitExpression, shimast.KindReturnStatement:
+      return child, true
+    case shimast.KindArrowFunction:
+      return child, parent.Body() == child
+    default:
+      return child, false
+    }
+    node = parent
+  }
+}
+
+// promiseCombinatorOf returns the call that gathers the promises of an array,
+// as `Promise.all([first, second])`.
+func promiseCombinatorOf(array *shimast.Node) *shimast.Node {
+  child, parent := outsideWrappers(array)
+  if parent == nil || parent.Kind != shimast.KindCallExpression {
+    return nil
+  }
+  call := parent.AsCallExpression()
+  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 || call.Arguments.Nodes[0] != child {
+    return nil
+  }
+  switch method, _ := promiseStaticMethod(call.Expression); method {
+  case "all", "allSettled", "any", "race":
+    return parent
+  }
+  return nil
 }
 
 func isDirectlyAwaited(node *shimast.Node) bool {
@@ -1089,26 +1187,6 @@ func reportTestingLibraryCallName(ctx *Context, node *shimast.Node, name, messag
     return
   }
   ctx.Report(node, message)
-}
-
-func reportTestingLibraryCallBefore(ctx *Context, anchor *shimast.Node, name, message string) {
-  if ctx == nil || ctx.File == nil || anchor == nil {
-    return
-  }
-  src := ctx.File.Text()
-  end := anchor.Pos()
-  if end > len(src) {
-    end = len(src)
-  }
-  if end <= 0 {
-    end = len(src)
-  }
-  idx := strings.LastIndex(src[:end], name)
-  if idx < 0 {
-    ctx.Report(anchor, message)
-    return
-  }
-  ctx.ReportRange(idx, idx+len(name), message)
 }
 
 func nearestNonQueryParent(node *shimast.Node) *shimast.Node {

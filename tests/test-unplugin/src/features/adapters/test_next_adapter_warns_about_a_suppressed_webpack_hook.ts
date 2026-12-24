@@ -13,35 +13,31 @@ import { loadNext } from "../internal/adapter-next/loadNext";
  * it. Wiring Turbopack is worth one warning, not the loss of the warning Next
  * already gave (samchon/ttsc#1310).
  *
- * 1. Capture stderr while wrapping a config that carries only a `webpack` hook.
+ * 1. Take the notices while wrapping a config that carries only a `webpack` hook.
  * 2. Assert the warning names the Turbopack wiring and says Next would have
  *    stopped the build.
  * 3. Assert nothing is written for a config without a hook, or one that already
  *    configures Turbopack.
  *
  * @evidence contracts/testing.md#behavioral-verification
- *   Captures stderr while calling authored next, asserting the ignored caller hook names Turbopack and the lost build refusal; restores stderr even on an assertion failure.
+ *   Takes the notices of the authored wrapper, asserting the ignored caller hook names Turbopack and the lost build refusal.
  * @evidence contracts/testing.md#independent-expectations
  *   The caller-facing warning contract is independent: a supplied webpack hook without Turbopack configuration loses Next's build refusal. Literal message concepts detect a silently dropped customization.
  * @evidence contracts/testing.md#distinguishing-cases
- *   The warning case has a hook and no Turbopack block; three controls cover no hook, explicit Turbopack with a hook and explicit Turbopack without a hook. Empty stderr distinguishes undesired warnings.
+ *   The warning case has a hook and no Turbopack block; three controls cover no hook, explicit Turbopack with a hook and explicit Turbopack without a hook. An empty notice distinguishes undesired warnings.
  * @evidence contracts/testing.md#execution-ownership
- *   test_next_adapter_warns_about_a_suppressed_webpack_hook calls next from loadNext under its capture helper for all four configs and restores stderr in finally; it tests the wrapper warning without starting Next.
+ *   test_next_adapter_warns_about_a_suppressed_webpack_hook calls next from loadNext with its own notice receiver for all four configs; it tests the wrapper warning without starting Next.
  */
 export async function test_next_adapter_warns_about_a_suppressed_webpack_hook(): Promise<void> {
-  const next = await loadNext();
+  let written = "";
+  const next = await loadNext({
+    notice: (text) => {
+      written += text;
+    },
+  });
   const capture = (config: INextLikeConfig): string => {
-    const original = process.stderr.write;
-    let written = "";
-    process.stderr.write = ((chunk: unknown) => {
-      written += String(chunk);
-      return true;
-    }) as typeof process.stderr.write;
-    try {
-      next(config);
-    } finally {
-      process.stderr.write = original;
-    }
+    written = "";
+    next(config);
     return written;
   };
 

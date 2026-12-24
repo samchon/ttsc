@@ -117,6 +117,20 @@ func computeProjectInputs(opts *lspCommandOptions) (ProjectInputSnapshot, int) {
   return snapshot, 0
 }
 
+// projectInputRoot is the physical directory relative inputs start from.
+func projectInputRoot(identity publicrule.ProjectIdentity) string {
+  for _, root := range []string{
+    identity.PhysicalProjectRoot,
+    identity.LogicalProjectRoot,
+    identity.InvocationCwd,
+  } {
+    if root != "" {
+      return realProjectPath(root)
+    }
+  }
+  return ""
+}
+
 func collectProjectInputs(
   resolver RuleResolver,
   identity publicrule.ProjectIdentity,
@@ -125,17 +139,10 @@ func collectProjectInputs(
   if err := engine.ConfigError(); err != nil {
     return ProjectInputSnapshot{}, err
   }
-  root := identity.PhysicalProjectRoot
-  if root == "" {
-    root = identity.LogicalProjectRoot
-  }
-  if root == "" {
-    root = identity.InvocationCwd
-  }
+  root := projectInputRoot(identity)
   if root == "" {
     return ProjectInputSnapshot{}, errors.New("@ttsc/lint: project inputs require a project root")
   }
-  root = realProjectPath(root)
   snapshot := ProjectInputSnapshot{Root: filepath.ToSlash(root)}
   if source, ok := resolver.(interface{ ConfigPaths() []string }); ok {
     for _, location := range source.ConfigPaths() {

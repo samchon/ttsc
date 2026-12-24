@@ -6,8 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/lib/plugin/internal/source/PluginBuildEnvironmentWitness.js";
+import { SourcePluginWorkspace } from "../../../../../packages/ttsc/lib/plugin/internal/source/SourcePluginWorkspace.js";
 import { buildSourcePlugin } from "../../../../../packages/ttsc/lib/plugin/internal/source/buildSourcePlugin.js";
-import { copiesPluginSourceEntry } from "../../../../../packages/ttsc/lib/plugin/internal/source/copiesPluginSourceEntry.js";
 import { ensureExecutableGoToolchain } from "../../../../../packages/ttsc/lib/plugin/internal/source/ensureExecutableGoToolchain.js";
 import { pluginBuildEnvironment } from "../../../../../packages/ttsc/lib/plugin/internal/source/pluginBuildEnvironment.js";
 import { resolveGoCompiler } from "../../../../../packages/ttsc/lib/plugin/internal/source/resolveGoCompiler.js";
@@ -53,10 +53,7 @@ export namespace SourcePublication {
       "plugin_source_state_holds_takes_a_digest_the_caller_vouches_for",
       "inputs-1",
     );
-    fs.cpSync(fixture, source, {
-      recursive: true,
-      filter: (location) => copiesPluginSourceEntry(fixture, location),
-    });
+    SourcePluginWorkspace.materialize(fixture, source);
     // The source publication owns its default cache as an independent local
     // workspace even when this experiment lives below another workspace.
     // Unmarked installation fallback remains with the direct cache units.
@@ -421,17 +418,29 @@ export namespace SourcePublication {
     const coldBuildCount = countBuilds();
     assert.equal(coldActions.length, coldBuildCount);
     assert.ok(coldBuildCount > 0 && coldBuildCount <= 3);
-    const changedToolchain = (
+    const toolchainDiffers = (
       record: (typeof coldActions)[number],
+      project: (metadata: string | undefined) => string | undefined,
     ): boolean => {
       const keys = new Set([
         ...Object.keys(record.toolchainBefore),
         ...Object.keys(record.toolchainAfter),
       ]);
       return [...keys].some(
-        (key) => record.toolchainBefore[key] !== record.toolchainAfter[key],
+        (key) =>
+          project(record.toolchainBefore[key]) !==
+          project(record.toolchainAfter[key]),
       );
     };
+    const changedToolchain = (record: (typeof coldActions)[number]): boolean =>
+      toolchainDiffers(record, (metadata) => metadata);
+    // A new link to a tool, or its first start on Windows, moves only the
+    // change time. The builder then reads the tool again and publishes when its
+    // bytes are equal. The change time is the last field, so leave it out.
+    const replacedToolchain = (record: (typeof coldActions)[number]): boolean =>
+      toolchainDiffers(record, (metadata) =>
+        metadata?.split(":").slice(0, 4).join(":"),
+      );
     for (const [index, record] of coldActions.entries()) {
       assert.equal(record.status, 0, record.stderr);
       assert.equal(record.signal, null);
@@ -446,11 +455,18 @@ export namespace SourcePublication {
         false,
         "Go work must be gone after the command",
       );
-      assert.equal(
-        changedToolchain(record),
-        index !== coldActions.length - 1,
-        "each discarded native epoch needs a changed tool witness; publication needs a stable final epoch",
-      );
+      if (index === coldActions.length - 1)
+        assert.equal(
+          replacedToolchain(record),
+          false,
+          "publication needs a final epoch that kept its tools",
+        );
+      else
+        assert.equal(
+          changedToolchain(record),
+          true,
+          "each discarded native epoch needs a changed tool witness",
+        );
       assert.equal(
         compiledDependency(record),
         index === 0,
@@ -499,10 +515,7 @@ export namespace SourcePublication {
       expected,
     );
     const secondSource = path.join(container, "relocated");
-    fs.cpSync(source, secondSource, {
-      recursive: true,
-      filter: (location) => copiesPluginSourceEntry(source, location),
-    });
+    SourcePluginWorkspace.materialize(source, secondSource);
     const firstBytes = fs.readFileSync(first);
     const second = request(secondSource, expected);
     assert.equal(
@@ -881,7 +894,7 @@ export namespace SourcePublication {
         actions[0]!.toolchainAfter[go]!.split(":")[3],
         "the actual byte transition restores the independent exact modification time",
       );
-      assert.equal(changedToolchain(actions[1]!), false);
+      assert.equal(replacedToolchain(actions[1]!), false);
       assert.equal(PluginBuildEnvironmentWitness.holds(oldWitness), false);
       assert.deepEqual(
         published(cache),
@@ -1021,8 +1034,9 @@ export namespace SourcePublication {
     epochCase("moving-reader", (cache) => {
       const baseline = countBuilds();
       // Reuse an actual already-published content key. Environment queries
-      // restore both launcher bytes and the independently fixed mtime, so
-      // rejecting this read cannot rely on a different content key.
+      // restore both launcher bytes and the independently fixed mtime, so only
+      // the change time moves. The builder then reads the toolchain again, and
+      // an equal reading admits the binary of that key.
       const binary = epochRequest(expected, { TTSC_GO_CACHE_DIR: "" });
       assert.equal(countBuilds(), baseline);
       // Every request here targets the default cache, so a stray publication
@@ -1037,37 +1051,31 @@ export namespace SourcePublication {
       const before = goArguments().length;
       const sources = new Map<string, string>();
       const environments = new Map<string, string>();
-      assert.throws(
-        () =>
-          epochRequest(
-            expected,
-            {
-              TTSC_GO_CACHE_DIR: "",
-              TTSC_TEST_GO_REWRITE_LAUNCHER: go,
-              TTSC_TEST_GO_RESTORE_LAUNCHER_BYTES: "1",
-            },
-            sources,
-            environments,
-          ),
-        /Go toolchain.*changed/s,
+      assert.equal(
+        epochRequest(
+          expected,
+          {
+            TTSC_GO_CACHE_DIR: "",
+            TTSC_TEST_GO_REWRITE_LAUNCHER: go,
+            TTSC_TEST_GO_RESTORE_LAUNCHER_BYTES: "1",
+          },
+          sources,
+          environments,
+        ),
+        binary,
+        "a launcher with its own bytes and mtime again keeps its content key",
       );
       const observed = goArguments().slice(before);
-      // Three build attempts each query the selected toolchain. The first
-      // may also requery to witness the environment file named by Go.
       const toolchainQueries = observed.filter(
         (args) => args[0] === "env" && args.includes("GOVERSION"),
       ).length;
       assert.ok(
-        toolchainQueries === 3 || toolchainQueries === 4,
-        `expected three toolchain queries, plus one possible GOENV query, got ${toolchainQueries}: ${JSON.stringify(observed)}`,
-      );
-      assert.ok(
-        !observed.some((args) => args[0] === "mod"),
-        `a rejected toolchain epoch must stop before reading Go module metadata: ${JSON.stringify(observed)}`,
+        toolchainQueries >= 2,
+        `a moved change time must have the toolchain read again: ${JSON.stringify(observed)}`,
       );
       assert.equal(countBuilds(), baseline);
-      assert.deepEqual([...sources], []);
-      assert.deepEqual([...environments], []);
+      assert.notEqual(sources.size, 0);
+      assert.notEqual(environments.size, 0);
       assert.deepEqual(published(expected), publishedBefore);
       assert.equal(fs.existsSync(cache), false);
       assert.deepEqual(fs.readFileSync(binary), binaryBytes);

@@ -11,7 +11,8 @@
 // elements) or an empty `ObjectLiteralExpression` (no properties).
 // The property name is intentionally not restricted — any borrowed
 // method should switch to the explicit `<Constructor>.prototype.<m>`
-// form.
+// form. `[].concat(a, b)` calls the method on the literal itself and
+// borrows nothing.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-prototype-methods.md
 package linthost
 
@@ -44,6 +45,9 @@ func (unicornPreferPrototypeMethods) Check(ctx *Context, node *shimast.Node) {
       return
     }
   default:
+    return
+  }
+  if isCalleeOfCall(node) || receiver.Kind == shimast.KindArrayLiteralExpression && identifierText(access.Name()) == "length" {
     return
   }
   ctx.Report(node, "Use `Array.prototype.<method>` / `Object.prototype.<method>` instead of borrowing via an empty literal.")

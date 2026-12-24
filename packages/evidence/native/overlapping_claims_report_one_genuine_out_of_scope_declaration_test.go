@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule keeps type/property claims active beside a function citation and requires one scope finding naming both claims plus two missing acknowledgements.
  * @evidence contracts/testing.md#independent-expectations No owning selector admits the function; its invalid citation must neither cover the references nor be duplicated per claim.
  * @evidence contracts/testing.md#distinguishing-cases Separate SelectedType and selectedProperty anchors make activation observable through two missing obligations.
- * @evidence contracts/testing.md#execution-ownership TestOverlappingClaimsReportOneGenuineOutOfScopeDeclaration is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestOverlappingClaimsReportOneGenuineOutOfScopeDeclaration is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestOverlappingClaimsReportOneGenuineOutOfScopeDeclaration(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

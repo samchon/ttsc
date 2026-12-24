@@ -32,7 +32,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases
  *   Contrasts configured polling with explicit environment override, and checks the poll-only edit actually reaches the importer rather than merely recording a scheduler.
  * @evidence contracts/testing.md#execution-ownership
- *   test_vite_compiler_watch_polls_when_polling_is_declared creates both watchers through its open helper, drives captured polling and inspects captured scopes after the environment override; it owns disposal and environment restoration, with no real observer.
+ *   test_vite_compiler_watch_polls_when_polling_is_declared creates both watchers through its open helper, drives captured polling and inspects captured scopes after the environment override; the environment is a parameter and it owns disposal, with no real observer.
  */
 export async function test_vite_compiler_watch_polls_when_polling_is_declared(): Promise<void> {
   const workspace = fs.realpathSync.native(
@@ -48,22 +48,25 @@ export async function test_vite_compiler_watch_polls_when_polling_is_declared():
   fs.writeFileSync(shared, "export declare const shared: 1;\n");
   const importer = path.join(root, "main.ts").replace(/\\/g, "/");
 
-  const open = (usePolling: boolean) => {
+  const open = (environment: NodeJS.ProcessEnv) => {
     const opened: string[] = [];
     const invalidated = new Set<string>();
     const poller: { tick?: () => void } = {};
-    const watch = createViteServeInputWatch({
-      poll(listener) {
-        poller.tick = listener;
-        return { close: () => (poller.tick = undefined) };
+    const watch = createViteServeInputWatch(
+      {
+        poll(listener) {
+          poller.tick = listener;
+          return { close: () => (poller.tick = undefined) };
+        },
+        watch(scope) {
+          opened.push(path.resolve(scope));
+          return { close: () => undefined };
+        },
       },
-      watch(scope) {
-        opened.push(path.resolve(scope));
-        return { close: () => undefined };
-      },
-    });
+      environment,
+    );
     watch.attach({
-      config: { root, server: { watch: { usePolling } } },
+      config: { root, server: { watch: { usePolling: true } } },
       moduleGraph: {
         getModulesByFile: (file) =>
           file === importer ? new Set([{ file }]) : undefined,
@@ -75,42 +78,34 @@ export async function test_vite_compiler_watch_polls_when_polling_is_declared():
     return { invalidated, opened, poller, watch };
   };
 
-  const prior = process.env.CHOKIDAR_USEPOLLING;
-  delete process.env.CHOKIDAR_USEPOLLING;
+  const polled = open({});
   try {
-    const polled = open(true);
-    try {
-      assert.deepEqual(
-        polled.opened,
-        [],
-        "a server that polls opens no native observer",
-      );
-      assert.ok(polled.poller.tick, "every input must be on the shared poll");
-      fs.writeFileSync(shared, "export declare const shared: 2;\n");
-      for (let tick = 0; tick < 4 && polled.invalidated.size === 0; tick += 1) {
-        polled.poller.tick?.();
-      }
-      assert.deepEqual(
-        [...polled.invalidated],
-        [importer],
-        "an edit seen only by the poll must invalidate its importer",
-      );
-    } finally {
-      await polled.watch.dispose();
+    assert.deepEqual(
+      polled.opened,
+      [],
+      "a server that polls opens no native observer",
+    );
+    assert.ok(polled.poller.tick, "every input must be on the shared poll");
+    fs.writeFileSync(shared, "export declare const shared: 2;\n");
+    for (let tick = 0; tick < 4 && polled.invalidated.size === 0; tick += 1) {
+      polled.poller.tick?.();
     }
-
-    process.env.CHOKIDAR_USEPOLLING = "false";
-    const overridden = open(true);
-    try {
-      assert.ok(
-        overridden.opened.includes(path.resolve(root)),
-        "CHOKIDAR_USEPOLLING=false overrides the option, as it does in Vite",
-      );
-    } finally {
-      await overridden.watch.dispose();
-    }
+    assert.deepEqual(
+      [...polled.invalidated],
+      [importer],
+      "an edit seen only by the poll must invalidate its importer",
+    );
   } finally {
-    if (prior === undefined) delete process.env.CHOKIDAR_USEPOLLING;
-    else process.env.CHOKIDAR_USEPOLLING = prior;
+    await polled.watch.dispose();
+  }
+
+  const overridden = open({ CHOKIDAR_USEPOLLING: "false" });
+  try {
+    assert.ok(
+      overridden.opened.includes(path.resolve(root)),
+      "CHOKIDAR_USEPOLLING=false overrides the option, as it does in Vite",
+    );
+  } finally {
+    await overridden.watch.dispose();
   }
 }

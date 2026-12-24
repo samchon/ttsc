@@ -452,7 +452,7 @@ func checkUnicornImportStyleCallExpression(ctx *Context, node *shimast.Node, opt
   // Upstream's unassigned-require listener matches the exact
   // statement-level shape: a non-optional bare `require` call with one
   // argument whose parent is the expression statement itself.
-  if call.QuestionDotToken != nil || identifierText(stripParens(call.Expression)) != "require" {
+  if call.QuestionDotToken != nil || !readsRequire(call.Expression) {
     return
   }
   if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
@@ -506,7 +506,7 @@ func checkUnicornImportStyleVariableDeclaration(ctx *Context, node *shimast.Node
     return
   }
   call := initializer.AsCallExpression()
-  if call == nil || identifierText(stripParens(call.Expression)) != "require" {
+  if call == nil || !readsRequire(call.Expression) {
     return
   }
   // ESTree wraps `require?.(…)` in a ChainExpression, so upstream's

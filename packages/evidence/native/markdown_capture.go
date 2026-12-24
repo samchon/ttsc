@@ -1,11 +1,6 @@
 package evidence
 
-import (
-  "io/fs"
-  "sort"
-  "strconv"
-  "strings"
-)
+import "io/fs"
 
 // markdownCapture owns the first Markdown observations of one Check. Its
 // inventories retain the first consumed bytes' interpretation and address;
@@ -25,7 +20,8 @@ import (
 //
 // A capture parses each addressed file once. Replaying recorded entries costs
 // a traversal of those entries without raw reads or parsing; new file selections
-// may require another discovery. Key construction depends on glob text and
+// may require another discovery, for which the reader of the Check lists no
+// directory twice. Key construction depends on glob text and
 // population sizes, including sorting distinct ordered glob sets.
 //
 // Check releases its maps and traversal records when evaluation ends. Their
@@ -86,8 +82,8 @@ func (capture *markdownCapture) resolve(base populationBase) (string, string) {
 // walk replays only a traversal with the same file-selection semantics. The
 // loader's traversal decisions depend on those globs, not its symbol/severity
 // projection. A new selection delegates discovery to the ordinary reader.
-func (capture *markdownCapture) walk(base populationBase, from string, config graphConfig, visit fs.WalkDirFunc) error {
-  key := markdownWalkKey(base, config)
+func (capture *markdownCapture) walk(base populationBase, from string, globs populationGlobs, visit fs.WalkDirFunc) error {
+  key := globs.key(base)
   if prior, ok := capture.walks[key]; ok {
     for _, observation := range prior.entries {
       if err := visit(observation.path, observation.entry, observation.err); err != nil && err != fs.SkipDir {
@@ -169,55 +165,4 @@ func (capture *markdownCapture) read(address artifactAddress, current string) (*
   }
   capture.inventories[address.Base.Absolute][address.Relative] = markdownCapturedInventory{inventory: inventory, err: err}
   return inventory, err
-}
-
-// markdownWalkKey canonicalizes the union of ordered glob sets for one base.
-// Each set keeps include/exclude order; sorting and deduplicating whole sets
-// reflects that different populations are combined by union during traversal.
-func markdownWalkKey(base populationBase, config graphConfig) string {
-  sets := map[string]bool{}
-  add := func(candidate populationBase, files globSet) {
-    if candidate.Absolute != base.Absolute {
-      return
-    }
-    patterns := make([]string, 0, len(files.Patterns))
-    for _, pattern := range files.Patterns {
-      value := strings.Join(pattern.Segments, "/")
-      if pattern.Exclude {
-        value = "1:" + value
-      } else {
-        value = "0:" + value
-      }
-      patterns = append(patterns, value)
-    }
-    var key strings.Builder
-    for _, pattern := range patterns {
-      key.WriteString(strconv.Itoa(len(pattern)))
-      key.WriteByte(':')
-      key.WriteString(pattern)
-    }
-    sets[key.String()] = true
-  }
-  for _, claim := range config.Claims {
-    if claim.Type == artifactMarkdown {
-      add(claim.Base, claim.Files)
-    }
-    for _, reference := range claim.References {
-      if reference.Type == artifactMarkdown {
-        add(reference.Base, reference.Files)
-      }
-    }
-  }
-  keys := make([]string, 0, len(sets))
-  for key := range sets {
-    keys = append(keys, key)
-  }
-  sort.Strings(keys)
-  var key strings.Builder
-  for _, part := range append([]string{base.Absolute}, keys...) {
-    key.WriteString(strconv.Itoa(len(part)))
-    key.WriteByte(':')
-    key.WriteString(part)
-  }
-  return key.String()
 }

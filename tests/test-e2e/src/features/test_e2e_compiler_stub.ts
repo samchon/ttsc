@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { isOrdinarilyClosedReadonlyLauncher } from "../../../utils/src/isOrdinarilyClosedReadonlyLauncher";
 import { FixtureFiles } from "../internal/FixtureFiles";
+import { ProjectFixtures } from "../internal/ttsc/internal/ProjectFixtures";
 import { case_consumer_compiler_preserves_external_emit_provenance } from "./ttsc/compiler/case_consumer_compiler_preserves_external_emit_provenance";
 import { test_compiler_consumer_local_native_compiler_receives_the_launcher_contract } from "./ttsc/compiler/test_compiler_consumer_local_native_compiler_receives_the_launcher_contract";
 
@@ -31,7 +32,7 @@ import { test_compiler_consumer_local_native_compiler_receives_the_launcher_cont
 export function test_e2e_compiler_stub(profiles?: ReadonlySet<string>): void {
   const forwarding = FixtureFiles.read("ttsc/compiler/consumer-fake");
   const provenance = FixtureFiles.read("ttsc/compiler/consumer-provenance");
-  const root = TestProject.createProject({ ...provenance, ...forwarding });
+  const root = ProjectFixtures.create({ ...provenance, ...forwarding });
   const failures: Error[] = [];
   let safeForNext = true;
   try {

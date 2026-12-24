@@ -14,8 +14,8 @@ import {
  * 3. Compare complete and explicitly limited results and request tag details.
  *
  * @evidence contracts/testing.md#behavioral-verification The real application and graph memory select, rank, limit and project citation hits from independently authored declarations.
- * @evidence contracts/testing.md#independent-expectations Exact address text, five carrier names and their tags come from the authored fixture. The three-result bound must report truncation.
- * @evidence contracts/testing.md#distinguishing-cases Same-file address carriers bypass the lexical file cap. Unicode, URL, operation, prose and unaddressed tags distinguish index membership. Details retains both authored tags on the node.
+ * @evidence contracts/testing.md#independent-expectations Exact address text, five carrier names and their tags come from the authored fixture. The three-result bound must report truncation. The 52 broad carriers exceed the documented maximum of 50 by two.
+ * @evidence contracts/testing.md#distinguishing-cases Same-file address carriers bypass the lexical file cap. Unicode, URL, operation, prose and unaddressed tags distinguish index membership. Details retains both authored tags on the node. Limits below, at and above the maximum, a complete citation beside an omitted name and a pure name query separate the truncation and its advice.
  * @evidence contracts/testing.md#execution-ownership The test-graph runner invokes this unit directly. Authored tags enter the real graph memory without a host, installation or native build. Native extraction remains a producer assertion.
  */
 export async function test_ttscgraph_citations_preserve_carrier_coverage(): Promise<void> {
@@ -38,6 +38,7 @@ export async function test_ttscgraph_citations_preserve_carrier_coverage(): Prom
   const unicodeMarkdown = "문서/가격.md#할인";
   const operation = "POST:/orders/{orderId}/coupons";
   const url = "https://example.com/spec#part";
+  const broad = "docs/broad.md#every-part";
   const carriers = Array.from({ length: 5 }, (_, index) => {
     const part = index + 1;
     return declaration(`rosterCarrier${part}`, [
@@ -67,10 +68,14 @@ export async function test_ttscgraph_citations_preserve_carrier_coverage(): Prom
       declaration("renderNotice", [
         evidence(`${operation} Owns the coupon handler.`),
       ]),
+      declaration("salePolicy"),
+      ...Array.from({ length: 52 }, (_, index) =>
+        declaration(`broad${index}`, [evidence(`${broad} Implements a part.`)]),
+      ),
     ]),
   );
-  const lookup = async (query: string, limit?: number) => {
-    const { result } = await application.inspect_typescript_graph({
+  const ask = async (query: string, limit?: number) => {
+    const { result, next } = await application.inspect_typescript_graph({
       question: `Which declaration describes ${query}?`,
       draft: { type: "lookup", reason: "Look up the authored address." },
       review: "Keep the lookup.",
@@ -78,8 +83,10 @@ export async function test_ttscgraph_citations_preserve_carrier_coverage(): Prom
     });
     assert.equal(result.type, "lookup");
     if (result.type !== "lookup") assert.fail("expected a lookup");
-    return result;
+    return { result, advice: next.reason };
   };
+  const lookup = async (query: string, limit?: number) =>
+    (await ask(query, limit)).result;
   for (const [address, name] of [
     ["docs/pricing.md#sale", "priced"],
     [unicode, "nonAscii"],
@@ -151,4 +158,37 @@ export async function test_ttscgraph_citations_preserve_carrier_coverage(): Prom
       evidence(`${rosterMarkdown} Implements part ${hit.name.slice(-1)}.`),
     ]);
   }
+
+  // The limit asks for carriers up to the documented 50, and the advice never
+  // names a larger limit than the one that works.
+  for (const [limit, count, advice] of [
+    [undefined, 5, /5 of the 52 matches.*raise `limit`, up to 50/],
+    [12, 12, /12 of the 52 matches.*raise `limit`, up to 50/],
+    [50, 50, /50 of the 52 matches.*the most one lookup returns/],
+    [60, 50, /50 of the 52 matches.*the most one lookup returns/],
+  ] as const) {
+    const answer = await ask(broad, limit);
+    assert.deepEqual(
+      answer.result.hits.map(({ name }) => name),
+      Array.from({ length: count }, (_, index) => `broad${index}`),
+    );
+    assert.equal(answer.result.truncated, true);
+    assert.match(answer.advice, advice);
+  }
+
+  // A name left out behind every carrier does not make the citation partial.
+  const complete = await ask("docs/pricing.md#sale", 1);
+  assert.deepEqual(
+    complete.result.hits.map(({ name }) => name),
+    ["priced"],
+  );
+  assert.equal(complete.result.truncated, undefined);
+  assert.match(complete.advice, /Everything the graph holds/);
+
+  // More names never return, whatever the limit, so the advice is a better name.
+  const names = await ask("rosterCarrier", 50);
+  assert.equal(names.result.hits.length, 3);
+  assert.equal(names.result.truncated, true);
+  assert.match(names.advice, /a more exact name/);
+  assert.doesNotMatch(names.advice, /limit/);
 }

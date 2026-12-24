@@ -23,6 +23,7 @@
     "README.md",
     "lib",
     "native/*.go",
+    "native/bridge.cjs",
     "!**/*_test.go"
   ],
   "scripts": {
@@ -51,7 +52,7 @@
     "url": "https://github.com/samchon/ttsc/issues"
   },
   "peerDependencies": {
-    "@ttsc/lint": ">=0.31.0"
+    "@ttsc/lint": "workspace:^"
   },
   "devDependencies": {
     "@wrtnlabs/evidence": "catalog:samchon",

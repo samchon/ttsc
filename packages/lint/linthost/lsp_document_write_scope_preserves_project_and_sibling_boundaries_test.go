@@ -39,7 +39,7 @@ func TestLSPDocumentWriteScopePreservesProjectAndSiblingBoundaries(t *testing.T)
     t.Fatal(err)
   }
   writeFile(t, configPath, string(configBytes)+"\n")
-  prog, diagnostics, err := loadProgram(root, configPath, loadProgramOptions{forceNoEmit: true})
+  prog, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true})
   if err != nil || len(diagnostics) != 0 || prog == nil {
     t.Fatalf("load project: %v, diagnostics=%v", err, diagnostics)
   }

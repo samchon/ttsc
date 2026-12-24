@@ -32,7 +32,7 @@ func TestBanTsCommentSuggestionCompilerErrorBoundary(t *testing.T) {
       }
 
       root := seedLintProject(t, rewritten)
-      program, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true})
+      program, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true})
       if err != nil {
         t.Fatal(err)
       }

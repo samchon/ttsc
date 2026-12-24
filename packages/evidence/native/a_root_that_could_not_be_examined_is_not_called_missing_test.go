@@ -3,7 +3,6 @@ package evidence
 import (
   "errors"
   "io/fs"
-  "path/filepath"
   "strings"
   "testing"
 )
@@ -38,7 +37,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestARootThatCouldNotBeExaminedIsNotCalledMissing is a Go unit entry in the native test process; it resolves a base from a temp path and calls the message builder on constructed fs.PathError values, with no real stat failure, consumer install or product host.
  */
 func TestARootThatCouldNotBeExaminedIsNotCalledMissing(t *testing.T) {
-  base := resolvePopulationBase(filepath.Join(t.TempDir(), "project"), "../contracts")
+  base := resolvePopulationBase(newMemoryProject("project", nil).root, "../contracts")
   denied := &fs.PathError{Op: "stat", Path: base.Absolute, Err: fs.ErrPermission}
   unexaminable := describeBaseDirectoryProblem(base, artifactMarkdown, false, denied)
   for _, expected := range []string{

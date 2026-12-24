@@ -3,6 +3,8 @@ package evidence
 import (
   "encoding/binary"
   "hash/maphash"
+  "io/fs"
+  "os"
   "path/filepath"
   "weak"
 
@@ -15,7 +17,7 @@ import (
 // its own reads apart, because the evaluation outlives the Check in the cache.
 type graphInputs struct {
   rule.ProjectInputReader
-  base rule.ProjectInputReader
+  base *checkInputs
   // unrepeatable marks an answer that can change while every read answers as
   // before, such as a remote document or a loader that failed to start.
   unrepeatable bool
@@ -25,7 +27,123 @@ func newGraphInputs(host rule.ProjectInputReader) *graphInputs {
   if host == nil {
     host = rule.NewProjectInputTrace(nil)
   }
-  return &graphInputs{ProjectInputReader: host, base: host}
+  base := &checkInputs{ProjectInputReader: host, answers: map[inputQuestion]inputAnswer{}}
+  return &graphInputs{ProjectInputReader: base, base: base}
+}
+
+// checkInputs asks its host each question once while one Check runs. Several
+// populations share one base and every base shares its ancestors, so they would
+// otherwise list the same directories and resolve the same paths again. An error
+// is an answer too.
+//
+// File contents are kept only from keepFiles on: an artifact loader compares a
+// file with what another process read, and must ask for it again.
+type checkInputs struct {
+  rule.ProjectInputReader
+  // answers is nil once the Check ended, and every question then reaches the
+  // host.
+  answers map[inputQuestion]inputAnswer
+  files   bool
+}
+
+type inputOperation uint8
+
+const (
+  inputReadFile inputOperation = iota
+  inputStat
+  inputLstat
+  inputReadDir
+  inputReadlink
+  inputEvalSymlinks
+)
+
+type inputQuestion struct {
+  operation inputOperation
+  name      string
+}
+
+type inputAnswer struct {
+  content []byte
+  info    os.FileInfo
+  entries []os.DirEntry
+  path    string
+  err     error
+}
+
+func (inputs *checkInputs) once(operation inputOperation, name string, ask func() inputAnswer) inputAnswer {
+  // Both separators name one file on Windows, and callers use both.
+  question := inputQuestion{operation: operation, name: filepath.FromSlash(name)}
+  if answer, known := inputs.answers[question]; known {
+    return answer
+  }
+  answer := ask()
+  if inputs.answers != nil {
+    inputs.answers[question] = answer
+  }
+  return answer
+}
+
+// keepFiles lets one read of a file serve the comparison with an earlier
+// evaluation and the evaluation that follows when they differ.
+func (inputs *checkInputs) keepFiles() { inputs.files = true }
+
+// release ends the Check. What it published still holds this reader.
+func (inputs *checkInputs) release() { inputs.answers, inputs.files = nil, false }
+
+func (inputs *checkInputs) ReadFile(name string) ([]byte, error) {
+  if !inputs.files {
+    return inputs.ProjectInputReader.ReadFile(name)
+  }
+  answer := inputs.once(inputReadFile, name, func() (answer inputAnswer) {
+    answer.content, answer.err = inputs.ProjectInputReader.ReadFile(name)
+    return answer
+  })
+  return answer.content, answer.err
+}
+
+func (inputs *checkInputs) Stat(name string) (os.FileInfo, error) {
+  answer := inputs.once(inputStat, name, func() (answer inputAnswer) {
+    answer.info, answer.err = inputs.ProjectInputReader.Stat(name)
+    return answer
+  })
+  return answer.info, answer.err
+}
+
+func (inputs *checkInputs) Lstat(name string) (os.FileInfo, error) {
+  answer := inputs.once(inputLstat, name, func() (answer inputAnswer) {
+    answer.info, answer.err = inputs.ProjectInputReader.Lstat(name)
+    return answer
+  })
+  return answer.info, answer.err
+}
+
+func (inputs *checkInputs) ReadDir(name string) ([]os.DirEntry, error) {
+  answer := inputs.once(inputReadDir, name, func() (answer inputAnswer) {
+    answer.entries, answer.err = inputs.ProjectInputReader.ReadDir(name)
+    return answer
+  })
+  return answer.entries, answer.err
+}
+
+func (inputs *checkInputs) Readlink(name string) (string, error) {
+  answer := inputs.once(inputReadlink, name, func() (answer inputAnswer) {
+    answer.path, answer.err = inputs.ProjectInputReader.Readlink(name)
+    return answer
+  })
+  return answer.path, answer.err
+}
+
+func (inputs *checkInputs) EvalSymlinks(name string) (string, error) {
+  answer := inputs.once(inputEvalSymlinks, name, func() (answer inputAnswer) {
+    answer.path, answer.err = inputs.ProjectInputReader.EvalSymlinks(name)
+    return answer
+  })
+  return answer.path, answer.err
+}
+
+// WalkDir walks over the kept listings.
+func (inputs *checkInputs) WalkDir(name string, visit fs.WalkDirFunc) error {
+  return rule.WalkProjectInputs(inputs, name, visit)
 }
 
 // recorded runs work with its reads recorded.
@@ -56,8 +174,7 @@ type graphDependencies struct {
 
 // typeScriptPopulation is one base whose globs select Program sources.
 type typeScriptPopulation struct {
-  config   graphConfig
-  base     populationBase
+  globs    populationGlobs
   resolved string
 }
 
@@ -65,7 +182,7 @@ type typeScriptPopulation struct {
 func (dependencies *graphDependencies) include(config graphConfig, root string, paths *typeScriptSourcePaths) {
   for _, entry := range typeScriptMatchBasesWithPaths(config, root, paths) {
     dependencies.populations = append(dependencies.populations, typeScriptPopulation{
-      config: config, base: entry.base, resolved: entry.resolved,
+      globs: entry.globs, resolved: entry.resolved,
     })
   }
 }
@@ -78,7 +195,7 @@ func (dependencies *graphDependencies) selects(source rule.ProjectSource) bool {
   physical := filepath.ToSlash(source.PhysicalName)
   for _, population := range dependencies.populations {
     relative, inside := relativeProjectPath(population.resolved, physical)
-    if inside && isTypeScriptPath(relative) && matchesConfiguredTypeScriptFile(population.config, population.base, relative) {
+    if inside && isTypeScriptPath(relative) && population.globs.matches(relative) {
       return true
     }
   }
@@ -120,7 +237,7 @@ func (graphRule) ReuseProjectState(state any, changes rule.ProjectSourceChanges)
   if !ok || cycle == nil || !cycle.Dependencies.reusable(changes) {
     return nil, false
   }
-  return &graphCycleState{Corpus: cycle.Corpus, Dependencies: cycle.Dependencies}, true
+  return &graphCycleState{Corpus: cycle.Corpus, Pending: cycle.Pending, Dependencies: cycle.Dependencies}, true
 }
 
 // loadedModules records what the TypeScript loader took from the Program.
@@ -130,6 +247,30 @@ type loadedModules struct {
   // consumed holds the sources whose inventory the loader handed out.
   consumed map[*shimast.SourceFile]artifactAddress
   names    map[string]struct{}
+  // targets holds what the Program answered for a specifier, empty for nothing.
+  targets map[moduleQuestion]string
+}
+
+// moduleQuestion asks what one source of the Program means by a specifier.
+type moduleQuestion struct {
+  importer  string
+  specifier string
+}
+
+func (question moduleQuestion) ask(resolve func(string, string) (string, bool)) string {
+  if resolve != nil {
+    if target, ok := resolve(question.importer, question.specifier); ok {
+      return target
+    }
+  }
+  return ""
+}
+
+func (modules *loadedModules) answer(question moduleQuestion, target string) {
+  if modules.targets == nil {
+    modules.targets = map[moduleQuestion]string{}
+  }
+  modules.targets[question] = target
 }
 
 func (modules *loadedModules) record(inventory *artifactInventory, address artifactAddress) {
@@ -154,6 +295,7 @@ type graphEvaluationProof struct {
   indexed  bool
   consumed map[weak.Pointer[shimast.SourceFile]]artifactAddress
   names    map[string]struct{}
+  targets  map[moduleQuestion]string
 }
 
 var programModulesSeed = maphash.MakeSeed()
@@ -181,12 +323,12 @@ func programModulesFingerprint(sources []*shimast.SourceFile, physical func(stri
   return hash.Sum64()
 }
 
-func newGraphEvaluationProof(trace *rule.ProjectInputTrace, modules *loadedModules, sources []*shimast.SourceFile, physical func(string) (string, bool)) *graphEvaluationProof {
-  proof := &graphEvaluationProof{trace: trace, indexed: modules.indexed, names: modules.names}
+func newGraphEvaluationProof(trace *rule.ProjectInputTrace, modules *loadedModules, ctx *rule.ProjectContext) *graphEvaluationProof {
+  proof := &graphEvaluationProof{trace: trace, indexed: modules.indexed, names: modules.names, targets: modules.targets}
   if !modules.indexed {
     return proof
   }
-  proof.modules = programModulesFingerprint(sources, physical)
+  proof.modules = programModulesFingerprint(ctx.Sources, ctx.PhysicalSource)
   proof.consumed = make(map[weak.Pointer[shimast.SourceFile]]artifactAddress, len(modules.consumed))
   for source, address := range modules.consumed {
     proof.consumed[weak.Make(source)] = address
@@ -196,14 +338,19 @@ func newGraphEvaluationProof(trace *rule.ProjectInputTrace, modules *loadedModul
 
 // stands reports whether the evaluation would consume the same again, and keeps
 // the inventories of the sources it consumed in the project's live generation.
-func (proof *graphEvaluationProof) stands(root string, sources []*shimast.SourceFile, physical func(string) (string, bool), inputs rule.ProjectInputReader) bool {
+func (proof *graphEvaluationProof) stands(root string, ctx *rule.ProjectContext, inputs rule.ProjectInputReader) bool {
   var live []*shimast.SourceFile
   if proof.indexed {
-    if programModulesFingerprint(sources, physical) != proof.modules {
+    if programModulesFingerprint(ctx.Sources, ctx.PhysicalSource) != proof.modules {
       return false
     }
+    for question, target := range proof.targets {
+      if question.ask(ctx.ResolvedModule) != target {
+        return false
+      }
+    }
     if len(proof.consumed) != 0 {
-      for _, source := range sources {
+      for _, source := range ctx.Sources {
         if source == nil {
           continue
         }

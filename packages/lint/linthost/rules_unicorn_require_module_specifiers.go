@@ -1,14 +1,12 @@
-// unicorn/require-module-specifiers: an `import "x"` with no bindings
-// or an `export {} from "x"` declares the module dependency without
-// pulling anything from it; both shapes are almost always either dead
-// imports left over from a refactor or accidental side-effect imports
-// that the author meant to bind. The rule asks for an explicit specifier
-// list so the dependency makes its purpose visible in the source.
+// unicorn/require-module-specifiers: `import {} from "x"` and
+// `export {} from "x"` name a list and put nothing in it. Both are almost
+// always what a refactor left over, and TypeScript drops such an import
+// although it reads like a side-effect import.
 //
-// AST-only: visit every `ImportDeclaration` and `ExportDeclaration`.
-// Import side fires when the declaration has no `ImportClause` at all
-// (the side-effect form). Export side fires when the declaration has an
-// empty NamedExports `{}` (with or without a `from`).
+// AST-only: visit every `ImportDeclaration` and `ExportDeclaration` and
+// report an empty `{}`, also beside a default import. `import "x"` states a
+// side effect, and `export {}` without a module marks the file as a module,
+// so neither fires.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/require-module-specifiers.md
 package linthost
 
@@ -23,29 +21,27 @@ func (unicornRequireModuleSpecifiers) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindImportDeclaration, shimast.KindExportDeclaration}
 }
 func (unicornRequireModuleSpecifiers) Check(ctx *Context, node *shimast.Node) {
+  var specifiers *shimast.NodeList
   switch node.Kind {
   case shimast.KindImportDeclaration:
-    decl := node.AsImportDeclaration()
-    if decl == nil {
+    clause := node.AsImportDeclaration().ImportClause
+    if clause == nil {
       return
     }
-    // `import "x"` parses with a nil ImportClause; any binding shape
-    // (`import x`, `import {a}`, `import * as ns`) installs a clause.
-    if decl.ImportClause == nil {
-      ctx.Report(node, "Empty import/export specifier list is not allowed.")
+    bindings := clause.AsImportClause().NamedBindings
+    if bindings == nil || bindings.Kind != shimast.KindNamedImports {
+      return
     }
+    specifiers = bindings.AsNamedImports().Elements
   case shimast.KindExportDeclaration:
-    decl := node.AsExportDeclaration()
-    if decl == nil || decl.ExportClause == nil {
+    declaration := node.AsExportDeclaration()
+    if declaration.ModuleSpecifier == nil || declaration.ExportClause == nil ||
+      declaration.ExportClause.Kind != shimast.KindNamedExports {
       return
     }
-    if decl.ExportClause.Kind != shimast.KindNamedExports {
-      return
-    }
-    named := decl.ExportClause.AsNamedExports()
-    if named == nil || named.Elements == nil || len(named.Elements.Nodes) > 0 {
-      return
-    }
+    specifiers = declaration.ExportClause.AsNamedExports().Elements
+  }
+  if specifiers != nil && len(specifiers.Nodes) == 0 {
     ctx.Report(node, "Empty import/export specifier list is not allowed.")
   }
 }

@@ -1,12 +1,9 @@
-import path from "node:path";
-
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import type { TtscEnvelopeDerivation } from "../envelope/TtscEnvelopeDerivation";
-import { derivationIdentity } from "../envelope/derivationIdentity";
-import { deriveWatchInputsFromIndexes } from "../envelope/deriveWatchInputsFromIndexes";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
 import { envelopeGraphIndexes } from "../envelope/envelopeGraphIndexes";
 import { hostSpelling } from "../envelope/hostSpelling";
+import { selectAffectedFiles } from "../envelope/selectAffectedFiles";
 import { selectPluginSourceInputs } from "../envelope/selectPluginSourceInputs";
 import { selectWatchInputs } from "../envelope/selectWatchInputs";
 import type { TtscTransformHooks } from "./TtscTransformHooks";
@@ -17,7 +14,7 @@ import { generationWatchInputs } from "./generationWatchInputs";
 import { handWatchInputs } from "./handWatchInputs";
 import { notifyProjectRecord } from "./notifyProjectRecord";
 import { projectMembershipInput } from "./projectMembershipInput";
-import { selectionInputs } from "./selectionInputs";
+import { routedWatchInputs } from "./routedWatchInputs";
 
 /**
  * Hand the host what a successful delivery of `file` depends on.
@@ -46,8 +43,8 @@ import { selectionInputs } from "./selectionInputs";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Generation derivation removes disposed scratch inputs. A refused project record requests volatility through a supplied markVolatile callback instead of inventing a record; host-owned cache withdrawal remains that callback's responsibility, not an effect fabricated by this orchestrator.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish module and project dependencies, scratch exclusion and routing, followed by separated tags under documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation Generation-owned identity and hostSpelling keep native physical identity separate from adapter spelling; routing observations use the delivery's filesystem capability.
- * @evidence contracts/performance.md#efficient-algorithms No consuming hooks short-circuit all work. Otherwise every routing occurrence is observed once for this delivery, then shared between record and module branches. A project branch delegates full generation/record costs; a module branch delegates selected closure/index/native identity work, maps fresh evidence carriers, copies/spells routed entries and performs final keyed handoff. Costs include bytes, key/path text, cold native observations, membership encoding and callback effects, with call-local arrays sized by these populations even when some underlying generation lists are memoized.
- * @evidence contracts/performance.md#reuse-equivalent-work Generation lists, identities and membership use their owners' qualified immutable/root/options/native-view memos. Routing evidence is observed once here and shared between current branches; actual callbacks still run for each delivery, and new routing spellings extend the record snapshot rather than being dropped because a generation is reused.
+ * @evidence contracts/performance.md#efficient-algorithms No consuming hooks short-circuit all work. Otherwise the routing observations of this delivery are shared between record and module branches. A project branch delegates full generation/record costs; a module branch delegates selected closure/index/native identity work, maps fresh evidence carriers, copies/spells routed entries and performs final keyed handoff. Costs include bytes, key/path text, cold native observations, membership encoding and callback effects, with call-local arrays sized by these populations even when some underlying generation lists are memoized.
+ * @evidence contracts/performance.md#reuse-equivalent-work Generation lists, identities and membership use their owners' qualified immutable/root/options/native-view memos. Routing evidence comes from the selection and is shared between current branches; actual callbacks still run for each delivery, and new routing spellings extend the record snapshot rather than being dropped because a generation is reused.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Live importers can retain their generation's routing metadata, graph indexes and path identities after eviction. Vite releases an importer on replacement, forgetting or disposal. Retention grows with live importers and the metadata of their generations, without a separate fixed cap. The compiler cache owns emitted output and validation state.
  */
 export function notifyWatchInputs(
@@ -65,11 +62,7 @@ export function notifyWatchInputs(
     return;
   }
   const state = envelopeDerivation(cached);
-  const routedInputs = selectionInputs(
-    [...new Set([...selection.consulted, selection.tsconfig])],
-    selection.filesystem,
-    (input) => input,
-  );
+  const routedInputs = routedWatchInputs(selection);
   // A module handed over without its record depends on its own bytes alone,
   // so no persistent cache may keep it.
   if (
@@ -83,6 +76,9 @@ export function notifyWatchInputs(
       false,
       () => generationWatchInputs(cached),
       routedInputs,
+      cached.result.type === "success"
+        ? groupedWatchMatcher(cached, cached.result, state)
+        : undefined,
     )
   ) {
     hooks.markVolatile?.();
@@ -106,9 +102,10 @@ export function notifyWatchInputs(
     state.project.physical === state.project.spelling &&
     hooks.watchGeneration(
       cached.scratchDirectory,
+      cached.tsconfig,
       generationWatchInputs(cached),
       local,
-      bindWatchMatcher(groupedWatchMatcher(cached, cached.result, state), file),
+      groupedWatchMatcher(cached, cached.result, state),
     )
   )
     return;
@@ -162,9 +159,9 @@ const GROUPED_MATCHERS = new WeakMap<
 >();
 
 /**
- * Share a generation's routing inputs among Vite importers. Importers can keep
- * this matcher after eviction, so its closure takes no cached transform or
- * compiler result.
+ * Share a generation's routing inputs among Vite importers and the bridge of a
+ * build host. Both can keep this matcher after eviction, so its closure takes
+ * no cached transform or compiler result.
  */
 function groupedWatchMatcher(
   cached: TtscCachedProjectTransform,
@@ -217,30 +214,36 @@ function groupedWatchMatcher(
 }
 
 /**
- * Match a changed path against one importer's dependency selection using only
- * the routing data borrowed from its generation.
+ * Match changed paths against importers using only the routing data borrowed
+ * from their generation. The host asks every importer about the same set, so
+ * the pass over the generation runs once per set (samchon/ttsc#2326).
  */
 function makeWatchMatcher(
-  state: Parameters<typeof deriveWatchInputsFromIndexes>[0],
-  graph: Parameters<typeof deriveWatchInputsFromIndexes>[1],
-  options: Omit<Parameters<typeof deriveWatchInputsFromIndexes>[2], "file">,
-  dependencies: Parameters<typeof deriveWatchInputsFromIndexes>[3],
-  pluginSources: readonly string[],
+  ...[state, graph, options, dependencies, pluginSources]: MatcherSource
 ): WatchMatcher {
-  return (file, changed) =>
-    deriveWatchInputsFromIndexes(
-      state,
-      graph,
-      { ...options, file },
-      dependencies,
-      pluginSources,
-      derivationIdentity(state, file),
-    ).some((input) => changed.has(path.resolve(input)));
+  const affected = new WeakMap<
+    ReadonlySet<string>,
+    ReturnType<typeof selectAffectedFiles>
+  >();
+  return (file, changed) => {
+    let match = affected.get(changed);
+    if (match === undefined) {
+      match = selectAffectedFiles(
+        state,
+        graph,
+        options,
+        dependencies,
+        pluginSources,
+        changed,
+      );
+      affected.set(changed, match);
+    }
+    return match(file);
+  };
 }
 
-function bindWatchMatcher(
-  match: WatchMatcher,
-  file: string,
-): (changed: ReadonlySet<string>) => boolean {
-  return (changed) => match(file, changed);
-}
+/** What a matcher keeps of its generation: every parameter but the change. */
+type MatcherSource =
+  Parameters<typeof selectAffectedFiles> extends [...infer Source, unknown]
+    ? Source
+    : never;

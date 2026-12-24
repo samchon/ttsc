@@ -1,10 +1,9 @@
 import type {
   TtscWatchInput,
-  TtscWatchInputBaseline,
   TtscWatchInputEvidence,
+  WatchInputWitnesses,
 } from "@ttsc/unplugin/api";
 import {
-  captureWatchInputBaseline,
   resolveCompilerEnvironment,
   watchInputEvidenceMatchesBaseline,
 } from "@ttsc/unplugin/api";
@@ -41,7 +40,9 @@ export interface TransformEvidenceInput {
 }
 
 /**
- * Serialized per-module evidence stored with one Metro transform result.
+ * Per-module evidence attached to one Metro transform result. A cache entry
+ * stores it with references to shared facts instead of the facts themselves
+ * (`TransformFactStore`).
  *
  * @evidence contracts/common.md#principled-implementation The evidence lists exactly the inputs derived for this module, their generation certificates and recorded environment value digests so cache reuse is checked per result.
  * @evidence contracts/common.md#clear-and-simple-design One protocol shape carries version, volatility and the input/environment facts across worker transport and cache stores.
@@ -66,12 +67,38 @@ export interface TransformEvidence {
   environment: Readonly<Record<string, string>>;
 }
 
+/**
+ * What the validations of one round share.
+ *
+ * @evidence contracts/common.md#principled-implementation Every member is filled by observations of the round, so a shared answer is as current as the round.
+ * @evidence contracts/common.md#clear-and-simple-design Three lookups hold the round's inputs, verdicts and environment digests beside the environment they are read from.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The shape carries no answer from an earlier round.
+ * @evidence contracts/common.md#meaningful-documentation Member comments state what each lookup is keyed by.
+ * @evidence contracts/portability.md#os-neutral-implementation Inputs and names keep their native spelling.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms The type declares no computation.
+ * @evidence contracts/performance.md#reuse-equivalent-work A fact shared by several results is compared once.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The round's owner drops all three together.
+ */
+export interface TransformEvidenceRound {
+  /** Digest of each environment value read in this round, by native name. */
+  environment: Map<string, string>;
+
+  /** Current baseline of an input with the facts its evidence needs. */
+  observe: ReturnType<WatchInputWitnesses["round"]>;
+
+  /** The environment the digests are read from. */
+  variables: NodeJS.ProcessEnv;
+
+  /** Whether each fact holds, by the object results share. */
+  verdicts: Map<TransformEvidenceInput, boolean>;
+}
+
 interface EvidenceSlot {
   evidence?: TransformEvidence;
 }
 
 type CaptureOptions = NonNullable<
-  Parameters<typeof captureWatchInputBaseline>[2]
+  Parameters<TransformEvidenceRound["observe"]>[1]
 >;
 
 const slots = new AsyncLocalStorage<EvidenceSlot>();
@@ -96,17 +123,18 @@ function environmentDigests(
   );
 }
 
-function environmentMatches(
-  expected: Readonly<Record<string, string>>,
+/** Digest of one effective environment value, read once per round. */
+function currentEnvironmentDigest(
+  name: string,
+  round: TransformEvidenceRound,
   runExternalCode: boolean | undefined,
-): boolean {
-  for (const [name, digest] of Object.entries(expected)) {
-    if (typeof digest !== "string") return false;
-    if (nativeEnvironmentName(name) !== name) return false;
+): string {
+  let digest = round.environment.get(name);
+  if (digest === undefined) {
     // Only this channel changes under an explicit invocation permission.
     // Resolve it lazily without copying unrelated process variables (#2185).
-    const inherited = Object.hasOwn(process.env, name)
-      ? process.env[name]
+    const inherited = Object.hasOwn(round.variables, name)
+      ? round.variables[name]
       : undefined;
     const value =
       name === "TTSC_TSGO_ARGS" && runExternalCode !== undefined
@@ -114,50 +142,47 @@ function environmentMatches(
             TTSC_TSGO_ARGS: inherited,
           }).TTSC_TSGO_ARGS
         : inherited;
-    if (environmentValueDigest(value === undefined ? null : value) !== digest) {
-      return false;
-    }
+    digest = environmentValueDigest(value ?? null);
+    round.environment.set(name, digest);
   }
-  return true;
+  return digest;
 }
 
+/** The facts beyond a plain baseline that one recorded state compares. */
 function captureOptions(
   evidence: TtscWatchInputEvidence,
-  base: string,
-): { options: CaptureOptions; signature: string } | undefined {
+): CaptureOptions | undefined {
   const state = evidence.state;
-  if (state === undefined) return undefined;
-  if (state.codec === "host" || state.codec === "graph") {
-    return { options: { projectRoot: base }, signature: "plain" };
-  }
-  if (state.codec === "tree") {
-    return {
-      options: { projectRoot: base, tree: true },
-      signature: "tree",
-    };
-  }
-  if (state.codec === "predicates") {
-    const observation = state.observation;
-    const nativePredicates = [
-      ...new Set(
-        (observation.nativePredicates ?? []).map((predicate) => predicate.kind),
-      ),
-    ].sort();
-    const options: CaptureOptions = { projectRoot: base };
-    if (nativePredicates.length !== 0) {
-      options.nativePredicates = nativePredicates as NonNullable<
-        CaptureOptions["nativePredicates"]
-      >;
-    }
-    if (observation.accessibleEntries !== undefined) {
-      options.accessibleEntries = true;
-    }
-    return {
-      options,
-      signature: `predicates:${observation.accessibleEntries === undefined ? 0 : 1}:${nativePredicates.join(",")}`,
-    };
-  }
-  return undefined;
+  if (state?.codec === "host" || state?.codec === "graph") return {};
+  if (state?.codec === "tree") return { tree: true };
+  if (state?.codec !== "predicates") return undefined;
+  const { accessibleEntries, nativePredicates = [] } = state.observation;
+  return {
+    accessibleEntries: accessibleEntries !== undefined,
+    nativePredicates: [...new Set(nativePredicates.map(({ kind }) => kind))],
+  };
+}
+
+/** Whether one recorded fact holds in this round. */
+function inputHolds(
+  input: TransformEvidenceInput,
+  round: TransformEvidenceRound,
+): boolean {
+  if (
+    typeof input !== "object" ||
+    input === null ||
+    typeof input.file !== "string" ||
+    !path.isAbsolute(input.file) ||
+    input.evidence === undefined
+  )
+    return false;
+  const options = captureOptions(input.evidence);
+  if (options === undefined) return false;
+  const baseline = round.observe(input.file, options);
+  return (
+    baseline !== undefined &&
+    watchInputEvidenceMatchesBaseline(input.evidence, baseline)
+  );
 }
 
 /**
@@ -189,92 +214,41 @@ export function buildTransformEvidence(
 }
 
 /**
- * Create a call-scoped baseline memo for one cache-store read.
+ * Validate one result's evidence against the facts of a round and the effective
+ * compiler arguments.
  *
- * @evidence contracts/common.md#principled-implementation Each cache read owns fresh comparisons and never shares validated facts across reads.
- * @evidence contracts/common.md#clear-and-simple-design One factory hides the private baseline memo type from cache-store wiring.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No historical validation result or cached output is preloaded.
- * @evidence contracts/common.md#meaningful-documentation Native prose states the call-scoped ownership and fresh comparisons.
- * @evidence contracts/portability.md#os-neutral-implementation The memo stores no path interpretation of its own.
- * @evidence contracts/performance.md#efficient-algorithms Creating the map is constant work and later captures reuse only within this memo.
- * @evidence contracts/performance.md#reuse-equivalent-work Memoization shares only one fresh baseline read among duplicate input records in one cache read.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Released when the owning cache read completes.
- */
-export function createTransformEvidenceMemo(): Map<
-  string,
-  TtscWatchInputBaseline | null
-> {
-  return new Map();
-}
-
-/**
- * Validate serialized evidence against fresh native facts and effective
- * compiler arguments. Only an absent volatility marker permits reuse (#2184).
- *
- * @evidence contracts/common.md#principled-implementation Re-captures current input baselines and compares every recorded evidence fact and environment value digest before admitting a cache result.
- * @evidence contracts/common.md#clear-and-simple-design One validator checks protocol shape, volatility, environment and inputs in that order, delegating codec comparison to the shared baseline owner.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed evidence, unsupported membership or missing codes, missing captures and changed facts all return false.
- * @evidence contracts/common.md#meaningful-documentation Native prose identifies fail-closed rejection and the comparison owners.
+ * @evidence contracts/common.md#principled-implementation Every recorded fact and environment value digest must equal the round's current observation before a cache result is admitted.
+ * @evidence contracts/common.md#clear-and-simple-design One validator checks the environment and then the inputs, delegating observation to the round and codec comparison to the shared baseline owner.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed facts, unsupported membership or missing codecs, missing captures and changed facts all return false.
+ * @evidence contracts/common.md#meaningful-documentation Native prose names the two authorities compared.
  * @evidence contracts/portability.md#os-neutral-implementation Fresh baselines use native reads and identity rules; environment names use the same native canonicalization as capture.
- * @evidence contracts/performance.md#efficient-algorithms Each distinct input and capture configuration is observed at most once per memo; comparisons visit recorded facts linearly.
+ * @evidence contracts/performance.md#efficient-algorithms Each distinct fact and environment value is compared at most once per round; a repeated one costs a lookup.
  * @evidence contracts/performance.md#reuse-equivalent-work True authorizes result reuse only under matching current input and environment facts.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Borrows the caller-owned memo and retains no state beyond the call.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Borrows the caller-owned round and retains no state beyond the call.
  */
 export function validateTransformEvidence(
-  evidence: unknown,
-  base: string,
-  memo: Map<string, TtscWatchInputBaseline | null>,
+  evidence: TransformEvidence,
+  round: TransformEvidenceRound,
   runExternalCode?: boolean,
-): evidence is TransformEvidence {
+): boolean {
   try {
-    if (
-      typeof evidence !== "object" ||
-      evidence === null ||
-      Array.isArray(evidence)
-    ) {
-      return false;
-    }
-    const candidate = evidence as Partial<TransformEvidence>;
-    if (
-      candidate.version !== 1 ||
-      "volatile" in candidate ||
-      !Array.isArray(candidate.inputs) ||
-      typeof candidate.environment !== "object" ||
-      candidate.environment === null ||
-      Array.isArray(candidate.environment) ||
-      !environmentMatches(candidate.environment, runExternalCode)
-    ) {
-      return false;
-    }
-    for (const input of candidate.inputs) {
-      if (
-        typeof input !== "object" ||
-        input === null ||
-        typeof input.file !== "string" ||
-        !path.isAbsolute(input.file) ||
-        input.evidence === undefined
-      ) {
-        return false;
-      }
-      const captured = captureOptions(input.evidence, base);
-      if (captured === undefined) return false;
-      const key = `${input.file}\0${captured.signature}`;
-      let baseline = memo.get(key);
-      if (baseline === undefined) {
-        baseline =
-          captureWatchInputBaseline(input.file, undefined, captured.options) ??
-          null;
-        if (baseline !== null) memo.set(key, baseline);
-      }
-      if (
-        baseline === null ||
-        !watchInputEvidenceMatchesBaseline(input.evidence, baseline)
-      ) {
-        return false;
-      }
-    }
-    return true;
+    return (
+      Object.entries(evidence.environment).every(
+        ([name, digest]) =>
+          nativeEnvironmentName(name) === name &&
+          currentEnvironmentDigest(name, round, runExternalCode) === digest,
+      ) &&
+      evidence.inputs.every((input) => {
+        let verdict = round.verdicts.get(input);
+        if (verdict === undefined) {
+          verdict = inputHolds(input, round);
+          round.verdicts.set(input, verdict);
+        }
+        return verdict;
+      })
+    );
   } catch {
+    // A malformed fact proves nothing.
     return false;
   }
 }

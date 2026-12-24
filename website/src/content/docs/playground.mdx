@@ -6,9 +6,13 @@ The hosted playground at [/playground](/playground) runs the same wasm-backed co
 
 While package files are being resolved, downloaded, unpacked, and installed, the playground shows a progress modal. Declaration files from the package are also registered with Monaco so editor diagnostics and completions can see the same type surface that the compiler sees.
 
+Errors and warnings always describe the source in the editor, also when typia rewrites it before the emit. A finding elsewhere appears at the first line, and its message starts with the real location. A location that starts with `typia output` lies in the generated code.
+
+Execute runs the emitted JavaScript even when the source has type errors, as `tsc` does without `noEmitOnError`. When typia rejects a type there is no JavaScript to run, and the console shows its errors. The console prints the content of maps, sets, dates and other built-in values. It limits the depth and size of one value. Timers and promises of the program keep printing after its body returned, until the source or an option changes or Execute starts again.
+
 ## Package Support
 
-The dependency loader starts from static quoted specifiers in imports, exports, dynamic imports, `require("package")`, and direct `require?.("package")` calls in executable source, including template substitutions and cooked JavaScript string escapes. It installs the imported package, its registry dependencies, non-optional peer dependencies, and a matching `@types/*` package when the package itself does not ship declarations. Every installed version must satisfy its declared npm range. An npm alias resolves its declared target and stays mounted under the alias name.
+The dependency loader starts from static quoted specifiers in imports, exports, dynamic imports, `require("package")`, and direct `require?.("package")` calls in executable source, including template substitutions and cooked JavaScript string escapes. It installs the imported package, its registry dependencies, non-optional peer dependencies, and a matching `@types/*` package when the package itself does not ship declarations. Every installed version must satisfy its declared npm range, and the loader picks the version that `npm install` would: the one tagged `latest` if the range accepts it, otherwise the highest that is not deprecated. An npm alias resolves its declared target and stays mounted under the alias name.
 
 Incremental additions retain each mounted package's registry target, exact version, and active requester ranges, so a compatible late edge reuses the package without downloading its tarball and an incompatible required edge fails before compilation.
 

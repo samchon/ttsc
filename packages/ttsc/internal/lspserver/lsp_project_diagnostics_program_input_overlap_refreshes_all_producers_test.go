@@ -2,7 +2,6 @@ package lspserver
 
 import (
   "bytes"
-  "os/exec"
   "path/filepath"
   "strings"
   "testing"
@@ -24,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Supplied .ts and .json URIs initially match one retained owner, then the direct watched-input scope policy marks all. A separate explicit nil-owner refresh selects two descriptors, is incomplete and logs both failed producers; this is not an end-to-end scope-to-refresh dispatch or actual Program membership check.
 // @evidence contracts/testing.md#independent-expectations One matched owner, all=true, selected=2, complete=false and both descriptor-name errors are literal observations. Checked absent binaries establish the failed native-start premise; expected values are not derived from scope-policy output.
 // @evidence contracts/testing.md#distinguishing-cases Only the first producer declares the path, so owner-only scoping would invoke one.
-// @evidence contracts/testing.md#execution-ownership Named .ts and .json Go subtests directly seed NativePluginSource snapshots, query Proxy owner scope, widen it and explicitly request an all-owner refresh. Owned native temporary roots supply URI identity, while missing binaries reach failed resident/direct start attempts; no consumer or product host is installed and no Program is constructed.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit; refusingPluginProcesses stands for a system without the plugin programs, so it starts no process.
 func TestLSPProjectDiagnosticsProgramInputOverlapRefreshesAllProducers(
   t *testing.T,
 ) {
@@ -43,15 +42,11 @@ func TestLSPProjectDiagnosticsProgramInputOverlapRefreshesAllProducers(
         ProjectDiagnostics: true,
         ProjectInputs:      true,
       }
-      for _, plugin := range []NativeLSPPluginEntry{first, second} {
-        if path, err := exec.LookPath(plugin.Binary); err == nil {
-          t.Fatalf("missing-binary premise is false: %s", path)
-        }
-      }
       var log bytes.Buffer
       source := &NativePluginSource{
-        err:     &log,
-        plugins: []NativeLSPPluginEntry{first, second},
+        processes: refusingPluginProcesses(),
+        err:       &log,
+        plugins:   []NativeLSPPluginEntry{first, second},
       }
       input := filepath.Join(root, "src", name)
       source.storeProjectInputs(first, 1, LSPProjectInputSnapshot{
@@ -65,7 +60,7 @@ func TestLSPProjectDiagnosticsProgramInputOverlapRefreshesAllProducers(
         },
       })
       uri := testFileURI(input)
-      scope, matched := (&Proxy{source: source}).projectInputOwnerScope(uri)
+      scope, matched := projectInputOwnerScope((&Proxy{source: source}).projectInputMatchers(), uri)
       if !matched || scope.all || len(scope.owners) != 1 {
         t.Fatalf("declared owner scope = %#v, matched %v", scope, matched)
       }

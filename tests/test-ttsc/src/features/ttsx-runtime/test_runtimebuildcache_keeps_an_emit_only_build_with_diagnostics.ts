@@ -8,8 +8,9 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
 
 /**
  * Verifies an emit-only build that completed with a diagnostic is stored and
- * restored with its status and diagnostics, while a checked failure, a crashed
- * build and an empty one are never stored.
+ * restored with its status and diagnostics, as a rejected check is with its
+ * verdict, while a checked failure, a crashed build and an empty one are never
+ * stored.
  *
  * Ttsx serves an emit-only dependency's JavaScript whatever its diagnostics
  * say, but the store refused every nonzero status, so such a dependency
@@ -22,6 +23,8 @@ import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structure
  * 3. Run the same producer twice as a checked request, as a crashed emit-only
  *    build and as an emit-only build that wrote nothing: require a start each
  *    time.
+ * 4. Reject a check twice, then once with another input: its verdict is replayed
+ *    without an output, and only the changed input checks again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production RuntimeBuildCache.run stores and restores real output files and documents; producer starts are counted in the producer.
  * @evidence contracts/testing.md#independent-expectations The authored status, diagnostic and stderr are the oracle for the restore; the counts follow from which requests may be stored.
@@ -57,7 +60,8 @@ export function test_runtimebuildcache_keeps_an_emit_only_build_with_diagnostics
       return RuntimeBuildCache.run({
         directory: path.join(root, "cache"),
         emitDir,
-        capture: () => props.input,
+        identity: () => props.input,
+        replay: () => undefined,
         ...(props.storable === undefined ? {} : { storable: props.storable }),
         admit: () => true,
         build: () => {
@@ -74,6 +78,7 @@ export function test_runtimebuildcache_keeps_an_emit_only_build_with_diagnostics
               props.writes === false
                 ? {}
                 : { [output]: [path.join(root, "main.ts")] },
+            compilerObservations: {},
           };
         },
       });
@@ -106,6 +111,46 @@ export function test_runtimebuildcache_keeps_an_emit_only_build_with_diagnostics
       request({ ...props, counter });
       assert.equal(counter.starts, 2, `${name} is never stored`);
     }
+
+    // A rejected check has a verdict and no output. No program runs after it,
+    // so its publication cannot wait for one.
+    let checks = 0;
+    const reject = (input: string): void => {
+      const emitDir = path.join(root, `emit-${serial++}`);
+      fs.mkdirSync(emitDir);
+      const rejected = RuntimeBuildCache.run({
+        directory: path.join(root, "cache"),
+        emitDir,
+        bundle: true,
+        identity: () => input,
+        replay: () => undefined,
+        admit: () => true,
+        storable: (result) => result.checkFailed === true,
+        defer: () => assert.fail("no program runs after a rejected check"),
+        build: () => {
+          checks++;
+          return {
+            checkFailed: true,
+            processCompletedNormally: true,
+            status: 1,
+            diagnostics: [],
+            stdout: "",
+            stderr: "dependency rejected",
+            compilerObservations: {},
+          };
+        },
+      });
+      assert.deepEqual(
+        [rejected.checkFailed, rejected.status, rejected.stderr],
+        [true, 1, "dependency rejected"],
+      );
+      assert.deepEqual(fs.readdirSync(emitDir), []);
+    };
+    reject("rejected");
+    reject("rejected");
+    assert.equal(checks, 1, "a rejected check is replayed");
+    reject("rejected after an edit");
+    assert.equal(checks, 2, "a changed input checks again");
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

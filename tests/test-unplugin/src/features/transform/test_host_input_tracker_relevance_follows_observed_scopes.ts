@@ -29,6 +29,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Verify two trackers of one project through one shared read and assert the
  *    root they both watch is read once, then replace a watched directory and
  *    assert the tracker withdraws its authority.
+ * 4. Track more external directories than the watch root limit, and assert one
+ *    recursive watch per install or package with unchanged verdicts.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createHostInputMutationTracker through controlled listeners; checks each event row records exactly change, mutation or nothing, rename-only filtering, unnamed-event invalidation, one shared root identity read and withdrawal after directory replacement.
  * @evidence contracts/testing.md#independent-expectations Presence, children and content scopes require different event evidence. The authored row table supplies expectations independently of the classifier, while identity-read counts distinguish duplicate validation from shared work.
@@ -180,4 +182,103 @@ export async function test_host_input_tracker_relevance_follows_observed_scopes(
     true,
     "a replaced watched directory must withdraw the tracker's authority",
   );
+  await assertExternalDirectoriesShareTheirPackageRoot(at("folded"));
+}
+
+/**
+ * Track inputs in more external directories than the watch root limit, and
+ * require one recursive watch per install or package directory, with the same
+ * verdicts. Unrelated directories below a root that contains the project stay
+ * separate and decline.
+ */
+async function assertExternalDirectoriesShareTheirPackageRoot(
+  root: string,
+): Promise<void> {
+  const at = (...segments: string[]): string => path.join(root, ...segments);
+  const installed = Array.from({ length: 17 }, (_, index) =>
+    at("node_modules", ".pnpm", `p${index}`, "node_modules", "p", "index.d.ts"),
+  );
+  const authored = Array.from({ length: 18 }, (_, index) =>
+    at("packages", `p${index % 9}`, index < 9 ? "src" : "types", "main.d.ts"),
+  );
+  const unrelated = Array.from({ length: 17 }, (_, index) =>
+    at("shared", `s${index}`, "main.d.ts"),
+  );
+  TestProject.writeFiles(
+    root,
+    Object.fromEntries(
+      [
+        ...installed,
+        ...authored,
+        ...unrelated,
+        at("package.json"),
+        at("project", "main.ts"),
+        ...authored.map((file) =>
+          path.join(path.dirname(path.dirname(file)), "package.json"),
+        ),
+      ].map((file) => [path.relative(root, file), "{}\n"]),
+    ),
+  );
+  const track = async (inputs: string[]) => {
+    const watches = new Map<
+      string,
+      {
+        recursive: boolean;
+        listener: (eventType: string, filename: string | null) => void;
+      }
+    >();
+    const tracker = await createHostInputMutationTracker(
+      inputs,
+      {
+        ...DEFAULT_FILESYSTEM_OPERATIONS,
+        watch: (directory, listener, _onError, recursive) => {
+          watches.set(directory, { recursive: recursive === true, listener });
+          return { close: () => undefined };
+        },
+      },
+      new Set(inputs),
+      "all",
+      at("project"),
+      new Map(inputs.map((input) => [input, "content" as const])),
+    );
+    return { tracker, watches };
+  };
+
+  const install = await track(installed);
+  assert.equal(install.tracker.failed, false, "one install stays covered");
+  assert.deepEqual(
+    [...install.watches].map(([file, { recursive }]) => [file, recursive]),
+    [[at("node_modules"), true]],
+  );
+  const { listener } = install.watches.get(at("node_modules"))!;
+  const input = path.relative(at("node_modules"), installed[16]!);
+  for (const [eventType, filename, expected] of [
+    ["change", input, "change"],
+    ["change", path.join(path.dirname(input), "index.js"), undefined],
+    ["rename", path.join(".pnpm", "p16"), "mutation"],
+  ] as const) {
+    install.tracker.changes.clear();
+    install.tracker.membershipChanged = false;
+    listener(eventType, filename);
+    assert.equal(
+      install.tracker.changes.size === 0
+        ? undefined
+        : install.tracker.membershipChanged
+          ? "mutation"
+          : "change",
+      expected,
+      `${eventType} ${filename}`,
+    );
+  }
+
+  const workspace = await track(authored);
+  assert.equal(workspace.tracker.failed, false, "packages stay covered");
+  assert.deepEqual(
+    [...workspace.watches.keys()].sort(),
+    Array.from({ length: 9 }, (_, index) => at("packages", `p${index}`)),
+  );
+
+  const spread = await track(unrelated);
+  assert.equal(spread.tracker.failed, true, "no root containing the project");
+  assert.equal(spread.watches.size, 0);
 }

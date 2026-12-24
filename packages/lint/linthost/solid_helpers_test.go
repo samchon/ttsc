@@ -38,11 +38,13 @@ func assertSolidCheckerFindings(
 ) {
   t.Helper()
   const fileName = "component.tsx"
-  root := seedLintProjectFile(t, fileName, source)
+  root := memoryProjectRoot(t)
   engine.SetCurrentDirectory(root)
-  program, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
-    forceNoEmit:      true,
-    needsRuleChecker: true,
+  program, diagnostics, err := loadMemoryProgram(t, root, map[string]string{
+    "tsconfig.json":   lintProjectConfig(t, fileName),
+    "src/" + fileName: source,
+  }, loadProgramOptions{
+    forceNoEmit: true,
   })
   if program != nil {
     defer program.close()
@@ -53,8 +55,8 @@ func assertSolidCheckerFindings(
   if len(diagnostics) != 0 {
     t.Fatalf("loadProgram diagnostics: %+v", diagnostics)
   }
-  if program == nil || program.checker == nil {
-    t.Fatal("loadProgram returned no checker for a type-aware rule set")
+  if program == nil {
+    t.Fatal("loadProgram returned no program")
   }
   files := program.userSourceFiles()
   if len(files) != 1 {
@@ -64,7 +66,12 @@ func assertSolidCheckerFindings(
   if got := filepath.ToSlash(string(files[0].FileName())); !strings.HasSuffix(got, wanted) {
     t.Fatalf("user source file = %q, want one ending in %q", got, wanted)
   }
-  assertSolidExpectations(t, files[0], program.runLintCycle(engine), expected)
+  // A serial engine takes every rule through one walk, where the typed rule and
+  // the source rules meet in one file memo.
+  for _, serial := range []bool{false, true} {
+    engine.SetSerial(serial)
+    assertSolidExpectations(t, files[0], program.runLintCycle(engine), expected)
+  }
   recordExpectedBehavioralWitnesses(t, expected, behavioralWitnessChecker)
 }
 

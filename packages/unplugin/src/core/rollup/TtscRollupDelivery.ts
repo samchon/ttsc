@@ -47,5 +47,12 @@ export type TtscRollupDelivery = {
     file: string;
     /** Whether the adapter selected its generated private fallback. */
     privateStorage?: true;
+
+    /**
+     * The state a watching session's bridge delivered the module under
+     * (`HostWatchBridge.owes`). It means nothing outside that session, and a
+     * delivery the bridge already owed a new run carries none.
+     */
+    state?: string;
   };
 } | null;

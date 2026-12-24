@@ -11,6 +11,8 @@
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -166,8 +168,8 @@ func classMembers(node *shimast.Node) []*shimast.Node {
 }
 
 // classMemberSlot extracts the (name, kind) identity for a class
-// member. Constructors and unnamed/computed members are skipped — the
-// rule cannot reason about them statically. The kind distinguishes
+// member. Constructors and members whose computed name is not a literal are
+// skipped — the rule cannot reason about them statically. The kind distinguishes
 // getter/setter pairs from regular method/property declarations so a
 // getter+setter on the same name does not trip the dupe check.
 func classMemberSlot(member *shimast.Node) (string, string, bool) {
@@ -179,8 +181,8 @@ func classMemberSlot(member *shimast.Node) (string, string, bool) {
     shimast.KindPropertyDeclaration,
     shimast.KindGetAccessor,
     shimast.KindSetAccessor:
-    name := classMemberName(member)
-    if name == "" {
+    name, known := staticPropertyName(member.Name())
+    if !known {
       return "", "", false
     }
     var kind string
@@ -197,26 +199,6 @@ func classMemberSlot(member *shimast.Node) (string, string, bool) {
   return "", "", false
 }
 
-// classMemberName returns the textual name of a class member identifier
-// or literal key. Computed property names return the empty string so
-// the caller can skip them — the rule cannot prove equivalence of two
-// computed expressions statically.
-func classMemberName(member *shimast.Node) string {
-  name := member.Name()
-  if name == nil {
-    return ""
-  }
-  switch name.Kind {
-  case shimast.KindIdentifier, shimast.KindPrivateIdentifier:
-    return identifierText(name)
-  case shimast.KindStringLiteral:
-    return stringLiteralText(name)
-  case shimast.KindNumericLiteral:
-    return numericLiteralText(name)
-  }
-  return ""
-}
-
 // noThisBeforeSuper reports a derived constructor that references
 // `this` (or `super.x`) before the first reachable `super()` call. ES
 // throws a ReferenceError at runtime; the lint rule catches it before
@@ -225,9 +207,9 @@ func classMemberName(member *shimast.Node) string {
 //
 // Trigger: the class declaration has a `HeritageClause` of kind
 // `extends`, the constructor body exists, and a `this` / `super.`
-// reference appears textually before the first `super()` call. The
-// walk stops at nested function-like boundaries so a `this` inside an
-// inner arrow does not count.
+// reference appears textually before the end of the first `super()` call,
+// whose arguments run before it binds `this`. The walk stops at nested
+// function-like boundaries so a `this` inside an inner arrow does not count.
 type noThisBeforeSuper struct{}
 
 func (noThisBeforeSuper) Name() string { return "no-this-before-super" }
@@ -243,40 +225,28 @@ func (noThisBeforeSuper) Check(ctx *Context, node *shimast.Node) {
   if ctor == nil || ctor.Body == nil {
     return
   }
-  var superCallPos = -1
+  var superCallEnd = -1
   walkConstructorBody(ctor.Body, func(child *shimast.Node) {
-    if child == nil || superCallPos >= 0 {
+    if child == nil || superCallEnd >= 0 {
       return
     }
     if child.Kind == shimast.KindCallExpression {
       call := child.AsCallExpression()
       if call != nil && call.Expression != nil && call.Expression.Kind == shimast.KindSuperKeyword {
-        superCallPos = child.Pos()
+        superCallEnd = child.End()
       }
     }
   })
   walkConstructorBody(ctor.Body, func(child *shimast.Node) {
-    if child == nil {
+    if child == nil || superCallEnd >= 0 && child.Pos() >= superCallEnd {
       return
-    }
-    // Skip the call to super() itself.
-    if child.Kind == shimast.KindCallExpression {
-      call := child.AsCallExpression()
-      if call != nil && call.Expression != nil && call.Expression.Kind == shimast.KindSuperKeyword {
-        return
-      }
     }
     switch child.Kind {
     case shimast.KindThisKeyword:
-      if superCallPos < 0 || child.Pos() < superCallPos {
-        ctx.Report(child, "`this` referenced before `super()` call in a derived constructor.")
-      }
-    case shimast.KindPropertyAccessExpression:
-      access := child.AsPropertyAccessExpression()
-      if access != nil && access.Expression != nil && access.Expression.Kind == shimast.KindSuperKeyword {
-        if superCallPos < 0 || child.Pos() < superCallPos {
-          ctx.Report(child, "`super.` access before `super()` call in a derived constructor.")
-        }
+      ctx.Report(child, "`this` referenced before `super()` call in a derived constructor.")
+    case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+      if member, ok := referenceMemberParts(child); ok && member.object.Kind == shimast.KindSuperKeyword {
+        ctx.Report(child, "`super.` access before `super()` call in a derived constructor.")
       }
     }
   })
@@ -286,41 +256,36 @@ func (noThisBeforeSuper) Check(ctx *Context, node *shimast.Node) {
 // has a non-empty `extends` heritage clause. Base classes (no extends)
 // are skipped — `this` is legal before any super call there.
 func classExtendsAnother(class *shimast.Node) bool {
-  var clauses []*shimast.Node
+  return superclassExpression(class) != nil
+}
+
+// superclassExpression returns the expression a class extends, without its type
+// arguments, or nil.
+func superclassExpression(class *shimast.Node) *shimast.Node {
+  var clauses *shimast.NodeList
   switch class.Kind {
   case shimast.KindClassDeclaration:
-    decl := class.AsClassDeclaration()
-    if decl == nil || decl.HeritageClauses == nil {
-      return false
-    }
-    clauses = decl.HeritageClauses.Nodes
+    clauses = class.AsClassDeclaration().HeritageClauses
   case shimast.KindClassExpression:
-    expr := class.AsClassExpression()
-    if expr == nil || expr.HeritageClauses == nil {
-      return false
-    }
-    clauses = expr.HeritageClauses.Nodes
-  default:
-    return false
+    clauses = class.AsClassExpression().HeritageClauses
   }
-  for _, clause := range clauses {
-    if clause == nil {
-      continue
-    }
-    hc := clause.AsHeritageClause()
-    if hc == nil || hc.Token != shimast.KindExtendsKeyword {
-      continue
-    }
-    if hc.Types != nil && len(hc.Types.Nodes) > 0 {
-      return true
+  if clauses == nil {
+    return nil
+  }
+  for _, clause := range clauses.Nodes {
+    heritage := clause.AsHeritageClause()
+    if heritage.Token == shimast.KindExtendsKeyword && heritage.Types != nil && len(heritage.Types.Nodes) != 0 {
+      return heritage.Types.Nodes[0].AsExpressionWithTypeArguments().Expression
     }
   }
-  return false
+  return nil
 }
 
 // walkConstructorBody walks every descendant of body, skipping into
 // nested function-like scopes so a `this` inside an inner arrow does
-// not get attributed to the surrounding constructor.
+// not get attributed to the surrounding constructor. A field value and a
+// static block of a nested class have a `this` of their own, too, while the
+// computed name of any member runs in the constructor.
 func walkConstructorBody(body *shimast.Node, visit func(*shimast.Node)) {
   if body == nil {
     return
@@ -330,7 +295,11 @@ func walkConstructorBody(body *shimast.Node, visit func(*shimast.Node)) {
     if n == nil {
       return
     }
-    if n != body && isFunctionLikeKind(n) {
+    if n != body && isFunctionLikeKind(n) || n.Kind == shimast.KindPropertyDeclaration {
+      walk(n.Name())
+      return
+    }
+    if n.Kind == shimast.KindClassStaticBlockDeclaration {
       return
     }
     visit(n)
@@ -342,17 +311,11 @@ func walkConstructorBody(body *shimast.Node, visit func(*shimast.Node)) {
   walk(body)
 }
 
-// preferObjectSpread reports `Object.assign({}, …)` calls that should
-// be expressed with the modern spread syntax `{ …a, …b }`. The two
-// forms are not exactly equivalent for property accessors and Symbol
-// keys, but the spread form is the one the language has settled on and
-// the readability gain is large for the common case.
+// preferObjectSpread reports `Object.assign` calls whose target is an object
+// literal, which `{ ...a, ...b }` spells as well. Nobody else holds such a
+// target. A call that changes an object the program already has stays, and so
+// does one with an accessor in a literal, which the two forms treat differently.
 // https://eslint.org/docs/latest/rules/prefer-object-spread
-//
-// Trigger: `Object.assign(target, …)` where the target is an empty
-// object literal. Mutating `Object.assign` calls (non-empty first
-// argument) are intentionally allowed because they have observable
-// behavior the spread form does not preserve.
 type preferObjectSpread struct{}
 
 func (preferObjectSpread) Name() string { return "prefer-object-spread" }
@@ -368,19 +331,37 @@ func (preferObjectSpread) Check(ctx *Context, node *shimast.Node) {
   if !ok || method != "assign" {
     return
   }
-  if identifierText(obj) != "Object" {
+  if readsGlobal(ctx, obj, "Object") == "" {
     return
   }
-  if len(call.Arguments.Nodes) < 2 {
+  arguments := call.Arguments.Nodes
+  if len(arguments) == 0 || stripParens(arguments[0]).Kind != shimast.KindObjectLiteralExpression {
     return
   }
-  first := stripParens(call.Arguments.Nodes[0])
-  if first == nil || first.Kind != shimast.KindObjectLiteralExpression {
+  if len(arguments) == 1 {
+    ctx.Report(node, "Use the object literal without `Object.assign`.")
     return
   }
-  if objectLiteralIsEmpty(first) {
-    ctx.Report(node, "Prefer object spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.")
+  for i, argument := range arguments {
+    // `...sources` holds any number of objects, which no object literal can spread.
+    if argument.Kind == shimast.KindSpreadElement || objectLiteralHasAccessor(stripParens(argument)) {
+      return
+    }
+    // Copying a `__proto__` and writing one in the literal set different things.
+    if i > 0 && objectProperty(stripParens(argument), "__proto__") != nil {
+      return
+    }
   }
+  ctx.Report(node, "Prefer object spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.")
+}
+
+// objectLiteralHasAccessor reports whether node is an object literal with a
+// getter or a setter.
+func objectLiteralHasAccessor(node *shimast.Node) bool {
+  return node.Kind == shimast.KindObjectLiteralExpression &&
+    slices.ContainsFunc(node.Properties(), func(property *shimast.Node) bool {
+      return property.Kind == shimast.KindGetAccessor || property.Kind == shimast.KindSetAccessor
+    })
 }
 
 // objectLiteralIsEmpty reports whether node is the literal `{}` (no
@@ -412,7 +393,7 @@ func (getterReturn) Check(ctx *Context, node *shimast.Node) {
   if accessor == nil || accessor.Body == nil {
     return
   }
-  if !statementCannotComplete(accessor.Body, true) {
+  if getterMayReturnUndefined(accessor.Body) {
     ctx.Report(node, "Getter must return a value.")
   }
 }
@@ -434,7 +415,7 @@ func (noNewSymbol) Check(ctx *Context, node *shimast.Node) {
   if ne == nil {
     return
   }
-  if identifierText(ne.Expression) == "Symbol" {
+  if callee := stripParens(ne.Expression); identifierText(callee) == "Symbol" && namesGlobal(ctx, callee) {
     ctx.Report(node, "`Symbol` cannot be called with `new`.")
   }
 }
@@ -467,9 +448,12 @@ func (noConstructorReturn) Check(ctx *Context, node *shimast.Node) {
   })
 }
 
-// noUnsafeOptionalChaining reports access or calls after a parenthesized
-// optional chain. Contiguous chains such as obj?.foo().bar short-circuit
-// together; parentheses end that protection, as in (obj?.foo()).bar.
+// noUnsafeOptionalChaining reports a use of an optional chain that throws on
+// undefined: access or a call after the parentheses that end the chain, `new`,
+// a template tag, a spread into an array or call, the right side of `in` and
+// `instanceof`, `for-of`, `extends` and destructuring. Contiguous chains such as
+// obj?.foo().bar short-circuit together; parentheses end that protection, as in
+// (obj?.foo()).bar.
 // Erased TypeScript assertions do not protect an undefined receiver at runtime.
 // https://eslint.org/docs/latest/rules/no-unsafe-optional-chaining
 type noUnsafeOptionalChaining struct{}
@@ -480,6 +464,15 @@ func (noUnsafeOptionalChaining) Visits() []shimast.Kind {
     shimast.KindPropertyAccessExpression,
     shimast.KindElementAccessExpression,
     shimast.KindCallExpression,
+    shimast.KindNewExpression,
+    shimast.KindTaggedTemplateExpression,
+    shimast.KindSpreadElement,
+    shimast.KindBinaryExpression,
+    shimast.KindVariableDeclaration,
+    shimast.KindParameter,
+    shimast.KindBindingElement,
+    shimast.KindForOfStatement,
+    shimast.KindHeritageClause,
   }
 }
 func (noUnsafeOptionalChaining) Check(ctx *Context, node *shimast.Node) {
@@ -518,16 +511,62 @@ func (noUnsafeOptionalChaining) Check(ctx *Context, node *shimast.Node) {
       return
     }
     receiver = call.Expression
+  default:
+    if value := optionalChainForbiddenOperand(node); receiverEndsWithOptionalChain(value) {
+      ctx.Report(value, "Unsafe use of an optional chain, which throws when the chain ends in undefined.")
+    }
+    return
   }
   if receiverEndsWithOptionalChain(receiver) {
     ctx.Report(node, "Unsafe access after an optional chain — continue the chain with `?.` or check for nullish above.")
   }
 }
 
+// optionalChainForbiddenOperand returns the operand of node that must not be
+// undefined, or nil when node accepts any value.
+func optionalChainForbiddenOperand(node *shimast.Node) *shimast.Node {
+  switch node.Kind {
+  case shimast.KindNewExpression:
+    return node.AsNewExpression().Expression
+  case shimast.KindTaggedTemplateExpression:
+    return node.AsTaggedTemplateExpression().Tag
+  case shimast.KindSpreadElement:
+    return node.AsSpreadElement().Expression
+  case shimast.KindForOfStatement:
+    return node.AsForInOrOfStatement().Expression
+  case shimast.KindVariableDeclaration, shimast.KindParameter, shimast.KindBindingElement:
+    // An array hole is a binding element without a name.
+    if name := node.Name(); name != nil && name.Kind != shimast.KindIdentifier {
+      return node.Initializer()
+    }
+  case shimast.KindBinaryExpression:
+    expression := node.AsBinaryExpression()
+    switch expression.OperatorToken.Kind {
+    case shimast.KindInKeyword, shimast.KindInstanceOfKeyword:
+      return expression.Right
+    case shimast.KindEqualsToken:
+      switch stripParens(expression.Left).Kind {
+      case shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression:
+        return expression.Right
+      }
+    }
+  case shimast.KindHeritageClause:
+    clause := node.AsHeritageClause()
+    if clause.Token == shimast.KindExtendsKeyword && clause.Types != nil && len(clause.Types.Nodes) != 0 {
+      if base := clause.Types.Nodes[0]; base.Kind == shimast.KindExpressionWithTypeArguments {
+        return base.AsExpressionWithTypeArguments().Expression
+      }
+    }
+  }
+  return nil
+}
+
 // receiverEndsWithOptionalChain recognizes any segment marked by the parser
 // as optional-chain continuation, including ordinary links after the first
 // question-dot. Parentheses and erased TypeScript assertions are transparent
-// to the receiver's undefined result after its chain terminates.
+// to the receiver's undefined result after its chain terminates. So are a
+// condition, a comma, `await` and a logical operator that can return the chain;
+// `||` and `??` replace an undefined left side.
 func receiverEndsWithOptionalChain(node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
   if node == nil {
@@ -543,6 +582,19 @@ func receiverEndsWithOptionalChain(node *shimast.Node) bool {
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
     return call != nil && node.Flags&shimast.NodeFlagsOptionalChain != 0
+  case shimast.KindAwaitExpression:
+    return receiverEndsWithOptionalChain(node.AsAwaitExpression().Expression)
+  case shimast.KindConditionalExpression:
+    conditional := node.AsConditionalExpression()
+    return receiverEndsWithOptionalChain(conditional.WhenTrue) || receiverEndsWithOptionalChain(conditional.WhenFalse)
+  case shimast.KindBinaryExpression:
+    expression := node.AsBinaryExpression()
+    switch expression.OperatorToken.Kind {
+    case shimast.KindAmpersandAmpersandToken:
+      return receiverEndsWithOptionalChain(expression.Left) || receiverEndsWithOptionalChain(expression.Right)
+    case shimast.KindBarBarToken, shimast.KindQuestionQuestionToken, shimast.KindCommaToken:
+      return receiverEndsWithOptionalChain(expression.Right)
+    }
   }
   return false
 }
@@ -565,7 +617,8 @@ func (preferObjectHasOwn) Check(ctx *Context, node *shimast.Node) {
   if call == nil || call.Expression == nil {
     return
   }
-  // Pattern: Object.prototype.hasOwnProperty.call(obj, key)
+  // Pattern: Object.prototype.hasOwnProperty.call(obj, key), where `Object` and
+  // `{}` inherit the same method.
   outer, method, ok := promisePropertyAccessParts(call.Expression)
   if !ok || method != "call" {
     return
@@ -574,11 +627,9 @@ func (preferObjectHasOwn) Check(ctx *Context, node *shimast.Node) {
   if !ok || name != "hasOwnProperty" {
     return
   }
-  base, prop, ok := promisePropertyAccessParts(inner)
-  if !ok || prop != "prototype" {
-    return
-  }
-  if identifierText(base) != "Object" {
+  inner = stripParens(inner)
+  if readsGlobal(ctx, inner, "Object") == "" && !readsGlobalMember(ctx, inner, "Object", "prototype") &&
+    !objectLiteralIsEmpty(inner) {
     return
   }
   ctx.Report(node, "Prefer `Object.hasOwn(obj, key)` over `Object.prototype.hasOwnProperty.call(obj, key)`.")
@@ -635,23 +686,33 @@ func (noImplicitCoercion) Check(ctx *Context, node *shimast.Node) {
     // `"" + x` or `x + ""` → String(x).
     left := stripParens(bin.Left)
     right := stripParens(bin.Right)
-    if isEmptyStringLiteral(left) && right != nil && !isEmptyStringLiteral(right) {
+    // Joining an empty string to another string converts nothing.
+    if isEmptyStringLiteral(left) && right != nil && !isStringExpression(ctx, right) {
       ctx.Report(node, "Prefer `String(x)` over `\"\" + x` for explicit string coercion.")
       return
     }
-    if isEmptyStringLiteral(right) && left != nil && !isEmptyStringLiteral(left) {
+    if isEmptyStringLiteral(right) && left != nil && !isStringExpression(ctx, left) {
       ctx.Report(node, "Prefer `String(x)` over `x + \"\"` for explicit string coercion.")
     }
   }
 }
 
-// isEmptyStringLiteral reports whether node is the literal `""` or
-// `”` (an empty-string string literal).
-func isEmptyStringLiteral(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindStringLiteral {
-    return false
+// isStringExpression reports whether the syntax alone shows a string: a string
+// or template literal, or a `String(…)` call.
+func isStringExpression(ctx *Context, node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindTemplateExpression:
+    return true
+  case shimast.KindCallExpression:
+    return readsGlobal(ctx, node.Expression(), "String") != ""
   }
-  return stringLiteralText(node) == ""
+  return isStringLikeLiteral(node)
+}
+
+// isEmptyStringLiteral reports whether node is an empty string or template
+// literal.
+func isEmptyStringLiteral(node *shimast.Node) bool {
+  return isStringLikeLiteral(node) && stringLiteralText(node) == ""
 }
 
 func init() {

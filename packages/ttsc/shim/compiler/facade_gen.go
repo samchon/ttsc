@@ -39,16 +39,20 @@ func CombineEmitResults(p0 []*tsccompiler.EmitResult) *tsccompiler.EmitResult {
 
 type CompilerHost = tsccompiler.CompilerHost
 
+func DecodeJsxEntities(p0 string) string {
+  return tsccompiler.DecodeJsxEntities(p0)
+}
+
 type DuplicateSourceFile = tsccompiler.DuplicateSourceFile
 
 const EmitAll = tsccompiler.EmitAll
 
-func EmitFreshWithBuildInfo(p0 context.Context, p1 *tsccompiler.Program, p2 tsccompiler.EmitOptions) *tsccompiler.EmitResult {
-  return tsccompiler.EmitFreshWithBuildInfo(p0, p1, p2)
+func EmitFreshWithBuildInfo(p0 context.Context, p1 *tsccompiler.Program, p2 tsccompiler.EmitOptions, p3 func([]*tscast.Diagnostic) []*tscast.Diagnostic) *tsccompiler.EmitResult {
+  return tsccompiler.EmitFreshWithBuildInfo(p0, p1, p2, p3)
 }
 
-func EmitFromBuildInfo(p0 context.Context, p1 *tsccompiler.Program, p2 *tsctsoptions.ParsedCommandLine, p3 []byte, p4 tsccompiler.EmitOptions) (*tsccompiler.EmitResult, []*tscast.Diagnostic, int) {
-  return tsccompiler.EmitFromBuildInfo(p0, p1, p2, p3, p4)
+func EmitFromBuildInfo(p0 context.Context, p1 *tsccompiler.Program, p2 *tsctsoptions.ParsedCommandLine, p3 []byte, p4 tsccompiler.EmitOptions, p5 func([]*tscast.Diagnostic) []*tscast.Diagnostic) (*tsccompiler.EmitResult, []*tscast.Diagnostic, int) {
+  return tsccompiler.EmitFromBuildInfo(p0, p1, p2, p3, p4, p5)
 }
 
 type EmitHost = tsccompiler.EmitHost
@@ -143,6 +147,10 @@ func NewProjectHosts(p0 *tsctsoptions.ParsedCommandLine) *tsccompiler.ProjectHos
   return tsccompiler.NewProjectHosts(p0)
 }
 
+func NewResidentCompilation(p0 tsccompiler.ResidentCompilationOptions) *tsccompiler.ResidentCompilation {
+  return tsccompiler.NewResidentCompilation(p0)
+}
+
 type OutputPaths = tsccompiler.OutputPaths
 
 // OutputPathsFor holds the bridge function: its signature uses a type no bridge
@@ -201,7 +209,19 @@ func ReplayProgramResolutions(p0 []tsccompiler.ProgramResolutionTask, p1 tscvfs.
   return tsccompiler.ReplayProgramResolutions(p0, p1)
 }
 
+type ResidentChange = tsccompiler.ResidentChange
+
+type ResidentCompilation = tsccompiler.ResidentCompilation
+
+type ResidentCompilationOptions = tsccompiler.ResidentCompilationOptions
+
+type ResidentCompilationResult = tsccompiler.ResidentCompilationResult
+
 type ResidentDiagnostics = tsccompiler.ResidentDiagnostics
+
+type ResidentEmit = tsccompiler.ResidentEmit
+
+type ResidentProcess = tsccompiler.ResidentProcess
 
 func ResolutionsOf(p0 *tsccompiler.Program) tsccompiler.ProgramResolutions {
   return tsccompiler.ResolutionsOf(p0)
@@ -210,6 +230,10 @@ func ResolutionsOf(p0 *tsccompiler.Program) tsccompiler.ProgramResolutions {
 // ResolveModuleName holds the bridge function: its signature uses a type no bridge
 // exposes (github.com/microsoft/TypeScript/tsc/internal/module.ResolvedModule).
 var ResolveModuleName = tsccompiler.ResolveModuleName
+
+func ReuseProgram(p0 *tsccompiler.Program, p1 tsctspath.PathKey, p2 tsccompiler.CompilerHost) (*tsccompiler.Program, bool) {
+  return tsccompiler.ReuseProgram(p0, p1, p2)
+}
 
 func ShareParsedFiles(p0 *tsccompiler.ParsedFileCache, p1 tsccompiler.CompilerHost) tsccompiler.CompilerHost {
   return tsccompiler.ShareParsedFiles(p0, p1)
@@ -236,6 +260,10 @@ func SourceMapDirectory(p0 *tsccore.CompilerOptions, p1 tsccompiler.SourceMapHos
 type SourceMapEmitResult = tsccompiler.SourceMapEmitResult
 
 type SourceMapHost = tsccompiler.SourceMapHost
+
+func SourceResolutionTasks(p0 *tsccompiler.Program, p1 map[*tscast.SourceFile]struct{}) []tsccompiler.ProgramResolutionTask {
+  return tsccompiler.SourceResolutionTasks(p0, p1)
+}
 
 func TargetedEmitOptions(p0 *tscast.SourceFile, p1 tsccompiler.WriteFile) tsccompiler.EmitOptions {
   return tsccompiler.TargetedEmitOptions(p0, p1)

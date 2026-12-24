@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -148,12 +147,12 @@ async function verifyProjectMembership(): Promise<void> {
   const edit = async (entry: string): Promise<void> => {
     fs.writeFileSync(entry, `export const value = ${++revision};\n`);
     deliverWatchEvent(recorder.watchers, entry, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   try {
     topology.refresh(false);
     assert.deepEqual(calls, [rootConfig, childConfig]);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes, []);
     await edit(source);
     assert.deepEqual(changes, [{ kind: "compiler", path: source }]);
@@ -165,7 +164,7 @@ async function verifyProjectMembership(): Promise<void> {
     assert.deepEqual(changes, []);
     rootMembers = replacementMembers;
     topology.refresh(true);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(topologyChanges, 0);
     assert.deepEqual(changes, [{ invalidate: true, kind: "compiler" }]);
     changes.length = 0;
@@ -187,7 +186,7 @@ async function verifyProjectMembership(): Promise<void> {
     assert.equal(topologyChanges, 0);
     reject = false;
     topology.refresh(true);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(topologyChanges, 0);
     assert.deepEqual(changes, []);
 
@@ -203,7 +202,7 @@ async function verifyProjectMembership(): Promise<void> {
     assert.deepEqual(calls.slice(beforeReport), [childConfig]);
     assert.deepEqual(changes, [{ kind: "config", path: baseConfig }]);
     deliverWatchEvent(recorder.watchers, baseConfig, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes, [{ kind: "config", path: baseConfig }]);
     assert.equal(topologyChanges, 0);
     assert.deepEqual(initialMembers, [source]);
@@ -266,14 +265,14 @@ async function verifyPositionalSelection(): Promise<void> {
   ): Promise<void> => {
     fs.writeFileSync(file, text);
     deliverWatchEvent(opened.recorder.watchers, file, "change");
-    await settleWatchEvents();
+    await opened.topology.whenIdle();
   };
 
   // 1. A refresh nothing reports asks the reader for the selected project.
   const listed = open();
   try {
     listed.topology.refresh(false);
-    await settleWatchEvents();
+    await listed.topology.whenIdle();
     assert.deepEqual(requests, [config]);
     assert.deepEqual(listed.changes, []);
     await edit(listed, source, "export const copy = 2;\n");
@@ -299,7 +298,7 @@ async function verifyPositionalSelection(): Promise<void> {
       undefined,
       Date.now() + 5_000,
     );
-    await settleWatchEvents();
+    await reported.topology.whenIdle();
     assert.deepEqual(requests, []);
     assert.deepEqual(reported.changes, []);
     await edit(reported, imported, "export const value = 3;\n");

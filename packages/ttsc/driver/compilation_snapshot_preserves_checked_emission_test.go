@@ -36,7 +36,7 @@ func TestCompilationSnapshotPreservesCheckedEmission(t *testing.T) {
   fresh := func(id string) {
     write(document, `{"version":1,"id":"`+id+`","reads":{},"files":{},"directories":{},"entries":{},"realpaths":{},"stats":{}}`)
   }
-  write(config, `{"compilerOptions":{"target":"es2020","module":"commonjs","types":[],"strict":true},"files":["source.ts"]}`)
+  write(config, `{"compilerOptions":{"target":"es2020","module":"commonjs","types":[],"lib":["es5"],"skipDefaultLibCheck":true,"strict":true},"files":["source.ts"]}`)
   write(source, `export const value: string = "BEFORE";`)
   fresh("first")
   t.Setenv("TTSC_COMPILATION_SNAPSHOT", document)

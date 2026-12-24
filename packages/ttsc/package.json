@@ -34,6 +34,14 @@
       "types": "./src/internal/systemTempOutsideProject.ts",
       "default": "./lib/internal/systemTempOutsideProject.js"
     },
+    "./internal/owned-temp": {
+      "types": "./src/internal/OwnedTempDirectory.ts",
+      "default": "./lib/internal/OwnedTempDirectory.js"
+    },
+    "./internal/process-identity": {
+      "types": "./src/internal/ProcessIdentity.ts",
+      "default": "./lib/internal/ProcessIdentity.js"
+    },
     "./internal/compiler-input": {
       "types": "./src/internal/compilerInput.ts",
       "default": "./lib/internal/compilerInput.js"
@@ -41,6 +49,10 @@
     "./internal/termination-signals": {
       "types": "./src/internal/HeldTerminationSignals.ts",
       "default": "./lib/internal/HeldTerminationSignals.js"
+    },
+    "./internal/unplugin-state": {
+      "types": "./src/internal/unpluginState.ts",
+      "default": "./lib/internal/unpluginState.js"
     },
     "./register": {
       "types": "./src/register.ts",
@@ -76,6 +88,14 @@
         "types": "./lib/internal/systemTempOutsideProject.d.ts",
         "default": "./lib/internal/systemTempOutsideProject.js"
       },
+      "./internal/owned-temp": {
+        "types": "./lib/internal/OwnedTempDirectory.d.ts",
+        "default": "./lib/internal/OwnedTempDirectory.js"
+      },
+      "./internal/process-identity": {
+        "types": "./lib/internal/ProcessIdentity.d.ts",
+        "default": "./lib/internal/ProcessIdentity.js"
+      },
       "./internal/compiler-input": {
         "types": "./lib/internal/compilerInput.d.ts",
         "default": "./lib/internal/compilerInput.js"
@@ -83,6 +103,10 @@
       "./internal/termination-signals": {
         "types": "./lib/internal/HeldTerminationSignals.d.ts",
         "default": "./lib/internal/HeldTerminationSignals.js"
+      },
+      "./internal/unplugin-state": {
+        "types": "./lib/internal/unpluginState.d.ts",
+        "default": "./lib/internal/unpluginState.js"
       },
       "./register": {
         "types": "./lib/register.d.ts",
@@ -92,10 +116,11 @@
     }
   },
   "scripts": {
-    "build": "rimraf lib && tsc && node -e \"require('node:fs').copyFileSync('../../README.md', 'README.md')\"",
+    "build": "rimraf lib && tsc && node build/pack.cjs && node -e \"require('node:fs').copyFileSync('../../README.md', 'README.md')\"",
     "go:vet": "go vet ./...",
     "shim:audit": "node scripts/shim-audit.cjs",
     "shim:facade": "go -C tools/gen_facade run .",
+    "shim:facade:check": "go -C tools/gen_facade run . -check",
     "shim:audit:test": "go -C tools/shim_audit test -mod=readonly -count=1 ./...",
     "evidence": "evidence"
   },

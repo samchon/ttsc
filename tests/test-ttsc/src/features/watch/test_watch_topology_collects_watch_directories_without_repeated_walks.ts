@@ -5,10 +5,7 @@ import path from "node:path";
 import { WatchPaths } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchPaths";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  recordWatchers,
-  settleWatchEvents,
-} from "../../../../utils/src/RecordedWatchers";
+import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -26,8 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    disjoint library directories outside the project, and count path keys and
  *    containment checks during one refresh.
  * 2. Assert the key count stays below what one walk per deep source alone would
- *    cost, and, on Windows, the containment count stays below one check per
- *    pair of directories.
+ *    cost, and the containment count stays below one check per pair of
+ *    directories.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes a real project; the counts come from the WatchPaths operations it calls.
  * @evidence contracts/testing.md#independent-expectations The bounds follow from the fixture's shape: 120 deep sources times 24 levels for repeated walks, and the square of the directory count for pairwise selection.
@@ -86,6 +83,12 @@ export async function test_watch_topology_collects_watch_directories_without_rep
     recorder.openFileWatch,
     fs.readdirSync,
     () => [...files],
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    // Only a recursive backend selects the outermost directories.
+    { platform: "win32", streams: () => true },
   );
   const pathKey = WatchPaths.pathKey;
   const isPathWithin = WatchPaths.isPathWithin;
@@ -101,7 +104,7 @@ export async function test_watch_topology_collects_watch_directories_without_rep
   }) as typeof isPathWithin;
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
   } finally {
     WatchPaths.pathKey = pathKey;
     WatchPaths.isPathWithin = isPathWithin;
@@ -112,9 +115,8 @@ export async function test_watch_topology_collects_watch_directories_without_rep
     keys < 120 * depth,
     `${keys} path keys: a walk repeated per deep source costs ${120 * depth}`,
   );
-  if (process.platform === "win32")
-    assert.ok(
-      containments < (directories * directories) / 2,
-      `${containments} containment checks: pairwise selection of ${directories} directories costs ${(directories * directories) / 2}`,
-    );
+  assert.ok(
+    containments < (directories * directories) / 2,
+    `${containments} containment checks: pairwise selection of ${directories} directories costs ${(directories * directories) / 2}`,
+  );
 }

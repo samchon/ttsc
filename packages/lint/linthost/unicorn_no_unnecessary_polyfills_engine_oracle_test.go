@@ -85,6 +85,19 @@ func TestUnicornNoUnnecessaryPolyfillsBrowserslistQueryOracle(t *testing.T) {
     }
     assertPolyfillStringSlice(t, "query "+string(testCase.Query), got, testCase.Expected)
   }
+  // JavaScript reads `majors[majors.length - 0]` as undefined and keeps every
+  // released version. The recorded table asks for no count of zero.
+  for _, released := range [][]string{{"1", "1.5", "2"}, {"TP"}, {}} {
+    for _, count := range []int{0, 9} {
+      assertPolyfillStringSlice(t, "majors of a count outside the list", browserslistGetMajorVersions(released, count), released)
+    }
+  }
+  assertPolyfillStringSlice(t, "the last major", browserslistGetMajorVersions([]string{"1", "2", "2.5"}, 1), []string{"2", "2.5"})
+  for _, query := range []string{"last 0 major versions", "last 0 chrome major versions", "last 0 node major versions", "last 0 electron major versions"} {
+    if got, err := browserslistResolve([]string{query}, true, browserslistOpts{now: now}); err != nil || len(got) == 0 {
+      t.Errorf("%s resolves to %v, %v", query, got, err)
+    }
+  }
 }
 
 func decodePolyfillQueries(t *testing.T, raw json.RawMessage) []string {

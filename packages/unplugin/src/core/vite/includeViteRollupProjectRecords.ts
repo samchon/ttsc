@@ -6,10 +6,11 @@ import { hostToolDirectory } from "../bridge/hostToolDirectory";
 
 type Build = Pick<BuildOptions, "watch" | "rollupOptions">;
 
-const recordGlob = `!**/${hostToolDirectory("").split(path.sep).join("/")}/${PROJECT_RECORD_DIRECTORY}/*.json`;
+const recordGlob = `!**/${hostToolDirectory("").split(path.sep).join("/")}/${PROJECT_RECORD_DIRECTORY}/*.{json,signal}`;
 
 /**
- * Admit ttsc project records to Vite's Rollup build watcher.
+ * Admit ttsc project records and their signals (`projectSignals`) to Vite's
+ * Rollup build watcher.
  *
  * Vite excludes node_modules even for explicitly registered dependencies.
  * Chokidar's negated pattern admits only the project records. Build watch

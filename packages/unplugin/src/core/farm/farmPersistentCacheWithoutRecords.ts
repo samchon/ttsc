@@ -26,12 +26,17 @@ export function farmPersistentCacheWithoutRecords<
     compilation?: { persistentCache?: unknown };
     root?: string;
   },
->(config: Config, cwd: string): Config {
+>(
+  config: Config,
+  cwd: string,
+  /** Qualifies the fallback record storage of a Farm root. */
+  recordFallback: (root: string) => string | undefined = farmRecordFallback,
+): Config {
   if (config.compilation?.persistentCache === false) return config;
   const root = path.resolve(cwd, config.root ?? ".");
   if (
     prepareProjectRecordDirectory.available(root) ||
-    farmRecordFallback(root) !== undefined
+    recordFallback(root) !== undefined
   )
     return config;
   if (!WARNED.has(root)) {

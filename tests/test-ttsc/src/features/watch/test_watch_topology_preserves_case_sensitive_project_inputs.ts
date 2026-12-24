@@ -132,7 +132,7 @@ export const test_watch_topology_preserves_case_sensitive_project_inputs =
       const count = changes.length;
       fs.writeFileSync(lowerJson, '{"removed":true}\n', "utf8");
       notify(topology, lowerJson, false);
-      await delay();
+      await topology.whenIdle();
       assert.equal(changes.length, count, JSON.stringify(changes.slice(count)));
     } finally {
       topology.close();
@@ -152,8 +152,8 @@ async function writeAndWait(
   fs.mkdirSync(path.dirname(location), { recursive: true });
   fs.writeFileSync(location, content, "utf8");
   notify(topology, location);
-  const deadline = Date.now() + 30_000;
-  while (
+  await topology.whenIdle();
+  assert.ok(
     changes
       .slice(count)
       .some(
@@ -161,18 +161,11 @@ async function writeAndWait(
           change.kind === "project" &&
           change.path !== undefined &&
           pathMatchesOrContains(change.path, location),
-      ) === false
-  ) {
-    if (Date.now() >= deadline) {
-      assert.fail(
-        `expected project change for ${location}: ${JSON.stringify(
-          changes.slice(count),
-        )}`,
-      );
-    }
-    await delay(25);
-  }
-  await delay();
+      ),
+    `expected project change for ${location}: ${JSON.stringify(
+      changes.slice(count),
+    )}`,
+  );
 }
 
 function pathMatchesOrContains(changed: string, target: string): boolean {
@@ -186,10 +179,6 @@ function pathMatchesOrContains(changed: string, target: string): boolean {
 
 function realpath(location: string): string {
   return fs.realpathSync.native?.(location) ?? fs.realpathSync(location);
-}
-
-function delay(milliseconds = 250): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function notify(

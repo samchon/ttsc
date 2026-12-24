@@ -7,39 +7,49 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// TestDriverRewriteScannerEdgeBranches Verifies the shared upstream lexical
-// owner rejects malformed emitted JavaScript rather than splicing recovered AST.
+// TestDriverRewriteScannerEdgeBranches Verifies the rewriter refuses an output
+// it cannot patch, and says why.
 //
-// The output rewriter must not use parser recovery positions as certified call
-// ranges. Valid literal, comment and template syntax has public emit/runtime
-// coverage; these malformed inputs exercise direct defensive rejection.
+// The parser recovers from broken text, and a call range of a recovered tree
+// is a guess. A call that is not there must not pass silently either, because
+// the plugin's call would then reach the runtime.
 //
-// 1. Supply unterminated arguments, strings, templates, comments and regex literals.
-// 2. Invoke the actual output-rewrite owner for each independent input.
-// 3. Require no output and an invalid-JavaScript error.
+//  1. Give the rewriter malformed outputs, and outputs without the call.
+//  2. Require no output, and the reason that fits each.
+//  3. Require a long output to be cut after 400 bytes in the message.
 //
-// @evidence contracts/testing.md#behavioral-verification applyRewrites rejects each malformed output with no output and an explicit invalid emitted JavaScript error; the retained root-only error label remains literal plugin.
-// @evidence contracts/testing.md#independent-expectations Authored missing delimiters and illegal literal newlines are invalid JavaScript independently of the rewriter; absent output and required rejection distinguish an unsafe splice through parser recovery.
-// @evidence contracts/testing.md#distinguishing-cases Missing call close and unterminated quoted, multiline quoted, template, template substitution, block comment and regex inputs cover distinct lexical recovery branches. Valid public emission and inert/live contrasts are owned by TestDriverRewriteLexicalIdentityRuntime.
-// @evidence contracts/testing.md#execution-ownership Go discovers this direct unit under test/driver; rewriteTextForTest invokes the actual output owner with a parsed filename identity and authored output text, without building a host or installing a consumer.
+// @evidence contracts/testing.md#behavioral-verification applyRewrites returns no output and an error whose text is checked for each authored output.
+// @evidence contracts/testing.md#independent-expectations Missing delimiters and a line break inside a literal are invalid JavaScript by its grammar; the expected call name comes from the descriptor, and the preview from the authored text.
+// @evidence contracts/testing.md#distinguishing-cases An open call, string, template, substitution, comment and regex are malformed; another namespace, only a longer name and a text above the preview limit are valid but lack the call.
+// @evidence contracts/testing.md#execution-ownership This Go unit gives authored text to the rewrite owner in process. It loads no Program and reads no file.
 func TestDriverRewriteScannerEdgeBranches(t *testing.T) {
-  if got := joinRootAndNamespaces(driver.Rewrite{RootName: "plugin"}); got != "plugin" {
-    t.Fatalf("root-only join mismatch: %q", got)
-  }
-  for _, input := range []string{
-    "plugin.make(",
-    `plugin.make("unterminated)`,
-    "plugin.make(\"line\nbreak\")",
-    "plugin.make(`unterminated)",
-    "plugin.make(`value ${1)",
-    "plugin.make(/* unterminated",
-    "plugin.make(/unterminated",
-    "plugin.make(/line\nbreak/)",
+  rewrite := driver.Rewrite{RootName: "plugin", Method: "make", Replacement: "replacement", ConsumeParens: true}
+  namespaced := rewrite
+  namespaced.Namespaces = []string{"ns", "deep"}
+  long := strings.Repeat("x", 450)
+  const invalid = "invalid emitted JavaScript"
+  for _, test := range []struct {
+    input   string
+    rewrite driver.Rewrite
+    reason  string
+  }{
+    {"plugin.make(", rewrite, invalid},
+    {`const value = plugin.make("input";`, rewrite, invalid},
+    {`plugin.make("unterminated)`, rewrite, invalid},
+    {"plugin.make(\"line\nbreak\")", rewrite, invalid},
+    {"plugin.make(`unterminated)", rewrite, invalid},
+    {"plugin.make(`value ${1)", rewrite, invalid},
+    {"plugin.make(/* unterminated", rewrite, invalid},
+    {"plugin.make(/unterminated", rewrite, invalid},
+    {"plugin.make(/line\nbreak/)", rewrite, invalid},
+    {"plugin.make();", namespaced, "could not locate plugin.ns.deep.make(…) call in /rewrite.js"},
+    {"notplugin.make();", rewrite, "could not locate plugin.make(…) call in /rewrite.js"},
+    {long, rewrite, `preview: "` + long[:400] + `…"`},
   } {
-    t.Run(input, func(t *testing.T) {
-      got, err := rewriteTextForTest(input, driver.Rewrite{RootName: "plugin", Method: "make", Replacement: "replacement", ConsumeParens: true})
-      if got != "" || err == nil || !strings.Contains(err.Error(), "invalid emitted JavaScript") {
-        t.Fatalf("malformed output: got=%q err=%v", got, err)
+    t.Run(test.input, func(t *testing.T) {
+      got, err := rewriteTextForTest(test.input, test.rewrite)
+      if got != "" || err == nil || !strings.Contains(err.Error(), test.reason) {
+        t.Fatalf("refusal: got=%q err=%v, want %q", got, err, test.reason)
       }
     })
   }

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { ResidentTransformServeHosts } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformServeHosts";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -68,4 +69,33 @@ export function test_resident_transform_identity_separates_process_and_project_i
   assert.notEqual(a, prepare("a", true, path.resolve("other")));
   assert.notEqual(a, prepare("a", true, process.cwd(), "production"));
   assert.notEqual(prepare("a", false), prepare("b", false));
+
+  // Windows hands a child these variables of its parent when the environment
+  // omits them, and compares names without case. No other system does either.
+  const spawner = { APPDATA: "x", PATH: "parent", SYSTEMROOT: "C:\\Windows" };
+  const on = (platform: NodeJS.Platform, env: NodeJS.ProcessEnv) =>
+    ResidentTransformServeHosts.prepare(
+      { args: [], binary, cwd: process.cwd(), env },
+      platform,
+      spawner,
+    )!;
+  assert.deepEqual(on("linux", { MODE: "a" }).env, { MODE: "a" });
+  const windows = on("win32", { MODE: "a", SYSTEMROOT: "D:\\Other" }).env;
+  assert.equal(windows.PATH, "parent");
+  assert.equal(windows.SYSTEMROOT, "D:\\Other");
+  assert.equal(windows.APPDATA, undefined);
+  const ledger = new TestFailureLedger();
+  for (const [platform, same] of [
+    ["win32", true],
+    ["linux", false],
+    ["darwin", false],
+  ] as const)
+    ledger.row(platform, () =>
+      assert.equal(
+        on(platform, { PATH: "p", mode: "a" }).key ===
+          on(platform, { PATH: "p", MODE: "a" }).key,
+        same,
+      ),
+    );
+  ledger.throwIfFailed("the letter case of a variable's name");
 }

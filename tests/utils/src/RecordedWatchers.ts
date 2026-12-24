@@ -123,7 +123,12 @@ export interface IRecordedWatcher {
  * @evidence contracts/performance.md#bound-retention-and-release-resources The test owns the returned array; topology close marks every acquired handle inactive and subsequent delivery respects that state.
  */
 export function recordWatchers(adapter: RecordedDirectoryAdapter): {
-  openDirectoryWatch: RecordedDirectoryAdapter;
+  /** Opens through the adapter; its native watch is already the recorded one. */
+  openDirectoryWatch: (
+    location: string,
+    recursive: boolean,
+    listener: Parameters<RecordedDirectoryAdapter>[2],
+  ) => ReturnType<RecordedDirectoryAdapter>;
   openFileWatch: typeof fs.watch;
   watchers: IRecordedWatcher[];
 } {
@@ -151,12 +156,12 @@ export function recordWatchers(adapter: RecordedDirectoryAdapter): {
     watchers.push(watcher);
     return watcher as unknown as fs.FSWatcher;
   }) as typeof fs.watch;
-  const openDirectoryWatch: RecordedDirectoryAdapter = (
-    location,
-    recursive,
-    listener,
-  ) => adapter(location, recursive, listener, openFileWatch);
-  return { openDirectoryWatch, openFileWatch, watchers };
+  return {
+    openDirectoryWatch: (location, recursive, listener) =>
+      adapter(location, recursive, listener, openFileWatch),
+    openFileWatch,
+    watchers,
+  };
 }
 
 /**
@@ -199,20 +204,4 @@ export function deliverWatchEvent(
     delivered += 1;
   }
   assert.ok(delivered !== 0, `no registered watcher observes ${entry}`);
-}
-
-/**
- * Yield to queued microtasks and observer timers once.
- *
- * @evidence contracts/common.md#principled-implementation Awaiting one 20ms timer yields to queued microtasks and timers before the caller resumes.
- * @evidence contracts/common.md#clear-and-simple-design A single promise defines the fixture's explicit scheduling yield.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The delay is an authored observer scheduling allowance, not proof of native watcher completion or a fabricated product result.
- * @evidence contracts/common.md#meaningful-documentation The headline states one yield; callers must assert actual observed outcomes separately.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation This scheduling helper performs no native filesystem or process operation.
- * @evidence contracts/performance.md#efficient-algorithms One timer is queued per call with constant local work.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller needs its own scheduling transition; timer completion is not reused as watcher freshness proof.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One timer is owned by the promise and completes before return; the helper retains no historical state or ongoing task.
- */
-export async function settleWatchEvents(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 20));
 }

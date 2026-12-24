@@ -27,9 +27,13 @@ import { installDependenciesIntoMemFS } from "../installDependenciesIntoMemFS";
 import { mapDiagnostic } from "../mapDiagnostic";
 import { normalizeError } from "../normalizeError";
 import { pickEmittedJS } from "../pickEmittedJS";
+import { isSameVirtualPath } from "./isSameVirtualPath";
 import { joinUnder } from "./joinUnder";
 import { parseLintDiagnostics } from "./parseLintDiagnostics";
-import { safeParseTypiaTransform } from "./safeParseTypiaTransform";
+import {
+  type ITypiaTransformOutput,
+  safeParseTypiaTransform,
+} from "./safeParseTypiaTransform";
 
 /**
  * Runtime `@ttsc/wasm` collaborators the worker compiler needs. The public
@@ -64,8 +68,18 @@ export interface IWorkerCompilerDeps {
   parseResult: <T>(result: ITtscResult) => T | null;
 }
 
-/** Outcome of a transform-verb plugin call before the build proceeds. */
-type ITransformOutcome = { ok: true } | { ok: false; message: string };
+/**
+ * Outcome of the transform step before the build proceeds. A null `output`
+ * means that nothing was rewritten and the build reads the authored text.
+ */
+type ITransformOutcome =
+  | { ok: true; output: ITypiaTransformOutput | null }
+  | { ok: false; result: ICompilerService.IResult };
+
+/** A compile payload read from its envelope, or why there is none. */
+type ICompileOutcome =
+  | { ok: true; payload: ITtscCompileResult }
+  | { ok: false; result: ICompilerService.IResult };
 
 /**
  * Dependency-injected worker `ICompilerService` factory. See
@@ -76,10 +90,14 @@ type ITransformOutcome = { ok: true } | { ok: false; message: string };
  * or lint failures remain visible instead of yielding untransformed or clean
  * results.
  *
- * @evidence contracts/common.md#principled-implementation A promise chain orders virtual-file mutations; transform envelopes are validated before writes, and compile and lint outcomes preserve producer failure semantics. Post-start boot rejection remains terminal because an existing Go runtime cannot be replaced inside its Worker.
+ * JavaScript comes from the transformed files, while diagnostics describe the
+ * authored source. The transformed files occupy the project only during the
+ * build that reads them.
+ *
+ * @evidence contracts/common.md#principled-implementation A promise chain orders virtual-file mutations; transform envelopes are validated before writes, findings are taken from the program whose positions match the editor, and compile and lint outcomes preserve producer failure semantics. Post-start boot rejection remains terminal because an existing Go runtime cannot be replaced inside its Worker.
  * @evidence contracts/common.md#clear-and-simple-design Boot, mounting, project writes and result interpretation are local responsibilities behind one RPC factory; ESM and CommonJS lanes share the build pipeline.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Retry is limited to pre-runtime boot or source mounting; failed configured plugins never silently fall through to successful untransformed emit or a clean lint list.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs state serialization and retry boundaries; helper comments explain plugin-envelope failures and the runtime replacement reason under the documentation skill.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Retry is limited to pre-runtime boot or source mounting; failed configured plugins never silently fall through to successful untransformed emit or a clean lint list, and a position in generated text is never presented as one in the source.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs state serialization, retry and diagnostic-origin boundaries; helper comments explain plugin-envelope failures and the runtime replacement reason under the documentation skill.
  */
 export function createWorkerCompilerService(
   deps: IWorkerCompilerDeps,
@@ -88,6 +106,7 @@ export function createWorkerCompilerService(
   const workDir = options.workDir ?? DEFAULT_WORK_DIR;
   const tsconfigPath = options.tsconfigPath ?? DEFAULT_TSCONFIG_PATH;
   const entryFile = options.entryFile ?? DEFAULT_ENTRY_FILE;
+  const entryPath = `${workDir}/${entryFile}`;
 
   const typiaPlugin =
     options.typiaPlugin === false ? null : (options.typiaPlugin ?? {});
@@ -191,7 +210,7 @@ export function createWorkerCompilerService(
     tsconfigText: string,
   ): Record<string, string> => ({
     [`${workDir}/${tsconfigPath}`]: tsconfigText,
-    [`${workDir}/${entryFile}`]: source,
+    [entryPath]: source,
   });
 
   const writeProject = (
@@ -203,20 +222,65 @@ export function createWorkerCompilerService(
     }
   };
 
-  // Typia transform — run the registered typia plugin's `transform` verb,
-  // parse its JSON stdout, and write the rewritten TS back into MemFS so the
-  // subsequent `api.build` sees the post-transform text.
+  // Run a task while the rewritten files stand in for the authored ones, then
+  // put the authored bytes back. Only the entry is written again by the next
+  // request, so another rewritten file would otherwise keep generated code and
+  // be transformed twice. A file that the transform added has nothing to
+  // restore and stays.
+  const withRewrittenFiles = async <T>(
+    host: IBootResult["host"],
+    files: Record<string, string>,
+    task: () => Promise<T>,
+  ): Promise<T> => {
+    const authored = new Map<string, Uint8Array>();
+    try {
+      for (const [file, text] of Object.entries(files)) {
+        const path = joinUnder(workDir, file);
+        const bytes = host.readFile(path);
+        if (bytes !== null) authored.set(path, bytes);
+        host.writeFile(path, text);
+      }
+      return await task();
+    } finally {
+      for (const [path, bytes] of authored) host.writeFile(path, bytes);
+    }
+  };
+
+  const readCompileResult = (
+    raw: ITtscResult,
+    verb: "build" | "check",
+  ): ICompileOutcome => {
+    if (raw.code !== 0 && !raw.result)
+      return {
+        ok: false,
+        result: operationError(
+          raw.stderr || `ttsc: ${verb} failed without a result payload`,
+        ),
+      };
+    const payload = deps.parseResult<ITtscCompileResult>(raw);
+    return payload
+      ? { ok: true, payload }
+      : {
+          ok: false,
+          result: operationError("ttsc: result JSON could not be parsed"),
+        };
+  };
+
+  // Typia transform — run the registered typia plugin's `transform` verb and
+  // parse its JSON stdout. The caller writes the rewritten TS into MemFS for
+  // the build.
   //
   // A configured transform that does not complete successfully is a failure,
   // NOT a silent fall-through to compiling the original source: a nonzero
   // process envelope, a rejected call, or output that cannot be parsed all
   // return `{ ok: false }` so `runBuildPipeline` surfaces the failure instead
-  // of emitting untransformed JavaScript.
-  const applyTypiaTransform = async (
+  // of emitting untransformed JavaScript. When the failed transform says what it
+  // rejected, those findings are the result; otherwise its output streams are.
+  const runTypiaTransform = async (
     api: IBootResult["api"],
-    host: IBootResult["host"],
+    source: string,
   ): Promise<ITransformOutcome> => {
-    if (!typiaPlugin) return { ok: true };
+    if (!typiaPlugin) return { ok: true, output: null };
     let raw: ITtscResult;
     try {
       raw = await api.plugin({
@@ -227,27 +291,32 @@ export function createWorkerCompilerService(
         output: "ts",
       });
     } catch (error) {
-      return { ok: false, message: messageOf(error) };
+      return { ok: false, result: operationError(messageOf(error)) };
     }
     if (raw.code !== 0) {
+      const diagnostics = (
+        safeParseTypiaTransform(raw.stdout)?.diagnostics ?? []
+      ).map((diag) => mapDiagnostic(diag, source, entryPath));
       return {
         ok: false,
-        message: pluginFailureMessage(raw, typiaPluginName, "transform"),
+        result: diagnostics.some(isError)
+          ? { type: "failure", target: "javascript", value: "", diagnostics }
+          : operationError(
+              pluginFailureMessage(raw, typiaPluginName, "transform"),
+            ),
       };
     }
     // Success with no payload: nothing to rewrite, let the build run as-is.
-    if (!raw.stdout) return { ok: true };
-    const transformed = safeParseTypiaTransform(raw.stdout);
-    if (!transformed) {
-      return {
-        ok: false,
-        message: `ttsc: ${typiaPluginName} transform produced unparseable output`,
-      };
-    }
-    for (const [rel, text] of Object.entries(transformed.typescript)) {
-      host.writeFile(joinUnder(workDir, rel), text);
-    }
-    return { ok: true };
+    if (!raw.stdout) return { ok: true, output: null };
+    const output = safeParseTypiaTransform(raw.stdout);
+    return output
+      ? { ok: true, output }
+      : {
+          ok: false,
+          result: operationError(
+            `ttsc: ${typiaPluginName} transform produced unparseable output`,
+          ),
+        };
   };
 
   const runBuildPipeline = async (
@@ -257,53 +326,61 @@ export function createWorkerCompilerService(
   ): Promise<ICompilerService.IResult> => {
     try {
       const { api, host } = await getBoot();
+      const project = { cwd: workDir, tsconfig: tsconfigPath };
       writeProject(host, projectFiles(source, tsconfigText));
-      if (runTypia) {
-        const outcome = await applyTypiaTransform(api, host);
-        if (!outcome.ok) {
-          return {
-            type: "error",
-            target: "javascript",
-            value: { message: outcome.message },
-          };
-        }
+
+      const transform: ITransformOutcome = runTypia
+        ? await runTypiaTransform(api, source)
+        : { ok: true, output: null };
+      if (!transform.ok) return transform.result;
+      const output = transform.output;
+
+      // A rewrite moves every position below it and can remove the expression
+      // an error names, so the build of rewritten files cannot place findings
+      // in the editor. A transform reports them from the program it already
+      // loaded; one that does not costs a separate check here, while the
+      // project still holds the authored text.
+      let findings = output?.diagnostics;
+      if (output && !findings) {
+        const checked = readCompileResult(await api.check(project), "check");
+        if (!checked.ok) return checked.result;
+        findings = checked.payload.diagnostics ?? [];
       }
-      const raw = await api.build({
-        cwd: workDir,
-        tsconfig: tsconfigPath,
-      });
-      if (raw.code !== 0 && !raw.result) {
-        return {
-          type: "error",
-          target: "javascript",
-          value: {
-            message:
-              raw.stderr || "ttsc: build failed without a result payload",
-          },
-        };
-      }
-      const parsed = deps.parseResult<ITtscCompileResult>(raw);
-      if (!parsed) {
-        return {
-          type: "error",
-          target: "javascript",
-          value: { message: "ttsc: result JSON could not be parsed" },
-        };
-      }
-      const diagnostics = (parsed.diagnostics ?? []).map((d) =>
-        mapDiagnostic(d, source),
+
+      const build = () => api.build(project);
+      const built = readCompileResult(
+        output
+          ? await withRewrittenFiles(host, output.typescript, build)
+          : await build(),
+        "build",
       );
-      const js = pickEmittedJS(parsed.output ?? {}, entryFile);
-      const errors = diagnostics.filter((d) => d.severity === "error");
-      if (errors.length > 0) {
-        return {
-          type: "failure",
-          target: "javascript",
-          value: js ?? "",
-          diagnostics,
-        };
-      }
-      return { type: "success", target: "javascript", value: js ?? "" };
+      if (!built.ok) return built.result;
+      const reported = built.payload.diagnostics ?? [];
+      const value = pickEmittedJS(built.payload.output ?? {}, entryFile) ?? "";
+
+      const diagnostics = (findings ?? reported).map((diag) =>
+        mapDiagnostic(diag, source, entryPath),
+      );
+      // The source is clean but its rewritten form is not. The build still
+      // failed, and the message says that the location is in generated text.
+      if (findings && !diagnostics.some(isError))
+        diagnostics.push(
+          ...reported
+            .filter((diag) => diag.category === "error")
+            .map((diag) =>
+              mapDiagnostic(
+                {
+                  ...diag,
+                  file: `${typiaPluginName} output ${diag.file ?? tsconfigPath}`,
+                },
+                source,
+                entryPath,
+              ),
+            ),
+        );
+      return diagnostics.some(isError)
+        ? { type: "failure", target: "javascript", value, diagnostics }
+        : { type: "success", target: "javascript", value };
     } catch (error) {
       return {
         type: "error",
@@ -340,7 +417,9 @@ export function createWorkerCompilerService(
     } catch (error) {
       return { diagnostics: [pluginFailureDiagnostic(messageOf(error))] };
     }
-    const diagnostics = parseLintDiagnostics(raw.stderr, source);
+    const diagnostics = parseLintDiagnostics(raw.stderr, source, (file) =>
+      isSameVirtualPath(joinUnder(workDir, file), entryPath),
+    );
     if (diagnostics.length === 0 && raw.code !== 0) {
       return {
         diagnostics: [
@@ -381,6 +460,16 @@ export function createWorkerCompilerService(
 
 function shouldRunTypia(options?: ITransformOptions): boolean {
   return options?.typia !== false;
+}
+
+/** Whether a finding makes the compile a failure. */
+function isError(diagnostic: ICompilerService.IDiagnostic): boolean {
+  return diagnostic.severity === "error";
+}
+
+/** Result of an operation that failed before it had findings to report. */
+function operationError(message: string): ICompilerService.IResult {
+  return { type: "error", target: "javascript", value: { message } };
 }
 
 /** Human-readable message for a nonzero plugin process envelope. */

@@ -17,7 +17,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule requires silence for disjoint exclusions, separate named claims excluding one target, and duplicate reference entries answered by one exclusion.
  * @evidence contracts/testing.md#independent-expectations Exclusion uniqueness is scoped to a claim-reference obligation and intersecting selected units, so these authored arrangements are legal.
  * @evidence contracts/testing.md#distinguishing-cases Three local subtests vary scope overlap and obligation identity; silence alone would also pass if claim activation were lost, which this entry does not independently inspect.
- * @evidence contracts/testing.md#execution-ownership TestDisjointClaimAndReferenceLocalExclusionsAreAllowed is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestDisjointClaimAndReferenceLocalExclusionsAreAllowed is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestDisjointClaimAndReferenceLocalExclusionsAreAllowed(t *testing.T) {
   t.Run("disjoint scopes", func(t *testing.T) {

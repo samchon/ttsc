@@ -73,6 +73,51 @@ func executeLSPCommandAppliedTextWithManifestForTest(t *testing.T, root string, 
   return applyLSPWorkspaceEditForTest(t, source, edit.Changes[uri])
 }
 
+// useLSPCommandCopyForTest makes the commands of a test run on the temporary
+// copy of its project and returns the name of the rule that its config must
+// enable for that. The rule declares no cache scope; built-in rules do, so a
+// command with only those runs on an overlay and proves nothing about the copy.
+//
+// A test calls it before its first command, or from a subtest, because the
+// registered rule keeps it from running beside others. A test whose commands
+// copied no file fails.
+func useLSPCommandCopyForTest(t *testing.T) string {
+  t.Helper()
+  runAlone(t)
+  const unscoped = "lsp-command/unscoped"
+  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{name: unscoped})
+  work, previous := &lspCommandWork{}, commandWork
+  commandWork = work
+  t.Cleanup(func() {
+    commandWork = previous
+    if !t.Failed() && !t.Skipped() && work.Copied == 0 {
+      t.Error("no command of this test copied the project")
+    }
+  })
+  return unscoped
+}
+
+// assertLSPFixAllOnBothPathsForTest requires the same no-var rewrite of a
+// document from the overlay and from the temporary copy of its project. It
+// writes the config of the project itself and must hold the first command of the
+// test.
+func assertLSPFixAllOnBothPathsForTest(t *testing.T, root string, uri string, source string, want string) {
+  t.Helper()
+  unscoped := useLSPCommandCopyForTest(t)
+  for _, path := range []struct {
+    name  string
+    rules map[string]string
+  }{
+    {name: "overlay", rules: map[string]string{"no-var": "error"}},
+    {name: "copy", rules: map[string]string{"no-var": "error", unscoped: "error"}},
+  } {
+    seedLintRules(t, root, path.rules)
+    if got := executeLSPCommandAppliedTextForTest(t, root, uri, commandLintFixAll, source); got != want {
+      t.Fatalf("LSP fix text on the %s:\nwant %q\ngot  %q", path.name, want, got)
+    }
+  }
+}
+
 func applyLSPWorkspaceEditForTest(t *testing.T, source string, edits []lspTextEdit) string {
   t.Helper()
   next := source

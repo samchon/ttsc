@@ -9,7 +9,8 @@ import { num } from "../../internal/helpers";
  * With `newLine: "\r\n"` the broken output uses CRLF between lines.
  *
  * 1. A forced array break uses CRLF at every line boundary.
- * 2. The expectation explicitly joins source lines with CRLF, independently of the
+ * 2. A file without statements is its final CRLF.
+ * 3. The expectation explicitly joins source lines with CRLF, independently of the
  *    printer option.
  *
  * @evidence contracts/testing.md#behavioral-verification A forced array break uses CRLF at every line boundary.
@@ -24,4 +25,5 @@ export const test_newline_option = (): void => {
     crlf.print(factory.createArrayLiteralExpression([num("1"), num("2")])),
     ["[", "  1,", "  2,", "]"].join("\r\n"),
   );
+  TestValidator.equals("end of a file", crlf.printFile(), "\r\n");
 };

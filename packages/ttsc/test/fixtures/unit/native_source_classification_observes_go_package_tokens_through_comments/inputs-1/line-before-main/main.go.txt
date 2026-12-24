@@ -1,3 +1,0 @@
-// package actualplugin
-package main
-func main() {}

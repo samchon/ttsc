@@ -6,7 +6,9 @@ import { membershipRecordDigest } from "../../../../packages/unplugin/src/core/b
 import { projectRecordFile } from "../../../../packages/unplugin/src/core/bridge/projectRecordFile";
 import { readProjectRecordFile } from "../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { refreshProjectRecordFiles } from "../../../../packages/unplugin/src/core/bridge/refreshProjectRecordFiles";
+import { shareInputProofs } from "../../../../packages/unplugin/src/core/bridge/shareInputProofs";
 import { writeProjectRecordFile } from "../../../../packages/unplugin/src/core/bridge/writeProjectRecordFile";
+import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import { hostInputStateHash } from "../../../../packages/unplugin/src/core/transform/inputs/hostInputStateHash";
 import { walkProjectInputs } from "../../../../packages/unplugin/src/core/transform/project/walkProjectInputs";
 import { captureCompilerArguments } from "../../../../packages/unplugin/src/core/transform/tsconfig/captureCompilerArguments";
@@ -36,15 +38,18 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 1. Write the record of a project from the state of its inputs: a read file, a
  *    file the compile found missing, and the walk's membership under a policy
  *    with an undefined member, which the record must still serialize as JSON a
- *    refresh can read back.
- * 2. Refresh, and assert nothing moved; write below the output directory and
- *    assert nothing moved either.
- * 3. Edit the read file, create the missing one, and add a root file below `src`,
+ *    refresh can read back. Refresh, and assert nothing moved; write below the
+ *    output directory and assert nothing moved either.
+ * 2. Edit the read file, create the missing one, and add a root file below `src`,
  *    refreshing after each, and assert each moves the record; then assert a
  *    refresh with no delivery since moves it again, since only a delivery
  *    writes the state the refresh found.
- * 4. Remove the tsconfig, refresh twice, and assert the record is removed and
+ * 3. Remove the tsconfig, refresh twice, and assert the record is removed and
  *    stays removed.
+ * 4. Start over three records that name one library in two states, and count its
+ *    reads across an edit and its restoration (samchon/ttsc#2446). Then ask the
+ *    shared proof about pairs of records, and require one proof for equal
+ *    states of one file and two for every other pair.
  *
  * @evidence contracts/testing.md#behavioral-verification refreshProjectRecordFiles advances a real fixture record for content/missing-input/membership changes, stays quiet after restoration or excluded output, and removes a vanished-config record.
  * @evidence contracts/testing.md#independent-expectations Literal signal progression and unchanged timestamp specify the proof state transitions; input bytes are deliberately changed/restored independently of record validation.
@@ -162,4 +167,121 @@ export async function test_project_record_moves_exactly_when_the_project_state_d
   );
   refreshProjectRecordFiles(tool);
   assert.equal(fs.existsSync(file), false, "and no later start brings it back");
+  assertOneStartReadsASharedInputOnce();
+  assertOnlyEqualQuestionsShareAProof();
+}
+
+/**
+ * Ask one start's shared proof about pairs of records. Only an equal state of
+ * one file shares its answer, whether it holds or not.
+ */
+function assertOnlyEqualQuestionsShareAProof(): void {
+  const asked: string[] = [];
+  const prove: NonNullable<Parameters<typeof shareInputProofs>[0]> = (
+    file,
+    { state },
+    _filesystem,
+    projectRoot,
+  ) => {
+    asked.push(`${file} for ${projectRoot}`);
+    return state?.codec !== "host" || state.hash === "held";
+  };
+  type Evidence = Parameters<typeof prove>[1];
+  const base = { identity: "id", missing: false };
+  const host = (hash: string): Evidence => ({
+    ...base,
+    state: { codec: "host", hash },
+  });
+  const tree: Evidence = { ...base, state: { codec: "tree", digest: "d" } };
+  const workspace: Evidence = { ...host("held"), workspace: { entries: [] } };
+  const rows: [string, Evidence, string, Evidence, boolean, number][] = [
+    ["lib", host("held"), "lib", host("held"), true, 1],
+    ["lib", host("moved"), "lib", host("moved"), false, 1],
+    ["lib", host("moved"), "lib", host("held"), true, 2],
+    ["lib", host("held"), "other", host("held"), true, 2],
+    // A project builds its plugin and its workspace facts for itself.
+    ["plugin", tree, "plugin", tree, true, 2],
+    ["lib", workspace, "lib", workspace, true, 2],
+    ["lib", host("held"), "lib", workspace, true, 2],
+    ["lib", base, "lib", base, true, 2],
+  ];
+  for (const [first, left, second, right, answer, proofs] of rows) {
+    asked.length = 0;
+    const holds = shareInputProofs(prove);
+    holds(first, left, undefined, "a");
+    assert.equal(holds(second, right, undefined, "b"), answer);
+    assert.deepEqual(
+      asked,
+      [`${first} for a`, `${second} for b`].slice(0, proofs),
+    );
+  }
+}
+
+/**
+ * Three projects name one library. Two expect its current state and one an
+ * older one, so a start reads it once for each of the two states.
+ */
+function assertOneStartReadsASharedInputOnce(): void {
+  const root = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-unplugin-shared-input-"),
+  );
+  const tool = path.join(root, "tool");
+  const library = path.join(root, "lib.d.ts");
+  const current = "declare const current: 1;\n";
+  fs.writeFileSync(library, "declare const older: 1;\n");
+  const older = hostInputStateHash(library)!;
+  fs.writeFileSync(library, current);
+  const records = [hostInputStateHash(library)!, older, undefined].map(
+    (expected, index) => {
+      const project = path.join(root, `project-${index}`);
+      const tsconfig = path.join(project, "tsconfig.json");
+      const own = path.join(project, "own.d.ts");
+      TestProject.writeFiles(project, {
+        "own.d.ts": "",
+        "tsconfig.json": "{}",
+      });
+      const file = projectRecordFile(tool, tsconfig);
+      const evidence = (input: string, hash = hostInputStateHash(input)!) => ({
+        identity: input,
+        missing: false,
+        state: { codec: "host" as const, hash },
+      });
+      writeProjectRecordFile(file, {
+        compilerArguments: captureCompilerArguments(
+          resolveCompilerEnvironment(),
+        ),
+        inputs: {
+          [library]: evidence(library, expected),
+          [own]: evidence(own),
+        },
+        membership: null,
+        root: project,
+        signal: 0,
+        tsconfig,
+      });
+      return file;
+    },
+  );
+  let reads: string[] = [];
+  const start = () => {
+    reads = [];
+    refreshProjectRecordFiles(tool, undefined, {
+      ...DEFAULT_FILESYSTEM_OPERATIONS,
+      readFile: (input) => {
+        reads.push(input);
+        return DEFAULT_FILESYSTEM_OPERATIONS.readFile(input);
+      },
+    });
+    return {
+      library: reads.filter((input) => input === library).length,
+      own: reads.filter((input) => path.basename(input) === "own.d.ts").length,
+      signals: records.map((file) => readProjectRecordFile(file)?.signal),
+    };
+  };
+  assert.deepEqual(start(), { library: 2, own: 2, signals: [0, 1, 0] });
+  // The next start asks again, and every record hears the edit.
+  fs.writeFileSync(library, "declare const edited: 1;\n");
+  assert.deepEqual(start(), { library: 2, own: 0, signals: [1, 2, 1] });
+  fs.writeFileSync(library, current);
+  assert.deepEqual(start(), { library: 2, own: 2, signals: [1, 3, 1] });
 }

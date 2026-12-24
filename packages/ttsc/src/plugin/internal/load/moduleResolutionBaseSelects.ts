@@ -17,10 +17,9 @@ import { RESOLUTION_INPUT_RECORDER_PATH } from "./RESOLUTION_INPUT_RECORDER_PATH
  * descriptor its cache proof while its package resolves nearer.
  *
  * The rule is the resolution input recorder's
- * (`RESOLUTION_INPUT_RECORDER_PATH`), which every evaluator that records
- * resolution inputs takes it from: the ttsx descriptor evaluator, the isolated
- * CommonJS evaluator, a utility plugin's config loader, and the loader's own
- * candidate expansion and plugin discovery.
+ * (`RESOLUTION_INPUT_RECORDER_PATH`), which applies it to a resolution whose
+ * answer lies outside the resolver's own order. Plugin discovery, which records
+ * the manifests it reads itself, takes it from there.
  *
  * Candidate bases require successful native realpath. The selected absolute
  * path or file URL uses realpath when available, but preserves normalized

@@ -3,254 +3,182 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { PluginDescriptorEvaluationCache } from "../../../../../packages/ttsc/src/plugin/internal/load/PluginDescriptorEvaluationCache";
-import { GoToolResolution } from "../../../../../packages/ttsc/src/plugin/internal/source/GoToolResolution";
-import { GoWorkspaceEnvironment } from "../../../../../packages/ttsc/src/plugin/internal/source/GoWorkspaceEnvironment";
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { computeCacheKey } from "../../../../../packages/ttsc/src/plugin/internal/source/computeCacheKey";
 import { readPluginBuildEnvironment } from "../../../../../packages/ttsc/src/plugin/internal/source/readPluginBuildEnvironment";
-import { resolveGoCompiler } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveGoCompiler";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
- * Verifies a warm build-environment load reuses its recorded answer when only
- * per-launch non-build variables move, while toolchain changes move it.
+ * Verifies a recorded build environment answers for Go until something that
+ * decides Go's answer moves.
  *
- * A caller may opt in to ignoring jobserver, direnv, cowshed and shell state
- * for Go tool queries. The default keeps them as inputs because wrappers can
- * read them. JavaScript descriptors keep them under either setting.
+ * Every launch is a new process, so an answer that is not reused runs Go again
+ * each time, and one reused too long builds a plugin with the wrong toolchain.
+ * A caller may opt in to ignoring jobserver, direnv, cowshed and shell state;
+ * by default they are inputs, because a wrapper can read them.
  *
- * 1. Read the build environment into a fresh cache with initial values.
- * 2. Reload with moved launch variables and verify record reuse under opt-in, and
- *    with a per-compile temporary directory in either mode.
- * 3. Move GOFLAGS and a custom variable and verify distinct Go records.
- * 4. Verify default Go records and descriptor keys vary with launch state.
+ * 1. Read once, then again with moved launch variables and scratch directories.
+ * 2. Move a variable Go reads, and one nothing knows.
+ * 3. Create or edit each file that decides the answer; reach the module through a
+ *    link and move the link.
+ * 4. Key a build with the reading its load already took.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls readPluginBuildEnvironment with fresh stores and inspects the returned digests, persisted answer files and record inode. The descriptor locator verifies the independent descriptor keys.
- * @evidence contracts/testing.md#independent-expectations Reusing a record leaves the persisted plugin-build-environment answer file set and inode unchanged with identical digest; distinct GOFLAGS values must change both the digest and the answer file set, and a non-excluded variable must produce a new answer file under the non-allowlist contract.
- * @evidence contracts/testing.md#distinguishing-cases With no device reference the executable bytes are rechecked, so identical freshly hashed bytes keep the binary key and changed bytes invalidate it. Covers moving launch variables in default and opted-in Go queries, a per-compile TEMP, TMP, TMPDIR and GOTMPDIR that every Go tool receives from ttsc instead, effective GOFLAGS changes, arbitrary environment values and descriptor keys with the Go opt-in selected.
- * @evidence contracts/testing.md#execution-ownership Unit test under tests/test-ttsc calling maintained source-plugin environment readers directly against temporary directories owned by TestProject, without mutating process.env or building a native plugin binary.
+ * @evidence contracts/testing.md#behavioral-verification Calls readPluginBuildEnvironment, computeCacheKey and the descriptor locator with a fresh record store per call, as separate launches have, and counts the Go commands they start.
+ * @evidence contracts/testing.md#independent-expectations Whether Go must be asked is a literal per row, from Go's documented selection inputs: its variables, GOENV, GOROOT/go.env, the tool, and the go.mod and go.work of the directory and its ancestors.
+ * @evidence contracts/testing.md#distinguishing-cases Launch variables with and without the opt-in, a per-compile scratch directory, absent files created and present files edited, an unrelated entry of a linked module against a moved link, and a shared reading against an own one.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers for Go. It owns one temporary root and changes no process variable. The delegated toolchain is `test_go_environment_reading_proves_the_toolchain_go_delegated_to`.
  */
 export function test_plugin_build_environment_reuses_record(): void {
-  const root = TestProject.tmpdir("ttsc-build-env-reuse-");
-  const projectDir = path.join(root, "project");
-  const cacheDir = path.join(root, "cache");
-  fs.mkdirSync(projectDir, { recursive: true });
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-build-env-reuse-"),
+  );
+  const module = path.join(root, "nested", "module");
+  const manifest = path.join(module, "go.mod");
+  const settings = path.join(root, "settings");
+  const go = new AuthoredGoTool(path.join(root, "sdk"));
+  fs.mkdirSync(module, { recursive: true });
+  fs.writeFileSync(manifest, "module example.com/module\n");
+  fs.writeFileSync(path.join(module, "main.go"), "package main\n");
+  AuthoredGoTool.settle();
 
-  const baseEnv: NodeJS.ProcessEnv = {
-    ...process.env,
-    NODE_OPTIONS: undefined,
-    TTSC_CACHE_IGNORE_GO_LAUNCH_ENV: "1",
-    GOFLAGS: "-tags=ttsc_build_env_probe_a",
-    MAKEFLAGS: "-j4 --jobserver-auth=fifo:/tmp/GMfifo1001",
-    CARGO_MAKEFLAGS: "--jobserver-auth=fifo:/tmp/GMfifo1001",
-    COWSHED_INSTALL_OBSERVED: "1001",
-    DIRENV_DIFF: "diff-launch-1",
-    DIRENV_WATCHES: "watches-launch-1",
-    OLDPWD: "/tmp/oldpwd-launch-1",
+  const base: NodeJS.ProcessEnv = {
+    GOENV: settings,
+    GOFLAGS: "-tags=first",
+    MAKEFLAGS: "--jobserver-auth=fifo:/tmp/1",
     SHLVL: "2",
+    TTSC_CACHE_IGNORE_GO_LAUNCH_ENV: "1",
   };
-  const goBinary = GoToolResolution.resolveGoToolForBuild(
-    resolveGoCompiler(baseEnv).binary,
-    baseEnv,
-    projectDir,
-  );
-
-  const read = (env: NodeJS.ProcessEnv): string => {
-    const store = PluginContentIdentities.open({
-      projectRoot: projectDir,
-      cacheDir,
-      env,
-    });
-    assert.notEqual(store, undefined, "content identity store must open");
-    return readPluginBuildEnvironment(
-      goBinary,
-      projectDir,
-      env,
-      new Map(),
-      store,
-    );
-  };
-
-  // A fresh content hash still keys the binary when no device clock can
-  // authorize replay of the environment reading (#2197).
-  const cc = path.join(root, "compiler");
-  const noClock = PluginContentIdentities.open({
-    projectRoot: projectDir,
-    cacheDir: path.join(root, "no-clock"),
-    env: baseEnv,
-  });
-  assert.ok(noClock);
-  const binaryKey = () => {
-    const reading = GoWorkspaceEnvironment.observe({
-      directory: projectDir,
-      env: {
-        ...baseEnv,
-        GOTOOLCHAIN: "local",
-        CC: '"' + cc + '"',
-        CGO_ENABLED: "1",
-      },
-      goBinary,
-      identities: { ...noClock, references: new Map() },
-    });
-    assert.equal(PluginBuildEnvironmentWitness.reusable(reading.witness), true);
-    return GoWorkspaceEnvironment.binaryKey(
-      "origin",
-      undefined,
-      reading.value,
-      reading.qualified,
-    );
-  };
-  fs.writeFileSync(cc, "a");
-  const firstKey = binaryKey();
-  assert.equal(binaryKey(), firstKey);
-  fs.writeFileSync(cc, "b");
-  assert.notEqual(binaryKey(), firstKey);
-
-  const firstDigest = read(baseEnv);
-  const afterFirst = buildEnvironmentAnswerFiles(cacheDir);
-  assert.equal(
-    afterFirst.length,
-    1,
-    "first load records one plugin-build-environment answer",
-  );
-  const firstRecord = path.join(cacheDir, "answers", afterFirst[0]!);
-  const firstInode = fs.statSync(firstRecord).ino;
-
-  const secondEnv: NodeJS.ProcessEnv = {
-    ...baseEnv,
-    MAKEFLAGS: "-j4 --jobserver-auth=fifo:/tmp/GMfifo2002",
-    CARGO_MAKEFLAGS: "--jobserver-auth=fifo:/tmp/GMfifo2002",
-    COWSHED_INSTALL_OBSERVED: "2002",
-    DIRENV_DIFF: "diff-launch-2",
-    DIRENV_WATCHES: "watches-launch-2",
-    OLDPWD: "/tmp/oldpwd-launch-2",
-    SHLVL: "3",
-  };
-  const secondDigest = read(secondEnv);
-  assert.equal(
-    secondDigest,
-    firstDigest,
-    "per-launch non-build variables must not change the environment digest",
-  );
-  assert.deepEqual(
-    buildEnvironmentAnswerFiles(cacheDir),
-    afterFirst,
-    "second load with only per-launch variables changed must reuse the existing record file",
-  );
-  assert.equal(
-    fs.statSync(firstRecord).ino,
-    firstInode,
-    "second load must replay the existing record without rewriting it",
-  );
-
-  // A host that gives each compile its own temporary directory, as
-  // @ttsc/unplugin does, moves these on every generation. Every Go tool
-  // receives ttsc's own scratch for them instead, so they cannot move a
-  // record.
+  const moved = { MAKEFLAGS: "--jobserver-auth=fifo:/tmp/2", SHLVL: "3" };
   const scratch = (directory: string): NodeJS.ProcessEnv => ({
     GOTMPDIR: directory,
     TEMP: directory,
     TMP: directory,
     TMPDIR: directory,
   });
-  assert.equal(
-    read({ ...secondEnv, ...scratch(path.join(root, "generation-1")) }),
-    firstDigest,
-    "a per-compile temporary directory must not change the environment digest",
-  );
-  assert.deepEqual(
-    buildEnvironmentAnswerFiles(cacheDir),
-    afterFirst,
-    "a per-compile temporary directory must reuse the existing record file",
-  );
-
-  const changedGoFlagsEnv: NodeJS.ProcessEnv = {
-    ...secondEnv,
-    GOFLAGS: "-tags=ttsc_build_env_probe_b",
+  const store = () =>
+    PluginContentIdentities.open({
+      projectRoot: root,
+      cacheDir: path.join(root, "cache"),
+      env: base,
+    });
+  const ask = (env = base, directory = module) => {
+    const witness: PluginBuildEnvironmentWitness.Record = new Map();
+    const { commands, value } = go.record(() =>
+      readPluginBuildEnvironment(go.binary, directory, env, witness, store()),
+    );
+    return { asked: commands.length !== 0, value, witness };
   };
-  const changedGoFlagsDigest = read(changedGoFlagsEnv);
+
+  // 1. What a launch changes by itself does not ask Go again.
+  const first = ask();
+  assert.equal(first.asked, true);
+  for (const env of [
+    base,
+    { ...base, ...moved },
+    { ...base, ...scratch("generation-1") },
+  ]) {
+    const again = ask(env);
+    assert.equal(again.asked, false);
+    assert.equal(again.value, first.value);
+  }
+  const strict = { ...base, TTSC_CACHE_IGNORE_GO_LAUNCH_ENV: undefined };
+  assert.equal(ask(strict).asked, true, "launch state is an input by default");
+  assert.equal(ask({ ...strict, ...moved }).asked, true);
+  assert.equal(ask({ ...strict, ...scratch("generation-2") }).asked, false);
+  const descriptor = (env: NodeJS.ProcessEnv) =>
+    PluginDescriptorEvaluationCache.locate({
+      cacheDir: path.join(root, "cache"),
+      context: {},
+      cwd: module,
+      env,
+      projectRoot: root,
+      request: path.join(root, "plugin.cjs"),
+      // Any regular file: every call hashes its bytes.
+      runtime: go.binary,
+      version: "unit",
+    });
+  assert.notEqual(descriptor(base), null);
   assert.notEqual(
-    changedGoFlagsDigest,
-    firstDigest,
-    "changing GOFLAGS must move the build environment digest",
-  );
-  const afterGoFlags = buildEnvironmentAnswerFiles(cacheDir);
-  assert.equal(
-    afterGoFlags.length,
-    2,
-    "changing GOFLAGS must record a distinct plugin-build-environment answer",
+    descriptor(base),
+    descriptor({ ...base, ...moved }),
+    "the opt-in is about Go; a descriptor may read any variable",
   );
 
-  const customWrapperEnv: NodeJS.ProcessEnv = {
-    ...secondEnv,
-    TTSC_TEST_CUSTOM_WRAPPER_VAR: "variant-b",
-  };
-  read(customWrapperEnv);
-  assert.equal(
-    buildEnvironmentAnswerFiles(cacheDir).length,
-    3,
-    "an arbitrary non-excluded variable must still move the record key",
-  );
+  // 2. Any other variable does.
+  const tagged = ask({ ...base, GOFLAGS: "-tags=second" });
+  assert.equal(tagged.asked, true);
+  assert.notEqual(tagged.value, first.value);
+  assert.equal(ask({ ...base, WRAPPER_VARIABLE: "x" }).asked, true);
 
-  read({ ...baseEnv, TTSC_CACHE_IGNORE_GO_LAUNCH_ENV: undefined });
-  read({ ...secondEnv, TTSC_CACHE_IGNORE_GO_LAUNCH_ENV: undefined });
-  assert.equal(
-    buildEnvironmentAnswerFiles(cacheDir).length,
-    5,
-    "by default each effective Go environment needs its own record",
-  );
-  read({
-    ...secondEnv,
-    TTSC_CACHE_IGNORE_GO_LAUNCH_ENV: undefined,
-    ...scratch(path.join(root, "generation-2")),
-  });
-  assert.equal(
-    buildEnvironmentAnswerFiles(cacheDir).length,
-    5,
-    "without the opt-in, a per-compile temporary directory still reuses its record",
-  );
+  // 3. So does each file Go consults, present or absent until now.
+  const workspace = path.join(root, "go.work");
+  for (const [input, change, moves] of [
+    ["GOENV", () => fs.writeFileSync(settings, "CGO_CFLAGS=-O1\n"), true],
+    ["ancestor go.work", () => fs.writeFileSync(workspace, "go 1.27\n"), false],
+    ["removed go.work", () => fs.unlinkSync(workspace), false],
+    ["go.mod", () => fs.appendFileSync(manifest, "\ngo 1.27\n"), false],
+    [
+      "GOROOT/go.env",
+      () => fs.writeFileSync(path.join(go.sdk, "go.env"), "GOPROXY=off\n"),
+      false,
+    ],
+    ["Go tool", () => AuthoredGoTool.install(go.sdk, "another go"), true],
+  ] as const) {
+    const prior = ask();
+    assert.equal(ask().asked, false, `${input} has not moved`);
+    assert.equal(PluginBuildEnvironmentWitness.holds(prior.witness), true);
+    change();
+    assert.equal(
+      PluginBuildEnvironmentWitness.holds(prior.witness),
+      false,
+      input,
+    );
+    const next = ask();
+    assert.equal(next.asked, true, input);
+    if (moves) assert.notEqual(next.value, prior.value, input);
+  }
 
-  const descriptorAuthority = {
-    cacheDir,
-    context: {},
-    cwd: projectDir,
-    projectRoot: projectDir,
-    request: path.join(projectDir, "plugin.cjs"),
-    runtime: process.execPath,
-    version: "go-launch-env-unit",
-  };
-  const firstDescriptor = PluginDescriptorEvaluationCache.locate({
-    ...descriptorAuthority,
-    env: baseEnv,
-  });
-  const secondDescriptor = PluginDescriptorEvaluationCache.locate({
-    ...descriptorAuthority,
-    env: secondEnv,
-  });
-  assert.notEqual(firstDescriptor, null);
-  assert.notEqual(secondDescriptor, null);
-  assert.notEqual(firstDescriptor, secondDescriptor);
-}
+  const alias = path.join(root, "alias");
+  const replacement = path.join(root, "replacement");
+  fs.cpSync(module, replacement, { recursive: true });
+  fs.symlinkSync(module, alias, "junction");
+  const linked = ask(base, alias);
+  fs.writeFileSync(path.join(module, "unrelated.txt"), "");
+  assert.equal(PluginBuildEnvironmentWitness.holds(linked.witness), true);
+  fs.unlinkSync(alias);
+  fs.symlinkSync(replacement, alias, "junction");
+  assert.equal(PluginBuildEnvironmentWitness.holds(linked.witness), false);
+  if (process.platform !== "win32") {
+    // Go starts in the directory the system finds, whose ancestors are not
+    // those of the spelling.
+    const lexical = path.join(root, "lexical");
+    fs.mkdirSync(lexical);
+    fs.symlinkSync(module, path.join(lexical, "link"));
+    const { witness } = ask(base, `${lexical}/link/../module`);
+    assert.equal(witness.has(path.join(root, "nested", "go.work")), true);
+    assert.equal(witness.has(path.join(lexical, "go.work")), false);
+  }
 
-/**
- * Return sorted answer filenames whose persisted family is
- * plugin-build-environment.
- */
-function buildEnvironmentAnswerFiles(cacheDir: string): string[] {
-  const answersDir = path.join(cacheDir, "answers");
-  if (!fs.existsSync(answersDir)) return [];
-  return fs
-    .readdirSync(answersDir)
-    .filter((name) => {
-      if (!name.endsWith(".json")) return false;
-      try {
-        const parsed = JSON.parse(
-          fs.readFileSync(path.join(answersDir, name), "utf8"),
-        ) as { kind?: unknown };
-        return parsed.kind === "plugin-build-environment";
-      } catch {
-        return false;
-      }
-    })
-    .sort();
+  // 4. A build takes the reading of its own load, under the same key.
+  const prior = ask();
+  const key = (shared: boolean) =>
+    go.record(() =>
+      computeCacheKey({
+        dir: module,
+        entry: ".",
+        env: base,
+        environmentDigests: new Map(shared ? [[module, prior.value]] : []),
+        environmentWitness: new Map(),
+        environmentWitnesses: new Map(shared ? [[module, prior.witness]] : []),
+        goBinary: go.binary,
+        ttscVersion: "unit",
+        tsgoVersion: "7.1.2",
+      }),
+    );
+  const own = key(false);
+  const shared = key(true);
+  assert.equal(shared.value, own.value);
+  assert.ok(shared.commands.length < own.commands.length);
 }

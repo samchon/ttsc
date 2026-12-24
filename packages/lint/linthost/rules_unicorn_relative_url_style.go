@@ -1,8 +1,8 @@
 // unicorn/relative-url-style reports a leading ./ only when its removal
 // retains a path reference. Scheme-like and network-path prefixes remain.
 // Empty, fragment and query references require a literal directory base,
-// because a file base changes the pathname when ./ is removed. The name-based
-// AST matcher does not resolve shadowed URL constructors. No fix is emitted.
+// because a file base changes the pathname when ./ is removed. A class of the
+// file named URL is another one. No fix is emitted.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/relative-url-style.md
 package linthost
 
@@ -20,7 +20,7 @@ func (unicornRelativeURLStyle) Visits() []shimast.Kind {
 }
 func (unicornRelativeURLStyle) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsNewExpression()
-  if expr == nil || identifierText(expr.Expression) != "URL" {
+  if expr == nil || readsGlobal(ctx, expr.Expression, "URL") == "" {
     return
   }
   if expr.Arguments == nil || len(expr.Arguments.Nodes) == 0 {

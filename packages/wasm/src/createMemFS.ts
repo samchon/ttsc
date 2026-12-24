@@ -420,12 +420,11 @@ export function createMemFS(): IMemFSHost {
     syscall: string,
     path: string,
   ): Uint8Array {
+    // Spare bytes are still zero, because a file that shrinks or is replaced
+    // gets another buffer. A gap before the write therefore needs no filling.
     const capacity = data.buffer.byteLength - data.byteOffset;
-    if (length <= capacity) {
-      const next = new Uint8Array(data.buffer, data.byteOffset, length);
-      next.fill(0, data.byteLength);
-      return next;
-    }
+    if (length <= capacity)
+      return new Uint8Array(data.buffer, data.byteOffset, length);
     // Spare capacity is only an optimization: when the engine refuses the
     // doubled size, the exact length still satisfies the write.
     let next: Uint8Array;

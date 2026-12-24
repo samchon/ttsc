@@ -251,9 +251,14 @@ export const printDocToString = (
   const cmds: Cmd[] = [[0, MODE_BREAK, doc]];
   const newlineTo = (ind: number): void => {
     while (out.length - 1 > lastRawIndex) {
-      const last = out[out.length - 1]!.replace(/[ \t]+$/, "");
-      if (last.length !== 0) {
-        out[out.length - 1] = last;
+      const last = out[out.length - 1]!;
+      // From the end: a pattern would read each run of blanks inside a long
+      // literal again from every blank of it.
+      let end = last.length;
+      while (end !== 0 && (last[end - 1] === " " || last[end - 1] === "\t"))
+        --end;
+      if (end !== 0) {
+        out[out.length - 1] = last.slice(0, end);
         break;
       }
       out.pop();

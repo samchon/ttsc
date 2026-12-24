@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
 
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
@@ -14,17 +13,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies that the CLI topology reports delegated SDK edits through the plugin
  * change lane without listing the compiler or subscribing to SDK files.
  *
- * 1. Publish ordinary source and exact workspace metadata.
- * 2. Edit only the external SDK and retain its baseline through a source-only
- *    publication. Observe one plugin invalidation.
- * 3. Publish a repair detected before admission. Verify one immediate event and no
+ * 1. Publish ordinary source and exact workspace metadata. Edit only the external
+ *    SDK and retain its baseline through a source-only publication. Observe one
+ *    plugin invalidation.
+ * 2. Publish a repair detected before admission. Verify one immediate event and no
  *    repeated event once its refreshed baseline is installed.
- * 4. Remove the workspace publication, edit again, and verify it stays quiet.
+ * 3. Remove the workspace publication, edit again, and verify no reading waits.
+ * 4. Publish 257 entries and edit the last one twice. Verify each edit waits for
+ *    the second reading of its round. Close the topology. Verify the waiting
+ *    reading is cancelled, and that one already running reports nothing.
  *
  * @evidence contracts/testing.md#behavioral-verification Real metadata replay observes the edited external file and sends an actual plugin input change, while the listing and native-subscription seams reveal no additional work for the SDK.
  * @evidence contracts/testing.md#independent-expectations The real file edit is the only mutation after initial registration. Its literal path and the known source-only publication determine the expected plugin callback.
- * @evidence contracts/testing.md#distinguishing-cases A source-only publication preserves SDK observation. A verified change before recovery publication is delivered once, and a witness refusal alone reports no change. An empty workspace retires the observation while the same plugin source remains.
- * @evidence contracts/testing.md#execution-ownership Uses native temporary files, production polling and the actual topology with recorded native subscriptions and supplied compiler membership. Closes the topology and aborts the callback deadline in finally.
+ * @evidence contracts/testing.md#distinguishing-cases A source-only publication preserves SDK observation. A verified change before recovery publication is delivered once, and a witness refusal alone reports no change. An empty workspace retires the observation while the same plugin source remains, and closing retires a waiting one.
+ * @evidence contracts/testing.md#execution-ownership Uses native temporary files and the actual topology with recorded native subscriptions, supplied compiler membership and supplied poll times, so nothing waits for a clock. Closes the topology in finally.
  */
 export async function test_watch_topology_observes_delegated_workspace_metadata(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -45,17 +47,22 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
   const witness: PluginBuildEnvironmentWitness.Record = new Map();
   PluginBuildEnvironmentWitness.add(witness, tool);
   const recorded = recordWatchers(watchDirectoryThroughFsWatch);
-  const notification = Promise.withResolvers<WatchInputChange>();
   const changes: WatchInputChange[] = [];
+  let waiting: (() => void) | undefined;
+  const poll = (): void => {
+    const run = waiting;
+    assert.ok(run, "no metadata reading waits");
+    waiting = undefined;
+    run();
+  };
   let listings = 0;
   const topology = new WatchTopology(
     { cwd: root, files: [], tsconfig: config },
     {
-      onError: (_location, error) => notification.reject(error),
-      onInputChange: (change) => {
-        changes.push(change);
-        notification.resolve(change);
+      onError: (_location, error) => {
+        throw error;
       },
+      onInputChange: (change) => changes.push(change),
       onTopologyChange: () => undefined,
     },
     recorded.openDirectoryWatch,
@@ -65,11 +72,23 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
       ++listings;
       return [source];
     },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (run) => {
+      assert.equal(waiting, undefined, "two metadata readings wait");
+      waiting = run;
+      return () => {
+        waiting = undefined;
+      };
+    },
   );
-  const deadline = new AbortController();
   try {
     topology.refresh(false);
     await topology.whenIdle();
+    assert.equal(waiting, undefined);
     const before = listings;
     topology.setExtraInputs(
       [plugin],
@@ -77,19 +96,15 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
       PluginBuildEnvironmentWitness.watchInputs([witness], root),
     );
     await topology.whenIdle();
+    poll();
     assert.deepEqual(changes, []);
     const count = recorded.watchers.length;
     fs.appendFileSync(tool, " edited");
     topology.setExtraInputs([plugin]);
-    assert.deepEqual(
-      await Promise.race([
-        notification.promise,
-        setTimeout(5000, undefined, { signal: deadline.signal }).then(() => {
-          throw new Error("The delegated SDK edit was not observed");
-        }),
-      ]),
-      { kind: "plugin", path: tool },
-    );
+    poll();
+    assert.deepEqual(changes, [{ kind: "plugin", path: tool }]);
+    poll();
+    assert.equal(changes.length, 1, "one edit is reported once");
     assert.equal(listings, before);
     assert.equal(recorded.watchers.length, count);
     changes.length = 0;
@@ -118,14 +133,40 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
       moved,
     );
     assert.deepEqual(changes, [{ kind: "plugin", path: tool }]);
-    await setTimeout(450);
+    poll();
     assert.deepEqual(changes, [{ kind: "plugin", path: tool }]);
     topology.setExtraInputs([plugin], undefined, {});
     fs.appendFileSync(tool, " after retirement");
-    await setTimeout(450);
+    assert.equal(waiting, undefined, "a retired workspace is still read");
     assert.deepEqual(changes, [{ kind: "plugin", path: tool }]);
+
+    changes.length = 0;
+    const many: PluginBuildEnvironmentWitness.Record = new Map();
+    for (let index = 0; index < 256; ++index)
+      PluginBuildEnvironmentWitness.add(many, path.join(sdk, `no${index}`));
+    PluginBuildEnvironmentWitness.add(many, tool);
+    topology.setExtraInputs(
+      [plugin],
+      undefined,
+      PluginBuildEnvironmentWitness.watchInputs([many], root),
+    );
+    for (const round of [1, 2]) {
+      fs.appendFileSync(tool, ` in the second batch ${round}`);
+      poll();
+      assert.equal(changes.length, round - 1, "one reading takes 256 entries");
+      poll();
+      assert.equal(changes.length, round, "the next reading takes the rest");
+    }
+    assert.deepEqual(changes[1], { kind: "plugin", path: tool });
+
+    const running = waiting as (() => void) | undefined;
+    assert.ok(running);
+    topology.close();
+    assert.equal(waiting, undefined, "a closed topology still reads");
+    running();
+    assert.equal(waiting, undefined);
+    assert.equal(changes.length, 2);
   } finally {
-    deadline.abort();
     topology.close();
   }
 }

@@ -17,6 +17,7 @@ import { captureCompilerArguments } from "../../../../../packages/unplugin/src/c
 import { resolveCompilerEnvironment } from "../../../../../packages/unplugin/src/core/transform/tsconfig/resolveCompilerEnvironment";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { createScriptedTimers } from "../../internal/createScriptedTimers";
 
 /**
  * Verifies a watching session's bridge takes every project record below the
@@ -47,7 +48,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#distinguishing-cases
  *   Covers stale and current records in the same pass, repeat until answered, cessation after re-registration, and new included root membership without a changed loaded module.
  * @evidence contracts/testing.md#execution-ownership
- *   test_watch_bridge_takes_every_record_at_its_first_pass passes its bridge to refreshProjectRecordFiles, registers a current delivery and observes the two fixture records; this entry owns repeat/stop/membership outcomes and closes without a real host.
+ *   test_watch_bridge_takes_every_record_at_its_first_pass passes its bridge, with scripted retry timers, to refreshProjectRecordFiles, registers a current delivery and observes the two fixture records; this entry owns repeat/stop/membership outcomes and closes without a real host.
  */
 export async function test_watch_bridge_takes_every_record_at_its_first_pass(): Promise<void> {
   const root = fs.realpathSync.native(
@@ -58,8 +59,7 @@ export async function test_watch_bridge_takes_every_record_at_its_first_pass(): 
     poll: () => ({ close: () => undefined }),
     watch: () => ({ close: () => undefined }),
   };
-  const wait = (milliseconds: number) =>
-    new Promise((resolve) => setTimeout(resolve, milliseconds));
+  const timers = createScriptedTimers();
   // What a delivery records of a host input: its identity and bytes' hash.
   const identities = createHostPathIdentityContext();
   const evidenced = (file: string) => ({
@@ -102,7 +102,7 @@ export async function test_watch_bridge_takes_every_record_at_its_first_pass(): 
   fs.writeFileSync(stale.declaration, "declare const stale: 2;\n");
   const signal = (record: string) => readProjectRecordFile(record)?.signal;
 
-  const bridge = openHostWatchBridge(root, quiet);
+  const bridge = openHostWatchBridge(root, { ...quiet, later: timers.later });
   try {
     refreshProjectRecordFiles(tool, bridge);
     assert.equal(
@@ -113,7 +113,7 @@ export async function test_watch_bridge_takes_every_record_at_its_first_pass(): 
     assert.ok(bridge.owes(stale.record));
     assert.equal(signal(current.record), 0, "a record that holds stays");
     assert.equal(bridge.owes(current.record), false);
-    await wait(150);
+    timers.advance(50);
     assert.equal(signal(stale.record), 2, "and is moved again until answered");
     // What the stale project's delivery does: write the record of the
     // generation that read the edit, and register it with the bridge.
@@ -128,7 +128,7 @@ export async function test_watch_bridge_takes_every_record_at_its_first_pass(): 
     writeProjectRecordFile(stale.record, delivered);
     bridge.register(stale.record, projectRecordWatchInputs(delivered));
     assert.equal(bridge.owes(), false, "the current state answers it");
-    await wait(400);
+    timers.advance(3_600_000);
     assert.equal(signal(stale.record), 0, "and the moves stop");
 
     fs.writeFileSync(

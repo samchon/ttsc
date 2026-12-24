@@ -23,7 +23,7 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
   root := t.TempDir()
   a, b := filepath.Join(root, "A"), filepath.Join(root, "B")
   writeFile(t, filepath.Join(a, "args.rsp"), "--outDir one --rootDir ../B\n")
-  writeFile(t, filepath.Join(b, "tsconfig.json"), `{"compilerOptions":{"outDir":"configured"},"files":["main.ts"]}`)
+  writeFile(t, filepath.Join(b, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"outDir":"configured"},"files":["main.ts"]}`)
   writeFile(t, filepath.Join(b, "main.ts"), "export const value = 1;\n")
   seedLintRules(t, b, map[string]string{"no-var": "error"})
   t.Setenv(tsgoArgsEnv, `["@args.rsp"]`)
@@ -54,7 +54,7 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
   opts := &lspCommandOptions{cwd: b, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
   acquire := func() *program {
     t.Helper()
-    prog, diagnostics, _, err := cache.acquire(opts, false)
+    prog, diagnostics, _, err := cache.acquire(opts)
     if err != nil || len(diagnostics) != 0 || prog == nil {
       t.Fatalf("resident load: %v / %v", err, diagnostics)
     }

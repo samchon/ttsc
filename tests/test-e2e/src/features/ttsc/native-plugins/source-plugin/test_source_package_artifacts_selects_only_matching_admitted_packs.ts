@@ -5,9 +5,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { SourceNativeRetirement } from "../../../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
-import { GoSourceInputs } from "../../../../../../../packages/ttsc/src/plugin/internal/source/GoSourceInputs";
-import { SourcePackageArtifacts } from "../../../../../../../packages/ttsc/src/plugin/internal/source/SourcePackageArtifacts";
+import { SourceNativeRetirement } from "../../../../../../../packages/ttsc/lib/internal/SourceNativeRetirement.js";
+import { GoSourceInputs } from "../../../../../../../packages/ttsc/lib/plugin/internal/source/GoSourceInputs.js";
+import { SourcePackageArtifacts } from "../../../../../../../packages/ttsc/lib/plugin/internal/source/SourcePackageArtifacts.js";
 
 /**
  * Verifies a cold selector chooses only a graph-matching admitted pack.

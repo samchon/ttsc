@@ -8,10 +8,9 @@ const distDir = path.join(pkgRoot, "dist");
 const extensionId = "samchon.ttsc";
 const version = require(path.join(pkgRoot, "package.json")).version;
 
-function findVsix() {
-  if (!fs.existsSync(distDir)) return null;
+function findVsix(existsSync = fs.existsSync) {
   const expected = path.join(distDir, `ttsc-vscode-${version}.vsix`);
-  return fs.existsSync(expected) ? expected : null;
+  return existsSync(expected) ? expected : null;
 }
 
 function createCodeCommand(
@@ -102,73 +101,97 @@ function quoteWindowsArg(arg) {
     .replace(/(\\*)$/, "$1$1")}"`;
 }
 
-function spawnCode(args, vsixForFallback) {
-  const command = createCodeCommand(args);
-  const r = cp.spawnSync(command.command, command.args, {
+/** What the script asks of the machine; a test passes its own. */
+const machine = {
+  env: process.env,
+  error: (line) => console.error(line),
+  existsSync: fs.existsSync,
+  platform: process.platform,
+  spawnSync: cp.spawnSync,
+};
+
+/**
+ * Run the VS Code CLI and return its exit status. A CLI that did not run, or
+ * that a signal ended, has no status and counts as failed.
+ */
+function runCode(args, system, vsixForFallback) {
+  const command = createCodeCommand(args, system.platform, system.env, system);
+  const result = system.spawnSync(command.command, command.args, {
     stdio: "inherit",
     ...command.options,
   });
-  if (r.error && r.error.code === "ENOENT") {
-    printCodeNotFound(vsixForFallback);
-    process.exit(1);
+  if (result.error && result.error.code === "ENOENT") {
+    printCodeNotFound(system.error, vsixForFallback);
+    return { missing: true, status: 1 };
   }
-  return r.status ?? 1;
+  return { missing: false, status: result.status ?? 1 };
 }
 
-function runCode(args, vsixForFallback) {
-  const status = spawnCode(args, vsixForFallback);
-  if (process.platform === "win32" && status !== 0) {
-    printCodeFailed(status, vsixForFallback);
+/** Run the CLI as the last step and explain a failure that cmd.exe hides. */
+function finishWithCode(args, system, vsixForFallback) {
+  const { missing, status } = runCode(args, system, vsixForFallback);
+  if (!missing && system.platform === "win32" && status !== 0) {
+    printCodeFailed(system.error, status, vsixForFallback);
   }
-  process.exit(status);
+  return status;
 }
 
-function printCodeNotFound(vsixForFallback) {
-  console.error("`code` CLI not found on PATH.");
-  console.error("Either:");
-  console.error(
+function printCodeNotFound(error, vsixForFallback) {
+  error("`code` CLI not found on PATH.");
+  error("Either:");
+  error(
     "  - Open VS Code, then run \"Shell Command: Install 'code' command in PATH\" from the command palette.",
   );
   if (vsixForFallback) {
-    console.error(
+    error(
       `  - Or install manually: VS Code > Extensions > \"...\" menu > Install from VSIX > ${vsixForFallback}`,
     );
   }
 }
 
-function printCodeFailed(status, vsixForFallback) {
-  console.error(`VS Code CLI exited with status ${status}.`);
+function printCodeFailed(error, status, vsixForFallback) {
+  error(`VS Code CLI exited with status ${status}.`);
   if (vsixForFallback) {
-    console.error(
+    error(
       `Install manually: VS Code > Extensions > "..." menu > Install from VSIX > ${vsixForFallback}`,
     );
   }
 }
 
-function main(argv = process.argv.slice(2)) {
+/** Install or uninstall the bundled extension and return the exit status. */
+function main(argv = process.argv.slice(2), system = machine) {
   const sub = argv[0] ?? "install";
   if (sub === "install") {
-    const vsix = findVsix();
+    const vsix = findVsix(system.existsSync);
     if (!vsix) {
-      console.error(
+      system.error(
         `No .vsix bundled in ${distDir}. Reinstall @ttsc/vscode or report a packaging bug.`,
       );
-      process.exit(1);
+      return 1;
     }
     // Remove any previously installed version first so versions do not pile up
     // in VS Code. Ignore its exit status: the extension may not be installed.
-    spawnCode(["--uninstall-extension", extensionId], vsix);
-    runCode(["--install-extension", vsix, "--force"], vsix);
-  } else if (sub === "uninstall") {
-    runCode(["--uninstall-extension", extensionId]);
-  } else {
-    console.error(`Usage: npx @ttsc/vscode <install|uninstall>`);
-    process.exit(1);
+    const removed = runCode(
+      ["--uninstall-extension", extensionId],
+      system,
+      vsix,
+    );
+    if (removed.missing) return 1;
+    return finishWithCode(
+      ["--install-extension", vsix, "--force"],
+      system,
+      vsix,
+    );
   }
+  if (sub === "uninstall") {
+    return finishWithCode(["--uninstall-extension", extensionId], system);
+  }
+  system.error(`Usage: npx @ttsc/vscode <install|uninstall>`);
+  return 1;
 }
 
 if (require.main === module) {
-  main();
+  process.exit(main());
 }
 
 module.exports = {

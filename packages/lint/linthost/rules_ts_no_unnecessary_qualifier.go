@@ -7,6 +7,8 @@
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -24,7 +26,7 @@ import (
 //     (`symbolIsNamespaceInScope`), and
 //  2. the member name, looked up unqualified from the head's location,
 //     resolves to the same symbol the qualified access reaches
-//     (`getSymbolsInScope` + export-symbol equality).
+//     (name lookup + export-symbol equality).
 //
 // The second clause is what keeps a shadowed member (`const bar` hiding
 // `Foo.bar`) or a shadowed namespace name (`const Foo = { bar }`) from
@@ -37,8 +39,8 @@ func (noUnnecessaryQualifier) Name() string {
 }
 
 // NeedsTypeChecker marks the rule type-aware: it resolves the head and
-// member symbols and enumerates the in-scope bindings through
-// Context.Checker, so the engine must acquire a checker for it.
+// member symbols and looks the bare name up through Context.Checker, so the
+// engine must acquire a checker for it.
 func (noUnnecessaryQualifier) NeedsTypeChecker() bool {
   return true
 }
@@ -51,13 +53,9 @@ func (noUnnecessaryQualifier) Visits() []shimast.Kind {
 }
 func (noUnnecessaryQualifier) Check(ctx *Context, node *shimast.Node) {
   head, name := noUnnecessaryQualifierParts(node)
-  if head == nil || name == nil {
-    return
+  if head != nil && noUnnecessaryQualifierIsUnnecessary(ctx, node, head, name) {
+    ctx.Report(node, "Qualifier `"+identifierText(head)+"` is the enclosing namespace or enum — drop the qualifier.")
   }
-  if !noUnnecessaryQualifierIsUnnecessary(ctx, node, head, name) {
-    return
-  }
-  ctx.Report(node, "Qualifier `"+identifierText(head)+"` is the enclosing namespace or enum — drop the qualifier.")
 }
 
 // noUnnecessaryQualifierParts returns the head (qualifier) and member
@@ -66,44 +64,28 @@ func (noUnnecessaryQualifier) Check(ctx *Context, node *shimast.Node) {
 // computed accesses, or non-identifier heads — those shapes don't match
 // the "qualifier names the enclosing scope" pattern.
 func noUnnecessaryQualifierParts(node *shimast.Node) (head *shimast.Node, name *shimast.Node) {
-  if node == nil {
-    return nil, nil
-  }
-  switch node.Kind {
-  case shimast.KindQualifiedName:
-    qn := node.AsQualifiedName()
-    if qn == nil || qn.Left == nil || qn.Right == nil {
-      return nil, nil
-    }
-    if qn.Left.Kind != shimast.KindIdentifier {
-      return nil, nil
-    }
-    return qn.Left, qn.Right
-  case shimast.KindPropertyAccessExpression:
-    pa := node.AsPropertyAccessExpression()
-    if pa == nil || pa.Expression == nil || pa.Name() == nil {
-      return nil, nil
-    }
+  if node.Kind == shimast.KindQualifiedName {
+    qualified := node.AsQualifiedName()
+    head, name = qualified.Left, qualified.Right
+  } else {
+    access := node.AsPropertyAccessExpression()
     // Optional chains (`Foo?.Bar`) aren't redundant in the same
     // sense — the `?.` changes runtime behavior, so leave them be.
-    if pa.QuestionDotToken != nil {
+    if access.QuestionDotToken != nil {
       return nil, nil
     }
-    if pa.Expression.Kind != shimast.KindIdentifier {
-      return nil, nil
-    }
-    return pa.Expression, pa.Name()
+    head, name = access.Expression, access.Name()
   }
-  return nil, nil
+  if head.Kind != shimast.KindIdentifier {
+    return nil, nil
+  }
+  return head, name
 }
 
 // noUnnecessaryQualifierIsUnnecessary is the Go port of upstream
 // `qualifierIsUnnecessary`. It reports whether dropping the `head.`
 // qualifier leaves the identical binding lookup.
 func noUnnecessaryQualifierIsUnnecessary(ctx *Context, node *shimast.Node, head *shimast.Node, name *shimast.Node) bool {
-  if ctx == nil || ctx.Checker == nil {
-    return false
-  }
   // The cheap AST walk short-circuits before any checker call: the vast
   // majority of qualified references in a program sit outside every
   // namespace/enum, so an empty enclosing set rules them out without
@@ -113,25 +95,21 @@ func noUnnecessaryQualifierIsUnnecessary(ctx *Context, node *shimast.Node, head 
     return false
   }
   namespaceSymbol := ctx.Checker.GetSymbolAtLocation(head)
-  if namespaceSymbol == nil {
-    return false
-  }
-  if !noUnnecessaryQualifierSymbolIsNamespaceInScope(ctx, enclosing, namespaceSymbol, 0) {
+  if namespaceSymbol == nil || !noUnnecessaryQualifierSymbolIsNamespaceInScope(ctx, enclosing, namespaceSymbol) {
     return false
   }
   accessedSymbol := ctx.Checker.GetSymbolAtLocation(name)
   if accessedSymbol == nil {
     return false
   }
-  fromScope := noUnnecessaryQualifierSymbolInScope(ctx, head, shimast.SymbolFlagsOf(accessedSymbol), identifierText(name))
-  if fromScope == nil {
-    return false
-  }
+  // Upstream's `getSymbolInScope` searches a list of everything in scope, which
+  // holds all globals.
+  fromScope := ctx.Checker.ResolveName(identifierText(name), head, shimast.SymbolFlagsOf(accessedSymbol), false /*excludeGlobals*/)
   // Upstream `symbolsAreEqual`: the unqualified lookup must reach the
   // same symbol as the qualified access. Normalizing the in-scope
   // symbol to its export symbol collapses the local/export duality that
   // a namespace or enum member carries.
-  return accessedSymbol == ctx.Checker.GetExportSymbolOfSymbol(fromScope)
+  return fromScope != nil && accessedSymbol == ctx.Checker.GetExportSymbolOfSymbol(fromScope)
 }
 
 // noUnnecessaryQualifierEnclosingNamespaces collects the `namespace`
@@ -152,42 +130,14 @@ func noUnnecessaryQualifierEnclosingNamespaces(node *shimast.Node) []*shimast.No
 // noUnnecessaryQualifierSymbolIsNamespaceInScope is the Go port of
 // upstream `symbolIsNamespaceInScope`: it reports whether `symbol` is one
 // of the namespaces/enums currently in scope by checking its declarations
-// against `enclosing`, following aliases when the direct declarations
-// don't match. The depth guard bounds pathological alias cycles.
-func noUnnecessaryQualifierSymbolIsNamespaceInScope(ctx *Context, enclosing []*shimast.Node, symbol *shimast.Symbol, depth int) bool {
-  if symbol == nil || depth > 16 {
-    return false
-  }
-  for _, decl := range shimast.SymbolDeclarationsOf(symbol) {
-    for _, ns := range enclosing {
-      if decl == ns {
-        return true
-      }
-    }
-  }
+// against `enclosing`. The checker follows a chain of aliases to its end.
+func noUnnecessaryQualifierSymbolIsNamespaceInScope(ctx *Context, enclosing []*shimast.Node, symbol *shimast.Symbol) bool {
   if shimast.SymbolFlagsOf(symbol)&shimast.SymbolFlagsAlias != 0 {
-    alias := ctx.Checker.GetAliasedSymbol(symbol)
-    if alias != nil && alias != symbol {
-      return noUnnecessaryQualifierSymbolIsNamespaceInScope(ctx, enclosing, alias, depth+1)
-    }
+    symbol = ctx.Checker.GetAliasedSymbol(symbol)
   }
-  return false
-}
-
-// noUnnecessaryQualifierSymbolInScope is the Go port of upstream
-// `getSymbolInScope`: it returns the first symbol named `name` that the
-// checker reports as visible (with the given meaning `flags`) from the
-// `head` location, or nil when the name is not in scope.
-func noUnnecessaryQualifierSymbolInScope(ctx *Context, head *shimast.Node, flags shimast.SymbolFlags, name string) *shimast.Symbol {
-  if name == "" {
-    return nil
-  }
-  for _, symbol := range ctx.Checker.GetSymbolsInScope(head, flags) {
-    if symbol != nil && shimast.SymbolNameOf(symbol) == name {
-      return symbol
-    }
-  }
-  return nil
+  return slices.ContainsFunc(shimast.SymbolDeclarationsOf(symbol), func(declaration *shimast.Node) bool {
+    return slices.Contains(enclosing, declaration)
+  })
 }
 
 func init() {

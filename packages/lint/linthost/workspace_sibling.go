@@ -13,12 +13,13 @@ import (
   "path/filepath"
   "slices"
   "strings"
-  "sync/atomic"
+  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
   "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "github.com/samchon/ttsc/packages/ttsc/driver/packagemanifest"
@@ -61,13 +62,14 @@ func (s *siblingLintState) loadSiblingRules(
   entry *PluginEntry,
   siblingConfig string,
   stat func(string) (os.FileInfo, error),
+  proofs *configProofs,
 ) (RuleResolver, uint64, error) {
   siblingDir := filepath.Dir(siblingConfig)
   if s == nil {
-    rules, err := loadRulesForEntry(entry, siblingDir, siblingConfig, false, stat)
+    rules, err := loadRulesForEntry(entry, siblingDir, siblingConfig, false, stat, proofs)
     return rules, 0, err
   }
-  return s.rules.acquireEntry(entry, siblingDir, siblingConfig, false, stat)
+  return s.rules.acquireEntry(entry, siblingDir, siblingConfig, false, stat, proofs)
 }
 
 // acquireEngine returns the engine of rules, reusing the previous one while
@@ -141,7 +143,7 @@ func loadSiblings(
     if len(siblings[config]) == 0 {
       continue
     }
-    entry, enabled, err := resolveSiblingLintPluginWithCache(config, consulted, tsconfigCache)
+    entry, enabled, err := resolveSiblingLintPlugin(config, consulted, tsconfigCache)
     if err != nil {
       entryErr = err
       break
@@ -163,25 +165,48 @@ func loadSiblings(
     }
     lints = append(lints, lint)
   }
-  errs := make([]error, len(lints))
-  var failed atomic.Bool
-  runWorkers(siblingConfigLoads, len(lints), func(i int) {
-    if failed.Load() {
+  loaded, err := loadSiblingsTogether(lints, runWorkers, func(lint *siblingLint) error {
+    var err error
+    lint.rules, lint.generation, err = lint.state.loadSiblingRules(lint.entry, lint.config, consulted.Stat, &consulted.configs)
+    if err != nil {
+      lint.state.resetEngine()
+    }
+    return err
+  })
+  if err != nil {
+    return loaded, err
+  }
+  return loaded, entryErr
+}
+
+// loadSiblingsTogether calls load for every package, at most siblingConfigLoads
+// at once, because each may wait for a process that evaluates a config. A
+// failure starts no further load behind it. The error of the first failed
+// package in the given order is returned with the packages before it, which are
+// all loaded. run calls its task for every index, in any order.
+func loadSiblingsTogether(
+  lints []*siblingLint,
+  run func(workers, count int, task func(int)),
+  load func(*siblingLint) error,
+) ([]*siblingLint, error) {
+  var mu sync.Mutex
+  first, failure := len(lints), error(nil)
+  run(siblingConfigLoads, len(lints), func(i int) {
+    mu.Lock()
+    behind := i > first
+    mu.Unlock()
+    if behind {
       return
     }
-    lint := lints[i]
-    lint.rules, lint.generation, errs[i] = lint.state.loadSiblingRules(lint.entry, lint.config, consulted.Stat)
-    if errs[i] != nil {
-      lint.state.resetEngine()
-      failed.Store(true)
+    if err := load(lints[i]); err != nil {
+      mu.Lock()
+      defer mu.Unlock()
+      if i < first {
+        first, failure = i, err
+      }
     }
   })
-  for i, err := range errs {
-    if err != nil {
-      return lints[:i], err
-    }
-  }
-  return lints, entryErr
+  return lints[:first], failure
 }
 
 // runWorkspaceLint lints the consumer's files and each reached sibling
@@ -251,7 +276,7 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
 
   // Record all sibling lint.config.* dependencies into both checkObservations
   // (persistent cache proofs) and consultedWorkspaceInputs (watch invalidation).
-  prog.appendRuleConfigInputs(l.rules)
+  prog.appendRuleConfigInputs(l.rules, &consulted.configs)
   recordRuleConfigWorkspaceInputs(consulted, l.rules)
 
   // Only delegate if this sibling requires a Go contributor not compiled
@@ -260,15 +285,8 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
     return true, nil
   }
 
-  // Ensure a checker is available if the sibling's Engine requires one.
-  if engine.needsStandalone && prog.checker == nil {
-    if prog.borrowedChecker {
-      return false, errors.New("@ttsc/lint: the loaded Program has no checker")
-    }
-    if prog.tsProgram != nil {
-      prog.checker, _ = shimchecker.NewChecker(prog.tsProgram, nil)
-    }
-  } else if engine.needsTypeChecker && prog.borrowedChecker && prog.checker == nil {
+  // A borrowed Program cannot build the checker its owner left out.
+  if engine.needsTypeChecker && prog.borrowedChecker && prog.checker == nil {
     return false, errors.New("@ttsc/lint: the loaded Program has no checker")
   }
 
@@ -326,7 +344,8 @@ func (l *siblingLint) finish(targets uint64) {
   if l.state == nil {
     return
   }
-  if engine.hasUncacheableRules || !l.state.projectResults.keeps(engine) || l.run.unwatched || hasEngineFailure(l.findings) {
+  failed := slices.ContainsFunc(l.findings, func(finding *Finding) bool { return finding.engineFailure })
+  if failed || engine.hasUncacheableRules || !l.state.projectResults.keeps(engine) || l.run.unwatched {
     l.state.clearWholeCache()
     return
   }
@@ -336,15 +355,6 @@ func (l *siblingLint) finish(targets uint64) {
   l.state.cachedUnknown = slices.Clone(l.unknown)
   l.state.cachedValid = true
   l.state.cachedTargets = targets
-}
-
-func hasEngineFailure(findings []*Finding) bool {
-  for _, f := range findings {
-    if f != nil && f.engineFailure {
-      return true
-    }
-  }
-  return false
 }
 
 // missingCompiledContributor reports whether an active unknown rule in engine
@@ -414,14 +424,9 @@ func recordRuleConfigWorkspaceInputs(consulted *consultedWorkspaceInputs, resolv
 //     and configFile).
 //  2. Otherwise inspect sibling's nearest package.json (dependencies,
 //     devDependencies, optionalDependencies, peerDependencies) for @ttsc/lint.
+//
+// Siblings often extend one base, so completed keeps what every config declared.
 func resolveSiblingLintPlugin(
-  siblingConfig string,
-  consulted *consultedWorkspaceInputs,
-) (*PluginEntry, bool, error) {
-  return resolveSiblingLintPluginWithCache(siblingConfig, consulted, make(map[string]tsconfigPluginsResult))
-}
-
-func resolveSiblingLintPluginWithCache(
   siblingConfig string,
   consulted *consultedWorkspaceInputs,
   completed map[string]tsconfigPluginsResult,
@@ -625,31 +630,13 @@ func readTsconfigPlugins(
   }
 
   var base tsconfigPluginsResult
-  if extendsRaw, hasExtends := rootObj["extends"]; hasExtends && extendsRaw != nil {
-    var specifiers []string
-    switch typed := extendsRaw.(type) {
-    case string:
-      specifiers = []string{typed}
-    case []any:
-      for _, item := range typed {
-        if s, ok := item.(string); ok {
-          specifiers = append(specifiers, s)
-        }
-      }
+  for _, target := range siblingTsconfigBases(configPath, rootObj["extends"], consulted) {
+    inherited, err := readTsconfigPlugins(target, consulted, active, completed)
+    if err != nil {
+      return tsconfigPluginsResult{}, err
     }
-    for _, specifier := range specifiers {
-      target, found := resolveSiblingTsconfigExtends(configPath, specifier, consulted)
-      if !found {
-        continue
-      }
-      inherited, err := readTsconfigPlugins(target, consulted, active, completed)
-      if err != nil {
-        return tsconfigPluginsResult{}, err
-      }
-      if inherited.pluginsDeclared {
-        base.pluginsDeclared = true
-        base.plugins = inherited.plugins
-      }
+    if inherited.pluginsDeclared {
+      base = inherited
     }
   }
 
@@ -677,82 +664,70 @@ func readTsconfigPlugins(
   return result, nil
 }
 
-func resolveExistingJSONFile(base string, consulted *consultedWorkspaceInputs) (string, bool) {
-  cleaned := filepath.Clean(base)
-  candidates := []string{cleaned}
-  if !strings.HasSuffix(strings.ToLower(cleaned), ".json") {
-    candidates = append(candidates, cleaned+".json")
+// siblingTsconfigBases returns the existing files an extends value names, in
+// its order. TypeScript-Go's own config parser selects them, and hands each to
+// the extended config cache instead of reading it.
+//
+// The parser gets no config name. With one, it would answer a config that
+// extends itself without asking the cache, and hide the cycle. The empty files
+// list keeps it from listing a directory.
+func siblingTsconfigBases(configPath string, extends any, consulted *consultedWorkspaceInputs) []string {
+  if extends == nil {
+    return nil
   }
-  for _, candidate := range candidates {
-    if info, err := consulted.Stat(candidate); err == nil && info.Mode().IsRegular() {
-      return candidate, true
-    }
-  }
-  return "", false
+  bases := &siblingBaseCollector{}
+  tsoptions.ParseJsonConfigFileContent(
+    map[string]any{"extends": extends, "files": []any{}},
+    tsoptions.NewDefaultParseConfigHost(consultedWorkspaceFS{FS: osvfs.FS(), consulted: consulted}),
+    shimtspath.RootedFilePath(shimtspath.NormalizePath(configPath)).Directory(),
+    nil, "", nil, bases,
+  )
+  return bases.files
 }
 
-func resolveSiblingTsconfigExtends(
-  declaringConfig string,
-  specifier string,
-  consulted *consultedWorkspaceInputs,
-) (string, bool) {
-  norm := strings.ReplaceAll(specifier, "\\", "/")
-  isFilePath := filepath.IsAbs(norm) ||
-    norm == "." ||
-    norm == ".." ||
-    strings.HasPrefix(norm, "./") ||
-    strings.HasPrefix(norm, "../")
-  if isFilePath {
-    location := filepath.FromSlash(norm)
-    if !filepath.IsAbs(location) {
-      location = filepath.Join(filepath.Dir(declaringConfig), location)
-    }
-    return resolveExistingJSONFile(location, consulted)
-  }
+// siblingBaseCollector keeps the bases the compiler resolved and gives it an
+// empty config for each.
+type siblingBaseCollector struct {
+  files []string
+}
 
-  // Bare package extends: walk ancestor node_modules.
-  pkgName, subpath := splitPackageExtendsSpecifier(norm)
-  if pkgName == "" {
+func (c *siblingBaseCollector) GetExtendedConfig(file shimtspath.RootedFilePath, _ shimtspath.PathKey, _ []shimtspath.PathKey, fs vfs.FS) *tsoptions.ExtendedConfigCacheEntry {
+  // A path that ends in .json is resolved without a look at the disk.
+  if fs.FileExists(file) {
+    c.files = append(c.files, filepath.FromSlash(string(file)))
+  }
+  return &tsoptions.ExtendedConfigCacheEntry{}
+}
+
+// consultedWorkspaceFS answers the compiler's config lookup and records every
+// path it asks for.
+type consultedWorkspaceFS struct {
+  vfs.FS
+  consulted *consultedWorkspaceInputs
+}
+
+func (f consultedWorkspaceFS) FileExists(file shimtspath.RootedFilePath) bool {
+  info, err := f.consulted.Stat(filepath.FromSlash(string(file)))
+  return err == nil && info.Mode().IsRegular()
+}
+
+func (f consultedWorkspaceFS) DirectoryExists(directory shimtspath.RootedDirectoryPath) bool {
+  info, err := f.consulted.Stat(filepath.FromSlash(string(directory)))
+  return err == nil && info.IsDir()
+}
+
+func (f consultedWorkspaceFS) ReadFile(file shimtspath.RootedFilePath) (string, bool) {
+  data, err := f.consulted.ReadFile(filepath.FromSlash(string(file)))
+  if err != nil {
     return "", false
   }
-  for dir := filepath.Dir(declaringConfig); ; dir = filepath.Dir(dir) {
-    pkgDir := filepath.Join(dir, "node_modules", filepath.FromSlash(pkgName))
-    if subpath == "" {
-      pkgManifest := filepath.Join(pkgDir, "package.json")
-      if info, err := consulted.Stat(pkgManifest); err == nil && info.Mode().IsRegular() {
-        if data, readErr := consulted.ReadFile(pkgManifest); readErr == nil {
-          var manifest struct {
-            Tsconfig string `json:"tsconfig"`
-          }
-          if packagemanifest.Unmarshal(data, &manifest) == nil && manifest.Tsconfig != "" {
-            if resolved, ok := resolveExistingJSONFile(filepath.Join(pkgDir, filepath.FromSlash(manifest.Tsconfig)), consulted); ok {
-              return resolved, true
-            }
-          }
-        }
-      }
-      candidate := filepath.Join(pkgDir, "tsconfig.json")
-      if info, err := consulted.Stat(candidate); err == nil && info.Mode().IsRegular() {
-        return candidate, true
-      }
-    } else if resolved, ok := resolveExistingJSONFile(filepath.Join(pkgDir, filepath.FromSlash(subpath)), consulted); ok {
-      return resolved, true
-    }
-    if dir == filepath.Dir(dir) {
-      return "", false
-    }
-  }
+  return vfs.DecodeBytes(string(data))
 }
 
-func splitPackageExtendsSpecifier(specifier string) (pkgName, subpath string) {
-  parts := strings.Split(specifier, "/")
-  if strings.HasPrefix(specifier, "@") {
-    if len(parts) < 2 {
-      return "", ""
-    }
-    return parts[0] + "/" + parts[1], strings.Join(parts[2:], "/")
-  }
-  return parts[0], strings.Join(parts[1:], "/")
+// Realpath keeps the asked path. The base is then read through its link, and
+// the read records both the link and its target.
+func (f consultedWorkspaceFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
+  return path
 }
 
 // jsonObjectFromParsed converts either a *collections.OrderedMap[string, any]

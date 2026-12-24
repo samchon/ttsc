@@ -118,7 +118,7 @@ func TestFileRulesReuseCleanResultsAndInvalidateOnEdit(t *testing.T) {
 
   // Weak-key GC reclamation: checked clean SourceFiles must not stay strongly pinned.
   weakRef := func() weak.Pointer[shimast.SourceFile] {
-    ephemeral := parseTestSourceFile(t, "src/Ephemeral.ts", "/** Ephemeral. */\nexport interface Ephemeral {}\n")
+    ephemeral := parseTestSourceFile(t, "src/Ephemeral.ts", "/** Ephemeral.\n * @evidence docs/spec.md#ephemeral Covered.\n * @evidenceReview docs/spec.md#ephemeral Read it.\n */\nexport interface Ephemeral {}\n")
     for _, r := range []rule.Rule{singularRule{}, documentedRule{}, todoRule{}, reviewRule{}} {
       if msgs := checkFile(r, ephemeral, ""); len(msgs) != 0 {
         t.Fatalf("%s failed on ephemeral file: %v", r.Name(), msgs)

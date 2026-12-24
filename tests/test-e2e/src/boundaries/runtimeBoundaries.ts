@@ -60,8 +60,9 @@ type Runner = (
  * filesystem-link, signal or native-plugin connections beyond the installed SDK
  * contract cases.
  *
- * 1. Enter a private temporary parent outside the checkout workspace so default
- *    cache discovery cannot escape into the repository root.
+ * 1. Enter a private temporary parent outside the checkout for the cases whose
+ *    projects would find the repository's workspace there. Projects from
+ *    `ProjectFixtures` lie outside on their own.
  * 2. Dispatch each named boundary owned by the selected CI cell.
  * 3. Restore the temporary environment variables after all cell boundaries finish.
  *
@@ -190,11 +191,9 @@ export async function runtimeBoundaries(
         );
       }),
     );
-    await run("runtime.build-reuse", () =>
-      inScenarioParent(async () => {
-        test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_never_reads();
-        await test_ttsx_beside_a_register_host_does_not_wait_for_its_build();
-      }),
-    );
+    await run("runtime.build-reuse", async () => {
+      test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_never_reads();
+      await test_ttsx_beside_a_register_host_does_not_wait_for_its_build();
+    });
   }
 }

@@ -20,8 +20,11 @@ import { computeCacheKey } from "../../../../../packages/ttsc/src/plugin/interna
  * @evidence contracts/testing.md#distinguishing-cases The Linux fixture distinguishes raw names from UTF-8 replacement-character names under both string and raw parents, an unchanged warm hit, an injected reader with byte-path support, and an injected reader restricted to ordinary strings.
  * @evidence contracts/testing.md#execution-ownership The direct source unit creates and removes its own SDK and module. An explicit GOROOT and no Go binary select the identity path without spawning a compiler or writing ambient variables.
  */
-export function test_goroot_key_distinguishes_raw_filename_bytes(): void {
-  if (process.platform !== "linux") return;
+export function test_goroot_key_distinguishes_raw_filename_bytes():
+  | void
+  | false {
+  // Windows names are UTF-16, and APFS stores only UTF-8 names.
+  if (process.platform !== "linux") return false;
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-raw-sdk-entry-"));
   const plugin = path.join(root, "plugin");
   const sdk = path.join(root, "sdk");

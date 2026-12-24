@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { realPath } from "./realPath";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 
 /**
  * The physical path of a module the runtime is asked to load or scan, resolving

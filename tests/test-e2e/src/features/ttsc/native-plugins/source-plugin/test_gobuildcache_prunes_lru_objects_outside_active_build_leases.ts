@@ -19,19 +19,19 @@ import {
  * user-owned and must not receive ttsc maintenance metadata or pruning.
  *
  * 1. Seed three old object files and prove an active build lease blocks GC.
- * 2. Release the lease, prune toward one object, and assert the newest survives.
- * 3. Seed four recent objects and assert the newest target-sized cohort is
- *    protected.
- * 4. Prove a future-dated GC marker cannot suppress maintenance after a clock
- *    rollback or restored cache, or mutate an external hard-linked file.
- * 5. Prove completed and stale intents cannot poison a live process, while a
+ *    Release the lease, prune toward one object, and assert the newest
+ *    survives. Seed four recent objects and assert the newest target-sized
+ *    cohort is protected.
+ * 2. Prove a future-dated GC marker cannot suppress maintenance after a clock
+ *    rollback or restored cache, or mutate an external hard-linked file. Prove
+ *    completed and stale intents cannot poison a live process, while a
  *    future-dated intent and fresh orphan lease retain a conservative grace.
- * 6. Deny Worker permission and prove the IPC heartbeat fallback cleans up its
+ * 3. Deny Worker permission and prove the IPC heartbeat fallback cleans up its
  *    lease after running the callback.
- * 7. Reject cache-root and coordination-directory junctions without deleting their
- *    external objects or JSON files.
- * 8. Resolve user and explicitly named cache layouts and assert their objects and
- *    maintenance metadata remain untouched at the exact resolved roots.
+ * 4. Reject cache-root and coordination-directory junctions without deleting their
+ *    external objects or JSON files. Resolve user and explicitly named cache
+ *    layouts and assert their objects and maintenance metadata remain untouched
+ *    at the exact resolved roots.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual lease/GC/layout operations preserve objects under an active lease, prune older objects to the literal budget, bound a recent cohort, recover stale/completed/future records and refuse link escapes without rewriting external data or metadata.
  * @evidence contracts/testing.md#independent-expectations Fixture object bytes and explicitly ordered mtimes define the independent LRU/budget results; hard-linked external contents/mtime and junction targets establish ownership boundaries. Literal callback/record assertions and a timed child mutation expose maintenance arbitration.

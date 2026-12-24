@@ -24,7 +24,8 @@ import (
 //     the discovery members, and a leading UTF-8 byte order mark, keep it.
 //  2. Edit `dependencies`, add `devDependencies`, duplicate `exports`, add a
 //     `Main` member, break the JSON, append a second value and write invalid
-//     UTF-8: each ends the selection; restoring the bytes makes it current.
+//     UTF-8: each ends the selection, also when only a folder above it is
+//     reported; restoring the bytes makes it current.
 //  3. Edit the descriptor that is not a discovery manifest outside any member,
 //     and construct from a manifest whose bytes moved after the launcher's
 //     digest: each keeps its whole digest, so the edit ends the selection.
@@ -98,7 +99,7 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
     {"a byte order mark", "\xEF\xBB\xBF" + original},
   } {
     write(manifest, edit.text)
-    if !inputs.current() || inputs.matchesChange(manifest) {
+    if !inputs.current() || inputs.matchesChange(newProjectInputProbes(), manifest) {
       t.Fatalf("an edit of %s keeps the selection", edit.name)
     }
   }
@@ -114,8 +115,21 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
     {"invalid UTF-8", strings.Replace(original, `"ttsc"`, "\"\xff\"", 1)},
   } {
     write(manifest, edit.text)
-    if inputs.current() || !inputs.matchesChange(manifest) {
+    if inputs.current() || !inputs.matchesChange(newProjectInputProbes(), manifest) {
       t.Fatalf("an edit of %s ends the selection", edit.name)
+    }
+  }
+  // A client may report a whole tree as one change, and one elsewhere says
+  // nothing about the manifest.
+  for location, ends := range map[string]bool{
+    root:                                 true,
+    filepath.Dir(root):                   true,
+    root + "-other":                      false,
+    filepath.Join(root, "lib", "a.json"): false,
+    filepath.Join(root+"-other", "a"):    false,
+  } {
+    if inputs.matchesChange(newProjectInputProbes(), location) != ends {
+      t.Fatalf("a change at %s ends the selection: want %v", location, ends)
     }
   }
   write(manifest, original)
@@ -126,18 +140,23 @@ func TestPluginSelectionHoldsADiscoveryManifestByWhatDiscoveryReads(t *testing.T
   // 3. A descriptor that is not a discovery manifest, and a manifest whose
   // bytes moved before construction, keep their whole digests.
   write(descriptor, `{"plugins": []}`)
-  if inputs.current() || !inputs.matchesChange(descriptor) {
+  if inputs.current() || !inputs.matchesChange(newProjectInputProbes(), descriptor) {
     t.Fatal("a descriptor edit ends the selection")
   }
   write(descriptor, `{"plugins":[]}`)
   recorded := projectInputReloadFileDigest(manifest)
-  write(manifest, strings.Replace(original, `"app"`, `"other"`, 1))
+  moved := strings.Replace(original, `"app"`, `"other"`, 1)
+  write(manifest, moved)
   stale, err := construct(members, recorded)
   if err != nil {
     t.Fatal(err)
   }
-  write(manifest, strings.Replace(original, `"ttsc"`, `"ttsc --watch"`, 1))
-  if stale.current() || !stale.matchesChange(manifest) {
+  // The members still say what construction met, which the launcher never read.
+  if stale.current() {
+    t.Fatal("bytes the launcher never recorded passed as the selection")
+  }
+  write(manifest, strings.Replace(moved, `"ttsc"`, `"ttsc --watch"`, 1))
+  if stale.current() || !stale.matchesChange(newProjectInputProbes(), manifest) {
     t.Fatal("a manifest moved before construction keeps its whole digest")
   }
   write(manifest, original)

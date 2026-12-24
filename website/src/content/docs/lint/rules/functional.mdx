@@ -20,7 +20,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`functional/no-expression-statements`](#rule-functional-no-expression-statements): Reject expression statements that exist purely for their side effects.
 - [`functional/no-let`](#rule-functional-no-let): Reject `let` declarations so every binding is `const`.
 - [`functional/no-loop-statements`](#rule-functional-no-loop-statements): Reject `for`, `while`, and `do/while` loop statements.
-- [`functional/no-mixed-types`](#rule-functional-no-mixed-types): Reject interfaces and type literals.
+- [`functional/no-mixed-types`](#rule-functional-no-mixed-types): Reject interfaces and type literals that mix functions with other members.
 - [`functional/no-promise-reject`](#rule-functional-no-promise-reject): Reject any call to `Promise.reject(...)`; resolve with an `Option` / `Result` shape.
 - [`functional/no-return-void`](#rule-functional-no-return-void): Reject void returns and functions whose declared return type is `void`.
 - [`functional/no-this-expressions`](#rule-functional-no-this-expressions): Reject any `this` expression.
@@ -102,7 +102,9 @@ function variadic(...args: number[]): number {
 
 ### `functional/immutable-data`
 
-Reject property assignment (`obj.x = ...`), element assignment (`arr[0] = ...`), and `Map`/`Set` mutation methods.
+Reject property assignment (`obj.x = ...`), element assignment (`arr[0] = ...`), array and `Map`/`Set` mutation methods, and `Object.assign`, `Object.defineProperty`, `Object.defineProperties` and `Object.setPrototypeOf` of an existing object.
+
+A method called on an array, map or set created in the same expression, such as `[...a].sort()`, changes no existing value and is allowed.
 
 Options:
 
@@ -196,7 +198,7 @@ if (flag) {
 
 ### `functional/no-expression-statements`
 
-Reject expression statements that exist purely for their side effects (`mutate(x);`); pure code is built up from expressions with assigned or returned results.
+Reject expression statements that exist purely for their side effects (`mutate(x);`); pure code is built up from expressions with assigned or returned results. A `yield` and a directive such as `"use strict"` are allowed.
 
 Example:
 
@@ -269,17 +271,19 @@ for (const item of items) {
 
 ### `functional/no-mixed-types`
 
-Reject interfaces and type literals that mix property, method, call, and index member kinds; mixed shapes make composition harder.
+Reject interfaces and type literals that mix functions with other members; mixed shapes make composition harder.
+
+Methods, call and construct signatures, and properties written with a function type are functions. A property whose type is a name is not, even if the name stands for one.
 
 Options:
 
 - `checkInterfaces?: boolean` (default `true`)
 
-  Check interface member kinds. Set `false` to leave interfaces alone.
+  Check the members of interfaces. Set `false` to leave interfaces alone.
 
 - `checkTypeLiterals?: boolean` (default `true`)
 
-  Check type-literal member kinds. Set `false` to leave type literals alone.
+  Check the members of type literals. Set `false` to leave type literals alone.
 
 Example:
 
@@ -308,7 +312,7 @@ const rejection = Promise.reject(new Error("nope"));
 
 ### `functional/no-return-void`
 
-Reject void returns and functions whose declared return type is `void`; functions should always return a value.
+Reject void returns, and functions, signatures and function types whose declared return type is `void`; functions should always return a value.
 
 Options:
 
@@ -452,7 +456,7 @@ interface Api {
 
 ### `functional/prefer-readonly-type`
 
-Prefer `readonly` array, tuple, collection, and property types over their mutable counterparts.
+Prefer `readonly` array, tuple, and collection types over their mutable counterparts, and require `readonly` on properties, class fields, parameter properties, index signatures and mapped types.
 
 Options:
 
@@ -500,6 +504,8 @@ type Values = string[];
 ### `functional/prefer-tacit`
 
 Reject trivial wrappers such as `x => f(x)` in favor of the tacit form `f`; reduces noise in functional pipelines.
+
+Only arrow functions with one parameter are read. The rule does not see how many parameters `f` takes, so check that a caller which passes more arguments may pass them to `f`: `["1", "2"].map((x) => parseInt(x))` is not `["1", "2"].map(parseInt)`.
 
 Options:
 

@@ -167,6 +167,22 @@ export interface ITtscPluginCapabilities {
   projectInputs?: boolean;
 
   /**
+   * Whether a transform-stage host implements the newline-delimited
+   * `build-serve` protocol, the resident form of `build` for an emitting `ttsc
+   * --watch`.
+   *
+   * The process starts with the `build` arguments, and each cycle exchanges the
+   * request and reply of `check-serve`. The host writes the outputs before it
+   * replies, and status, text and outputs must equal those of one `build` run
+   * at that moment. It may keep a Program between requests, but never one whose
+   * ASTs an earlier emit changed. The launcher runs `build` when the capability
+   * is absent or the host fails.
+   *
+   * @default false
+   */
+  residentBuild?: true;
+
+  /**
    * Whether the sidecar implements the newline-delimited `check-serve` protocol
    * used by `ttsc check --watch`.
    *
@@ -210,6 +226,9 @@ export interface ITtscPluginCapabilities {
    * before its first check. It must compare them with the config's file
    * selection and with every lookup its current Program made, including failed
    * ones. Without the capability the watch has the compiler list the Program.
+   *
+   * A candidate can be a file of the Program. The answer is then `moved` when
+   * the disk holds another text than the one the Program was parsed from.
    *
    * @default false
    */

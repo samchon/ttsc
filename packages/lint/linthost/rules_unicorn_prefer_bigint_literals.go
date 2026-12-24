@@ -24,7 +24,7 @@ func (unicornPreferBigintLiterals) Visits() []shimast.Kind {
 }
 func (unicornPreferBigintLiterals) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if call == nil || identifierText(call.Expression) != "BigInt" {
+  if call == nil || readsGlobal(ctx, call.Expression, "BigInt") == "" {
     return
   }
   if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {

@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -54,14 +53,14 @@ export async function test_watch_first_report_preserves_pending_project_edits():
     );
     try {
       topology.refresh(false, undefined, "reportFollows");
-      await settleWatchEvents();
+      await topology.whenIdle();
       topology.setProjectInputs({
         root,
         files: [source, data],
         globs: [],
         reloadFiles: edit === "reload" ? [source] : [],
       });
-      await settleWatchEvents();
+      await topology.whenIdle();
       const file = editSource ? source : data;
       fs.writeFileSync(file, "after");
       // Place the read on either side of the source timestamp slack.
@@ -71,14 +70,14 @@ export async function test_watch_first_report_preserves_pending_project_edits():
         undefined,
         Date.now() + (editSource ? -5000 : 5000),
       );
-      await settleWatchEvents();
+      await topology.whenIdle();
       const expected = [
         { kind: edit === "reload" ? "config" : "project", path: file },
       ];
       assert.deepEqual(changes, editSource ? expected : []);
       for (let delivery = 0; delivery < 2; delivery++) {
         deliverWatchEvent(recorder.watchers, file, "change");
-        await settleWatchEvents();
+        await topology.whenIdle();
         assert.deepEqual(changes, expected);
       }
     } finally {

@@ -15,46 +15,12 @@ import (
   "golang.org/x/sys/windows"
 )
 
-// windowsTarget retains the original process and primary-thread handles from
-// suspended creation. The outer owner receives its PID before RUN permits any
-// target code or output, and native waiting never substitutes a reused PID.
-// Only duplicated standard handles are inherited; no broker, shell or global
-// process/thread enumeration participates in execution.
-//
-// CreateProcess returns both original handles atomically. CREATE_SUSPENDED
-// places PID publication before execution; ResumeThread uses the original
-// primary-thread handle and requires exactly one suspended count. The outer
-// Job owns cancellation and retires suspended or running targets after any
-// handshake failure.
-//
-// The owner preserves the selected executable, argv0, verbatim argument policy,
-// UTF-16 environment and cwd. Encoding is linear in command and environment
-// bytes. Three duplicated descriptors and one attribute list have fixed size
-// and are released after creation on every path. Each invocation owns its
-// command effects and identity independently. The inner retains the original
-// process/thread handles until target wait and result publication or inner exit.
-type windowsTarget struct{ info windows.ProcessInformation }
-
-// windowsStarted binds admission to the original suspended process. The inner
-// holds its creation handles until RUN or helper exit; the outer acquires and
-// validates its own non-inheritable wait handle before authorizing execution.
-type windowsStarted struct {
-  Version int    `json:"version"`
-  Pid     uint32 `json:"pid"`
-  Created uint64 `json:"created"`
-}
-
-func (owner *windowsTarget) started() (windowsStarted, error) {
-  created, err := windowsProcessCreation(owner.info.Process)
-  return windowsStarted{Version: 1, Pid: owner.info.ProcessId, Created: created}, err
-}
-
 // retainWindowsTarget runs while the inner still holds the suspended original.
 // PID is only an enrollment coordinate: creation and job membership must match,
 // and subsequent retirement waits use this retained object without a lookup.
 // Failure closes the newly acquired handle and never authorizes RUN.
-func retainWindowsTarget(started windowsStarted, job windows.Handle) (windows.Handle, error) {
-  if started.Version != 1 || started.Pid == 0 || started.Created == 0 || job == 0 || job == windows.InvalidHandle {
+func retainWindowsTarget(started startedTarget, job windows.Handle) (windows.Handle, error) {
+  if !started.valid() || job == 0 || job == windows.InvalidHandle {
     return 0, fmt.Errorf("invalid suspended target identity or job")
   }
   handle, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, started.Pid)
@@ -66,12 +32,11 @@ func retainWindowsTarget(started windowsStarted, job windows.Handle) (windows.Ha
   var member int32
   isProcessInJob := windows.NewLazySystemDLL("kernel32.dll").NewProc("IsProcessInJob")
   ok, _, membershipErr := isProcessInJob.Call(uintptr(handle), uintptr(job), uintptr(unsafe.Pointer(&member)))
-  if identityErr != nil || creationErr != nil || pid != started.Pid || created != started.Created || ok == 0 || member == 0 {
-    err = errors.Join(identityErr, creationErr)
-    if ok == 0 {
-      err = errors.Join(err, membershipErr)
-    }
-    return 0, errors.Join(fmt.Errorf("suspended target identity or job membership differs: %v", err), windows.CloseHandle(handle))
+  if ok != 0 {
+    membershipErr = nil
+  }
+  if err := started.admit(observedTarget{pid: pid, created: created, member: member != 0, err: errors.Join(identityErr, creationErr, membershipErr)}); err != nil {
+    return 0, errors.Join(err, windows.CloseHandle(handle))
   }
   return handle, nil
 }
@@ -96,34 +61,70 @@ func waitWindowsTarget(handle windows.Handle, milliseconds uint32) error {
   return nil
 }
 
-func startWindowsTarget(req request, input *os.File) (*windowsTarget, error) {
+// windowsLaunch is the text that CreateProcess receives for a request.
+type windowsLaunch struct {
+  application string
+  commandLine string
+  environment []string
+}
+
+// newWindowsLaunch preserves the selected executable, argv0, the verbatim
+// argument policy and the environment. The inner already runs in req.Cwd, which
+// matches exec.Cmd's relative executable authority before CreateProcess performs
+// its own child-directory change.
+func newWindowsLaunch(req request) (windowsLaunch, error) {
   selected := exec.Command(req.Command, req.Args...)
   if selected.Err != nil {
-    return nil, selected.Err
+    return windowsLaunch{}, selected.Err
   }
   selected.Env = environment(req.Env)
+  executable, err := filepath.Abs(selected.Path)
+  if err != nil {
+    return windowsLaunch{}, err
+  }
   argv := append([]string{req.Command}, req.Args...)
   if req.Argv0 != nil {
     argv[0] = *req.Argv0
   }
-  // The inner already runs in req.Cwd, matching exec.Cmd's relative executable
-  // authority before CreateProcess performs its own child-directory change.
-  executable, err := filepath.Abs(selected.Path)
-  if err != nil {
-    return nil, err
-  }
-  application, err := windows.UTF16PtrFromString(executable)
-  if err != nil {
-    return nil, err
-  }
-  encodedArgs := make([]string, len(argv))
   for i, arg := range argv {
-    encodedArgs[i] = windows.EscapeArg(arg)
+    if i == 0 || !req.WindowsVerbatimArguments {
+      argv[i] = windows.EscapeArg(arg)
+    }
   }
-  if req.WindowsVerbatimArguments {
-    copy(encodedArgs[1:], req.Args)
+  return windowsLaunch{application: executable, commandLine: strings.Join(argv, " "), environment: selected.Environ()}, nil
+}
+
+// environmentBlock ends every entry and the whole block with a zero; an empty
+// block still holds two.
+func environmentBlock(entries []string) ([]uint16, error) {
+  var block []uint16
+  for _, entry := range entries {
+    encoded, err := windows.UTF16FromString(entry)
+    if err != nil {
+      return nil, err
+    }
+    block = append(block, encoded...)
   }
-  commandLine, err := windows.UTF16PtrFromString(strings.Join(encodedArgs, " "))
+  if len(block) == 0 {
+    block = append(block, 0)
+  }
+  return append(block, 0), nil
+}
+
+// startWindowsTarget creates the target suspended and keeps its original process
+// and primary-thread handles, so publication and waiting never look up a reused
+// PID. Only the duplicated standard handles are inherited, and they are released
+// after creation on every path; no broker or shell takes part.
+func startWindowsTarget(req request, input *os.File) (*suspendedTarget, error) {
+  launch, err := newWindowsLaunch(req)
+  if err != nil {
+    return nil, err
+  }
+  application, err := windows.UTF16PtrFromString(launch.application)
+  if err != nil {
+    return nil, err
+  }
+  commandLine, err := windows.UTF16PtrFromString(launch.commandLine)
   if err != nil {
     return nil, err
   }
@@ -131,17 +132,9 @@ func startWindowsTarget(req request, input *os.File) (*windowsTarget, error) {
   if err != nil {
     return nil, err
   }
-  var environmentBlock []uint16
-  for _, entry := range selected.Environ() {
-    encoded, err := windows.UTF16FromString(entry)
-    if err != nil {
-      return nil, err
-    }
-    environmentBlock = append(environmentBlock, encoded...)
-  }
-  environmentBlock = append(environmentBlock, 0)
-  if len(environmentBlock) == 1 {
-    environmentBlock = append(environmentBlock, 0)
+  environment, err := environmentBlock(launch.environment)
+  if err != nil {
+    return nil, err
   }
   handles := make([]windows.Handle, 3)
   defer func() {
@@ -168,44 +161,25 @@ func startWindowsTarget(req request, input *os.File) (*windowsTarget, error) {
   startup.Cb = uint32(unsafe.Sizeof(startup))
   startup.Flags = windows.STARTF_USESTDHANDLES
   startup.StdInput, startup.StdOutput, startup.StdErr = handles[0], handles[1], handles[2]
-  owner := &windowsTarget{}
-  err = windows.CreateProcess(application, commandLine, nil, nil, true, windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, &environmentBlock[0], cwd, &startup.StartupInfo, &owner.info)
+  var info windows.ProcessInformation
+  err = windows.CreateProcess(application, commandLine, nil, nil, true, windows.CREATE_SUSPENDED|windows.CREATE_UNICODE_ENVIRONMENT|windows.EXTENDED_STARTUPINFO_PRESENT, &environment[0], cwd, &startup.StartupInfo, &info)
   runtime.KeepAlive(handles)
-  runtime.KeepAlive(environmentBlock)
+  runtime.KeepAlive(environment)
   if err != nil {
     return nil, err
   }
-  return owner, nil
-}
-
-func (owner *windowsTarget) resume() error {
-  count, err := windows.ResumeThread(owner.info.Thread)
-  if err != nil {
-    return err
-  }
-  if count != 1 {
-    return fmt.Errorf("source target primary thread had unexpected suspend count %d", count)
-  }
-  return nil
-}
-
-func (owner *windowsTarget) wait() result {
-  value := result{Version: 1, Pid: int(owner.info.ProcessId)}
-  if err := waitWindowsTarget(owner.info.Process, windows.INFINITE); err != nil {
-    value.Error = &processError{Code: "EPROCESS", Message: err.Error()}
-    return value
-  }
-  value.Cleanup.DirectChildJoined = true
-  var code uint32
-  if err := windows.GetExitCodeProcess(owner.info.Process, &code); err != nil {
-    value.Error = &processError{Code: "EPROCESS", Message: err.Error()}
-    return value
-  }
-  status := int(code)
-  value.Status = &status
-  return value
-}
-
-func (owner *windowsTarget) close() error {
-  return errors.Join(windows.CloseHandle(owner.info.Thread), windows.CloseHandle(owner.info.Process))
+  return &suspendedTarget{
+    pid:     int(info.ProcessId),
+    created: func() (uint64, error) { return windowsProcessCreation(info.Process) },
+    resume:  func() (uint32, error) { return windows.ResumeThread(info.Thread) },
+    wait:    func() error { return waitWindowsTarget(info.Process, windows.INFINITE) },
+    exitCode: func() (uint32, error) {
+      var code uint32
+      err := windows.GetExitCodeProcess(info.Process, &code)
+      return code, err
+    },
+    close: func() error {
+      return errors.Join(windows.CloseHandle(info.Thread), windows.CloseHandle(info.Process))
+    },
+  }, nil
 }

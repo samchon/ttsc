@@ -4,6 +4,7 @@ import { insideExcludedProjectDirectory } from "../transform/project/insideExclu
 import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolicy";
 import { isFile } from "./isFile";
 import { matchesProjectRootFile } from "./matchesProjectRootFile";
+import { policyUsesCaseSensitiveFileNames } from "./policyUsesCaseSensitiveFileNames";
 import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
 
 /**
@@ -20,6 +21,9 @@ import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
  * selected. When none does, the nearest config is kept and the module is left
  * to the host as before.
  *
+ * @param readers The config readers. A build pass supplies ones that answer
+ *   each config once (`TtscProjectRouting`), and Metro keeps what they
+ *   answered.
  * @returns The selected config, and every other config the search read on the
  *   way to it: the solutions it passed through, each project searched before it
  *   that declined the file, each of their `extends` ancestors, and each
@@ -68,6 +72,10 @@ import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
 export function selectReferencedProject(
   file: string,
   nearest: string,
+  readers: {
+    isFile?: typeof isFile;
+    readEntry?: typeof readProjectSelectionEntry;
+  } = {},
 ): { consulted: string[]; tsconfig: string } {
   const visited = new Set<string>();
   const consulted = new Set<string>();
@@ -78,11 +86,11 @@ export function selectReferencedProject(
     // A reference that names no readable config selects nothing: its policy
     // would be the permissive fallback, which admits every file. Its content
     // appearing would change that, so it is consulted all the same.
-    if (nested && !isFile(key)) {
+    if (nested && !(readers.isFile ?? isFile)(key)) {
       consulted.add(key);
       return undefined;
     }
-    const entry = readProjectSelectionEntry(key);
+    const entry = (readers.readEntry ?? readProjectSelectionEntry)(key);
     const selectable = !nested || entry.policy.rootFileSpecs !== undefined;
     if (selectable && containsRootFile(file, entry.policy)) return key;
     consulted.add(key);
@@ -120,7 +128,11 @@ function containsRootFile(
     specs.files.length !== 0 &&
     matchesProjectRootFile(
       file,
-      { ...policy, rootFileSpecs: { ...specs, include: [] } },
+      {
+        ...policy,
+        rootFileSpecs: { ...specs, include: [] },
+        useCaseSensitiveFileNames: policyUsesCaseSensitiveFileNames(policy),
+      },
       false,
     )
   );

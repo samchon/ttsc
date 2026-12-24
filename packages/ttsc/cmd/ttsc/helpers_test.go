@@ -7,6 +7,8 @@ import (
   "path/filepath"
   "testing"
   _ "unsafe"
+
+  _ "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // driverPluginRegistry aliases the driver's ordered test-visible registration slice.

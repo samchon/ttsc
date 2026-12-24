@@ -1,0 +1,480 @@
+// Writes `lib/pack.txt`, the text of every module in one file, `lib/pack.js`,
+// which loads the modules of the executable entries from it, and
+// `lib/contents.js`, which tells whether a separate file still holds the text
+// that was packed.
+//
+// A process that starts from the plain compiler output resolves, reads and
+// compiles about 300 small files before any work. The pack holds the same
+// modules without their documentation, so a start reads the entry and these
+// three. The text is no part of `lib/pack.js`: every thread would parse all of
+// it, and keep it in its heap, for the few modules it runs.
+//
+// Every separate module file stays, with its path and its content. Only the
+// entries change: their first line replaces `require` by the one of the pack.
+// A build by the plain compiler rewrites the entries, so it leaves no entry
+// that reads a pack older than its modules.
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const acorn = require("acorn");
+
+/** Files that a process or a worker thread starts from, below the package. */
+const ENTRIES = [
+  "lib/compiler/internal/ResidentCheckProcessHost.js",
+  "lib/compiler/internal/transformProjectWorker.js",
+  "lib/launcher/internal/runtimeDependencyPrebuild.js",
+  "lib/launcher/internal/runtimeHookPreload.js",
+  "lib/launcher/internal/runtimeOwnerPreload.js",
+  "lib/launcher/internal/watch/watchListingWorker.js",
+  "lib/launcher/internal/watch/watchSnapshotWorker.js",
+  "lib/launcher/internal/watch/watchTopologyWorker.js",
+  "lib/launcher/ttsc.js",
+  "lib/launcher/ttscserver.js",
+  "lib/launcher/ttsx.js",
+  "lib/plugin/internal/capabilityPluginWorker.js",
+  "lib/plugin/internal/source/pluginBuildEnvironmentWorker.js",
+  "lib/register.js",
+];
+
+/** CommonJS modules outside `lib` that its modules load by path. */
+const COMPANIONS = [
+  "driver/resolutioninputs/recorder.cjs",
+  "internal/pnpm-workspace.cjs",
+];
+
+const PACK = "lib/pack.js";
+const TEXT = "lib/pack.txt";
+const CONTENTS = "lib/contents.js";
+
+/** Tells who patches the installed package which copy runs. */
+const NOTICE = `// Generated. Do not patch this file. Patch the separate file of the module: it
+// runs in place of its copy in lib/pack.txt.
+`;
+
+/**
+ * Pack the built modules of `root` and point `entries` at the pack.
+ *
+ * @param {string} root Package directory.
+ * @param {readonly string[]} entries Files to start from, below `root`.
+ * @param {readonly string[]} companions Extra modules, below `root`.
+ */
+function pack(root, entries, companions) {
+  const directive = /^"use strict";/m;
+  for (const file of entries) {
+    const location = path.join(root, file);
+    const source = fs.readFileSync(location, "utf8");
+    if (!directive.test(source))
+      throw new Error(`${file} has no "use strict" directive to extend.`);
+    const relative = path.posix.relative(path.posix.dirname(file), PACK);
+    const specifier = relative.startsWith(".") ? relative : `./${relative}`;
+    // On the directive's own line, so every line keeps its number.
+    fs.writeFileSync(
+      location,
+      source.replace(
+        directive,
+        (text) => `${text} require = require("${specifier}")(__filename);`,
+      ),
+    );
+  }
+
+  const texts = [];
+  const ranges = {};
+  let length = 0;
+  const digests = {};
+  const modules = fs
+    .readdirSync(path.join(root, "lib"), { recursive: true })
+    .map((file) => `lib/${file.split(path.sep).join("/")}`)
+    .filter(
+      (file) => file.endsWith(".js") && file !== PACK && file !== CONTENTS,
+    )
+    .sort();
+  for (const file of [...modules, ...companions]) {
+    const bytes = fs.readFileSync(path.join(root, file));
+    digests[file] = crypto.createHash("sha256").update(bytes).digest("base64");
+    if (entries.includes(file)) continue;
+    const text = Buffer.from(strip(file, bytes.toString("utf8")));
+    texts.push(text);
+    ranges[file] = [length, (length += text.length)];
+  }
+
+  const packed = Buffer.concat([
+    Buffer.from(`${JSON.stringify(ranges)}\n`),
+    ...texts,
+  ]);
+  const digest = crypto.createHash("sha256").update(packed).digest("base64");
+  fs.writeFileSync(
+    path.join(root, TEXT),
+    Buffer.concat([packed, Buffer.from(digest)]),
+  );
+  const generate = (file, body, ...values) =>
+    fs.writeFileSync(
+      path.join(root, file),
+      `"use strict";\n${NOTICE}module.exports = (${body.toString()})(${["require", "module", ...values].join(", ")});\n`,
+    );
+  generate(PACK, load, JSON.stringify(digest));
+  generate(
+    CONTENTS,
+    contents,
+    JSON.stringify(digests, null, 1),
+    "Date.now",
+    "process.env.TTSC_CACHE_DIR",
+  );
+}
+
+/**
+ * Remove every comment that has its lines to itself, keeping the line breaks.
+ * The remaining code keeps its line and its column.
+ */
+function strip(file, source) {
+  const comments = [];
+  let previous = [];
+  acorn.parse(source, {
+    allowReturnOutsideFunction: true,
+    ecmaVersion: "latest",
+    onComment: (_block, _text, start, end) => comments.push({ start, end }),
+    onToken: (token) => {
+      // The pack compiles a module without a dynamic import callback.
+      if (
+        token.type === acorn.tokTypes.parenL &&
+        previous.at(-1) === acorn.tokTypes._import &&
+        previous.at(-2) !== acorn.tokTypes.dot
+      )
+        throw new Error(`${file} uses import(), which the pack cannot serve.`);
+      previous = [previous.at(-1), token.type];
+    },
+    sourceType: "script",
+  });
+  let output = "";
+  let position = 0;
+  for (const { start, end } of comments) {
+    const before = source.lastIndexOf("\n", start - 1) + 1;
+    const newline = source.indexOf("\n", end);
+    const after = newline === -1 ? source.length : newline;
+    // `position` can pass `before` only on a line that holds two comments.
+    if (
+      before < position ||
+      source.slice(before, start).trim() !== "" ||
+      source.slice(end, after).trim() !== ""
+    )
+      continue;
+    output += source.slice(position, before);
+    output += source.slice(start, end).replace(/[^\n]+/g, "");
+    position = after;
+  }
+  return output + source.slice(position);
+}
+
+/**
+ * Body of the pack. It is written there as text, so it uses only its arguments.
+ *
+ * It returns a function that gives the `require` of one module file. That
+ * `require` takes a packed module from the pack and leaves everything else to
+ * Node. Each packed module is an ordinary `Module` in `require.cache` under its
+ * real filename. A module already loaded from its file is therefore shared, and
+ * a later load of the file finds the packed one.
+ *
+ * The first line of `lib/pack.txt` tells where the text of each module begins
+ * and ends, in bytes behind that line. The file is read once, so the places and
+ * the texts are of one version, also when another one is installed under the
+ * running process. Its bytes stay outside the heap of V8, which gets only the
+ * text of the modules that run.
+ *
+ * A thread takes the bytes its creator has: they are shared memory in the
+ * environment data, which Node hands to every new thread (samchon/ttsc#2350).
+ * Their name holds `digest`, the content this `lib/pack.js` was written with, so
+ * a thread that starts after an update reads the file of its own version.
+ *
+ * During an update the file can still be the old one, or not be complete. It
+ * therefore ends with the digest of its content, which an installer writes last.
+ * Bytes without the expected end stay with the thread that read them. Hashing
+ * them instead would cost every start more than one comparison.
+ *
+ * WARNING (samchon/ttsc#2483): the pack is a copy, so an edit of a separate
+ * file by a patch tool or by hand did nothing. Each module therefore runs from
+ * its separate file when `contents` finds another text there.
+ */
+function load(native, owner, digest) {
+  const Module = native("node:module");
+  const path = native("node:path");
+  const vm = native("node:vm");
+  const threads = native("node:worker_threads");
+  const { edited } = native("./contents.js");
+  const root = path.dirname(path.dirname(owner.filename)) + path.sep;
+
+  /** Read the pack, and share a proven one with every thread started later. */
+  const read = () => {
+    const fs = native("node:fs");
+    const file = fs.openSync(path.join(root, "lib", "pack.txt"), "r");
+    try {
+      const memory = new SharedArrayBuffer(fs.fstatSync(file).size);
+      const bytes = Buffer.from(memory);
+      let offset = 0;
+      for (let count = -1; count !== 0; offset += count)
+        count = fs.readSync(file, bytes, { offset });
+      if (bytes.subarray(-digest.length).toString("latin1") === digest)
+        threads.setEnvironmentData(name, memory);
+      return memory;
+    } finally {
+      fs.closeSync(file);
+    }
+  };
+  const name = `ttsc/pack:${digest}`;
+  const packed = Buffer.from(threads.getEnvironmentData(name) ?? read());
+  const line = packed.indexOf("\n");
+  const ranges = JSON.parse(packed.toString("utf8", 0, line));
+  const texts = packed.subarray(line + 1);
+  // Behind the load hooks of another preload, some Node releases give an
+  // imported module a `require` without its cache.
+  const cache = native.cache ?? Module.createRequire(owner.filename).cache;
+
+  /** Filename of the packed module that `request` names, if it names one. */
+  const locate = (directory, request) => {
+    if (typeof request !== "string") return undefined;
+    if (!path.isAbsolute(request) && !/^\.\.?[\\/]/.test(request))
+      return undefined;
+    const file = path.resolve(directory, request);
+    if (!file.startsWith(root)) return undefined;
+    const key = file.slice(root.length).split(path.sep).join("/");
+    for (const candidate of [key, `${key}.js`, `${key}/index.js`])
+      if (Object.hasOwn(ranges, candidate)) return path.join(root, candidate);
+    return undefined;
+  };
+
+  const evaluate = (filename) => {
+    const cached = cache[filename];
+    if (cached !== undefined) return cached.exports;
+    const key = filename.slice(root.length).split(path.sep).join("/");
+    // Node loads the edited file, and what that file requires, from the disk.
+    if (edited(key)) return native(filename);
+    const module = new Module(filename, owner);
+    module.filename = filename;
+    module.paths = owner.paths;
+    cache[filename] = module;
+    try {
+      vm.compileFunction(
+        texts.toString("utf8", ...ranges[key]),
+        ["exports", "require", "module", "__filename", "__dirname"],
+        { filename },
+      ).call(
+        module.exports,
+        module.exports,
+        requireFrom(filename),
+        module,
+        filename,
+        path.dirname(filename),
+      );
+      module.loaded = true;
+    } catch (error) {
+      delete cache[filename];
+      throw error;
+    }
+    return module.exports;
+  };
+
+  const requireFrom = (filename) => {
+    const directory = path.dirname(filename);
+    let own;
+    // A package name resolves alike from the whole package. A path does not,
+    // and a resolve hook must see it as written, with its real parent.
+    const outside = (request) =>
+      /^\.\.?(?:[\\/]|$)/.test(request)
+        ? (own ??= Module.createRequire(filename))
+        : native;
+    const require = (request) => {
+      const packed = locate(directory, request);
+      return packed === undefined
+        ? outside(request)(request)
+        : evaluate(packed);
+    };
+    require.resolve = (request, options) =>
+      (options === undefined ? locate(directory, request) : undefined) ??
+      outside(request).resolve(request, options);
+    require.resolve.paths = (request) =>
+      outside(request).resolve.paths(request);
+    require.cache = cache;
+    require.extensions = native.extensions;
+    require.main = native.main;
+    return require;
+  };
+  return requireFrom;
+}
+
+/**
+ * Body of `lib/contents.js`, written there as text like the pack.
+ *
+ * It answers from the content of the separate files alone. No mark of a patch
+ * tool and no time tells an edit: tools leave no common mark, and they write
+ * right behind the installer, often without changing the length of a file.
+ *
+ * WARNING (samchon/ttsc#2483): reading every file on every start would cost
+ * what the pack saves. A content is therefore kept with the size, the
+ * modification time and the change time of its file, and an unchanged file
+ * costs one `stat`. A program cannot set the change time. A file changed within
+ * the last two seconds could change again without moving it, so its content is
+ * not kept. FAT and exFAT have no change time, which reads there as zero or
+ * less, so nothing on them is kept either.
+ *
+ * The contents are kept in the `identities` part of the ttsc cache, whose
+ * collection and `ttsc clean` then cover them: the absolute `TTSC_CACHE_DIR`,
+ * or the default cache of the outermost `node_modules` that holds the package.
+ * Where nothing can be written, each process reads the files it asks about.
+ *
+ * Another version installed under a running process changes the separate files
+ * too. That is no edit of the code that runs, so the process keeps its packed
+ * modules: `edited` answers only while the installed `lib/contents.js` still
+ * holds the digests of this one.
+ *
+ * `label` names every edit together, for whoever stores what this code made. An
+ * added file runs only when an edited one loads it, so an unedited package
+ * never looks for one, and the label of an edited package covers each.
+ */
+function contents(native, owner, digests, now, configured) {
+  const fs = native("node:fs");
+  const path = native("node:path");
+  const root = path.dirname(path.dirname(owner.filename));
+  const hash = () => native("node:crypto").createHash("sha256");
+
+  const parts = root.split(path.sep);
+  const outermost = parts.indexOf("node_modules");
+  const modules =
+    outermost === -1
+      ? path.join(root, "node_modules")
+      : parts.slice(0, outermost + 1).join(path.sep);
+  const cache = configured || path.join(modules, ".cache", "ttsc");
+  const identities = path.join(cache, "identities");
+  const name = path.relative(modules, root).replace(/[^\w.@+-]/g, "_");
+  const record = path.join(identities, `package.${name.slice(-120)}.json`);
+  const keepable = path.isAbsolute(cache);
+
+  let kept;
+  const keptFiles = () => {
+    if (!keepable) return {};
+    try {
+      const read = JSON.parse(fs.readFileSync(record, "utf8"));
+      return read.root === root ? { ...read.files } : {};
+    } catch {
+      return {};
+    }
+  };
+  let unkept = false;
+  const keep = () => {
+    if (!unkept || !keepable) return;
+    unkept = false;
+    // Creates no parent of its own, and follows no link below `node_modules`.
+    const directory = (location) => {
+      try {
+        fs.mkdirSync(location);
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error;
+      }
+      if (!fs.lstatSync(location).isDirectory())
+        throw new Error(`${location} is no directory.`);
+    };
+    const staged = `${record}.${process.pid}-${Math.random()}.tmp`;
+    try {
+      if (!configured) {
+        directory(path.dirname(cache));
+        directory(cache);
+        // The mark by which `SourceBuildCacheLayout` knows a default cache.
+        try {
+          fs.writeFileSync(path.join(cache, ".workspace-root"), "1\n", {
+            flag: "wx",
+          });
+        } catch (error) {
+          if (error.code !== "EEXIST") throw error;
+        }
+      }
+      directory(identities);
+      fs.writeFileSync(staged, JSON.stringify({ root, files: kept }), {
+        flag: "wx",
+      });
+      fs.renameSync(staged, record);
+    } catch {
+      // The next process reads the files again.
+      try {
+        fs.rmSync(staged, { force: true });
+      } catch {}
+    }
+  };
+
+  const known = new Map();
+  /** Digest of a separate file; undefined for one that is gone. */
+  const digestOf = (key) => {
+    if (known.has(key)) return known.get(key);
+    const file = path.join(root, key);
+    const stat = fs.statSync(file, { throwIfNoEntry: false });
+    let digest;
+    if (stat !== undefined) {
+      const stamp = `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+      kept ??= keptFiles();
+      if (kept[key]?.[0] === stamp) digest = kept[key][1];
+      else {
+        digest = hash().update(fs.readFileSync(file)).digest("base64");
+        if (stat.ctimeMs > 0 && now() - stat.ctimeMs > 2_000) {
+          kept[key] = [stamp, digest];
+          unkept = true;
+        }
+      }
+    }
+    known.set(key, digest);
+    return digest;
+  };
+  const isEdited = (key) => ![undefined, digests[key]].includes(digestOf(key));
+  /** Whether the package on the disk is still the one this process runs. */
+  const installed = () => {
+    try {
+      return fs
+        .readFileSync(owner.filename, "utf8")
+        .includes(JSON.stringify(digests, null, 1));
+    } catch {
+      return false;
+    }
+  };
+  const edits = () => {
+    const keys = Object.keys(digests).filter(isEdited);
+    keep();
+    return keys;
+  };
+  /** Files that a module can load and that did not exist when it was packed. */
+  const additions = () =>
+    ["driver", "internal", "lib"]
+      .filter((folder) => fs.existsSync(path.join(root, folder)))
+      .flatMap((folder) =>
+        fs
+          .readdirSync(path.join(root, folder), { recursive: true })
+          .map((file) => `${folder}/${file.split(path.sep).join("/")}`),
+      )
+      .filter(
+        (key) =>
+          /\.(?:[cm]?js|json)$/.test(key) &&
+          !["lib/contents.js", "lib/pack.js"].includes(key) &&
+          !Object.hasOwn(digests, key),
+      )
+      .sort();
+
+  return {
+    /** Whether a separate file of this version lost the packed text. */
+    edited: (key) => {
+      const answer = isEdited(key) && installed();
+      // One write then serves every module of the later starts.
+      if (unkept && keepable) edits();
+      return answer;
+    },
+    /** Digest of all edits together; undefined without one. */
+    label: () => {
+      const keys = edits();
+      if (keys.length === 0) return undefined;
+      const all = hash();
+      for (const key of [...keys, ...additions()])
+        all.update(`${key}\0${digestOf(key)}\0`);
+      keep();
+      return all.digest("hex");
+    },
+  };
+}
+
+module.exports = { ENTRIES, contents, pack };
+
+if (require.main === module)
+  pack(path.resolve(__dirname, ".."), ENTRIES, COMPANIONS);

@@ -7,7 +7,9 @@ import type { HostWatchBridge } from "./HostWatchBridge";
 import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
 import { fallbackRecordStorage } from "./fallbackRecordStorage";
 import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
+import { projectSignals } from "./projectSignals";
 import { refreshProjectRecordFile } from "./refreshProjectRecordFile";
+import { shareInputProofs } from "./shareInputProofs";
 
 /**
  * Prove every project record below a host's tool directory against the disk
@@ -55,9 +57,10 @@ import { refreshProjectRecordFile } from "./refreshProjectRecordFile";
  *   selected record names rather than only the current options' project.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Host restore/start owners coordinate project-granularity refresh rather
- *   than per-module replay. This inventory has no cross-call verdict memo;
+ *   than per-module replay. Records that expect the same state of one input
+ *   share its comparison within this synchronous call. No verdict crosses calls;
  *   the supplied bridge owns later qualified observer sharing.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This synchronous inventory retains only a call-local name array; the bridge and per-record refresh own transferred registrations and record deletion.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This synchronous inventory retains only a call-local name array and verdict map; the bridge and per-record refresh own transferred registrations and record deletion.
  */
 export function refreshProjectRecordFiles(
   toolDirectory: string,
@@ -97,6 +100,20 @@ export function refreshProjectRecordFiles(
       records.some((file) => !privateProjectRecordAvailable(file)))
   )
     throw unsafe();
+  // A signal without its record has no state to prove, while a host may still
+  // restore modules that depend on it.
+  const recorded = new Set(records);
+  for (const name of names) {
+    const signal = path.join(directory, name);
+    const record = projectSignals.recordOf(signal);
+    if (record === undefined || recorded.has(record)) continue;
+    try {
+      projectSignals.move(signal, privateStorage);
+    } catch (error) {
+      if (privateStorage) throw error;
+    }
+  }
+  const holds = shareInputProofs();
   for (const file of records) {
     refreshProjectRecordFile(
       file,
@@ -106,6 +123,7 @@ export function refreshProjectRecordFiles(
       privateStorage,
       privateStorage,
       true,
+      holds,
     );
   }
 }

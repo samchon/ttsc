@@ -1,0 +1,320 @@
+{
+  "transform": {
+    "dependencies": { "src/main.ts": ["src/consulted.d.ts"] },
+    "dependenciesComplete": ["src/main.ts"],
+    "diagnostics": [
+      {
+        "file": "/project/src/main.ts",
+        "category": "warning",
+        "code": 2322,
+        "start": 13,
+        "length": 5,
+        "line": 2,
+        "character": 3,
+        "messageText": "Type 'string' is not assignable to type 'number'."
+      }
+    ],
+    "graph": {
+      "compilationSnapshot": "generation-1",
+      "membership": {
+        "inputExtensions": [".ts", ".vue"],
+        "outDir": "/project/lib",
+        "declarationDir": "/project/types"
+      },
+      "contentMapperInputs": ["/project/mapper.cjs"],
+      "edges": { "src/main.ts": ["src/type.ts"], "src/type.ts": [] },
+      "globals": ["src/ambient.d.ts"],
+      "configs": ["tsconfig.json"],
+      "candidates": { "src/main.ts": ["src/type.tsx", "src/type.d.ts"] },
+      "resolutionInputs": ["package.json"],
+      "inputObservations": {
+        "src": {
+          "accessibleEntries": { "directories": ["nested"], "files": ["main.ts"] },
+          "directoryExists": true,
+          "fileExists": false,
+          "stat": "directory"
+        },
+        "src/main.ts": {
+          "directoryExists": false,
+          "fileExists": true,
+          "nativePredicates": [
+            {
+              "version": 1,
+              "kind": "optional-file",
+              "digest": "1111111111111111111111111111111111111111111111111111111111111111",
+              "identityStable": true,
+              "realpath": "/store/src/main.ts",
+              "scope": "watch"
+            }
+          ],
+          "readFile": {
+            "ok": true,
+            "hash": "2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "realpath": { "ok": true, "path": "/store/src/main.ts" },
+          "stat": "file"
+        }
+      },
+      "inputHashes": {
+        "src/main.ts": "3333333333333333333333333333333333333333333333333333333333333333",
+        "src/type.tsx": null
+      },
+      "inputRealpaths": { "src/main.ts": "/store/src/main.ts", "src/type.tsx": null },
+      "inputProofFailures": { "src/moved.ts": "content-unavailable" },
+      "useCaseSensitiveFileNames": true
+    },
+    "hostInputs": ["/project/plugin.json", "/project/missing.json"],
+    "hostInputHashes": {
+      "/project/plugin.json": "4444444444444444444444444444444444444444444444444444444444444444",
+      "/project/missing.json": null
+    },
+    "hostInputRealpaths": {
+      "/project/plugin.json": "/store/plugin.json",
+      "/project/missing.json": null
+    },
+    "environmentInputs": { "MODE": "test", "UNSET": null },
+    "observationsComplete": false,
+    "delta": {
+      "base": "generation-0",
+      "removed": { "typescript": ["src/gone.ts"] },
+      "same": ["src/type.ts"]
+    },
+    "sourceMaps": {
+      "src/main.ts": {
+        "version": 3,
+        "file": "main.ts",
+        "sources": ["main.ts"],
+        "sourcesContent": ["const value = 1;\n"],
+        "names": [],
+        "mappings": "AAAA"
+      }
+    },
+    "typescript": { "src/main.ts": "export const value = 1;\n" }
+  },
+  "check": {
+    "workspaceOwner": "/project/lint.config.ts",
+    "workspaceConfigs": ["/project/tsconfig.json", "/project/packages/a/tsconfig.json"],
+    "workspaceInputs": { "/project/packages": "directory", "/project/none": "missing" },
+    "graph": {
+      "compilationSnapshot": "generation-2",
+      "membership": {
+        "inputExtensions": [".ts"],
+        "outDir": "/project/lib",
+        "declarationDir": "/project/types"
+      },
+      "contentMapperInputs": ["/project/mapper.cjs"],
+      "edges": { "src/main.ts": ["src/type.ts"] },
+      "globals": ["src/ambient.d.ts"],
+      "configs": ["tsconfig.json"],
+      "candidates": { "src/main.ts": ["src/type.tsx"] },
+      "resolutionInputs": ["package.json"],
+      "inputObservations": { "src/type.tsx": { "fileExists": false } },
+      "inputHashes": {
+        "src/main.ts": "5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "inputRealpaths": { "src/main.ts": "/store/src/main.ts" },
+      "inputProofFailures": { "src/moved.ts": "content-unavailable" },
+      "useCaseSensitiveFileNames": true
+    },
+    "hostInputs": ["/project/plugin.json", "/project/missing.json"],
+    "hostInputHashes": {
+      "/project/plugin.json": "6666666666666666666666666666666666666666666666666666666666666666",
+      "/project/missing.json": null
+    },
+    "hostInputRealpaths": {
+      "/project/plugin.json": "/store/plugin.json",
+      "/project/missing.json": null
+    },
+    "environmentInputs": { "MODE": "test", "UNSET": null },
+    "observationsComplete": false,
+    "compilerObservations": {
+      "/project/src": {
+        "accessibleEntries": { "directories": ["nested"], "files": ["main.ts"] },
+        "stat": "directory"
+      },
+      "/project/src/main.ts": {
+        "directoryExists": false,
+        "nativePredicates": [
+          {
+            "version": 1,
+            "kind": "entry",
+            "digest": "9999999999999999999999999999999999999999999999999999999999999999",
+            "identityStable": true,
+            "realpath": "/store/src/main.ts",
+            "scope": "watch"
+          }
+        ],
+        "readFile": {
+          "ok": true,
+          "hash": "5555555555555555555555555555555555555555555555555555555555555555"
+        },
+        "realpath": { "ok": true, "path": "/store/src/main.ts" }
+      }
+    },
+    "compilerObservationsComplete": true,
+    "checkedFiles": 3,
+    "lintedFiles": 2
+  },
+  "compile": {
+    "diagnostics": [
+      {
+        "file": "/project/src/main.ts",
+        "category": "error",
+        "code": 2322,
+        "start": 13,
+        "length": 5,
+        "line": 2,
+        "character": 3,
+        "messageText": "Type 'string' is not assignable to type 'number'."
+      }
+    ],
+    "output": { "lib/main.js": "export const value = 1;\n" },
+    "emittedSources": { "/project/lib/main.js": ["/project/src/main.ts"] },
+    "observations": {
+      "/project/src": {
+        "accessibleEntries": { "directories": ["nested"], "files": ["main.ts"] },
+        "stat": "directory"
+      },
+      "/project/src/main.ts": {
+        "directoryExists": false,
+        "fileExists": true,
+        "nativePredicates": [
+          {
+            "version": 1,
+            "kind": "file",
+            "digest": "7777777777777777777777777777777777777777777777777777777777777777",
+            "identityStable": true,
+            "realpath": "/store/src/main.ts",
+            "scope": "cache"
+          }
+        ],
+        "readFile": {
+          "ok": true,
+          "hash": "8888888888888888888888888888888888888888888888888888888888888888"
+        },
+        "realpath": { "ok": true, "path": "/store/src/main.ts" }
+      }
+    },
+    "observationsComplete": true,
+    "programFiles": ["/project/src/main.ts"],
+    "checkedFiles": 1
+  },
+  "serveRequest": {
+    "nonce": "nonce-1",
+    "args": ["--cwd=/project"],
+    "environment": { "TEMP": "/project/tmp", "TMP": null },
+    "project": "/project/tsconfig.json",
+    "cwd": "/project",
+    "release": ["/project/other.json"],
+    "generation": "generation-1",
+    "programGeneration": "generation-0",
+    "changed": ["/project/src/main.ts"],
+    "external": ["/project/tsconfig.json"],
+    "invalidate": true,
+    "complete": true,
+    "wholeGraph": true,
+    "publishSnapshot": false
+  },
+  "serveReply": {
+    "ttscTransformServe": "nonce-1",
+    "status": 2,
+    "generation": "generation-2",
+    "telemetry": {
+      "programLoads": 1,
+      "programUpdates": 2,
+      "sourceReads": 3,
+      "resolutionReplays": 4,
+      "prints": 5,
+      "snapshotWrites": 6,
+      "checkedFiles": 7,
+      "parsedFiles": 8
+    }
+  },
+  "languageServer": {
+    "initialProjectInputs": {
+      "/store/lint-host\u00001": {
+        "root": "/project",
+        "files": ["/project/lint.config.ts"],
+        "globs": ["/project/rules/**"],
+        "reloadFiles": ["/project/tsconfig.json"],
+        "reloadDirectories": ["/project"],
+        "reloadDirectoryEntries": { "/project": ["package.json"] },
+        "reloadFileDigests": {
+          "/project/tsconfig.json": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "reloadDirectoryDigests": {
+          "/project": "2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      }
+    },
+    "plugins": [{ "config": { "transform": "lint" }, "name": "lint", "stage": "check" }],
+    "lspPlugins": [
+      {
+        "binary": "/store/lint-host",
+        "initialProjectInputKey": "/store/lint-host\u00001",
+        "name": "lint",
+        "projectDiagnostics": true,
+        "projectInputs": true,
+        "projectContextArgs": true,
+        "stage": "check"
+      },
+      {
+        "binary": "/store/other-host",
+        "initialProjectInputs": { "root": "/project", "files": [], "globs": [] }
+      }
+    ],
+    "projectContext": { "physicalProjectRoot": "/project" },
+    "selectionInputs": {
+      "descriptorFiles": {
+        "/project": {
+          "package.json": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      },
+      "discoveryManifests": ["/project/package.json"],
+      "discoveryManifestMembers": ["dependencies"],
+      "rawDescriptorFiles": {
+        "L3Byb2plY3Qv/w==": "4444444444444444444444444444444444444444444444444444444444444444"
+      },
+      "workspaceFiles": [
+        {
+          "path": "L3Byb2plY3QvZ28ud29yaw==",
+          "kind": "stat",
+          "mode": 33188,
+          "modified": "1",
+          "size": "2",
+          "changed": "3",
+          "device": "4",
+          "inode": "5"
+        },
+        {
+          "path": "L3Byb2plY3Q=",
+          "kind": "directory",
+          "mode": 16877,
+          "owner": "6",
+          "group": "7",
+          "physical": "L3Byb2plY3Q="
+        },
+        {
+          "path": "L3Byb2plY3QvbGluaw==",
+          "kind": "link",
+          "mode": 41471,
+          "target": "L3Byb2plY3Q="
+        }
+      ],
+      "compilerFiles": [
+        {
+          "path": "L3Byb2plY3Qvbm9kZV9tb2R1bGVzL3R5cGVzY3JpcHQvcGFja2FnZS5qc29u",
+          "kind": "stat"
+        }
+      ],
+      "sourceFiles": {
+        "/project/rules": {
+          "rule.go": "5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      },
+      "omittedNames": ["go.work"],
+      "omittedSuffixes": ["~"],
+      "prunedDirectoryNames": ["node_modules"]
+    }
+  }
+}

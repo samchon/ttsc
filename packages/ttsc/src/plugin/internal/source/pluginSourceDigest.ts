@@ -3,13 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
+import { hashPluginSourceFile } from "./hashPluginSourceFile";
 
 /**
  * The files of one plugin source directory as a plugin build reads them: a
  * SHA-256 over the relative path and bytes of every file the build keys its
- * binary on (`collectPluginSourceFiles`), in sorted order. Each JSON header
- * gives the relative path and exact following byte length, so file contents
- * cannot imitate another file's boundary.
+ * binary on (`collectPluginSourceFiles`), in sorted order, each framed by
+ * `hashPluginSourceFile`.
  *
  * A plugin's binary is keyed on these files. Its transform output can also
  * depend on runtime inputs that the owning producer must report; this digest
@@ -45,11 +45,11 @@ import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
  */
 export function pluginSourceDigest(directory: string): string {
   const hash = crypto.createHash("sha256");
-  for (const file of collectPluginSourceFiles(directory)) {
-    const relative = path.relative(directory, file).split(path.sep).join("/");
-    const contents = fs.readFileSync(file);
-    hash.update(JSON.stringify([relative, contents.length]));
-    hash.update(contents);
-  }
+  for (const file of collectPluginSourceFiles(directory))
+    hashPluginSourceFile(
+      hash,
+      path.relative(directory, file),
+      fs.readFileSync(file),
+    );
   return hash.digest("hex");
 }

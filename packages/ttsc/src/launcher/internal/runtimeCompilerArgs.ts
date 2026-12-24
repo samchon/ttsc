@@ -61,16 +61,15 @@ export function runtimeCompilerArgs(
   // Preserve the original compiler's diagnostic when its arguments are invalid.
   if (option === null) return [...passthrough];
   const args = [...passthrough];
-  const target = option("target", ["t"]);
-  if (typeof target === "string" && target.toLowerCase() === "esnext") {
+  // The reader gives enum values in lower case and booleans as booleans.
+  if (option("target") === "esnext") {
     args.push("--target", "es2025");
-    const module = option("module", ["m"]);
-    if (module == null || String(module).toLowerCase() === "none") {
+    const module = option("module");
+    if (module == null || module === "none") {
       // GetEmitModuleKind derives ESNext from the original target.
       args.push("--module", "esnext");
     }
-    const noLib = option("noLib");
-    if (option("lib") == null && noLib !== true && noLib !== "true") {
+    if (option("lib") == null && option("noLib") !== true) {
       // The references in TypeScript-Go's lib.esnext.full.d.ts. An explicit lib
       // (including []) or noLib keeps the user's exact library selection.
       args.push(
@@ -80,7 +79,8 @@ export function runtimeCompilerArgs(
     }
   }
   const jsx = option("jsx");
-  if (typeof jsx === "string" && PRESERVED_JSX.has(jsx.toLowerCase())) {
+  // These modes leave the syntax for a downstream tool.
+  if (jsx === "preserve" || jsx === "react-native") {
     // A project that preserves JSX hands it to another tool, and Node is not
     // that tool. The runtime build compiles it the way the compiler already
     // checks it. A `jsxImportSource` makes the checker read JSX as the automatic
@@ -106,7 +106,7 @@ export function runtimeCompilerArgs(
   // flag too. Explicit false operands clear the two native boolean assignments.
   args.push("--noEmit", "false", "--emitDeclarationOnly", "false");
   if (
-    enabled(option("allowImportingTsExtensions")) &&
+    option("allowImportingTsExtensions") === true &&
     option("rewriteRelativeImportExtensions") == null
   )
     args.push("--rewriteRelativeImportExtensions");
@@ -114,21 +114,7 @@ export function runtimeCompilerArgs(
   // of its outputs and emit time (samchon/ttsc#1859). A composite project
   // requires them, and `isolatedDeclarations` is a check the compiler only runs
   // while declarations are on, so both keep the project's own choice.
-  if (!enabled(option("composite")) && !enabled(option("isolatedDeclarations")))
+  if (option("composite") !== true && option("isolatedDeclarations") !== true)
     args.push("--declaration", "false", "--declarationMap", "false");
   return args;
 }
-
-/** A boolean compiler option read from an effective assignment. */
-function enabled(value: unknown): boolean {
-  return value === true || value === "true";
-}
-
-/**
- * JSX modes that leave the syntax in the output for a downstream tool. Node
- * cannot parse either, so a runtime build replaces them.
- */
-const PRESERVED_JSX: ReadonlySet<string> = new Set([
-  "preserve",
-  "react-native",
-]);

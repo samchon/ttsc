@@ -137,7 +137,7 @@ export const test_watch_topology_watches_reload_symlink_targets =
         ],
       ] as const) {
         try {
-          await waitForConfigChange(changes, label, stimulus);
+          await waitForConfigChange(topology, changes, label, stimulus);
         } catch (cause) {
           failures.push(new Error(label, { cause }));
         }
@@ -160,22 +160,19 @@ export const test_watch_topology_watches_reload_symlink_targets =
   };
 
 async function waitForConfigChange(
+  topology: WatchTopology,
   changes: WatchInputChange[],
   label: string,
   stimulus: () => void,
 ): Promise<void> {
   // Let any event still in flight from the previous phase land before the
   // ledger is cleared, so a late arrival cannot satisfy the next expectation.
-  await new Promise((resolve) => setTimeout(resolve, 250));
-  const deadline = Date.now() + 30_000;
+  await topology.whenIdle();
   changes.length = 0;
   stimulus();
-  while (!changes.some((change) => change.kind === "config")) {
-    if (Date.now() >= deadline) {
-      assert.fail(
-        `expected a cold config transition after a ${label}: ${JSON.stringify(changes)}`,
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+  await topology.whenIdle();
+  assert.ok(
+    changes.some((change) => change.kind === "config"),
+    `expected a cold config transition after a ${label}: ${JSON.stringify(changes)}`,
+  );
 }

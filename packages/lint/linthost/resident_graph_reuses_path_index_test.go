@@ -28,7 +28,7 @@ func TestResidentGraphReusesPathIndex(t *testing.T) {
     writeFile(t, path, "export const value = 1;")
   }
   writeFile(t, main, `import "./a"; import "./b";`)
-  p, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true})
+  p, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true})
   if err != nil || len(diagnostics) != 0 || p == nil {
     t.Fatalf("load: %v, diagnostics: %v", err, diagnostics)
   }

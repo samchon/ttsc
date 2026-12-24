@@ -7,6 +7,7 @@ import (
   "io"
   "os"
   "path/filepath"
+  "runtime"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -22,12 +23,16 @@ import (
 // hostOptions is the parsed form of the flags accepted by the subcommands
 // (check, build, transform, serve).
 type hostOptions struct {
-  cwd            string
-  emit           bool
-  noEmit         bool
-  sourceOnly     bool
-  outDir         string
-  pluginsJSON    string
+  cwd         string
+  emit        bool
+  noEmit      bool
+  sourceOnly  bool
+  outDir      string
+  pluginsJSON string
+  // linked holds the implementations of the manifest's entries in order. nil
+  // selects those registered in this process, whose manifest then also stands
+  // in the environment.
+  linked         []any
   quiet          bool
   tsconfig       string
   verbose        bool
@@ -60,6 +65,11 @@ type hostOptions struct {
 
   // failureInputs receives the loader's actual pre-Program recovery graph.
   failureInputs func(*driver.TransformGraph)
+  // failurePluginInputs receives what the plugins of such a load reported.
+  failurePluginInputs func(driver.PluginInputReports)
+  // loadFailure receives the error of such a load after it was printed. A load
+  // that ended with diagnostics returns them instead.
+  loadFailure func(error)
   // incrementalDiagnostics asks the load for driver.LoadProgramOptions'
   // IncrementalDiagnostics; resident check-serve sets it (#2011).
   incrementalDiagnostics bool
@@ -67,6 +77,8 @@ type hostOptions struct {
   // lendFrom is driver.LoadProgramOptions' LendFrom: resident check-serve's
   // dropped Program, whose unchanged files its reload takes.
   lendFrom *driver.Program
+  // readOnly is driver.LoadProgramOptions' ReadOnly; resident build-serve sets it.
+  readOnly bool
   // checkLinkedPluginsOnly restricts a resident check to the analysis hooks.
   checkLinkedPluginsOnly bool
   // parsedFiles is driver.LoadProgramOptions' ParsedFiles: the parse cache
@@ -169,20 +181,34 @@ func RunCheck(args []string) int {
 // @evidence contracts/performance.md#efficient-algorithms One admitted invocation loads and diagnoses a no-emit program and applies its linked hooks; argument/manifest parsing and delegated native project work depend on reached inputs. Optional publication collects that generation's host observations and encodes/writes their JSON, adding input/path/hash bytes and reporting costs; orchestration is not fixed work merely because it calls each phase once. Completion admission preserves streaming writes with constant delivery-tracking state, hashes the requested argv incrementally by its UTF-8 bytes and encodes one fixed-shape receipt containing only PID and digest.
 // @evidence contracts/performance.md#reuse-equivalent-work The loaded generation's latched hooks are used once instead of loading separate check and plugin programs. The acknowledgement reuses that generation's completed report rather than querying another Program.
 // @evidence contracts/performance.md#bound-retention-and-release-resources After flag admission one defer attempts requested observations before returning an acquired Program's checker lease on success, diagnostics or hook failure. Program graphs and temporary observation/JSON state lose local ownership after return; Close is not immediate destruction of all memory. Supplied streams and any written private artifact remain caller-owned, without an invocation-enforced byte cap. Delivery tracking and digest state remain invocation-local; the compact receipt transfers to the caller's stream without retaining the rendered diagnostic batch.
-func RunCheckWithIO(args []string, stdout, stderr io.Writer) (status int) {
+func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
+  return runCheck(args, nil, stdout, stderr)
+}
+
+// runCheck is RunCheckWithIO with the linked implementations as a value.
+func runCheck(args []string, linked []any, stdout, stderr io.Writer) (status int) {
   opts, ok := parseHostOptions("check", args, stdout, stderr)
   if !ok {
     return 2
   }
+  opts.linked = linked
   opts.noEmit = true
   var prog *driver.Program
   var recovery *driver.TransformGraph
+  var reports driver.PluginInputReports
   if opts.checkObservationsJSON != "" {
     opts.failureInputs = func(graph *driver.TransformGraph) { recovery = graph }
+    opts.failurePluginInputs = func(reported driver.PluginInputReports) { reports = reported }
   }
   defer func() {
     if opts.checkObservationsJSON != "" {
-      if err := driver.WriteCheckRecoveryObservationsJSON(opts.checkObservationsJSON, prog, recovery); err != nil {
+      var err error
+      if prog != nil {
+        err = driver.WriteCheckObservationsJSON(opts.checkObservationsJSON, prog)
+      } else {
+        err = driver.WriteFailedCheckObservationsJSON(opts.checkObservationsJSON, recovery, reports)
+      }
+      if err != nil {
         fmt.Fprintf(opts.stderr, "ttsc utility: check observations write failed: %v\n", err)
         if status == 0 {
           status = 3
@@ -248,8 +274,10 @@ func RunBuild(args []string) int {
 // proof. Callers own the artifact's removal.
 // A separately negotiated absolute emit-observations path receives this same
 // Program's compiler and native input witnesses before its checker lease closes,
-// including failing loaded builds. Unavailable optional observations withhold
-// reuse without changing the build status. They supply no authority by themselves.
+// including failing loaded builds. A load that ended without a Program names
+// what it and its plugins had read and stays marked incomplete. Unavailable
+// optional observations withhold reuse without changing the build status. They
+// supply no authority by themselves.
 // Program.Close returns its checker lease; it does not remove emitted files or
 // private metadata. Summary and diagnostic stream writes are best-effort here,
 // so a zero status does not certify delivery to the supplied io.Writer values.
@@ -269,23 +297,47 @@ func RunBuild(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work The same loaded compiler generation validates, emits and optionally publishes its input witnesses; linked program hooks remain latched rather than independently reexecuted for output files. Completed-generation reuse belongs to the caller. The acknowledgement reuses that generation's completed report rather than querying another Program.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Successful loading transfers one Program checker lease to a deferred Close on analysis-only, normal and failure returns. The final writer retains output-path decisions and maps awaiting their carrier without a byte cap, releases pending map entries as their carrier arrives, and reports unfinished pairs at emit completion. Facade graphs, provenance maps, writer closures and serialization buffers lose local ownership when the invocation ends; Close does not destroy all program memory, supplied-stream state or emitted disk artifacts. Callers own stream lifetime and metadata/output removal, with no invocation-enforced byte cap. Delivery tracking and digest state remain invocation-local; the compact receipt transfers to the caller's stream without retaining the rendered diagnostic batch.
 func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
+  return runBuild(args, nil, stdout, stderr)
+}
+
+// runBuild is RunBuildWithIO with the linked implementations as a value.
+func runBuild(args []string, linked []any, stdout, stderr io.Writer) int {
   opts, ok := parseHostOptions("build", args, stdout, stderr)
   if !ok {
     return 2
   }
+  opts.linked = linked
+  var prog *driver.Program
+  var recovery *driver.TransformGraph
+  var reports driver.PluginInputReports
+  if opts.emitObservationsJSON != "" {
+    // A watch asks for the document and follows the inputs it names, those of a
+    // failed load included (samchon/ttsc#2836). ttsx asks for it too, but keeps
+    // no build that wrote no provenance.
+    opts.failureInputs = func(graph *driver.TransformGraph) { recovery = graph }
+    opts.failurePluginInputs = func(reported driver.PluginInputReports) { reports = reported }
+  }
+  defer func() {
+    if opts.emitObservationsJSON != "" {
+      var err error
+      if prog != nil {
+        err = driver.WriteCheckObservationsJSON(opts.emitObservationsJSON, prog)
+      } else {
+        err = driver.WriteFailedCheckObservationsJSON(opts.emitObservationsJSON, recovery, reports)
+      }
+      if err != nil {
+        fmt.Fprintf(opts.stderr, "ttsc utility: emit observations write failed: %v\n", err)
+      }
+    }
+    if prog != nil {
+      _ = prog.Close()
+    }
+  }()
   prog, entries, diags, ok := loadUtilityProgramWithDiagnostics(opts)
   if !ok || prog == nil {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
     return 2
   }
-  defer prog.Close()
-  defer func() {
-    if opts.emitObservationsJSON != "" {
-      if err := driver.WriteCheckObservationsJSON(opts.emitObservationsJSON, prog); err != nil {
-        fmt.Fprintf(opts.stderr, "ttsc utility: emit observations write failed: %v\n", err)
-      }
-    }
-  }()
   if opts.noEmit {
     if status := reportAnalysisCheck(opts, prog, diags); status != 0 {
       return status
@@ -298,12 +350,18 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
     }
     return 0
   }
+  return emitProgram(opts, prog, len(entries), diags)
+}
+
+// emitProgram reports diags and emits prog as one build does. prog carries the
+// linked plugins the emit runs, entries of them.
+func emitProgram(opts hostOptions, prog *driver.Program, entries int, diags []driver.Diagnostic) int {
   writeProgramDiagnostics(opts, prog, diags)
   if opts.verbose {
     opts.quiet = false // --verbose overrides the default --quiet=true
   }
   if !opts.quiet {
-    fmt.Fprintf(opts.stdout, "// ttsc utility: plugins=%d emit=%v\n", len(entries), !opts.noEmit)
+    fmt.Fprintf(opts.stdout, "// ttsc utility: plugins=%d emit=%v\n", entries, !opts.noEmit)
   }
   writeFile, finishPreamble := makeSourcePreambleWriteFile(prog)
   var snapshot func() map[string][]string
@@ -315,23 +373,9 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
       return 3
     }
   }
-  emittedFiles := map[string]struct{}{}
-  finalWriteFile := writeFile
-  eDiags, err := prog.EmitWithPluginTransformers(nil, func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
-    var err error
-    if finalWriteFile != nil {
-      err = finalWriteFile(fileName, text, data)
-    } else {
-      err = driver.DefaultWriteFile(string(fileName), text)
-    }
-    if err == nil && (data == nil || !data.SkippedDtsWrite) {
-      emittedFiles[string(fileName)] = struct{}{}
-    }
-    return err
+  emitted, eDiags, err := emitOutputs(writeFile, finishPreamble, func(write shimcompiler.WriteFile) ([]driver.Diagnostic, error) {
+    return prog.EmitWithPluginTransformers(nil, write)
   })
-  if finishErr := finishPreamble(); err == nil {
-    err = finishErr
-  }
   if err != nil && driver.CountErrors(eDiags) == 0 {
     fmt.Fprintf(opts.stderr, "ttsc utility: emit failed: %v\n", err)
     return 3
@@ -352,10 +396,33 @@ func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
     return 3
   }
   if !opts.quiet {
-    fmt.Fprintf(opts.stdout, "// ttsc utility: emitted=%d files\n", len(emittedFiles))
+    fmt.Fprintf(opts.stdout, "// ttsc utility: emitted=%d files\n", emitted)
     driver.WriteEnvironmentInputsSummary(opts.stdout, "// ttsc utility: ", prog)
   }
   return 0
+}
+
+// emitOutputs runs emit over write, or over the default writer when write is
+// nil, and then finish, which completes what write still holds. It counts the
+// distinct files that were written. The error of emit precedes that of finish.
+func emitOutputs(write shimcompiler.WriteFile, finish func() error, emit func(shimcompiler.WriteFile) ([]driver.Diagnostic, error)) (int, []driver.Diagnostic, error) {
+  emitted := map[string]struct{}{}
+  diags, err := emit(func(fileName shimtspath.RootedFilePath, text string, data *shimcompiler.WriteFileData) error {
+    var err error
+    if write != nil {
+      err = write(fileName, text, data)
+    } else {
+      err = driver.DefaultWriteFile(string(fileName), text)
+    }
+    if err == nil && (data == nil || !data.SkippedDtsWrite) {
+      emitted[string(fileName)] = struct{}{}
+    }
+    return err
+  })
+  if finishErr := finish(); err == nil {
+    err = finishErr
+  }
+  return len(emitted), diags, err
 }
 
 // writeProgramDiagnostics reports a loaded Program's complete diagnostic batch
@@ -396,9 +463,10 @@ func RunTransform(args []string) int {
 // Failed projects retain diagnostics and recovery inputs but publish no partial
 // TypeScript. Encoding or response-write failure returns 3; project failure
 // returns 2.
-// Rejected flag admission or a loader error returns before response construction.
-// Config/argument diagnostics can retain observed recovery predicates without a
-// Program. A loaded generation's graph is captured
+// Rejected flag admission, or a loader error before a linked plugin named an
+// input, returns before response construction. Other failed loads answer without
+// a Program and retain the plugins' inputs; config/argument diagnostics also
+// retain observed recovery predicates. A loaded generation's graph is captured
 // before linked program hooks mutate its ASTs. Diagnostic stream reporting is
 // best-effort; response encoding and returned write errors determine delivery
 // status. Callers own the supplied stream lifetimes.
@@ -408,14 +476,21 @@ func RunTransform(args []string) int {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Maps are omitted when exact correction fails; partial mutations are not published as successful TypeScript and missing dependencies are not guessed.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain stream ownership, recovery output, and response failure status following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation TypeScript, source-map, dependency and graph coordinates use their shared cwd-relative/absolute-fallback TransformOutputKey presentation; reported host-input hashes and realpaths retain their separate native path identities. Native compiler/observer owners supply case and filesystem semantics rather than one universal key policy for every envelope field; supplied streams require no global descriptor replacement.
-// @evidence contracts/performance.md#efficient-algorithms Admission/loading, pre-hook graph construction and linked mutation precede one text/map print per resident source on success. Costs include native resolution/proof collection and sorting, printer trivia/handlers, mapping/JSON serialization and authored-region correction, contributor/dependency aggregation, host-observation copies and diagnostic conversion. One final envelope encoding still adds output-sized bytes/string storage and stream work; neither a single encode nor direct adjacency bounds the whole invocation to one cheap pass.
+// @evidence contracts/performance.md#efficient-algorithms Admission/loading, pre-hook graph construction and linked mutation precede one text/map print per resident source on success. The prints run on every core, unless the command is single-threaded. Costs include native resolution/proof collection and sorting, printer trivia/handlers, mapping/JSON serialization and authored-region correction, contributor/dependency aggregation, host-observation copies and diagnostic conversion. One final envelope encoding still adds output-sized bytes/string storage and stream work; neither a single encode nor direct adjacency bounds the whole invocation to one cheap pass.
 // @evidence contracts/performance.md#reuse-equivalent-work One compiler generation supplies original observations, transformed ASTs, host inputs, and latched plugin declarations, preserving their shared producer identity.
 // @evidence contracts/performance.md#bound-retention-and-release-resources A loaded Program's checker lease is returned once the response is written or has failed. Recovery graph/proof maps, transformed strings, corrected maps and JSON bytes can overlap until local references leave scope; Close does not immediately destroy all Program or observer state. Caller streams can retain delivered output, and this response path enforces no source, graph or output-byte cap.
 func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
+  return runTransform(args, nil, stdout, stderr)
+}
+
+// runTransform is RunTransformWithIO with the linked implementations as a
+// value.
+func runTransform(args []string, linked []any, stdout, stderr io.Writer) int {
   opts, ok := parseHostOptions("transform", args, stdout, stderr)
   if !ok {
     return 2
   }
+  opts.linked = linked
   status, prog := transformProject(opts)
   if prog != nil {
     _ = prog.Close()
@@ -427,10 +502,24 @@ func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
 // opts.stdout and diagnostics to opts.stderr and returns the command status
 // with the Program it loaded, which the caller owns and must close. One-shot
 // transform closes it at once; resident transform-serve keeps it for the next
-// generation. A rejected load returns status 2 with no envelope and no Program.
+// generation.
+//
+// A load that ends without a Program returns status 2. Its envelope names the
+// files its plugins had read, because bundlers watch only what an envelope names
+// and the repair of such a file ends the failure (samchon/ttsc#2836). A load
+// error before any plugin named a file has no envelope: nothing recorded could
+// tell when to try again, so the caller must not keep it.
 func transformProject(opts hostOptions) (int, *driver.Program) {
   out := transformResult{TypeScript: map[string]string{}}
   opts.failureInputs = func(graph *driver.TransformGraph) { out.Graph = graph }
+  opts.failurePluginInputs = func(reports driver.PluginInputReports) {
+    out.HostInputs = reports.HostInputs
+    out.HostInputHashes = reports.HostInputHashes
+    out.HostInputRealpaths = reports.HostInputRealpaths
+    out.EnvironmentInputs = reports.EnvironmentInputs
+  }
+  var loadError error
+  opts.loadFailure = func(err error) { loadError = err }
   var prog *driver.Program
   var diags []driver.Diagnostic
   var ok bool
@@ -442,7 +531,7 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   } else {
     prog, _, diags, ok = loadUtilityProgramWithDiagnostics(opts)
   }
-  if !ok {
+  if !ok && (loadError == nil || len(out.HostInputs) == 0) {
     return 2, nil
   }
   if prog != nil {
@@ -461,6 +550,10 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
   if len(diags) != 0 {
     driver.WritePrettyDiagnostics(opts.stderr, diags, opts.cwd)
   }
+  if loadError != nil {
+    // The loader printed it.
+    diags = append(diags, driver.Diagnostic{Message: loadError.Error()})
+  }
   hasErrors := driver.CountErrors(diags) != 0
   if prog != nil && !hasErrors {
     if err := prog.ApplyLinkedPlugins(); err != nil {
@@ -469,15 +562,25 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
       hasErrors = true
     } else {
       out.SourceMaps = map[string]json.RawMessage{}
-      for _, file := range prog.SourceFiles() {
-        key := apiOutputKey(opts.cwd, string(file.FileName()))
-        text, sourceMap, publish := run.printSource(prog, key, file, opts.sourceOnly)
-        if !publish {
-          continue
+      files := prog.SourceFiles()
+      sources := make([]transformOutput, len(files))
+      for index, file := range files {
+        sources[index] = transformOutput{key: apiOutputKey(opts.cwd, string(file.FileName())), file: file}
+      }
+      workers := runtime.GOMAXPROCS(0)
+      if opts.singleThreaded {
+        workers = 1
+      }
+      for _, output := range run.printSources(sources, workers, func(output *transformOutput) {
+        if opts.sourceOnly {
+          output.text = output.file.Text()
+        } else {
+          output.text, output.sourceMap = printTransformedSource(prog, output.file)
         }
-        out.TypeScript[key] = text
-        if len(sourceMap) != 0 {
-          out.SourceMaps[key] = sourceMap
+      }) {
+        out.TypeScript[output.key] = output.text
+        if len(output.sourceMap) != 0 {
+          out.SourceMaps[output.key] = output.sourceMap
         }
       }
       dependencies := prog.TransformDependenciesFor(opts.cwd)
@@ -514,19 +617,37 @@ func transformProject(opts hostOptions) (int, *driver.Program) {
       Character: diag.Column, MessageText: diag.Message,
     })
   }
-  data, err := json.Marshal(out)
-  if err != nil {
-    fmt.Fprintf(opts.stderr, "ttsc utility: transform response encoding failed: %v\n", err)
-    return 3, prog
-  }
-  if _, err := fmt.Fprintln(opts.stdout, string(data)); err != nil {
-    fmt.Fprintf(opts.stderr, "ttsc utility: transform response write failed: %v\n", err)
+  if failure, err := writeTransformResult(opts.stdout, out); err != nil {
+    fmt.Fprintf(opts.stderr, "ttsc utility: transform response %s failed: %v\n", failure, err)
     return 3, prog
   }
   if hasErrors {
     return 2, prog
   }
   return 0, prog
+}
+
+// writeTransformResult writes out and a line end from the encoder's own buffer,
+// because each copy of an envelope is as large as the whole output. failure
+// names the step that err comes from.
+func writeTransformResult(stdout io.Writer, out transformResult) (failure string, err error) {
+  stream := &deliveredWriter{Writer: stdout}
+  if err = json.NewEncoder(stream).Encode(out); stream.err != nil {
+    return "write", stream.err
+  }
+  return "encoding", err
+}
+
+// deliveredWriter remembers the error of its stream.
+type deliveredWriter struct {
+  io.Writer
+  err error
+}
+
+func (w *deliveredWriter) Write(data []byte) (written int, err error) {
+  written, err = w.Writer.Write(data)
+  w.err = err
+  return written, err
 }
 
 // printTransformedSource prints file's tree and, when the text differs from the
@@ -756,7 +877,10 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     fmt.Fprintln(opts.stderr, "ttsc utility: source-only requires one check adapter")
     return nil, nil, nil, false
   }
-  if !opts.residentTransform {
+  for index := range min(len(opts.linked), len(entries)) {
+    entries[index].Plugin = opts.linked[index]
+  }
+  if opts.linked == nil && !opts.residentTransform {
     defer setLinkedPluginManifest(opts.pluginsJSON)()
   }
 
@@ -770,16 +894,21 @@ func loadUtilityProgramWithDiagnostics(opts hostOptions) (*driver.Program, []dri
     TsgoArgs:               opts.tsgoArgs,
     FS:                     opts.fs,
     OnFailureInputs:        opts.failureInputs,
+    OnFailurePluginInputs:  opts.failurePluginInputs,
     IncrementalDiagnostics: opts.incrementalDiagnostics,
     LinkedPlugins:          &entries,
     SourceOutput:           opts.residentTransform,
     LendFrom:               opts.lendFrom,
     CheckLinkedPluginsOnly: opts.checkLinkedPluginsOnly,
+    ReadOnly:               opts.readOnly,
     ParsedFiles:            opts.parsedFiles,
     CountParses:            opts.residentTransform,
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "ttsc utility: %v\n", err)
+    if opts.loadFailure != nil {
+      opts.loadFailure(err)
+    }
     return nil, nil, nil, false
   }
   if prog != nil {
@@ -835,6 +964,10 @@ func setLinkedPluginManifest(input string) func() {
 // A map arriving before its carrier waits for that carrier's insertion decision.
 // RemoveComments leaves text and generated coordinates unchanged.
 //
+// The compiler emits every statement of a preamble itself, so the writer
+// restores only the comments that lead it, and of these only the ones that the
+// output does not hold.
+//
 // The writer is nil only when there is no preamble (nil program or empty
 // preamble); the always-present finish operation then does nothing.
 func makeSourcePreambleWriteFile(prog *driver.Program) (shimcompiler.WriteFile, func() error) {
@@ -852,13 +985,6 @@ func shouldRemoveComments(prog *driver.Program) bool {
     return false
   }
   return prog.ParsedConfig.ParsedConfig.CompilerOptions.RemoveComments.IsTrue()
-}
-
-// shouldEnsureSourcePreamble reports whether the preamble still needs to be
-// injected into the output file. The idempotency check (strings.Contains)
-// prevents double-injection on watch-mode rebuilds.
-func shouldEnsureSourcePreamble(fileName, text, sourcePreamble string) bool {
-  return isSourcePreambleOutputTarget(fileName) && !strings.Contains(text, sourcePreamble)
 }
 
 // isSourcePreambleOutputTarget reports whether fileName is a JS or declaration

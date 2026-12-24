@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -85,13 +84,13 @@ export async function test_watch_topology_answers_plugin_input_changes_from_the_
     for (let count = 1; count <= modules.length; count++)
       listed.topology.setExtraInputs(modules.slice(0, count));
     assert.equal(listings, 1, "no plugin-input change lists");
-    await settleWatchEvents();
+    await listed.topology.whenIdle();
     listed.changes.length = 0;
     const source = path.join(modules[2]!, "main.go");
     fs.writeFileSync(source, "package third\n\nconst Edited = true\n");
     deliverWatchEvent(listed.watchers, source, "change");
     deliverWatchEvent(listed.watchers, modules[2]!, "change");
-    await settleWatchEvents();
+    await listed.topology.whenIdle();
     assert.ok(
       listed.changes.some((change) => change.kind === "plugin"),
       `the last-added module is watched: ${JSON.stringify(listed.changes)}`,
@@ -107,11 +106,11 @@ export async function test_watch_topology_answers_plugin_input_changes_from_the_
       beforeRefresh + 1,
       "a refresh that can move membership lists",
     );
-    await settleWatchEvents();
+    await listed.topology.whenIdle();
     listed.changes.length = 0;
     fs.writeFileSync(added, "export const added = 2;\n");
     deliverWatchEvent(listed.watchers, added, "change");
-    await settleWatchEvents();
+    await listed.topology.whenIdle();
     assert.deepEqual(listed.changes, [{ kind: "compiler", path: added }]);
   } finally {
     listed.topology.close();

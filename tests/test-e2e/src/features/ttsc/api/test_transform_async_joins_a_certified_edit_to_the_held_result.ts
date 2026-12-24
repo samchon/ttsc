@@ -28,7 +28,7 @@ import { TtscCompiler } from "../../../../../../packages/ttsc/lib/index.js";
  * @evidence contracts/testing.md#behavioral-verification The built worker API runs the real utility host with the paths plugin. Native tracing counts the resident host's Program loads and their origin; the synchronous `transform` supplies the one-shot result from its own process.
  * @evidence contracts/testing.md#independent-expectations The edited constant fixes the expected text. The one-shot command transforms the same files without a resident host.
  * @evidence contracts/testing.md#distinguishing-cases The certified edit carries the held getter and loads no Program; the invalidating edit loads one.
- * @evidence contracts/testing.md#execution-ownership The case calls the built worker API over a fixture managed by TestProject, releases its lease and retires the resident hosts.
+ * @evidence contracts/testing.md#execution-ownership runNativePluginBoundary runs this export on the linux-x64-typescript-7.1 cell. The case calls the built worker API over a fixture managed by TestProject, releases its lease and retires the resident hosts.
  * @evidence contracts/e2e.md#necessary-boundary The Go black-box test drives transform-serve directly; only this boundary covers the worker channel, the main-thread join and the public reuse request.
  * @evidence contracts/e2e.md#shared-execution The calls reuse one project, one native host, and the shared Go and native artifact caches.
  * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Separate fixture and trace roots keep the calls independent of prior cases. Only one file changes between calls.

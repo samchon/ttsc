@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 
 import { composePluginSources } from "../../../../../packages/ttsc/src/plugin/internal/load/composePluginSources";
 import type { ITtscPlugin } from "../../../../../packages/ttsc/src/structures/ITtscPlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies composition's actual descriptor decisions without Go producers.
@@ -71,66 +72,62 @@ export function test_plugin_composition_preserves_one_hop_host_identity_and_reje
     {},
     { threadingArgs: false },
   ];
-  for (const capabilities of capabilityDeclarations) {
-    const selectedHost = { ...aggregate, capabilities };
-    const targetBefore = structuredClone(target);
-    const redirected = composePluginSources(entries.slice(0, 2), [
-      selectedHost,
-      target,
-    ]);
-    assert.equal(redirected.length, 2);
-    assert.ok(redirected[1]);
-    assert.equal(redirected[1].source, selectedHost.source);
-    assert.equal(redirected[1].capabilities, capabilities);
-    assert.deepEqual(target, targetBefore);
-    assert.notEqual(redirected[1], target);
-  }
-  assert.throws(
-    () =>
-      composePluginSources(entries.slice(0, 2), [
+  const ledger = new TestFailureLedger();
+  for (const capabilities of capabilityDeclarations)
+    ledger.row(`capabilities ${JSON.stringify(capabilities)}`, () => {
+      const selectedHost = { ...aggregate, capabilities };
+      const targetBefore = structuredClone(target);
+      const redirected = composePluginSources(entries.slice(0, 2), [
+        selectedHost,
+        target,
+      ]);
+      assert.equal(redirected.length, 2);
+      assert.ok(redirected[1]);
+      assert.equal(redirected[1].source, selectedHost.source);
+      assert.equal(redirected[1].capabilities, capabilities);
+      assert.deepEqual(target, targetBefore);
+      assert.notEqual(redirected[1], target);
+    });
+  const invalid =
+    'plugin "compose-aggregate" has an invalid "composes" target; targets must be non-empty plugin names or transform specifiers';
+  for (const [name, plugins, message] of [
+    [
+      "a cycle",
+      [
         { ...chain[0], composes: ["compose-b"] },
         { ...chain[1], composes: ["compose-a"] },
-      ]),
-    {
-      message:
-        'ttsc: plugin composes cycle detected between "compose-a" and "compose-b"; each plugin lists the other in its "composes" array — composition is one hop only, not transitive',
-    },
-  );
-  assert.throws(
-    () =>
-      composePluginSources(entries, [
+      ],
+      'plugin composes cycle detected between "compose-a" and "compose-b"; each plugin lists the other in its "composes" array — composition is one hop only, not transitive',
+    ],
+    [
+      "two aggregates of one plugin",
+      [
         { ...chain[0], composes: ["compose-c"] },
         { ...chain[1], composes: ["compose-c"] },
         chain[2],
-      ]),
-    {
-      message:
-        'ttsc: plugin "compose-c" is composed by multiple aggregate plugins; each plugin entry can be redirected to only one aggregate native host',
-    },
-  );
-  assert.throws(
-    () =>
-      composePluginSources(entries.slice(0, 2), [
-        aggregate,
-        { ...target, contributors },
-      ]),
-    {
-      message:
-        'ttsc: plugin "compose-target" is composed by "compose-aggregate" but declares its own "contributors"; move the contributors onto the aggregate plugin or drop the composes redirect',
-    },
-  );
-  for (const alias of ["", " ", 42]) {
-    assert.throws(
-      () =>
-        composePluginSources(entries.slice(0, 1), [
-          { ...aggregate, composes: [alias] as string[] },
-        ]),
-      {
-        message:
-          'ttsc: plugin "compose-aggregate" has an invalid "composes" target; targets must be non-empty plugin names or transform specifiers',
-      },
+      ],
+      'plugin "compose-c" is composed by multiple aggregate plugins; each plugin entry can be redirected to only one aggregate native host',
+    ],
+    [
+      "contributors of a target",
+      [aggregate, { ...target, contributors }],
+      'plugin "compose-target" is composed by "compose-aggregate" but declares its own "contributors"; move the contributors onto the aggregate plugin or drop the composes redirect',
+    ],
+    ["an empty alias", [{ ...aggregate, composes: [""] }], invalid],
+    ["a blank alias", [{ ...aggregate, composes: [" "] }], invalid],
+    [
+      "an alias that is no text",
+      [{ ...aggregate, composes: [42] as unknown as string[] }],
+      invalid,
+    ],
+  ] as [string, ITtscPlugin[], string][])
+    ledger.row(name, () =>
+      assert.throws(
+        () => composePluginSources(entries.slice(0, plugins.length), plugins),
+        { message: `ttsc: ${message}` },
+      ),
     );
-  }
+  ledger.throwIfFailed("a composition was redirected or refused wrong");
   const independent = composePluginSources(entries, [
     { name: "other", source: "untouched" },
   ]);

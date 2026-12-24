@@ -1,5 +1,11 @@
 import type fs from "node:fs";
+import type {
+  ITtscCompilerContext,
+  ITtscCompilerTransformReuse,
+  ITtscCompilerTransformation,
+} from "ttsc";
 import type { FilesystemPathIdentityOperations } from "ttsc/path-identity";
+import type { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
 
 /**
  * Cache-owned synchronous filesystem reads used by transform validation.
@@ -193,6 +199,54 @@ export interface TtscTransformFilesystemOperations {
 
   /** Override path parsing when the observed filesystem is not the host. */
   platform?: NodeJS.Platform;
+
+  /**
+   * Readings of the environment that plugin builds in the observed filesystem
+   * are keyed on. Omitted, the host reads its own through Go.
+   */
+  buildEnvironments?: Pick<
+    typeof PluginBuildEnvironmentReadings,
+    "cachedAll" | "prepare" | "read"
+  >;
+
+  /**
+   * Transform the project in the observed filesystem. Omitted, the host's own
+   * `TtscCompiler` does.
+   *
+   * The answer is proven against the observed filesystem like the host's own,
+   * so a wrong one is refused rather than delivered.
+   *
+   * @evidence contracts/common.md#principled-implementation The view that proves an answer also names who gives it, so one generation never mixes two hosts.
+   * @evidence contracts/common.md#clear-and-simple-design One request and one answer, both the public types of the compiler.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Every proof runs for a supplied answer too.
+   * @evidence contracts/common.md#meaningful-documentation The paragraphs state the default and what a supplied answer cannot bypass.
+   * @evidence contracts/portability.md#os-neutral-implementation The request names native paths and an environment, and no platform.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Only the signature is declared here; the cost belongs to its implementation.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Only the signature is declared here; the generation cache decides when it is called.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the signature is declared here; the cost belongs to its implementation.
+   */
+  compile?: (
+    context: ITtscCompilerContext,
+    reuse: ITtscCompilerTransformReuse | undefined,
+  ) => Promise<ITtscCompilerTransformation>;
+
+  /**
+   * Wait between two looks at a compile that another worker holds. Omitted, a
+   * timer of the host does.
+   *
+   * A pause only spaces the looks. What each look finds in the shared store
+   * decides, so its length changes no answer.
+   *
+   * @evidence contracts/common.md#principled-implementation The store alone ends a wait, so a supplied pause cannot make a worker adopt or compile anything else.
+   * @evidence contracts/common.md#clear-and-simple-design One period and one promise, passed on to the claim that waits.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Whoever supplies a pause passes it explicitly instead of replacing a global timer.
+   * @evidence contracts/common.md#meaningful-documentation The paragraphs state the default and why a pause decides nothing.
+   * @evidence contracts/portability.md#os-neutral-implementation A period in milliseconds means the same on every system.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Only the signature is declared here; the claim chooses each period.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Only the signature is declared here; each wait is its own.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the signature is declared here; the cost belongs to its implementation.
+   */
+  pause?: (milliseconds: number) => Promise<unknown>;
 
   /**
    * Open one directory's change notification, or throw when the observed

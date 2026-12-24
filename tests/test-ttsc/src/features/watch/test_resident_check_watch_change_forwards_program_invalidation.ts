@@ -16,7 +16,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Normalize relative aliases into independently specified wire paths.
  * 3. Exercise each reload trigger and prove draining starts a fresh batch.
  * 4. Keep a delegated project's change alone only while no root event joins.
- * 5. Certify a batch only while every event named its path and no watcher failed.
+ *    Certify a batch only while every event named its path and no watcher
+ *    failed.
  *
  * @evidence contracts/testing.md#behavioral-verification PendingResidentCheckWatchChanges and residentCheckRequest retain invalidation and changed/external paths, drain state and make full reload dominate.
  * @evidence contracts/testing.md#independent-expectations Authored event kinds and literal expected request objects define changed/external membership and escalation independently. Native root joins specify the absolute destinations of dot/parent aliases without asking the adapter to compute its own expectations.

@@ -24,15 +24,16 @@ import (
 //     os.Stdout, and os.Stderr pointers.
 //  2. Launch concurrent runWithIO calls spanning stdout JSON commands,
 //     stdin-fed lsp-execute-command buffers, diagnostic stderr commands, and
-//     nil-stream calls from a shared start gate.
+//     nil-stream calls from a shared start gate, with MainWithIO calls of the
+//     browser host among them.
 //  3. Assert each invocation produced only its expected exit code and stream
 //     contents and left process-global os.Stdin, os.Stdout, and os.Stderr
 //     unchanged.
 //
-// @evidence contracts/testing.md#behavioral-verification Concurrent runWithIO invocations across version, check, fix, format, project-inputs, graph-nodes, lsp-hints, lsp-command-ids, lsp-code-action-kinds, and two distinct stdin-fed lsp-execute-command buffers each observe only their own exit status, stdout, and stderr without mutating os.Stdin, os.Stdout, or os.Stderr.
+// @evidence contracts/testing.md#behavioral-verification Concurrent runWithIO invocations across version, check, fix, format, project-inputs, graph-nodes, lsp-hints, lsp-command-ids, lsp-code-action-kinds, and two distinct stdin-fed lsp-execute-command buffers, and MainWithIO invocations across every browser verb, a refused native verb and no verb, each observe only their own exit status, stdout, and stderr without mutating os.Stdin, os.Stdout, or os.Stderr.
 // @evidence contracts/testing.md#independent-expectations Authored source violations, distinct stdin buffer identifiers, unknown command name, unsupported --emit flag errors, and JSON schema expectations independently determine each worker's expected exit status and stream contents.
 // @evidence contracts/testing.md#distinguishing-cases Pairs stdout-producing JSON commands, stderr-producing diagnostic and flag-error commands, two distinct --content-stdin format buffers, and nil-stream invocations in the same concurrent burst so any fallback to process-global stdio or cross-stream leakage fails.
-// @evidence contracts/testing.md#execution-ownership Runs the real in-process runWithIO dispatcher directly over seeded temporary projects and in-memory bytes.Buffer/strings.Reader streams; no CLI child process or global stdio swap is used.
+// @evidence contracts/testing.md#execution-ownership Runs the real in-process runWithIO and MainWithIO dispatchers directly over seeded temporary projects and in-memory bytes.Buffer/strings.Reader streams; no CLI child process or global stdio swap is used.
 func TestRunWithIOIsolatesConcurrentCommandStreams(t *testing.T) {
   manifest := lintManifest(t)
 
@@ -59,7 +60,9 @@ func TestRunWithIOIsolatesConcurrentCommandStreams(t *testing.T) {
     args  []string
     stdin string
     nilIO bool
-    check func(code int, stdout, stderr string) error
+    // browser enters through MainWithIO, which has no stdin.
+    browser bool
+    check   func(code int, stdout, stderr string) error
   }
 
   const (
@@ -252,6 +255,38 @@ func TestRunWithIOIsolatesConcurrentCommandStreams(t *testing.T) {
       },
     },
   }
+  for _, browser := range []struct {
+    name           string
+    args           []string
+    nilIO          bool
+    code           int
+    stdout, stderr string
+  }{
+    {name: "browser-version", args: []string{"version"}, stdout: "@ttsc/lint "},
+    {name: "browser-no-command", code: 2, stderr: "command required (expected check|build|transform|version)"},
+    {name: "browser-refused-verb", args: []string{"fix"}, code: 2, stderr: `command "fix" is unavailable in the browser host`},
+    {name: "browser-check", args: []string{"check", "--cwd", checkRoot, "--plugins-json", manifest}, code: 2, stderr: "[no-var]"},
+    {name: "browser-build", args: []string{"build", "--noEmit", "--cwd", checkRoot, "--plugins-json", manifest}, code: 2, stderr: "[no-var]"},
+    {name: "browser-transform", args: []string{"transform", "--cwd", cleanRoot, "--plugins-json", manifest, "--file", "src/main.ts"}, stdout: "cleanValue = 1"},
+    {name: "browser-nil-streams-version", args: []string{"version"}, nilIO: true},
+    {name: "browser-nil-streams-refused", args: []string{"fix"}, nilIO: true, code: 2},
+  } {
+    cases = append(cases, workerCase{
+      name:    browser.name,
+      args:    browser.args,
+      nilIO:   browser.nilIO,
+      browser: true,
+      check: func(code int, stdout, stderr string) error {
+        // A stream without an expected text must stay empty.
+        if code != browser.code ||
+          (stdout == "") != (browser.stdout == "") || !strings.Contains(stdout, browser.stdout) ||
+          (stderr == "") != (browser.stderr == "") || !strings.Contains(stderr, browser.stderr) {
+          return fmt.Errorf("code=%d stdout=%q stderr=%q", code, stdout, stderr)
+        }
+        return nil
+      },
+    })
+  }
 
   type workerResult struct {
     code   int
@@ -270,14 +305,21 @@ func TestRunWithIOIsolatesConcurrentCommandStreams(t *testing.T) {
       defer wg.Done()
       <-start
       if tc.nilIO {
-        results[i] = workerResult{code: runWithIO(tc.args, nil, nil, nil)}
+        if tc.browser {
+          results[i] = workerResult{code: MainWithIO(tc.args, nil, nil)}
+        } else {
+          results[i] = workerResult{code: runWithIO(tc.args, nil, nil, nil)}
+        }
         return
       }
       var stdout, stderr bytes.Buffer
       var code int
-      if tc.stdin != "" {
+      switch {
+      case tc.browser:
+        code = MainWithIO(tc.args, &stdout, &stderr)
+      case tc.stdin != "":
         code = runWithIO(tc.args, strings.NewReader(tc.stdin), &stdout, &stderr)
-      } else {
+      default:
         code = runWithIO(tc.args, nil, &stdout, &stderr)
       }
       results[i] = workerResult{

@@ -8,13 +8,18 @@
 //
 // AST-only: visit `CallExpression` to match bare `require(...)` calls
 // and visit `Identifier` to match value-position reads of
-// `__dirname` / `__filename`. Identifier matches are gated by the
-// shared value-position helper so binding sites, property keys, and
-// type references are filtered out.
+// `__dirname` / `__filename`. A name that the file declares, such as the
+// `require` of `createRequire`, is not the CommonJS one, and `.cjs` and
+// `.cts` files are CommonJS by choice.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-module.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "path"
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornPreferModule struct{}
 
@@ -25,24 +30,21 @@ func (unicornPreferModule) Visits() []shimast.Kind {
 func (unicornPreferModule) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil || call.Expression == nil {
+    if !readsBareGlobal(ctx, node.Expression(), "require") {
       return
     }
-    if identifierText(call.Expression) != "require" {
-      return
-    }
-    ctx.Report(node, "Prefer ES modules over CommonJS — use `import` / `import.meta.dirname` / `import.meta.filename`.")
   case shimast.KindIdentifier:
     name := identifierText(node)
-    if name != "__dirname" && name != "__filename" {
+    if name != "__dirname" && name != "__filename" || !isValueReference(node) || !namesGlobal(ctx, node) {
       return
     }
-    if !isUnicornValuePositionIdentifier(node) {
-      return
-    }
-    ctx.Report(node, "Prefer ES modules over CommonJS — use `import` / `import.meta.dirname` / `import.meta.filename`.")
   }
+  // These extensions say that the file is CommonJS.
+  switch strings.ToLower(path.Ext(string(ctx.File.FileName()))) {
+  case ".cjs", ".cts":
+    return
+  }
+  ctx.Report(node, "Prefer ES modules over CommonJS — use `import` / `import.meta.dirname` / `import.meta.filename`.")
 }
 
 func init() {

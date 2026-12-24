@@ -5,8 +5,8 @@
 // switch's behavior, so the rule reports it.
 //
 // AST-only: visit each `SwitchStatement`, walk its case-block clauses,
-// and report any non-default `CaseClause` whose statements list is
-// empty and whose immediate next sibling is the `DefaultClause`. The
+// and report every `CaseClause` in the run of empty ones that ends at the
+// `DefaultClause`. The
 // empty-body check distinguishes intentional grouped cases that share a
 // non-trivial body from the redundant fall-into-default shape.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-useless-switch-case.md
@@ -29,24 +29,18 @@ func (unicornNoUselessSwitchCase) Check(ctx *Context, node *shimast.Node) {
   if block == nil || block.Clauses == nil {
     return
   }
-  clauses := block.Clauses.Nodes
-  for i := 0; i < len(clauses)-1; i++ {
-    clause := clauses[i]
-    if clause == nil || clause.Kind != shimast.KindCaseClause {
-      continue
+  // first is where the run of empty cases above the current clause starts.
+  first := 0
+  for i, clause := range block.Clauses.Nodes {
+    if clause.Kind == shimast.KindDefaultClause {
+      for _, useless := range block.Clauses.Nodes[first:i] {
+        ctx.Report(useless, "Useless `case` clause — it falls through to the `default` which would handle this value anyway.")
+      }
+      return
     }
-    next := clauses[i+1]
-    if next == nil || next.Kind != shimast.KindDefaultClause {
-      continue
+    if statements := clause.CaseOrDefaultClauseData().Statements; statements != nil && len(statements.Nodes) != 0 {
+      first = i + 1
     }
-    cd := clause.CaseOrDefaultClauseData()
-    if cd == nil {
-      continue
-    }
-    if cd.Statements != nil && len(cd.Statements.Nodes) != 0 {
-      continue
-    }
-    ctx.Report(clause, "Useless `case` clause — it falls through to the `default` which would handle this value anyway.")
   }
 }
 

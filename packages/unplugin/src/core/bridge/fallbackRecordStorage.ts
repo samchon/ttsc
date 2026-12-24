@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { unpluginState } from "ttsc/internal/unplugin-state";
 
 import { PROJECT_RECORD_DIRECTORY } from "./PROJECT_RECORD_DIRECTORY";
 
@@ -62,8 +63,7 @@ function inspect(
     path.basename(directory) !== PROJECT_RECORD_DIRECTORY ||
     !/^[0-9a-f]{32}$/.test(path.basename(tool)) ||
     path.basename(hosts) !== "hosts" ||
-    path.basename(state) !==
-      `ttsc-unplugin-sessions${user === undefined ? "" : `-${user}`}`
+    path.basename(state) !== unpluginState.userDirectoryName()
   )
     return undefined;
   try {

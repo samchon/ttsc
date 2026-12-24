@@ -14,7 +14,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### Disallow
 
-- [`playwright/no-conditional-expect`](#rule-playwright-no-conditional-expect): Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Playwright tests.
+- [`playwright/no-conditional-expect`](#rule-playwright-no-conditional-expect): Reject `expect(...)` calls under `if`, `catch` or other conditional branches in Playwright tests.
 - [`playwright/no-conditional-in-test`](#rule-playwright-no-conditional-in-test): Reject conditional logic inside Playwright test bodies.
 - [`playwright/no-duplicate-hooks`](#rule-playwright-no-duplicate-hooks): Reject duplicate Playwright setup/teardown hook calls in the same `test.describe`.
 - [`playwright/no-duplicate-slow`](#rule-playwright-no-duplicate-slow): Reject repeated `test.slow()` calls inside the same test.
@@ -50,8 +50,8 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 ### Validation
 
 - [`playwright/valid-describe-callback`](#rule-playwright-valid-describe-callback): Validate the shape of Playwright `test.describe` callbacks.
-- [`playwright/valid-expect`](#rule-playwright-valid-expect): Validate `expect(...)` arity and matcher chaining.
-- [`playwright/valid-title`](#rule-playwright-valid-title): Require non-empty static Playwright test and `describe` titles.
+- [`playwright/valid-expect`](#rule-playwright-valid-expect): Validate the arguments of `expect(...)`.
+- [`playwright/valid-title`](#rule-playwright-valid-title): Require non-empty Playwright test and `describe` titles.
 
 ### Other checks
 
@@ -105,7 +105,7 @@ test("has many assertions", async () => {
 
 ### `playwright/no-conditional-expect`
 
-Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Playwright tests.
+Reject `expect(...)` calls in a branch of a Playwright test: `if`, `switch`, a conditional expression, `catch`, the callback of `.catch(...)`, or the right side of `&&`, `||` and `??`.
 
 A branch that never executes turns the assertion into a silent no-op, so the test passes without verifying anything.
 
@@ -388,7 +388,7 @@ test("debugs page", async ({ page }) => {
 
 ### `playwright/no-skipped-test`
 
-Reject `test.skip`, `test.describe.skip`, and the conditional `test.skip()` annotation.
+Reject `test.skip`, `test.describe.skip`, `test.step.skip`, and the conditional `test.skip()` annotation.
 
 Skipped tests appear green in CI but quietly drop coverage for the feature they were meant to pin.
 
@@ -517,7 +517,7 @@ test("clicks selector", async ({ page }) => {
 
 ### `playwright/prefer-to-have-count`
 
-Prefer `expect(locator).toHaveCount(n)` over asserting on `await locator.count()`.
+Prefer `expect(locator).toHaveCount(n)` over asserting on `await locator.count()` or on the length of `await locator.all()`.
 
 The web-first matcher retries until the count stabilizes, while the awaited value is a one-shot snapshot that races against ongoing renders.
 
@@ -546,9 +546,9 @@ Example:
 import { expect, test } from "@playwright/test";
 
 test("checks length", async ({ page }) => {
-  const collection = page.locator("li");
+  const texts = await page.locator("li").allTextContents();
   // reports: playwright/prefer-to-have-length (error)
-  expect(await collection.length()).toBe(2);
+  expect(texts.length).toBe(2);
 });
 ```
 
@@ -556,9 +556,11 @@ test("checks length", async ({ page }) => {
 
 ### `playwright/prefer-web-first-assertions`
 
-Prefer Playwright web-first assertions (`expect(locator).toBeVisible()`, `.toHaveText(...)`) over composed manual waits.
+Prefer Playwright web-first assertions (`expect(locator).toBeVisible()`, `.toHaveText(...)`) over asserting on a value that the locator returned once.
 
 Web-first matchers retry until the predicate holds, which is how Playwright keeps tests stable under animation and network jitter.
+
+The rule covers `toBe`, `toEqual`, `toBeTruthy` and `toBeFalsy` on the awaited result of `isVisible`, `isHidden`, `isEnabled`, `isDisabled`, `isEditable`, `isChecked`, `textContent`, `innerText`, `inputValue`, `getAttribute`, `allTextContents` and `allInnerTexts`. It also reports the `is` methods without `await`, since the assertion then compares a Promise.
 
 Example:
 
@@ -610,7 +612,7 @@ test("passes eventually", async () => {
 
 Require a message argument on `expect(...).toThrow(...)`.
 
-Without a message the assertion only confirms that something threw, so a regression that throws a different error still looks green.
+Without a message the assertion only confirms that something threw, so a regression that throws a different error still looks green. `.not.toThrow()` expects no error and needs none.
 
 Example:
 
@@ -631,7 +633,9 @@ test("throws", async () => {
 
 Validate the shape of Playwright `test.describe` callbacks.
 
-The callback must be synchronous and take no arguments, Playwright ignores returned Promises and stray parameters at the describe level, silently swallowing setup errors.
+The callback must be synchronous, take no parameters and return no value. Playwright passes no fixtures to a suite.
+
+A concise arrow body that is a call returns the result of that call, so the rule reports it too.
 
 Example:
 
@@ -646,9 +650,9 @@ test.describe("suite", async () => {});
 
 ### `playwright/valid-expect`
 
-Validate `expect(...)` arity and matcher chaining: exactly one argument, terminated by a matcher call, and async matchers properly awaited.
+Validate the arguments of `expect(...)`, `expect.soft(...)` and `expect.poll(...)`: a value, then an optional message or options.
 
-Malformed expects either throw at runtime or pass without asserting anything.
+An `expect` without a value checks nothing.
 
 Example:
 
@@ -665,9 +669,13 @@ test("expects", async () => {
 
 ### `playwright/valid-title`
 
-Require non-empty static Playwright test and `describe` titles.
+Require non-empty Playwright test and `describe` titles. A title that a template or a concatenation with a text completes at run time passes. So does a variable or a property, unless it is a `const` with an invalid title. A call and a concatenation without a text are reported. A `test.describe(callback)` without a title is allowed.
 
-Empty or dynamically-built titles produce unreadable reports and break filter-by-name flags like `--grep`.
+A title may not start or end with a space, nor start with the name of its function, as in `test("test a", f)`. The title of a `test.step` is read when it is a plain text.
+
+Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`, because grouping does not remove it. Upstream also follows a `let` to its last assignment above the call. Here it passes, because a loop or another call may have changed it.
+
+Empty titles produce unreadable reports and break filter-by-name flags like `--grep`.
 
 Example:
 

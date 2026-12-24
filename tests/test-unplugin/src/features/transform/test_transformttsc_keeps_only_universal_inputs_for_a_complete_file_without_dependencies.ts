@@ -25,7 +25,7 @@ import { createWatchInputUnitFixture } from "../../internal/transform-complete/c
  * @evidence contracts/testing.md#distinguishing-cases
  *   One boundary case: complete with nothing reported. The config, descriptor, plugin-source and nearer-selection inputs stay while graph reach and globals drop; the nonempty-dependencies and volatile variants are the sibling tests test_transformttsc_narrows_watch_inputs_for_a_file_declared_complete and test_transformttsc_ignores_completeness_for_a_volatile_file.
  * @evidence contracts/testing.md#execution-ownership
- *   Unit test: a synchronous function passes a handwritten success envelope to the real notifyWatchInputs with an addWatchFile hook over a small real temporary project; no compiler, plugin binary or host runs. Native envelope assembly is covered by the E2E test_transformttsc_composes_a_mixed_completeness_envelope_per_file.
+ *   Unit test: a synchronous function passes a handwritten success envelope to the real notifyWatchInputs with an addWatchFile hook over a small real temporary project; no compiler, plugin binary or host runs. Native envelope assembly is covered by test_e2e_metro_batch.
  */
 export function test_transformttsc_keeps_only_universal_inputs_for_a_complete_file_without_dependencies(): void {
   const fixture = createWatchInputUnitFixture();

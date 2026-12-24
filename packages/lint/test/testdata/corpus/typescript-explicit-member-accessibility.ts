@@ -3,6 +3,11 @@ class Implicit {
   value: number = 0;
 
   // expect: typescript/explicit-member-accessibility error
+  constructor() {
+    this.value = 1;
+  }
+
+  // expect: typescript/explicit-member-accessibility error
   bump(): void {
     this.value += 1;
   }

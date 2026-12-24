@@ -3,11 +3,17 @@
 // methods coerce elements to strings before ordering them, so
 // `[10, 2, 1].sort()` evaluates to `[1, 10, 2]` — almost never what the
 // caller meant. The fix is to pass `(a, b) => a - b`-style comparator.
+// An array of strings is sorted as written, so it passes, as under the default
+// of upstream's `ignoreStringArrays`, and so does a tuple of strings. Upstream
+// asks for one such type; here the checker also knows a union of string arrays
+// as strings, and a list that may be missing (`list?.sort()`) as a list.
 // typescript-eslint:
 // https://typescript-eslint.io/rules/require-array-sort-compare/
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
@@ -28,67 +34,33 @@ func (requireArraySortCompare) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (requireArraySortCompare) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
+  // Only fire when the callee reads the member `sort` or `toSorted` and the
+  // call passes zero arguments.
+  member, ok := referenceMemberParts(stripParens(node.Expression()))
+  if !ok || member.private || member.staticKey == nil || len(node.Arguments()) != 0 {
     return
   }
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
+  method := *member.staticKey
+  if method != "sort" && method != "toSorted" {
     return
   }
-  // Only fire when the callee is a property access ending in `.sort`
-  // or `.toSorted` and the call passes zero arguments.
-  receiver, method, ok := promisePropertyAccessParts(call.Expression)
-  if !ok || (method != "sort" && method != "toSorted") {
-    return
-  }
-  if call.Arguments != nil && len(call.Arguments.Nodes) > 0 {
-    return
-  }
-  if receiver == nil {
-    return
-  }
-  t := ctx.Checker.GetTypeAtLocation(receiver)
-  if t == nil {
-    return
-  }
-  if !requireArraySortCompareIsArrayLike(ctx.Checker, t) {
+  // `list?.sort()` sorts whenever there is a list.
+  t := ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(member.object))
+  if !noForInArrayIsArrayLike(ctx.Checker, t) || typeIsStringArray(ctx.Checker, t) {
     return
   }
   ctx.Report(node, "Require an explicit compareFunction for `."+method+"()` — without one, elements are coerced to strings before being ordered.")
 }
 
-// requireArraySortCompareIsArrayLike reports whether t is provably an
-// array or a tuple. It recurses into constituents so a union like
-// `number[] | string[]` still resolves to "array" via every constituent.
-// `any` / `unknown` / `never` are intentionally NOT treated as array-like —
-// they propagate from generic helpers and would explode the false-positive
-// volume.
-func requireArraySortCompareIsArrayLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !requireArraySortCompareIsArrayLike(checker, part) {
-        return false
-      }
-    }
-    return true
-  }
-  if shimchecker.Checker_isArrayType(checker, t) {
-    return true
-  }
-  if shimchecker.IsTupleType(t) {
-    return true
-  }
-  return false
+// typeIsStringArray reports whether every value of t is an array or a tuple
+// that holds nothing but strings.
+func typeIsStringArray(checker *shimchecker.Checker, t *shimchecker.Type) bool {
+  return typeIsAlways(checker, t, func(part *shimchecker.Type) bool {
+    return (shimchecker.Checker_isArrayType(checker, part) || shimchecker.IsTupleType(part)) &&
+      !slices.ContainsFunc(checker.GetTypeArguments(part), func(element *shimchecker.Type) bool {
+        return !typeIsString(checker, element)
+      })
+  })
 }
 
 func init() {

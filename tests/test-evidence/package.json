@@ -5,7 +5,7 @@
   "version": "0.41.2",
   "description": "Unit tests for @ttsc/evidence and shared Evidence fixture operations.",
   "scripts": {
-    "start": "tsc --noEmit -p tsconfig.json && node --import ../../config/register-unit-loader.mjs src/index.ts",
+    "start": "node --import ../../config/register-unit-loader.mjs src/index.ts",
     "evidence": "evidence"
   },
   "devDependencies": {
@@ -19,7 +19,6 @@
     "@typia/interface": "catalog:samchon",
     "@typia/utils": "catalog:samchon",
     "ttsc": "workspace:*",
-    "typescript": "catalog:typescript",
-    "yaml": "catalog:utils"
+    "typescript": "catalog:typescript"
   }
 }

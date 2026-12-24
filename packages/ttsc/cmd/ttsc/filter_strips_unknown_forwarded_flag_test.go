@@ -1,6 +1,7 @@
 package main
 
 import (
+  "flag"
   "reflect"
   "testing"
 )
@@ -12,6 +13,7 @@ import (
 // 1. Preserve declared value, inline-value and boolean argv.
 // 2. Remove unknown options with separate and inline values.
 // 3. Preserve double-dash and the entire remaining token tail.
+// 4. Keep a command's private options with their values, and only for that command.
 //
 // @evidence contracts/testing.md#behavioral-verification Direct filterHostArgs produces exact literal argv arrays for known options, unknown separate/inline options and the double-dash tail.
 // @evidence contracts/testing.md#independent-expectations Literal expected arrays follow independently from local host-option ownership and the double-dash boundary; they are not computed from actual output or generated allow-list contents.
@@ -51,5 +53,26 @@ func TestFilterHostArgsStripsUnknownForwardedFlag(t *testing.T) {
         t.Fatalf("filterHostArgs(%v):\n  want %v\n  got  %v", tc.in, tc.want, got)
       }
     })
+  }
+
+  // A command's own private options stay, each with the tokens it owns.
+  local := flag.NewFlagSet("command", flag.ContinueOnError)
+  local.String("private-path", "", "")
+  local.Bool("private-switch", false, "")
+  for _, c := range []struct{ in, want []string }{
+    {[]string{"--private-path", "a", "b"}, []string{"--private-path", "a", "b"}},
+    {[]string{"--private-path", "--strict"}, []string{"--private-path", "--strict"}},
+    {[]string{"--private-path=a", "--strict", "b"}, []string{"--private-path=a"}},
+    {[]string{"--private-switch", "--strict", "b"}, []string{"--private-switch"}},
+    {[]string{"--strict", "--private-switch"}, []string{"--private-switch"}},
+    {[]string{"--strict=true", "a"}, []string{"a"}},
+    {[]string{"-x", "a", "--cwd"}, []string{"-x", "a", "--cwd"}},
+  } {
+    if got := filterDeclaredHostArgs(c.in, local); !reflect.DeepEqual(got, c.want) {
+      t.Errorf("filterDeclaredHostArgs(%q) = %q, want %q", c.in, got, c.want)
+    }
+  }
+  if got := filterHostArgs([]string{"--private-path", "a"}); len(got) != 0 {
+    t.Errorf("a private option passed a command that lacks it: %q", got)
   }
 }

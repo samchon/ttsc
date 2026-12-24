@@ -37,6 +37,12 @@ function throwUndefined(): never {
   throw undefined;
 }
 
+// Positive: throw a plain object.
+function throwPlainObject(): never {
+  // expect: typescript/only-throw-error error
+  throw { code: 1 };
+}
+
 // Negative: throw a real Error instance.
 function throwError(): never {
   throw new Error("boom");
@@ -64,6 +70,7 @@ JSON.stringify({
   throwNumberTyped,
   throwNull,
   throwUndefined,
+  throwPlainObject,
   throwError,
   throwCustomError,
   CustomError,

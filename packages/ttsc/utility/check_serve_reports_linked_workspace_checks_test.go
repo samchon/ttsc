@@ -14,6 +14,8 @@ import (
 //  1. Check a project with a linked workspace report and a warning.
 //  2. Remove its observed manifest and send the external edit.
 //  3. Require new observations and a failing status from the same Program.
+//  4. Edit the source with a complete and an incomplete request, and require the
+//     linked check to learn the path and whether the request named every change.
 //
 // @evidence contracts/testing.md#behavioral-verification The native check handler runs the real linked diagnostics and sends the checker-owned workspace report before and after an external update.
 // @evidence contracts/testing.md#independent-expectations The fixture's authored external dependency controls the probe's warnings, errors and delegation. Load counts come from the protocol's requirement that external edits keep the Program.
@@ -54,5 +56,16 @@ func TestCheckServeReportsLinkedWorkspaceChecks(t *testing.T) {
     changed.WorkspaceInputs[input] != "missing" || !changed.Telemetry.Reused ||
     changed.Telemetry.ProgramLoads != 1 || changed.Telemetry.ProgramUpdates != 0 {
     t.Fatalf("changed cycle = %#v", changed)
+  }
+
+  source := filepath.Join(root, "src", "main.ts")
+  for text, complete := range map[string]bool{"export const value = 2;\n": true, "export const value = 33;\n": false} {
+    checkServeReported = nil
+    writeCheckServeFile(t, source, text)
+    answer := serveCheckLine(t, state, checkServeRequest{Changed: []string{source}, Complete: complete})
+    if !answer.Telemetry.Reused || len(checkServeReported) != 1 ||
+      !slices.Equal(checkServeReported[0].changed, []string{source}) || checkServeReported[0].complete != complete {
+      t.Errorf("complete=%t: the linked check was told %+v, answer %#v", complete, checkServeReported, answer)
+    }
   }
 }

@@ -1,0 +1,122 @@
+package linthost
+
+import (
+  "encoding/json"
+  "fmt"
+  "maps"
+  "slices"
+  "strings"
+  "testing"
+)
+
+// TestBuiltInRulesSurviveIncompleteSource verifies no built-in rule panics on a
+// tree the parser had to repair, because an editor lints a file while it is
+// being typed.
+//
+// A rule reads the children of a node without asking whether the parser made
+// them. Which ones it always makes is the parser's answer, so every rule is
+// asked about the trees it really returns.
+//
+//  1. Take every source of the lint corpus whole, cut in half and as JavaScript,
+//     and drop or cut at each token of every statement in the syntax corpus.
+//  2. Lint all of them in one Program with every built-in rule enabled.
+//  3. Require no recovered panic, and enough texts with and without an error.
+//
+// @evidence contracts/testing.md#behavioral-verification The production cycle runs each rule with the options the corpus gives it over parsed and bound files, with the checkers it asks for. A panic of a rule reaches the findings as an engine failure.
+// @evidence contracts/testing.md#independent-expectations No rule may panic, whatever it reports. The parser decides which texts hold an error.
+// @evidence contracts/testing.md#distinguishing-cases Each kind of syntax loses every one of its tokens once, which leaves out each child a rule can read. JavaScript gives the same syntax other nodes. What a rule reports on whole sources belongs to TestLintFixtureCorpus.
+// @evidence contracts/testing.md#execution-ownership One Go case owns every text. The project stays in memory.
+func TestBuiltInRulesSurviveIncompleteSource(t *testing.T) {
+  runBesideOthers(t)
+  corpus, err := loadLintCorpus(lintCorpusRoot)
+  if err != nil {
+    t.Fatal(err)
+  }
+  rules := map[string]any{}
+  for name, rule := range registered.rules {
+    if isBuiltInFileRule(name, rule) {
+      rules[name] = "error"
+    }
+  }
+  files := map[string]string{}
+  for index, entry := range corpus {
+    for rule := range entry.Options {
+      rules[rule] = entry.Rules[rule]
+    }
+    whole, cut, script := fmt.Sprintf("whole/%d/", index), fmt.Sprintf("cut/%d/", index), fmt.Sprintf("script/%d/", index)
+    files[whole+entry.SourcePath] = entry.Source
+    files[cut+entry.SourcePath] = entry.Source[:len(entry.Source)/2]
+    suffix := corpusTypeScriptSuffixOf(entry.SourcePath)
+    if !strings.HasPrefix(suffix, ".d.") {
+      files[script+strings.TrimSuffix(entry.SourcePath, suffix)+strings.Replace(suffix, "ts", "js", 1)] = entry.Source
+    }
+    for name, source := range entry.Companions {
+      files[whole+name], files[cut+name] = source, source
+    }
+  }
+  for _, source := range formatSyntaxCorpus() {
+    pieces := syntaxPieces(t, source)
+    if len(pieces) > 1 {
+      pieces = pieces[1:]
+    }
+    for _, piece := range pieces {
+      for _, unit := range syntaxUnits(t, "/project/main"+source.ext, piece) {
+        for _, text := range []string{piece[:unit.start] + piece[unit.end:], piece[:unit.start]} {
+          files[fmt.Sprintf("token/%d%s", len(files), source.ext)] = text
+        }
+      }
+    }
+  }
+  // Each file is a module, so that the globals of one are not those of another.
+  project, err := json.Marshal(map[string]any{
+    "files": slices.Sorted(maps.Keys(files)),
+    "compilerOptions": map[string]any{
+      "allowJs": true, "jsx": "preserve", "module": "esnext", "moduleDetection": "force", "noEmit": true, "strict": true, "target": "ES2022",
+    },
+  })
+  if err != nil {
+    t.Fatal(err)
+  }
+  files["tsconfig.json"] = string(project)
+
+  root := memoryProjectRoot(t)
+  store, err := parseExternalConfigStore(map[string]any{"rules": rules}, root)
+  if err != nil {
+    t.Fatal(err)
+  }
+  engine := NewEngineWithResolver(store)
+  if err := engine.ConfigError(); err != nil {
+    t.Fatal(err)
+  }
+  engine.SetCurrentDirectory(root)
+  prog, diagnostics, err := loadMemoryProgram(t, root, files, loadProgramOptions{
+    checkers: 4, forceNoEmit: true, needsRuleChecker: engine.NeedsTypeChecker(),
+  })
+  if err != nil || prog == nil {
+    t.Fatalf("no program: %v %v", err, diagnostics)
+  }
+  defer prog.close()
+
+  broken, valid := 0, 0
+  for _, file := range prog.userSourceFiles() {
+    if len(file.Diagnostics()) != 0 {
+      broken++
+    } else {
+      valid++
+    }
+  }
+  if broken < 1000 || valid < 1000 {
+    t.Errorf("%d broken and %d valid files do not cover the corpora", broken, valid)
+  }
+  failures := map[string]int{}
+  for _, finding := range prog.runLintCycle(engine) {
+    if !finding.engineFailure {
+      continue
+    }
+    if failures[finding.Rule]++; failures[finding.Rule] > 1 {
+      continue
+    }
+    text := finding.File.Text()
+    t.Errorf("%s at %d of %s: %s\nsource %.300q", finding.Rule, finding.Pos, finding.File.FileName(), finding.Message, text[max(0, min(finding.Pos, len(text))-100):])
+  }
+}

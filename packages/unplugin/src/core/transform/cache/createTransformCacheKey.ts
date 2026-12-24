@@ -1,4 +1,5 @@
 import path from "node:path";
+import type { FilesystemPathIdentityContext } from "ttsc/path-identity";
 
 import type { ResolvedTtscUnpluginOptions } from "../../options/ResolvedTtscUnpluginOptions";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
@@ -36,7 +37,8 @@ import { stableStringify } from "../utils/stableStringify";
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Supported JSON configuration representation plus native config/root identities
  *   selects a shared generation within the cache. Declaration order remains
- *   observable; equal keys do not replace recorded-input validation. This
+ *   observable; equal keys do not replace recorded-input validation. A pass
+ *   supplies its identities, so its modules resolve both paths once. This
  *   function retains no serialized payload or native observation across calls.
  * @evidence contracts/portability.md#os-neutral-implementation
  *   The config and root components use the actual host path-identity resolver's native
@@ -50,12 +52,15 @@ export function createTransformCacheKey(props: {
   compilerEnvironment?: NodeJS.ProcessEnv;
   /** Optional cache-owned filesystem view for resolving config/root identities. */
   filesystem?: TtscTransformFilesystemOperations;
+  /** Path identities already read through that view; omission reads them. */
+  identities?: FilesystemPathIdentityContext;
   plugins?: ResolvedTtscUnpluginOptions["plugins"];
   /** Common source root; omission defaults to the config directory. */
   projectRoot?: string;
   tsconfig: string;
 }): string {
-  const identities = createHostPathIdentityContext(props.filesystem);
+  const identities =
+    props.identities ?? createHostPathIdentityContext(props.filesystem);
   return stableStringify({
     aliasPaths: JSON.stringify(props.aliasPaths),
     compilerOptions: JSON.stringify(props.compilerOptions),

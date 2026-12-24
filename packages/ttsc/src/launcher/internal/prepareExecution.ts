@@ -10,11 +10,13 @@ import { projectConsumerRoots } from "../../compiler/internal/project/projectCon
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { resolveOwningProjectConfig } from "../../compiler/internal/project/resolveOwningProjectConfig";
 import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffectiveCompilerOptions";
+import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
 import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { OwnedSynchronousProcess } from "../../internal/OwnedSynchronousProcess";
 import { RuntimeTrash } from "../../internal/RuntimeTrash";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
+import { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
 import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
@@ -26,6 +28,7 @@ import { ProcessOwnedDirectory } from "./runtime/ProcessOwnedDirectory";
 import { RuntimeEmitProvenance } from "./runtime/RuntimeEmitProvenance";
 import { RuntimeFilesystem } from "./runtime/RuntimeFilesystem";
 import { claimRuntimeProjectDirectory } from "./runtime/claimRuntimeProjectDirectory";
+import { collectSystemRuntimeCaches } from "./runtime/collectSystemRuntimeCaches";
 import { runtimeRunKey } from "./runtime/runtimeRunKey";
 import { pinSystemRuntimeCachePath } from "./runtime/systemRuntimeCachePath";
 import { systemRuntimeRunCanChange } from "./runtime/systemRuntimeRunCanChange";
@@ -58,7 +61,7 @@ import { runtimeEmitProfile } from "./runtimeEmitProfile";
  * @evidence contracts/common.md#meaningful-documentation Separate native paragraphs explain discovery, cleanup and mandatory producer provenance; result members distinguish relative output-list paths from absolute output-to-source records without property acknowledgments.
  * @evidence contracts/portability.md#os-neutral-implementation Native path/identity helpers preserve lexical discovery separately from best-effort native source/cache coordinates. Cooperating directory locks serialize ownership mutations without pinning filesystem objects; the private output layout encodes distinct volume roots through native path operations rather than shell commands, and creates no link to or copy of a user file.
  * @evidence contracts/performance.md#efficient-algorithms Delegated config discovery, effective-options preparation and compilation precede native output inventory and provenance-shape inspection. Each nonempty entry lookup builds an EmitOwnershipIndex with record/path/identity costs; an empty inventory or unowned entry selects the additional checked build. No user file is linked or copied into the private layout, so preparation adds no per-entry work over the project's own directories.
- * @evidence contracts/performance.md#reuse-equivalent-work A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation and recomputes the context profile.
+ * @evidence contracts/performance.md#reuse-equivalent-work A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation; the context keeps the profile of its first reader.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A returned context owns one claimed generation at the resolved cache coordinate. Later failures attempt relinquishment and recursive removal under its cooperative lock; cleanup errors are swallowed to preserve the initiating failure and can retain storage. Success transfers cleanupDir and runtimeCacheDir to the caller, while delegated compilers, identity contexts and construction failures retain their own lifecycle responsibilities.
  */
 export function prepareExecution(
@@ -88,10 +91,21 @@ export function prepareExecution(
     parkRuntimeBuilds?: true;
 
     /**
+     * Told just before the entry project, or the entry alone, compiles because
+     * no stored build answers it. A caller starts work that runs beside that
+     * compile here, so a run with nothing to compile starts none of it.
+     */
+    onCompile?: () => void;
+
+    /**
      * Called once the run directory exists, before the entry project builds, so
-     * the caller can start work that runs beside that build.
+     * the caller can prepare the work `onCompile` starts.
      */
     onRuntimeDirectory?: (run: {
+      /** The compiler every build of this run uses. */
+      compiler: string;
+      /** The entry in the physical spelling the runtime loads it by. */
+      entry: string;
       /** The run's own directory. */
       processDir: string;
       /** The resolved runtime cache coordinate. */
@@ -110,6 +124,9 @@ export function prepareExecution(
     }) => void;
   } = {},
 ): {
+  /** The compiler that built the run, which its program's own builds use too. */
+  compiler: string;
+
   /** Claimed runtime generation whose cleanup ownership transfers to the caller. */
   cleanupDir: string;
 
@@ -189,7 +206,17 @@ export function prepareExecution(
     options,
   );
   try {
+    // Looked up once, so the builds, the prebuild workers and the program of
+    // this run share one compiler even while an installation replaces it.
+    const compiler = resolveTsgo({
+      binary: options.binary,
+      cwd: context.root,
+      env: SidecarEnvironment.merge(process.env, options.env),
+    });
+    context.compiler = compiler;
     options.onRuntimeDirectory?.({
+      compiler: compiler.binary,
+      entry,
       processDir: context.processDir,
       cacheDir: context.cacheDir,
       canChangeRuntimeRun: context.canChangeRuntimeRun,
@@ -204,6 +231,7 @@ export function prepareExecution(
       throw new Error(`ttsx: emitted entry not found for ${entryFile}`);
     }
     return {
+      compiler: compiler.binary,
       cleanupDir: context.processDir,
       emitDir: context.emitDir,
       entryFile: emittedEntry,
@@ -324,12 +352,7 @@ function buildEntryProject(
   entry: string,
 ): void {
   const request = entryProjectRequest(context, options, entry);
-  useEntryBuild(
-    context,
-    options,
-    request.emitDir,
-    buildSingleRootProject(request),
-  );
+  useEntryBuild(context, request.emitDir, buildSingleRootProject(request));
 }
 
 /** The entry-alone request of this run, stored when the run has a store. */
@@ -343,7 +366,11 @@ function entryProjectRequest(
     checked: true,
     emitDir: path.join(context.virtualRoot, ENTRY_PROJECT_EMIT_DIR),
     key: context.runtimeCacheKey,
-    options: { ...options, cacheDir: context.pluginCacheDir },
+    options: {
+      ...options,
+      cacheDir: context.pluginCacheDir,
+      resolvedCompiler: context.compiler,
+    },
     projectRoot: context.root,
     role: "entry" as const,
     source: entry,
@@ -355,6 +382,7 @@ function entryProjectRequest(
             directory: store,
             canChange: context.canChangeRuntimeRun,
             runDir: context.processDir,
+            onCompile: options.onCompile,
             ...(options.parkRuntimeBuilds === true
               ? { parkIn: context.processDir }
               : {
@@ -369,7 +397,6 @@ function entryProjectRequest(
 /** Point the context at an entry-alone build. */
 function useEntryBuild(
   context: ReturnType<typeof createProjectContext>,
-  options: NonNullable<Parameters<typeof prepareExecution>[1]>,
   emitDir: string,
   built: ReturnType<typeof buildSingleRootProject>,
 ): void {
@@ -384,16 +411,9 @@ function useEntryBuild(
     built.emittedSources,
     context.tsconfig,
   );
+  // The context keeps the project's own module options: the synthesized config
+  // only extends it with overrides that do not touch the module format.
   context.runtimeRootDir = built.rootDir;
-  // Classified by the project itself: the synthesized config only extends it
-  // with overrides that do not touch the module format, and a per-run one is
-  // already removed, so a response file expanded through `--showConfig` could
-  // not read it again.
-  context.moduleOptions = runtimeEmitProfile(
-    context.project,
-    options.passthrough,
-    options.binary,
-  ).moduleOptions;
 }
 
 /**
@@ -485,6 +505,8 @@ function createProjectContext(
     options.passthrough,
     options.binary,
     env,
+    undefined,
+    () => openRunRecords(cwd, root, options, env),
   );
   const privateEmitRootDir = resolveRuntimeSourceRoot(
     project,
@@ -518,14 +540,16 @@ function createProjectContext(
   const cacheDir =
     systemCache?.cacheDir ?? pinRuntimeCacheDirectory(cacheDirSpelling!);
   // The lowered orphan sources outlive the run, so they live in the resolved
-  // cache root beside every other persistent part of it, and a default root
-  // collects them with the rest.
+  // cache root beside every other persistent part of it. ttsc collects the roots
+  // it chose itself, in the workspace or in system temp.
   const cacheRoot =
     defaultCache === undefined || defaultCache.runtime === defaultCache.root
       ? cacheDir
       : path.dirname(cacheDir);
-  if (defaultCache?.collected === true)
+  if (defaultCache?.collected === true || systemCache !== undefined)
     SourceBuildCacheLayout.pruneCacheFiles(cacheRoot);
+  if (systemCache !== undefined)
+    collectSystemRuntimeCaches(cacheDir, systemCache.projectRoots);
   // Validate the project index, sweep abandoned runs, and publish this run's
   // owner in one locked transaction.
   // Clean can never observe a newly selected but still unowned index.
@@ -575,12 +599,10 @@ function createProjectContext(
     // Compiler input names retain their lexical project spelling. Physical
     // runtime lookup coordinates must not become a containment override.
     privateEmitRootDir,
-    // The tsconfig options that decide the emit format, so the runtime hooks
-    // classify each served file the same way tsgo chose when emitting it.
-    // `target` belongs here as much as `module` does: with `module` absent tsgo
-    // derives the module kind from `target`, so publishing only `module` makes
-    // the hooks guess. A `--module` forwarded before the entry decides the
-    // emit as much as the config does, so both are read.
+    // The option that decides the emit format, so the runtime hooks classify
+    // each served file the same way tsgo chose when emitting it. A `--module`
+    // forwarded before the entry decides the emit as much as the config does,
+    // so both are read.
     moduleOptions: emitProfile.moduleOptions,
     // Force a source map on the transient runtime emit only when the build
     // would carry none — when the project or a forwarded flag already emits
@@ -588,6 +610,7 @@ function createProjectContext(
     // map, so no override is needed.
     forceRuntimeSourceMap: emitProfile.forceRuntimeSourceMap,
     built: false,
+    compiler: undefined as ReturnType<typeof resolveTsgo> | undefined,
     publications: [] as RuntimeBuildCache.Publication[],
     bundledOutputs: undefined as true | undefined,
     outputs: [] as readonly string[],
@@ -620,10 +643,15 @@ function discoverOwningProject(
     file,
     projectRoot: options.projectRoot,
   });
+  const env = SidecarEnvironment.merge(process.env, options.env);
   const owning = resolveOwningProjectConfig({
     binary: options.binary,
-    env: SidecarEnvironment.merge(process.env, options.env),
+    env,
     file,
+    parsed: nearest.configFiles,
+    // An unchanged solution is selected without a compiler
+    // (samchon/ttsc#2455).
+    records: () => openRunRecords(cwd, nearest.root, options, env),
     tsconfig: nearest.path,
   });
   return owning === path.resolve(nearest.path)
@@ -632,6 +660,27 @@ function discoverOwningProject(
         cwd,
         projectRoot: options.projectRoot,
         tsconfig: owning,
+      });
+}
+
+/**
+ * Open the store of the compiler's answers under the root the run's own records
+ * go to, or nothing for a run without a persistent cache.
+ */
+function openRunRecords(
+  cwd: string,
+  projectRoot: string,
+  options: NonNullable<Parameters<typeof prepareExecution>[1]>,
+  env: NodeJS.ProcessEnv,
+): PluginContentIdentities.Store | undefined {
+  return options.runtimeCache === false ||
+    env.TTSX_DISABLE_CACHE === "1" ||
+    env.TTSC_PLUGIN_DESCRIPTOR_LOAD === "1"
+    ? undefined
+    : PluginContentIdentities.open({
+        projectRoot,
+        cacheDir: resolveCacheDir(cwd, options.cacheDir),
+        env,
       });
 }
 
@@ -716,6 +765,7 @@ function buildProject(
     runtimeCacheDir: context.runtimeBuildCacheDir,
     canChangeRuntimeBuild: context.canChangeRuntimeRun,
     runtimeBuildRunDir: context.processDir,
+    onRuntimeCompile: options.onCompile,
     bundleRuntimeOutputs: true,
     outDir: context.emitDir,
     // Every output this build writes stays in ttsx's private directory: a
@@ -740,6 +790,7 @@ function buildProject(
     pluginConfigDir: options.pluginConfigDir,
     plugins: options.plugins,
     quiet: true,
+    resolvedCompiler: context.compiler,
     resolvedProject: context.project,
     singleThreaded: options.singleThreaded,
     tsconfig: context.tsconfig,
@@ -912,9 +963,9 @@ function claimSystemRuntimeCacheDirectory(
         (runtimeRoot, claim) =>
           withRuntimeDirectoryLock(
             runtimeRoot,
-            () => {
+            (sustain) => {
               claimStarted = true;
-              return claim();
+              return claim(sustain);
             },
             projectRoots,
           ),
@@ -999,10 +1050,10 @@ function removeRuntimeOutput(
 ): void {
   try {
     if (canChange?.(directory) === false) return;
-    const remove = () => {
+    const remove = (sustain: () => void) => {
       if (canChange?.(directory) === false) return;
       ProcessOwnedDirectory.relinquish(directory);
-      const ownership = ProcessOwnedDirectory.ownership(directory, false);
+      const ownership = ProcessOwnedDirectory.ownership(directory);
       if (ownership !== "abandoned" && ownership !== "unowned") return;
       if (canChange?.(directory) === false) return;
       const tree = systemRuntimeRunTree(directory, canChange);
@@ -1018,8 +1069,10 @@ function removeRuntimeOutput(
       if (
         tree === "emitted-marker" ||
         !RuntimeTrash.retire(directory, runtimeCacheDir, canChange)
-      )
+      ) {
+        sustain();
         fs.rmSync(directory, { recursive: true, force: true });
+      }
     };
     withRuntimeDirectoryLock(runtimeCacheDir, remove, systemProjectRoots);
   } catch {

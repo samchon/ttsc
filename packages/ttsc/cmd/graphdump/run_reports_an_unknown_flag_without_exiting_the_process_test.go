@@ -29,7 +29,7 @@ func TestRunReportsAnUnknownFlagWithoutExitingTheProcess(t *testing.T) {
   stdout, stderr = &out, &errOut
   defer func() { stdout, stderr = restoreStdout, restoreStderr }()
 
-  code := run([]string{"--not-a-flag"})
+  code := run([]string{"--not-a-flag"}, nil)
 
   if code != 2 {
     t.Fatalf("graphdump exited %d for an unknown flag, want 2", code)
@@ -48,7 +48,7 @@ func TestRunReportsAnUnknownFlagWithoutExitingTheProcess(t *testing.T) {
   // would turn this successful usage request into a failed invocation.
   out.Reset()
   errOut.Reset()
-  if code := run([]string{"-h"}); code != 0 {
+  if code := run([]string{"-h"}, nil); code != 0 {
     t.Fatalf("graphdump exited %d for -h, want 0", code)
   }
   if !strings.Contains(errOut.String(), "-tsconfig") {

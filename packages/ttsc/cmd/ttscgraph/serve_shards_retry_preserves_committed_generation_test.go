@@ -43,7 +43,8 @@ func TestServeShardsRetryPreservesCommittedGeneration(t *testing.T) {
   if err == nil || !strings.Contains(err.Error(), "project root") {
     t.Fatalf("projection error = %v, want absolute-root rejection", err)
   }
-  if snapshot != nil || changed || session.graphStore != committed || session.pending == nil {
+  if snapshot != nil || changed || session.graphStore != committed || session.pending == nil ||
+    committed.sequence != initial.Sequence || committed.generation != initial.Generation {
     t.Fatalf("failed transaction mutated publication state: snapshot:%v changed:%v store:%v pending:%v", snapshot != nil, changed, session.graphStore != committed, session.pending != nil)
   }
 

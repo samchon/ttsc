@@ -16,8 +16,8 @@ import { createSandboxRequire } from "../../../../packages/playground/src/sandbo
  *
  * @evidence contracts/testing.md#behavioral-verification createSandboxRequire distinguishes target selection from file loading: selected missing target rejects, invalid array member falls back, inactive nested condition yields outer default and bare/mixed/numeric declarations reject.
  * @evidence contracts/testing.md#independent-expectations Node CommonJS package-target semantics determine valid-selection versus invalid-selection fallback; independent populated fallback/main modules carry distinct literal values so accidental private loading fails.
- * @evidence contracts/testing.md#distinguishing-cases Six packages separate selected-but-missing, invalid-then-valid, inactive nested condition, invalid bare target, mixed condition/subpath map and numeric condition key.
- * @evidence contracts/testing.md#execution-ownership This discoverable entry calls the authored sandbox resolver/evaluator on six in-memory fixture manifests; its CommonJS module strings run directly without a browser, installation or external process.
+ * @evidence contracts/testing.md#distinguishing-cases Seven packages separate selected-but-missing, invalid-then-valid, inactive nested condition, invalid bare target, mixed condition/subpath map, a numeric condition key and a digit key too large to be an array index.
+ * @evidence contracts/testing.md#execution-ownership This discoverable entry calls the authored sandbox resolver/evaluator on seven in-memory fixture manifests; its CommonJS module strings run directly without a browser, installation or external process.
  */
 export const test_create_sandbox_require_matches_node_export_target_decisions =
   () => {
@@ -51,6 +51,11 @@ export const test_create_sandbox_require_matches_node_export_target_decisions =
           exports: { 0: "./zero.cjs", default: "./default.cjs" },
         }),
         "numeric/default.cjs": "module.exports = true;",
+        // One above the largest array index, so it keeps its insertion order.
+        "ordered/package.json": JSON.stringify({
+          exports: { 4294967295: "./never.cjs", default: "./default.cjs" },
+        }),
+        "ordered/default.cjs": "module.exports = 'inactive condition';",
       },
       { console },
     );
@@ -65,4 +70,5 @@ export const test_create_sandbox_require_matches_node_export_target_decisions =
     assert.throws(() => require("bare"), /invalid package target/);
     assert.throws(() => require("mixed"), /cannot mix subpath and condition/);
     assert.throws(() => require("numeric"), /numeric exports condition/);
+    assert.equal(require("ordered"), "inactive condition");
   };

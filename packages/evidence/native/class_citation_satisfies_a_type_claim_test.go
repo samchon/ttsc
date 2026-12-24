@@ -23,7 +23,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects Sale as a type host and assertReported requires exactly the uncited H2 finding.
  * @evidence contracts/testing.md#independent-expectations The type-host contract lets a class discharge its cited Sale section; Uncited independently remains owed.
  * @evidence contracts/testing.md#distinguishing-cases Two sections prevent a vanished class population from passing through claim deactivation.
- * @evidence contracts/testing.md#execution-ownership TestClassCitationSatisfiesATypeClaim is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClassCitationSatisfiesATypeClaim is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClassCitationSatisfiesATypeClaim(t *testing.T) {
   assertReported(t, runIndexRule(t, map[string]string{

@@ -22,15 +22,15 @@ import (
 // reads that as the project's own answer. So the reuse is validated against the
 // config file's contents rather than trusted for the daemon's life.
 //
-//  1. Install a resident memo and load a project's rules through it.
-//  2. Ask again unchanged and require no additional resolver load.
-//  3. Rewrite the configuration and require another resolver load.
-//  4. Send the client invalidate control and require the memo to survive it.
-//  5. Ask about a second project and require it to load on its own.
-//  6. Require a configuration that moved during the evaluation to be recorded
+//  1. Load a project's rules through a resident memo. Ask again unchanged and
+//     require no additional resolver load, then rewrite the configuration and
+//     require another.
+//  2. Send the client invalidate control and require the memo to survive it. Ask
+//     about a second project and require it to load on its own.
+//  3. Require a configuration that moved during the evaluation to be recorded
 //     as nothing at all, and one that shares the load's start instant to be
 //     recorded normally.
-//  7. Disable caching and require two loads for two unchanged JSON requests.
+//  4. Disable caching and require two loads for two unchanged JSON requests.
 //
 // @evidence contracts/testing.md#behavioral-verification Resident JSON resolution avoids additional loads while configuration is unchanged, reloads after edits, survives client invalidation, separates projects and rejects snapshots whose files postdate the supplied start instant. Explicit cache opt-out forces two loads for two unchanged requests.
 // @evidence contracts/testing.md#independent-expectations Authored configuration rewrites and project keys specify literal load counts, not returned resolver identity comparisons. Supplied current/past/file-modification instants independently specify the snapshot time boundary; no expected digest is copied from the memo.
@@ -135,10 +135,10 @@ func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
   if err != nil {
     t.Fatalf("recording a settled configuration: %v", err)
   }
-  if hashRuleConfigs(resolver, time.Now()) == nil {
+  if hashRuleConfigs(resolver, nil, time.Now()) == nil {
     t.Fatal("a configuration that settled before the load began recorded nothing; the memo could never hit and every assertion above it would pass vacuously")
   }
-  if hashRuleConfigs(resolver, time.Now().Add(-time.Hour)) != nil {
+  if hashRuleConfigs(resolver, nil, time.Now().Add(-time.Hour)) != nil {
     t.Fatal("a configuration that moved after the load began was recorded as the state the resolver was built from; the memo would answer from rules the project no longer declares until some later edit happened to disagree")
   }
 
@@ -149,7 +149,7 @@ func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
     if err != nil {
       t.Fatalf("stating %s: %v", location, err)
     }
-    if hashRuleConfigs(resolver, info.ModTime()) == nil {
+    if hashRuleConfigs(resolver, nil, info.ModTime()) == nil {
       t.Fatalf("a configuration whose save shares the load's start instant recorded nothing; on a platform with a coarse clock that is every save, and the memo would never record at all")
     }
   }

@@ -17,7 +17,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with the shared entry claim over an index `export { get, post, patch, erase } from "./operations.js"` and a view citing all four names as `{@link api.<name>}`; assertNoProblems requires an empty list.
  * @evidence contracts/testing.md#independent-expectations The expectation is authored from the barrel contract: every name forwarded by one wide re-export must resolve and be covered by its entry-relative address.
  * @evidence contracts/testing.md#distinguishing-cases Four names forwarded from one module, all cited; a traversal that dropped a name would leave it owed, and one that failed to resolve a citation would report it. The linear-cost grouping is not measured here.
- * @evidence contracts/testing.md#execution-ownership TestGraphReachesEveryNameOfAWideReExport is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphReachesEveryNameOfAWideReExport is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphReachesEveryNameOfAWideReExport(t *testing.T) {
   assertNoProblems(t, runIndexRule(t, map[string]string{

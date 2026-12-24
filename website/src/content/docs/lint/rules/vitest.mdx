@@ -15,18 +15,18 @@ Each rule name links to the detailed section below.
 Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
 
 - [`vitest/expect-expect`](#rule-vitest-expect-expect): Require every Vitest test body to contain at least one `expect(...)` call.
-- [`vitest/no-conditional-expect`](#rule-vitest-no-conditional-expect): Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Vitest tests.
+- [`vitest/no-conditional-expect`](#rule-vitest-no-conditional-expect): Reject `expect(...)` calls under `if`, `catch`, loops or other conditional branches in Vitest tests.
 - [`vitest/no-conditional-tests`](#rule-vitest-no-conditional-tests): Reject `test(...)`/`it(...)` declarations inside loops or `if` branches.
 - [`vitest/no-disabled-tests`](#rule-vitest-no-disabled-tests): Reject `test.skip`, `it.skip`, `describe.skip`, and `.todo` variants.
 - [`vitest/no-done-callback`](#rule-vitest-no-done-callback): Reject `done` callback parameters in Vitest tests and lifecycle hooks.
 - [`vitest/no-focused-tests`](#rule-vitest-no-focused-tests): Reject `test.only`, `it.only`, and `describe.only`.
 - [`vitest/no-identical-title`](#rule-vitest-no-identical-title): Reject duplicate Vitest test or `describe` titles within the same suite scope.
 - [`vitest/no-standalone-expect`](#rule-vitest-no-standalone-expect): Reject `expect(...)` calls outside Vitest tests and hooks.
-- [`vitest/no-test-return-statement`](#rule-vitest-no-test-return-statement): Reject `return` statements that return non-Promise values from a Vitest test callback.
+- [`vitest/no-test-return-statement`](#rule-vitest-no-test-return-statement): Reject `return` statements with a value in the callback of a Vitest test.
 - [`vitest/prefer-to-have-length`](#rule-vitest-prefer-to-have-length): Prefer `expect(value).toHaveLength(n)` over asserting on `value.length` with `toBe`.
 - [`vitest/valid-describe-callback`](#rule-vitest-valid-describe-callback): Validate the shape of Vitest `describe` callbacks.
 - [`vitest/valid-expect`](#rule-vitest-valid-expect): Validate `expect(...)` arity and matcher chaining.
-- [`vitest/valid-title`](#rule-vitest-valid-title): Require non-empty static Vitest test and `describe` titles.
+- [`vitest/valid-title`](#rule-vitest-valid-title): Require non-empty Vitest test and `describe` titles.
 
 ## Rules
 
@@ -49,7 +49,7 @@ test("loads", () => {
 
 ### `vitest/no-conditional-expect`
 
-Reject `expect(...)` calls under `if`/`try`/`catch` or other conditional branches in Vitest tests.
+Reject `expect(...)` calls in a branch of a Vitest test: `if`, `switch`, a conditional expression, `catch`, the callback of `.catch(...)`, a loop, or the right side of `&&`, `||` and `??`.
 
 A branch that never runs turns the assertion into a silent no-op rather than a failure.
 
@@ -108,6 +108,8 @@ Reject `done` callback parameters in Vitest tests and lifecycle hooks.
 
 The callback style predates async/await and makes failure propagation easy to miss; return a Promise or mark the body `async` instead.
 
+Vitest passes its test context as the first argument. The rule reports a parameter named `done`, or one that the callback calls as a function. It ignores the parameters of `.each` and `.for`.
+
 Example:
 
 ```ts
@@ -153,7 +155,7 @@ test.only("focused", () => {
 
 Reject duplicate Vitest test or `describe` titles within the same suite scope.
 
-The runner cannot disambiguate two siblings with identical names in its error output or filter flags.
+The runner cannot disambiguate two siblings with identical names in its error output or filter flags. The titles of `.each` and `.for` tables are ignored, since a row completes them.
 
 Example:
 
@@ -185,9 +187,9 @@ expect(value).toBe(1);
 
 ### `vitest/no-test-return-statement`
 
-Reject `return` statements that return non-Promise values from a Vitest test callback.
+Reject `return` statements with a value in the callback of a Vitest test.
 
-The runner ignores the value and following code is dead, which usually masks a missing `await` or stray early-exit.
+Vitest ignores a returned value that is no Promise. The rule reads no types, so it reports a returned Promise too: use `await`. A bare `return;` is not reported.
 
 Example:
 
@@ -223,7 +225,9 @@ test("length", () => {
 
 Validate the shape of Vitest `describe` callbacks.
 
-The callback must be synchronous and take no arguments, the runner ignores returned Promises and `done`-style parameters at the describe level.
+The callback must be synchronous, take no parameters and return no value. The callbacks of `describe.each` and `describe.for` may take the row of their table.
+
+A concise arrow body that is a call returns the result of that call, so the rule reports it too.
 
 Example:
 
@@ -238,7 +242,9 @@ describe("suite", async () => {
 
 ### `vitest/valid-expect`
 
-Validate `expect(...)` arity and matcher chaining: exactly one argument, terminated by a matcher call, and async matchers properly awaited.
+Validate `expect(...)` arity and matcher chaining: a value with an optional message, terminated by a matcher call, and async matchers properly awaited.
+
+A matcher after `resolves` or `rejects` and every matcher of `expect.poll(...)` return a Promise. The test must await it or return it, alone or through `Promise.all([...])`.
 
 Malformed expects either throw at runtime or pass without asserting anything.
 
@@ -269,9 +275,13 @@ test("bare", () => {
 
 ### `vitest/valid-title`
 
-Require non-empty static Vitest test and `describe` titles.
+Require non-empty Vitest test and `describe` titles. A title that a template or a concatenation with a text completes at run time passes. A variable, a property, a call and a concatenation without a text are reported.
 
-Empty or dynamically-built titles produce unreadable failure output and break filter-by-name flags.
+A title may not start or end with a space, nor start with the name of its function, as in `test("test a", f)`.
+
+Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`, because grouping does not remove it.
+
+Empty titles produce unreadable failure output and break filter-by-name flags.
 
 Example:
 

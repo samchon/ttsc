@@ -12,30 +12,45 @@ import (
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// markdownCaptureReader observes the public input seam without replacing a
-// foreign reader. Native operations provide ordinary fixture results; explicit
+// markdownCaptureReader observes the reads of a project in memory. Explicit
 // read failures and post-consumption hooks model the transitions a case owns.
-// Witnesses record returned bytes, never a later filesystem read.
+// Witnesses record returned bytes, never a later read.
+//
+// A Check walks through ReadDir, so listings counts its discovery. A loader
+// called without one walks the reader itself, which walks counts.
 type markdownCaptureReader struct {
-  reads         map[string]int
-  hashes        map[string]string
-  failures      map[string]error
-  walkFailures  map[string]error
+  memoryInputs
+  root     string
+  reads    map[string]int
+  hashes   map[string]string
+  failures map[string]error
+  // listFailures refuse one listing each.
+  listFailures  map[string]error
   entryFailures map[string]error
   stats         map[string]int
+  listings      map[string]int
   afterRead     func(string)
   afterWalk     func()
   walks         []string
   unavailable   bool
 }
 
+// newMarkdownCapture places files in a project of their own and returns its root
+// with the reader that observes it.
+func newMarkdownCapture(files map[string]string) (string, *markdownCaptureReader) {
+  project := newMemoryProject("", files)
+  return project.root, &markdownCaptureReader{
+    memoryInputs: project.inputs, root: project.root,
+    reads: map[string]int{}, hashes: map[string]string{}, stats: map[string]int{}, listings: map[string]int{},
+  }
+}
+
+// edit replaces one file of the project.
+func (reader *markdownCaptureReader) edit(relative, content string) {
+  reader.write(filepath.Join(reader.root, filepath.FromSlash(relative)), content)
+}
+
 func (reader *markdownCaptureReader) ReadFile(name string) ([]byte, error) {
-  if reader.reads == nil {
-    reader.reads = map[string]int{}
-  }
-  if reader.hashes == nil {
-    reader.hashes = map[string]string{}
-  }
   reader.reads[name]++
   if err := reader.failures[name]; err != nil {
     reader.Unavailable()
@@ -44,7 +59,7 @@ func (reader *markdownCaptureReader) ReadFile(name string) ([]byte, error) {
     }
     return nil, err
   }
-  content, err := os.ReadFile(name)
+  content, err := reader.memoryInputs.ReadFile(name)
   if err == nil {
     digest := sha256.Sum256(content)
     reader.hashes[name] = hex.EncodeToString(digest[:])
@@ -56,34 +71,31 @@ func (reader *markdownCaptureReader) ReadFile(name string) ([]byte, error) {
 }
 
 func (reader *markdownCaptureReader) Stat(name string) (os.FileInfo, error) {
-  if reader.stats == nil {
-    reader.stats = map[string]int{}
-  }
   reader.stats[name]++
-  return os.Stat(name)
+  return reader.memoryInputs.Stat(name)
 }
-func (*markdownCaptureReader) Lstat(name string) (os.FileInfo, error)     { return os.Lstat(name) }
-func (*markdownCaptureReader) ReadDir(name string) ([]os.DirEntry, error) { return os.ReadDir(name) }
-func (*markdownCaptureReader) Readlink(name string) (string, error)       { return os.Readlink(name) }
-func (*markdownCaptureReader) EvalSymlinks(name string) (string, error) {
-  return filepath.EvalSymlinks(name)
+
+func (reader *markdownCaptureReader) ReadDir(name string) ([]os.DirEntry, error) {
+  reader.listings[name]++
+  if err := reader.listFailures[name]; err != nil {
+    delete(reader.listFailures, name)
+    reader.Unavailable()
+    return nil, err
+  }
+  return reader.memoryInputs.ReadDir(name)
 }
+
 func (reader *markdownCaptureReader) Unavailable() { reader.unavailable = true }
+
 func (reader *markdownCaptureReader) WalkDir(name string, visit fs.WalkDirFunc) error {
   reader.walks = append(reader.walks, name)
-  var result error
-  if err := reader.walkFailures[name]; err != nil {
-    reader.Unavailable()
-    result = visit(name, nil, err)
-  } else {
-    result = filepath.WalkDir(name, func(current string, entry fs.DirEntry, err error) error {
-      if failure := reader.entryFailures[current]; failure != nil {
-        err = failure
-        reader.Unavailable()
-      }
-      return visit(current, entry, err)
-    })
-  }
+  result := reader.memoryInputs.WalkDir(name, func(current string, entry fs.DirEntry, err error) error {
+    if failure := reader.entryFailures[current]; failure != nil {
+      err = failure
+      reader.Unavailable()
+    }
+    return visit(current, entry, err)
+  })
   if reader.afterWalk != nil {
     reader.afterWalk()
   }

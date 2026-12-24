@@ -20,7 +20,7 @@ import (
 func TestServeSessionReloadsNewlyResolvedTypeReference(t *testing.T) {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "typeRoots": ["./types"] },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "typeRoots": ["./types"] },
   "files": ["src/index.ts"]
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "/// <reference types=\"fixture-types\" />\nexport const value: FixtureType = { id: 1 };\n")

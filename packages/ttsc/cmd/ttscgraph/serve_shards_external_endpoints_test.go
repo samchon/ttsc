@@ -25,7 +25,7 @@ import (
 func TestServeShardsKeepReferencedExternalEndpointsOnIncrementalLane(t *testing.T) {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs", "strict": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },
   "include": ["src"]
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "api.d.ts"), "export declare function external(): number;\n")
@@ -61,7 +61,7 @@ func TestServeShardsKeepReferencedExternalEndpointsOnIncrementalLane(t *testing.
     t.Fatalf(
       "referenced external endpoint left the internal base-node cache: nodes=%#v references=%#v external=%#v",
       session.graphStore.nodes,
-      session.graphStore.externalReferences,
+      session.graphStore.references,
       session.graphStore.externalNodes,
     )
   }

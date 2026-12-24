@@ -7,12 +7,22 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { withCapturedTtscCacheCommand } from "../../internal/withCapturedTtscCacheCommand";
 
 /**
- * Exercise clean's actual source dispatcher, effects and returned report text.
+ * Verifies clean keeps runs of unknown ownership unless their cache is named.
  *
- * @evidence contracts/testing.md#behavioral-verification Direct runTtsc default clean preserves missing/malformed ownership records, returns status zero and writes exact kept lines; explicit cache selection removes both runs. Actual TtscCompiler.clean additionally reports and removes an empty runtime tree.
+ * A run without a readable owner may still be in progress, so removing it by
+ * default could delete a running program's files.
+ *
+ * 1. Clean a workspace whose runs have no owner and a malformed one, and require
+ *    both kept and reported, while the cache of earlier versions goes.
+ * 2. Clean again, and require the reports of the kept runs alone.
+ * 3. Name the cache, and require both runs removed.
+ * 4. Clean an empty runtime tree through the API, and require it removed and
+ *    reported.
+ *
+ * @evidence contracts/testing.md#behavioral-verification Direct runTtsc default clean preserves missing/malformed ownership records, returns status zero, writes exact kept lines and removes the machine-wide cache of earlier versions; a second one reports the kept runs alone; explicit cache selection removes both runs. Actual TtscCompiler.clean additionally reports and removes an empty runtime tree.
  * @evidence contracts/testing.md#independent-expectations Authored directory paths, empty legacy main.js and malformed owner bytes define independent protected inputs; exact kept strings, absence after explicit selection and empty-tree removal distinguish preservation from deletion.
  * @evidence contracts/testing.md#distinguishing-cases Default conservative cleanup contrasts with explicit whole-cache authorization; an empty runtime tree is independently removable. No dead process, acquired dead lock or simultaneous waiting-run lifecycle is fabricated or covered.
- * @evidence contracts/testing.md#execution-ownership One source-unit entry calls runTtsc and TtscCompiler over an owned workspace. Synchronous stdout/stderr capture and ambient environment inputs restore in finally, with native migration roots checked inside the fixture before effects. No compiler, launcher process or worker is started by this test; delegated native path-identity observations are not a zero-native-process guarantee. CLI process bootstrap/exit transport remains separate.
+ * @evidence contracts/testing.md#execution-ownership One source-unit entry calls runTtsc and TtscCompiler over an owned workspace. Streams, environment and account directories are supplied to the command, and the migration roots they name are checked inside the fixture before effects. No process or worker starts. CLI process bootstrap/exit transport remains separate.
  */
 export function test_runtime_clean_handler_preserves_unknown_runs_and_removes_explicit_cache(): void {
   const root = TestProject.physicalPath(
@@ -42,6 +52,9 @@ export function test_runtime_clean_handler_preserves_unknown_runs_and_removes_ex
     fs.writeFileSync(path.join(legacy, "main.js"), "", "utf8");
     fs.mkdirSync(unknown);
     fs.writeFileSync(path.join(unknown, "owner-12.json"), "{", "utf8");
+    // Where versions before 0.17 kept plugins, below the captured home.
+    const former = path.join(root, "clean-process-home", ".cache", "ttsc");
+    fs.mkdirSync(path.join(former, "plugins"), { recursive: true });
     const ordinary = withCapturedTtscCacheCommand(root, [
       "clean",
       "--cwd",
@@ -49,6 +62,9 @@ export function test_runtime_clean_handler_preserves_unknown_runs_and_removes_ex
     ]);
     check("default status", () =>
       assert.equal(ordinary.status, 0, ordinary.stderr),
+    );
+    check("machine-wide cache gone", () =>
+      assert.equal(fs.existsSync(path.join(former, "plugins")), false),
     );
     check("legacy kept", () => assert.equal(fs.existsSync(legacy), true));
     check("malformed kept", () => assert.equal(fs.existsSync(unknown), true));
@@ -72,8 +88,21 @@ export function test_runtime_clean_handler_preserves_unknown_runs_and_removes_ex
           ordinary.stdout,
         ),
       );
-    check("not empty report", () =>
-      assert.doesNotMatch(ordinary.stdout, /no cache directories found/),
+    // Nothing is left to remove, but the kept runs were found.
+    const repeated = withCapturedTtscCacheCommand(root, [
+      "clean",
+      "--cwd",
+      root,
+    ]);
+    check("repeated report", () =>
+      assert.deepEqual(
+        repeated.stdout
+          .trimEnd()
+          .split(/\r?\n/)
+          .map((line) => line.slice(0, "ttsc: kept ".length)),
+        ["ttsc: kept ", "ttsc: kept "],
+        repeated.stdout,
+      ),
     );
     const explicit = withCapturedTtscCacheCommand(root, [
       "clean",

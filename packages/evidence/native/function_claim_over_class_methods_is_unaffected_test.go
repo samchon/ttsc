@@ -25,7 +25,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects charge as a function host; assertReported requires exactly the uncited H2 finding.
  * @evidence contracts/testing.md#independent-expectations The method can acknowledge Charge under a function claim; the containing class contributes no additional function obligation.
  * @evidence contracts/testing.md#distinguishing-cases The uncited second section prevents disappearance of all method hosts from masquerading as success.
- * @evidence contracts/testing.md#execution-ownership TestFunctionClaimOverClassMethodsIsUnaffected is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestFunctionClaimOverClassMethodsIsUnaffected is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestFunctionClaimOverClassMethodsIsUnaffected(t *testing.T) {
   assertReported(t, runIndexRule(t, map[string]string{

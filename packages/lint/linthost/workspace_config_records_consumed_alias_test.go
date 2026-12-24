@@ -22,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Both lexical and physical names are observed. The new target differs only in identity.
 // @evidence contracts/testing.md#execution-ownership The lint host owns the dependency proof and temporary filesystem. No compiler or subprocess is needed for config evaluation.
 func TestWorkspaceConfigRecordsConsumedAlias(t *testing.T) {
+  runBesideOthers(t)
   root := realProjectPath(t.TempDir())
   before, after := filepath.Join(root, "before"), filepath.Join(root, "after")
   alias := filepath.Join(root, "alias")

@@ -24,7 +24,13 @@ export interface ITtscLintReactRules {
   /**
    * Require explicit, valid `type` values on JSX `<button>` elements
    * (`"button"`, `"submit"`, `"reset"`) — the HTML default of `"submit"` causes
-   * accidental form submissions.
+   * accidental form submissions. `React.createElement("button")` needs one too,
+   * and both arms of a condition have to be valid.
+   *
+   * Unlike upstream, any other expression, such as `type={kind}`, is accepted,
+   * because the type of the prop already allows only the three values. A
+   * function imported or stored under another name, such as `h`, is still
+   * `createElement`, where upstream asks for that name.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/button-has-type.md
    */
@@ -74,7 +80,9 @@ export interface ITtscLintReactRules {
   /**
    * Report assignment and increment/decrement writes through member accesses
    * rooted in source-recognized props or state bindings inside a component or
-   * Hook. Other Hook return values and mutator calls are not inferred.
+   * Hook, destructured ones included. Other Hook return values and mutator
+   * calls are not inferred, and `.current` of a value named as a ref is
+   * writable.
    *
    * React treats these as read-only; mutating a memoized value can desync
    * renders from the dependencies React tracked it under.
@@ -92,8 +100,8 @@ export interface ITtscLintReactRules {
   "react/jsx-key"?: TtscLintRuleSetting;
 
   /**
-   * Reject case-folded duplicate JSX prop names on the same element. This is a
-   * source naming policy rather than a runtime overwrite analysis.
+   * Reject a JSX prop name written twice on the same element, where the later
+   * one overwrites the earlier. Names that differ in case are two props.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/jsx-no-duplicate-props.md
    */
@@ -112,7 +120,9 @@ export interface ITtscLintReactRules {
   /**
    * Report statically known `target="_blank"` JSX attributes without a known
    * `rel` value containing the substring `noreferrer`. The native check does
-   * not validate a complete relationship-token set or browser behavior.
+   * not validate a complete relationship-token set or browser behavior. An
+   * element without `href`, or whose literal `href` has no scheme or host, is
+   * accepted.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/jsx-no-target-blank.md
    */
@@ -144,6 +154,18 @@ export interface ITtscLintReactRules {
   /**
    * Reject `key={index}` patterns inside JSX lists — array index keys reorder
    * incorrectly on insertion.
+   *
+   * A key built from the index is reported too: a template, an operation such
+   * as `index + 1`, `String(index)` or `index.toString()`. The rule knows the
+   * index that `map`, `flatMap`, `forEach`, `filter`, `find`, `findIndex`,
+   * `every`, `some`, `reduce`, `reduceRight`, `Children.map` and
+   * `Children.forEach` hand to a callback, at any depth inside it. It reads the
+   * `key` of `React.createElement` and `React.cloneElement` as well.
+   *
+   * Upstream compares spellings, while this rule asks what a name stands for.
+   * So it also reports `index!`, `index as number`, a quoted `"key"` and the
+   * two functions in a variable, and leaves alone a parameter that shadows the
+   * index.
    *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-array-index-key.md
    */
@@ -182,6 +204,11 @@ export interface ITtscLintReactRules {
    * Reject direct writes to `this.state` outside constructor initialization.
    * Use `this.setState(...)` instead.
    *
+   * An assignment, `++` or `--` is a write, also on a nested member. The rule
+   * reads classes that extend `Component` or `PureComponent` and the argument
+   * of `createReactClass`. A constructor may write the state, but a callback in
+   * it may not.
+   *
    * @reference https://github.com/jsx-eslint/eslint-plugin-react/blob/master/docs/rules/no-direct-mutation-state.md
    */
   "react/no-direct-mutation-state"?: TtscLintRuleSetting;
@@ -198,8 +225,7 @@ export interface ITtscLintReactRules {
   "react/no-find-dom-node"?: TtscLintRuleSetting;
 
   /**
-   * Reject calls with the source callee name `isMounted`, including
-   * `this.isMounted()`; receiver types and class ownership are not resolved.
+   * Reject `this.isMounted()` inside a method of a class or an object.
    *
    * The API is deprecated, and anti-patterns around it usually hide a memory
    * leak in async callbacks; cancel the work in `componentWillUnmount`
@@ -210,7 +236,9 @@ export interface ITtscLintReactRules {
   "react/no-is-mounted"?: TtscLintRuleSetting;
 
   /**
-   * Reject string-form JSX refs (`ref="myInput"`).
+   * Reject JSX refs written as a string literal (`ref="myInput"`). As upstream
+   * does by default, a template literal is accepted. `this.refs` is not
+   * reported, because React allows a component its own since 18.3.
    *
    * The API is legacy, slated for removal, and has well-known issues with
    * static typing, owner tracking, and stale references; use `useRef` or a
@@ -242,7 +270,8 @@ export interface ITtscLintReactRules {
    *
    * Refs persist mutably across renders without re-rendering, so touching them
    * in render breaks the pure-render contract and produces inconsistent output
-   * between render passes.
+   * between render passes. The first write under `if (ref.current === null)`
+   * initializes the ref and is accepted.
    *
    * @reference https://react.dev/reference/rules/components-and-hooks-must-be-pure
    */
@@ -270,7 +299,7 @@ export interface ITtscLintReactRules {
    *
    * Render must stay pure; queuing an update from the render body schedules
    * another render that queues another update, producing an infinite render
-   * loop unless guarded by an explicit equality check.
+   * loop. A call that a condition or an earlier `return` can skip is accepted.
    *
    * @reference https://react.dev/reference/rules/components-and-hooks-must-be-pure
    */

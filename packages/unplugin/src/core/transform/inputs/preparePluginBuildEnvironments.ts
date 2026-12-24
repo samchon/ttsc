@@ -1,9 +1,8 @@
-import { PluginBuildEnvironmentReadings } from "ttsc/plugin-source";
-
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { selectPluginSourceInputs } from "../envelope/selectPluginSourceInputs";
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { trackerProvesInputUnchanged } from "../validation/trackerProvesInputUnchanged";
+import { pluginBuildEnvironments } from "./pluginBuildEnvironments";
 import { pluginSourceHolds } from "./pluginSourceHolds";
 
 // A result's async owner records its execution responsibility even when native
@@ -53,29 +52,24 @@ export async function preparePluginBuildEnvironments(
 ): Promise<void> {
   asyncResults.add(result);
   const sources = selectPluginSourceInputs(result);
+  const readings = pluginBuildEnvironments(filesystem);
   // Preserve the async preparation boundary even for warm environments.
   // Events queued by the caller before awaiting preparation must participate
   // in the source witness below. Observe the batch after this yield, never
   // carry a positive environment observation across it (#1712).
   await Promise.resolve();
-  const current = PluginBuildEnvironmentReadings.cachedAll(sources.keys());
+  const current = readings.cachedAll(sources.keys());
   let awaited = false;
   for (const directory of sources.keys()) {
     if (current.get(directory) !== undefined) continue;
     awaited = true;
     try {
-      await PluginBuildEnvironmentReadings.prepare(
-        directory,
-        false,
-        projectRoot,
-      );
+      await readings.prepare(directory, false, projectRoot);
     } catch {
       // Keep unavailable authority for admission rather than cold fallback.
     }
   }
-  const environments = awaited
-    ? PluginBuildEnvironmentReadings.cachedAll(sources.keys())
-    : current;
+  const environments = awaited ? readings.cachedAll(sources.keys()) : current;
   const refresh: string[] = [];
   for (const [directory, state] of sources) {
     try {
@@ -106,11 +100,7 @@ export async function preparePluginBuildEnvironments(
   }
   for (const directory of refresh) {
     try {
-      await PluginBuildEnvironmentReadings.prepare(
-        directory,
-        true,
-        projectRoot,
-      );
+      await readings.prepare(directory, true, projectRoot);
     } catch {
       // Synchronous admission requalifies after this asynchronous window.
     }

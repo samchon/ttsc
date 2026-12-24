@@ -55,6 +55,8 @@ import type {
   ITtscLintUnicornFilenameCaseRuleOptions,
   ITtscLintUnicornImportStyleRuleOptions,
   ITtscLintUnicornIsolatedFunctionsRuleOptions,
+  ITtscLintUnicornNoArrayReduceRuleOptions,
+  ITtscLintUnicornNoNullRuleOptions,
   ITtscLintUnicornNoTypeofUndefinedRuleOptions,
   ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions,
   ITtscLintUnicornPreferNumberPropertiesRuleOptions,
@@ -271,6 +273,12 @@ export interface ITtscLintRuleOptionsMap {
 
   /** Callbacks that must not capture their defining environment. */
   "unicorn/isolated-functions": ITtscLintUnicornIsolatedFunctionsRuleOptions;
+
+  /** Whether a reducer that only returns one operation is accepted. */
+  "unicorn/no-array-reduce": ITtscLintUnicornNoArrayReduceRuleOptions;
+
+  /** Whether strict comparisons with null are reported. */
+  "unicorn/no-null": ITtscLintUnicornNoNullRuleOptions;
 
   /** Whether comparisons against globals may retain typeof. */
   "unicorn/no-typeof-undefined": ITtscLintUnicornNoTypeofUndefinedRuleOptions;

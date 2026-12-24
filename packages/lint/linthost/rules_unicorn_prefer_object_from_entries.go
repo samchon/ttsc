@@ -1,9 +1,14 @@
-// unicorn/prefer-object-from-entries reports two-argument .reduce calls with
-// an empty object seed as candidates for manual review. The AST baseline
-// does not inspect the reducer or prove that input elements are key/value
-// pairs. Object.fromEntries is suitable only when that entry construction
-// preserves the intended reducer behavior; numeric elements or arbitrary
-// object accumulation do not satisfy that premise. No edit is supplied.
+// unicorn/prefer-object-from-entries reports a reducer that only adds one
+// property per element to an empty object, which `Object.fromEntries` says in
+// one call without copying the object for every element, and lodash's
+// `fromPairs`.
+//
+// AST-only. The reducer is an arrow function without a block whose body is
+// `({ ...object, [key]: value })` or `Object.assign(object, { [key]: value })`,
+// and the seed is `{}`. A property that reads the object, as a counter does,
+// needs the reducer and is left alone, and so is a seed of
+// `Object.create(null)`: it has no prototype, while the result of
+// `Object.fromEntries` has one. No edit is supplied.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-object-from-entries.md
 package linthost
 
@@ -18,29 +23,69 @@ func (unicornPreferObjectFromEntries) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornPreferObjectFromEntries) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
+  callee := node.Expression()
+  if callee.Kind != shimast.KindPropertyAccessExpression {
     return
   }
-  if call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return
+  arguments := node.Arguments()
+  switch identifierText(callee.Name()) {
+  case "fromPairs":
+    library := identifierText(callee.Expression())
+    if (library == "_" || library == "lodash") && len(arguments) == 1 && arguments[0].Kind != shimast.KindSpreadElement {
+      ctx.Report(node, "Prefer `Object.fromEntries(…)` over `"+library+".fromPairs(…)`.")
+    }
+  case "reduce":
+    if len(arguments) == 2 && unicornIsEmptyObject(stripParens(arguments[1])) && unicornAddsOneProperty(ctx, stripParens(arguments[0])) {
+      ctx.Report(node, "Prefer `Object.fromEntries(…)` over a reducer that adds one property per element.")
+    }
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "reduce" {
-    return
+}
+
+// unicornIsEmptyObject reports whether expression is `{}`.
+func unicornIsEmptyObject(expression *shimast.Node) bool {
+  return expression.Kind == shimast.KindObjectLiteralExpression &&
+    len(expression.AsObjectLiteralExpression().Properties.Nodes) == 0
+}
+
+// unicornAddsOneProperty reports whether the reducer returns its object with one
+// more property, which does not depend on the object.
+func unicornAddsOneProperty(ctx *Context, reducer *shimast.Node) bool {
+  if reducer.Kind != shimast.KindArrowFunction || hasModifier(reducer, shimast.KindAsyncKeyword) || len(reducer.Parameters()) == 0 {
+    return false
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) != 2 {
-    return
+  object := identifierText(reducer.Parameters()[0].Name())
+  if object == "" {
+    return false
   }
-  seed := stripParens(call.Arguments.Nodes[1])
-  if seed == nil || seed.Kind != shimast.KindObjectLiteralExpression {
-    return
+  var property *shimast.Node
+  switch body := stripParens(reducer.Body()); body.Kind {
+  case shimast.KindObjectLiteralExpression:
+    properties := body.AsObjectLiteralExpression().Properties.Nodes
+    if len(properties) != 2 || properties[0].Kind != shimast.KindSpreadAssignment ||
+      identifierText(stripParens(properties[0].AsSpreadAssignment().Expression)) != object {
+      return false
+    }
+    property = properties[1]
+  case shimast.KindCallExpression:
+    arguments := body.Arguments()
+    if len(arguments) != 2 || !readsGlobalMember(ctx, body.Expression(), "Object", "assign") ||
+      identifierText(stripParens(arguments[0])) != object {
+      return false
+    }
+    added := stripParens(arguments[1])
+    if added.Kind != shimast.KindObjectLiteralExpression || len(added.AsObjectLiteralExpression().Properties.Nodes) != 1 {
+      return false
+    }
+    property = added.AsObjectLiteralExpression().Properties.Nodes[0]
   }
-  obj := seed.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil || len(obj.Properties.Nodes) != 0 {
-    return
+  if property == nil || property.Kind != shimast.KindPropertyAssignment && property.Kind != shimast.KindShorthandPropertyAssignment {
+    return false
   }
-  ctx.Report(node, "Consider `Object.fromEntries(...)` if this reducer constructs an object from key/value pairs.")
+  reads := false
+  walkDescendants(property, func(node *shimast.Node) {
+    reads = reads || isValueReference(node) && identifierText(node) == object
+  })
+  return !reads
 }
 
 func init() {

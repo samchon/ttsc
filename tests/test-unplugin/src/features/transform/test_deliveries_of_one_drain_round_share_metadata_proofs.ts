@@ -29,11 +29,11 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    declaration no notification covers, with one existing and one absent
  *    universal input, and earn their metadata witnesses.
  * 2. Settle twice concurrently and deliver both modules, counting the metadata
- *    reads of the declaration and the universal inputs.
- * 3. Settle again after the round ended and deliver once more.
- * 4. Withdraw the host tracker's authority, then fail it, and expect one complete
+ *    reads of the declaration and the universal inputs. Settle again after the
+ *    round ended and deliver once more.
+ * 3. Withdraw the host tracker's authority, then fail it, and expect one complete
  *    snapshot per round, as for a result that carries no graph.
- * 5. Write through the other link, settle twice concurrently, and expect both
+ * 4. Write through the other link, settle twice concurrently, and expect both
  *    deliveries to read and reject.
  *
  * @evidence contracts/testing.md#behavioral-verification The production settleProjectMutationEvents forms rounds and matchesCachedSource decides each delivery over a real hard link through the cache filesystem seam.
@@ -151,7 +151,7 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
     assert.equal(reads, 1, "one read per round");
     assert.deepEqual(universal, proven, "universal inputs are shared too");
 
-    // 3. A later round proves again.
+    // A later round proves again.
     const later = await settleProjectMutationEvents(cached);
     assert.notEqual(
       later,
@@ -161,7 +161,7 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
     assert.equal(deliver(second, secondSource, later), true);
     assert.equal(reads, 2);
 
-    // 4. A lost host proof sends the round to one complete snapshot, whether
+    // 3. A lost host proof sends the round to one complete snapshot, whether
     // the tracker recovers with it or has failed for good.
     for (const lost of ["unverified", "failed"] as const) {
       host[lost] = true;
@@ -263,7 +263,7 @@ export async function test_deliveries_of_one_drain_round_share_metadata_proofs()
     fs.rmSync(absent);
     host.unverified = false;
 
-    // 5. A failed proof is not shared, by either validator.
+    // 4. A failed proof is not shared, by either validator.
     fs.writeFileSync(store, "export declare const value: 22;\n");
     const [failing, member] = await Promise.all([
       settleProjectMutationEvents(cached),

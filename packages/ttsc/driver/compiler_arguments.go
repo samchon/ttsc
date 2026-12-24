@@ -31,8 +31,7 @@ func captureCompilerArgumentObservations(observer *inputObservationFS, paths []s
       value := *proof.Realpath
       entry.realpath = &value
     }
-    positive := entry.read != nil && entry.read.OK || entry.directory != nil && *entry.directory
-    entry.complete = entry.complete && (entry.read != nil || entry.directory != nil) && (!positive || entry.realpath != nil && entry.realpath.OK)
+    entry.complete = entry.complete && (entry.read != nil || entry.directory != nil)
     observations = append(observations, entry)
   }
   return observations

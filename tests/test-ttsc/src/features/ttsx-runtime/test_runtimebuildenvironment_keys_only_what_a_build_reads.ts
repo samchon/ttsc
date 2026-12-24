@@ -14,6 +14,7 @@ import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/in
  * 1. Project a baseline environment.
  * 2. Add variables no build process reads and require an equal projection.
  * 3. Change each variable a build process does read and require a different one.
+ * 4. Spell the names in another case and project them for each system.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production projection with authored environments and compares its complete serialized rows, so an added or dropped variable is observed directly.
  * @evidence contracts/testing.md#independent-expectations The expectation is equality or inequality with the baseline, decided by which process documents reading the variable: the package-manager and session names are read by none, the listed ones by ttsc, Node helpers or the compiler's color decision.
@@ -52,6 +53,7 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
 
   // Per-run channels and reporting switches of ttsc's own namespace.
   expect("run manifest", true, { TTSX_RUNTIME_MANIFEST: "/runs/1/manifest" });
+  expect("pool of hosts", true, { TTSC_TRANSFORM_POOL: "/pools/1" });
   expect("cache explanation", true, { TTSC_EXPLAIN_CACHE: "1" });
   expect("trace sink", true, { TTSC_E2E_TRACE: "/trace" });
 
@@ -60,6 +62,7 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
   expect("plugin configuration anchor", false, {
     TTSC_PLUGIN_CONFIG_DIR: "/work",
   });
+  expect("runtime switch", false, { TTSX_DISABLE_CACHE: "1" });
   expect("helper startup options", false, { NODE_OPTIONS: "--no-warnings" });
   expect("helper module path", false, { NODE_PATH: "/modules" });
   expect("forced color", false, { FORCE_COLOR: "1" });
@@ -81,6 +84,68 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
       new Error("terminal capability under forced color", { cause }),
     );
   }
+
+  // Under forced color each capability is one decision of the compiler.
+  for (const [extra, decided] of [
+    [{}, []],
+    [{ OS: "Windows_NT" }, ["windows"]],
+    [{ WT_SESSION: "7f3c" }, ["windows-terminal"]],
+    [{ TERM_PROGRAM: "vscode" }, ["vscode"]],
+    [{ TERM_PROGRAM: "other" }, []],
+    [{ COLORTERM: "truecolor" }, ["rich"]],
+    [{ TERM: "xterm-256color" }, ["rich"]],
+    [{ COLORTERM: "ansi", TERM: "xterm" }, []],
+  ] as [NodeJS.ProcessEnv, string[]][])
+    try {
+      assert.deepEqual(
+        runtimeBuildEnvironment({ ...extra, FORCE_COLOR: "1" }, "linux"),
+        [
+          ...["rich", "vscode", "windows-terminal", "windows"].map((name) => [
+            `<color:${name}>`,
+            decided.includes(name),
+          ]),
+          ["<color>", true],
+        ],
+      );
+    } catch (cause) {
+      failures.push(new Error(`color of ${JSON.stringify(extra)}`, { cause }));
+    }
+
+  // Windows reads one variable under every spelling; elsewhere another spelling
+  // is another variable, which no build process reads.
+  const spelled: NodeJS.ProcessEnv = {
+    Ttsc_Plugin_Config_Dir: "/work",
+    ttsx_runtime_manifest: "/runs/1/manifest",
+    Ttsc_Explain_Cache: "1",
+    ttsc_e2e_trace: "/trace",
+    Node_Options: "--no-warnings",
+    Force_Color: "1",
+    TTSC_TSGO_BINARY: undefined,
+  };
+  for (const [platform, names] of [
+    [
+      "win32",
+      [
+        "<color:rich>",
+        "<color:vscode>",
+        "<color:windows-terminal>",
+        "<color:windows>",
+        "<color>",
+        "NODE_OPTIONS",
+        "Ttsc_Plugin_Config_Dir",
+      ],
+    ],
+    ["linux", []],
+    ["darwin", []],
+  ] as const)
+    try {
+      assert.deepEqual(
+        runtimeBuildEnvironment(spelled, platform).map(([name]) => name),
+        names,
+      );
+    } catch (cause) {
+      failures.push(new Error(`names on ${platform}`, { cause }));
+    }
   if (failures.length)
     throw new AggregateError(failures, "runtime build environment projection");
 }

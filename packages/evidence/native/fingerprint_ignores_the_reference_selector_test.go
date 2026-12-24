@@ -27,7 +27,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects H2 only, reviews Pricing, then rewrites its unselected H3 Coupons and requires stale Pricing.
  * @evidence contracts/testing.md#independent-expectations A selected ancestor's structural fingerprint includes descendants independently of the obligation selector. The seed is production-derived and cannot verify exact hash computation.
  * @evidence contracts/testing.md#distinguishing-cases An H3 excluded from selection still changes the aggregate; accepted baseline prevents testing only that any token is rejected.
- * @evidence contracts/testing.md#execution-ownership TestFingerprintIgnoresTheReferenceSelector is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestFingerprintIgnoresTheReferenceSelector is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestFingerprintIgnoresTheReferenceSelector(t *testing.T) {
   before := "## Pricing\n\nThe rate is capped.\n\n### Coupons\n\nOne per issuer.\n"

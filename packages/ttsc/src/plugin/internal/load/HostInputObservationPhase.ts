@@ -47,8 +47,6 @@ export namespace HostInputObservationPhase {
   const MIN_SHARED_LEAVES = 3;
   const MIN_COLD_BATCH_LEAVES = MIN_SHARED_LEAVES * 2;
   const MAX_ENTRIES_PER_LEAF = 4;
-  const CAN_OPEN_WITHOUT_FOLLOWING =
-    process.platform !== "win32" && typeof fs.constants.O_NOFOLLOW === "number";
 
   export const DIRECTORY_HASH = crypto
     .createHash("sha256")
@@ -70,6 +68,42 @@ export namespace HostInputObservationPhase {
   }
 
   /**
+   * The native calls one phase observes the filesystem through. Production
+   * supplies none and gets this host's own.
+   *
+   * @evidence contracts/common.md#principled-implementation The phase asks the filesystem only these five questions, and `refusesLinks` states whether the guarded read can decline a link, which selects the batch lane.
+   * @evidence contracts/common.md#clear-and-simple-design One record holds every outside answer of a phase, so its rules read no platform name and no other native call.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Production creates its phases without overrides and reaches the host's own calls.
+   * @evidence contracts/common.md#meaningful-documentation Members name the native operation and the guarantee the phase needs from it.
+   * @evidence contracts/portability.md#os-neutral-implementation The host's ability to refuse links is data, so both observation lanes hold on every platform.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record type executes no algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A record type coordinates no reuse.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A record type retains no handle; the scan closes the directory it opens.
+   */
+  export interface FilesystemOperations {
+    /** Observes a path without following a final link. */
+    readonly lstatSync: typeof fs.lstatSync;
+
+    /** Observes the kind a link reaches. */
+    readonly statSync: typeof fs.statSync;
+
+    /** Opens a bounded directory scan. */
+    readonly opendirSync: typeof fs.opendirSync;
+
+    /** Reads a regular file, refusing a final link when asked to. */
+    readonly readFile: typeof RuntimeFilesystem.readObservedRegularFile;
+
+    /** Resolves the physical path without losing native bytes. */
+    readonly realpath: typeof RuntimeFilesystem.realpathWitness;
+
+    /** Whether `readFile` can refuse a final link in the open itself. */
+    readonly refusesLinks: boolean;
+  }
+
+  const NATIVE_REFUSES_LINKS =
+    process.platform !== "win32" && typeof fs.constants.O_NOFOLLOW === "number";
+
+  /**
    * Caller-owned observation state for one synchronous verification phase.
    *
    * Drop this object as soon as the phase ends; reusing it across a read,
@@ -86,6 +120,7 @@ export namespace HostInputObservationPhase {
    */
   export interface Phase {
     readonly [PHASE_BRAND]: true;
+    readonly filesystem: FilesystemOperations;
     readonly hashes: Map<string, string | null>;
     readonly realpaths: Map<string, string | null>;
     readonly lstats: Map<string, LstatKind>;
@@ -95,7 +130,8 @@ export namespace HostInputObservationPhase {
   }
 
   /**
-   * Create an empty observation memo for one synchronous phase.
+   * Create an empty observation memo for one synchronous phase, which observes
+   * through this host's native calls except those `operations` replaces.
    *
    * @evidence contracts/common.md#principled-implementation Starts every phase with empty maps so no prior phase's filesystem observation leaks into the new phase.
    * @evidence contracts/common.md#clear-and-simple-design Single factory produces a branded Phase record.
@@ -106,9 +142,18 @@ export namespace HostInputObservationPhase {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Creates a fresh empty phase; sharing happens across calls given this instance.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Returned object is caller-owned and holds no handles.
    */
-  export function create(): Phase {
+  export function create(operations?: Partial<FilesystemOperations>): Phase {
     return {
       [PHASE_BRAND]: true,
+      filesystem: {
+        lstatSync: fs.lstatSync,
+        statSync: fs.statSync,
+        opendirSync: fs.opendirSync,
+        readFile: RuntimeFilesystem.readObservedRegularFile,
+        realpath: RuntimeFilesystem.realpathWitness,
+        refusesLinks: NATIVE_REFUSES_LINKS,
+        ...operations,
+      },
       hashes: new Map(),
       realpaths: new Map(),
       lstats: new Map(),
@@ -165,7 +210,7 @@ export namespace HostInputObservationPhase {
       digest = DIRECTORY_HASH;
     } else if (kind === "non-directory") {
       try {
-        const content = RuntimeFilesystem.readObservedRegularFile(resolved);
+        const content = phase.filesystem.readFile(resolved);
         digest =
           content === undefined
             ? null
@@ -177,12 +222,12 @@ export namespace HostInputObservationPhase {
       digest = null;
     } else {
       try {
-        const target = fs.statSync(resolved);
+        const target = phase.filesystem.statSync(resolved);
         if (target.isDirectory()) {
           digest = DIRECTORY_HASH;
         } else {
           const content = target.isFile()
-            ? RuntimeFilesystem.readObservedRegularFile(resolved)
+            ? phase.filesystem.readFile(resolved)
             : undefined;
           digest =
             content === undefined
@@ -220,7 +265,7 @@ export namespace HostInputObservationPhase {
     }
     let target: string | null;
     if (kind === "symlink" || kind === "error" || kind === "other") {
-      target = nativeRealpath(resolved);
+      target = nativeRealpath(resolved, phase);
     } else if (kind === "directory") {
       target = resolveDirectoryRealpath(resolved, phase);
     } else {
@@ -249,7 +294,7 @@ export namespace HostInputObservationPhase {
     hashes: Readonly<Record<string, string | null>>,
     phase: Phase,
   ): void {
-    if (!CAN_OPEN_WITHOUT_FOLLOWING) return;
+    if (!phase.filesystem.refusesLinks) return;
     const groups = new Map<string, Set<string>>();
     for (const [input, target] of Object.entries(recorded)) {
       // A dirent does not prove that a child path can be searched. A prior
@@ -300,7 +345,7 @@ export namespace HostInputObservationPhase {
    */
   export function hashKnownFiles(files: readonly string[], phase: Phase): void {
     if (
-      !CAN_OPEN_WITHOUT_FOLLOWING ||
+      !phase.filesystem.refusesLinks ||
       files.length < MIN_COLD_BATCH_LEAVES ||
       phase.lstats.size !== 0 ||
       phase.hashes.size !== 0 ||
@@ -329,7 +374,7 @@ export namespace HostInputObservationPhase {
     names: ReadonlySet<string>,
     phase: Phase,
   ): void {
-    const physical = nativeRealpath(parent);
+    const physical = nativeRealpath(parent, phase);
     if (physical === null || physical.includes("\0")) return;
     const listing = listDirectory(physical, [...names], phase);
     if (listing === null) return;
@@ -337,10 +382,7 @@ export namespace HostInputObservationPhase {
     for (const name of names) {
       if (listing.exact.get(name)?.isFile() !== true) continue;
       try {
-        const bytes = RuntimeFilesystem.readObservedRegularFile(
-          path.join(parent, name),
-          true,
-        );
+        const bytes = phase.filesystem.readFile(path.join(parent, name), true);
         if (bytes !== undefined)
           digests.set(
             name,
@@ -351,7 +393,7 @@ export namespace HostInputObservationPhase {
       }
     }
     if (digests.size === 0) return;
-    if (nativeRealpath(parent) !== physical) {
+    if (nativeRealpath(parent, phase) !== physical) {
       phase.directoryRealpaths.delete(parent);
       phase.directoryEntries.delete(physical);
       return;
@@ -374,7 +416,9 @@ export namespace HostInputObservationPhase {
     if (parent !== resolved && hasAbsentOrNonDirectoryAncestor(parent, phase))
       return rememberMissing(resolved, phase);
     try {
-      const stats = fs.lstatSync(resolved, { throwIfNoEntry: false });
+      const stats = phase.filesystem.lstatSync(resolved, {
+        throwIfNoEntry: false,
+      });
       if (stats === undefined) return rememberMissing(resolved, phase);
       const kind: LstatKind = stats.isSymbolicLink()
         ? "symlink"
@@ -441,11 +485,11 @@ export namespace HostInputObservationPhase {
     const parent = path.dirname(resolved);
     const requested = phase.ordinaryLeaves.get(parent);
     if (requested === undefined || requested.length < MIN_SHARED_LEAVES) {
-      return nativeRealpath(resolved);
+      return nativeRealpath(resolved, phase);
     }
     const physicalParent = resolveDirectoryRealpath(parent, phase);
     if (physicalParent === null || physicalParent.includes("\0")) {
-      return nativeRealpath(resolved);
+      return nativeRealpath(resolved, phase);
     }
     const listing = listDirectory(physicalParent, requested, phase);
     if (listing !== null) {
@@ -454,7 +498,7 @@ export namespace HostInputObservationPhase {
         return path.join(physicalParent, exactLeaf);
       }
     }
-    return nativeRealpath(resolved);
+    return nativeRealpath(resolved, phase);
   }
 
   function resolveDirectoryRealpath(
@@ -490,7 +534,7 @@ export namespace HostInputObservationPhase {
         }
       }
     }
-    const target = nativeRealpath(directory);
+    const target = nativeRealpath(directory, phase);
     phase.directoryRealpaths.set(directory, target);
     return target;
   }
@@ -508,7 +552,7 @@ export namespace HostInputObservationPhase {
     const exact = new Map<string, fs.Dirent>();
     const pending = new Set(requested);
     try {
-      const directory = fs.opendirSync(physicalDirectory, {
+      const directory = phase.filesystem.opendirSync(physicalDirectory, {
         bufferSize: Math.min(requested.length + 1, 256),
       });
       try {
@@ -568,9 +612,9 @@ export namespace HostInputObservationPhase {
     return true;
   }
 
-  function nativeRealpath(file: string): string | null {
+  function nativeRealpath(file: string, phase: Phase): string | null {
     try {
-      return RuntimeFilesystem.realpathWitness(file);
+      return phase.filesystem.realpath(file);
     } catch {
       return null;
     }

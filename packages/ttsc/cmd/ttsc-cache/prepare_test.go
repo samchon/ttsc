@@ -14,7 +14,6 @@ import (
   "sync"
   "sync/atomic"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
@@ -28,7 +27,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Uses the production HTTP, ZIP and rooted storage operations, asserting request counts, decoded bytes, a local get and absence of an admitted base after each failure.
 // @evidence contracts/testing.md#independent-expectations SHA-256 of literal payload and ZIP bytes supplies body and transport expectations independently of preparation; a complete pack has one named body and no other entry.
-// @evidence contracts/testing.md#distinguishing-cases Covers success, redirect request accounting, repeated and concurrent preparation, a cancelled waiter, corrupt transfer, corrupt decoded body, traversal, wrong file count, in-flight deadline and prior cancellation; helper lifetime and real remote transfer costs are separate boundaries.
+// @evidence contracts/testing.md#distinguishing-cases Covers success, redirect request accounting, repeated and concurrent preparation, a cancelled waiter, corrupt transfer, corrupt decoded body, traversal, wrong file count, in-flight interruption and prior cancellation; helper lifetime and real remote transfer costs are separate boundaries.
 // @evidence contracts/testing.md#execution-ownership This Go unit test uses an in-process loopback server and temporary owned store, without building a native helper or installing a consumer.
 func TestPreparePacks(t *testing.T) {
   body := []byte("package archive bytes")
@@ -119,6 +118,14 @@ func TestPreparePacks(t *testing.T) {
         second, err := preparePacks(ctx, store, manifest, []string{"base"})
         if err != nil || second.Requests != 0 || requests != 1 {
           t.Fatalf("repeat fetched a complete pack: %+v %v requests=%d", second, err, requests)
+        }
+        // The marker says which pack was admitted, so another one is no proof.
+        marker := "base/packs/base-" + manifest.Packs[0].SHA256 + "/.complete"
+        if err := store.root.WriteFile(marker, []byte(outputID+"\n"), 0600); err != nil {
+          t.Fatal(err)
+        }
+        if _, _, found, err := store.get(actionID); err == nil || found {
+          t.Fatalf("a pack with another marker was served: %v %v", found, err)
         }
       } else {
         if err == nil {
@@ -214,29 +221,19 @@ func TestPreparePacks(t *testing.T) {
     results := make(chan result, 2)
     for _, store := range stores {
       go func(store *artifactStore) {
-        ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-        defer cancel()
-        receipt, err := preparePacks(ctx, store, manifest, []string{"base"})
+        receipt, err := preparePacks(context.Background(), store, manifest, []string{"base"})
         results <- result{receipt, err}
       }(store)
     }
-    select {
-    case <-started:
-    case <-time.After(5 * time.Second):
-      t.Fatal("first transfer did not start")
-    }
+    <-started
     close(release)
     var downloads int
     for range stores {
-      select {
-      case outcome := <-results:
-        if outcome.err != nil {
-          t.Fatal(outcome.err)
-        }
-        downloads += outcome.receipt.DownloadedPacks
-      case <-time.After(10 * time.Second):
-        t.Fatal("concurrent preparation did not settle")
+      outcome := <-results
+      if outcome.err != nil {
+        t.Fatal(outcome.err)
       }
+      downloads += outcome.receipt.DownloadedPacks
     }
     if requests.Load() != 1 || downloads != 1 {
       t.Fatalf("equivalent preparations did not share one transfer: requests=%d downloads=%d", requests.Load(), downloads)
@@ -280,32 +277,26 @@ func TestPreparePacks(t *testing.T) {
       _, err := preparePacks(context.Background(), owner, manifest, []string{"base"})
       settled <- err
     }()
-    select {
-    case <-started:
-    case <-time.After(5 * time.Second):
-      t.Fatal("preparation owner did not start")
-    }
+    <-started
     ctx, cancel := context.WithCancel(context.Background())
     cancel()
     if _, err := preparePacks(ctx, waiter, manifest, []string{"base"}); !errors.Is(err, context.Canceled) {
       t.Fatalf("cancelled waiter did not leave independently: %v", err)
     }
     close(release)
-    select {
-    case err := <-settled:
-      if err != nil || requests.Load() != 1 {
-        t.Fatalf("owner failed after waiter left: %v requests=%d", err, requests.Load())
-      }
-    case <-time.After(10 * time.Second):
-      t.Fatal("owner did not finish after waiter left")
+    if err := <-settled; err != nil || requests.Load() != 1 {
+      t.Fatalf("owner failed after waiter left: %v requests=%d", err, requests.Load())
     }
   })
-  t.Run("transfer deadline", func(t *testing.T) {
-    started := make(chan struct{})
+  // A deadline ends the context as a cancellation does, so the case ends it once
+  // the transfer runs instead of waiting for a clock.
+  t.Run("interrupted transfer", func(t *testing.T) {
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
     server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
       w.WriteHeader(http.StatusOK)
       w.(http.Flusher).Flush()
-      close(started)
+      cancel()
       <-r.Context().Done()
     }))
     defer server.Close()
@@ -325,18 +316,15 @@ func TestPreparePacks(t *testing.T) {
       t.Fatal(err)
     }
     defer store.close()
-    ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-    defer cancel()
     if _, err := preparePacks(ctx, store, manifest, []string{"base"}); err == nil {
-      t.Fatal("timed-out transfer was accepted")
+      t.Fatal("an interrupted transfer was accepted")
     }
-    select {
-    case <-started:
-    default:
-      t.Fatal("transfer deadline test did not reach the HTTP server")
+    // Only the server cancels.
+    if ctx.Err() == nil {
+      t.Fatal("the transfer did not reach the HTTP server")
     }
     if admittedPack(store, manifest.Packs[0], manifest.Actions) {
-      t.Fatal("timed-out transfer admitted an incomplete pack")
+      t.Fatal("an interrupted transfer admitted an incomplete pack")
     }
   })
   store, err := openArtifactStore(t.TempDir(), nil)
@@ -412,7 +400,7 @@ func TestPrepareFailurePreservesBase(t *testing.T) {
     t.Fatal(err)
   }
   redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-    http.Redirect(w, r, "http://example.com/disallowed", http.StatusFound)
+    http.Redirect(w, r, "http://user@127.0.0.1:1/disallowed", http.StatusFound)
   }))
   defer redirect.Close()
   offline := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))

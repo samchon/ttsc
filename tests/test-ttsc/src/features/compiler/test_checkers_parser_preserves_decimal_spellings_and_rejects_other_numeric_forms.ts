@@ -4,6 +4,7 @@ import { TsgoArguments } from "../../../../../packages/ttsc/src/compiler/interna
 import { getNumber } from "../../../../../packages/ttsc/src/flags/getNumber";
 import { parseFlags } from "../../../../../packages/ttsc/src/flags/parseFlags";
 import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/internal/parseTtscBuildArgs";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies the launcher's checker-count decision independently of compilation.
@@ -27,71 +28,46 @@ import { parseTtscBuildArgs } from "../../../../../packages/ttsc/src/launcher/in
  * @evidence contracts/testing.md#execution-ownership A unit test calling source parser, launcher option adapter and native argv composer directly with argv arrays; it needs no project, process or compiler. Signed and zero-padded lexical distinctions transfer from the duplicate CLI entry because neither raw spelling reaches the compiler after canonicalization.
  */
 export function test_checkers_parser_preserves_decimal_spellings_and_rejects_other_numeric_forms(): void {
-  for (const raw of ["0", "1e3", "0x10", "2.0", "-1", ""]) {
-    assert.throws(
-      () =>
-        parseFlags({
-          argv: [`--checkers=${raw}`],
-          errorPrefix: "ttsc:",
-          subcommand: "build",
-        }),
-      {
-        message: `ttsc: --checkers expects a positive integer, got ${JSON.stringify(raw)}`,
-      },
+  const parse = (argv: string[]) =>
+    parseFlags({ argv, errorPrefix: "ttsc:", subcommand: "build" });
+  const ledger = new TestFailureLedger();
+  for (const [argv, reason] of [
+    [["--checkers=0"], 'expects a positive integer, got "0"'],
+    [["--checkers=1e3"], 'expects a positive integer, got "1e3"'],
+    [["--checkers=0x10"], 'expects a positive integer, got "0x10"'],
+    [["--checkers=2.0"], 'expects a positive integer, got "2.0"'],
+    [["--checkers=-1"], 'expects a positive integer, got "-1"'],
+    [["--checkers="], 'expects a positive integer, got ""'],
+    [["--checkers", "0"], 'expects a positive integer, got "0"'],
+    [["--checkers", "1e3"], 'expects a positive integer, got "1e3"'],
+    [["--checkers", "0x10"], 'expects a positive integer, got "0x10"'],
+    [["--checkers", "2.0"], 'expects a positive integer, got "2.0"'],
+    [
+      ["--checkers", "-1"],
+      'requires a value (next token "-1" starts with "-")',
+    ],
+    [["--checkers"], "requires a value"],
+  ] as [string[], string][])
+    ledger.row(`refuses ${argv.join(" ")}`, () =>
+      assert.throws(() => parse(argv), {
+        message: `ttsc: --checkers ${reason}`,
+      }),
     );
-    if (raw.length !== 0 && raw !== "-1") {
-      assert.throws(
-        () =>
-          parseFlags({
-            argv: ["--checkers", raw],
-            errorPrefix: "ttsc:",
-            subcommand: "build",
-          }),
-        {
-          message: `ttsc: --checkers expects a positive integer, got ${JSON.stringify(raw)}`,
-        },
-      );
-    }
-  }
-  assert.throws(
-    () =>
-      parseFlags({
-        argv: ["--checkers", "-1"],
-        errorPrefix: "ttsc:",
-        subcommand: "build",
-      }),
-    {
-      message:
-        'ttsc: --checkers requires a value (next token "-1" starts with "-")',
-    },
-  );
-  assert.throws(
-    () =>
-      parseFlags({
-        argv: ["--checkers"],
-        errorPrefix: "ttsc:",
-        subcommand: "build",
-      }),
-    { message: "ttsc: --checkers requires a value" },
-  );
-  for (const raw of ["+2", "02", "2"]) {
-    for (const argv of [["--checkers", raw], [`--checkers=${raw}`]]) {
-      const parsed = parseFlags({
-        argv,
-        errorPrefix: "ttsc:",
-        subcommand: "build",
+  for (const raw of ["+2", "02", "2"])
+    for (const argv of [["--checkers", raw], [`--checkers=${raw}`]])
+      ledger.row(`accepts ${argv.join(" ")}`, () => {
+        const parsed = parse(argv);
+        assert.equal(getNumber(parsed, "--checkers"), 2);
+        assert.deepEqual(parsed.passthrough, []);
+        assert.deepEqual(parsed.positional, []);
+        const options = parseTtscBuildArgs(argv);
+        assert.equal(options.checkers, 2);
+        assert.deepEqual(options.files, []);
+        assert.deepEqual(options.passthrough, []);
+        assert.deepEqual(TsgoArguments.createTsgoThreadingArgs(options), [
+          "--checkers",
+          "2",
+        ]);
       });
-      assert.equal(getNumber(parsed, "--checkers"), 2);
-      assert.deepEqual(parsed.passthrough, []);
-      assert.deepEqual(parsed.positional, []);
-      const options = parseTtscBuildArgs(argv);
-      assert.equal(options.checkers, 2);
-      assert.deepEqual(options.files, []);
-      assert.deepEqual(options.passthrough, []);
-      assert.deepEqual(TsgoArguments.createTsgoThreadingArgs(options), [
-        "--checkers",
-        "2",
-      ]);
-    }
-  }
+  ledger.throwIfFailed("a checker count was read wrong");
 }

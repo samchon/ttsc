@@ -291,7 +291,8 @@ export async function deadCompilerClaimCorpus(props: {
     }
     const lock = locks()[0]!;
     const token = fs.readFileSync(path.join(session, lock, "owner"), "utf8");
-    assert.match(token, /^\d+:[0-9a-f-]+$/i);
+    // The holder's process id, its process table and its start, then the claim.
+    assert.match(token, /^\d+-[0-9a-f]{8}(?:-\d+)?:[0-9a-f-]+$/);
     assert.equal(Number.parseInt(token, 10), holder.child.pid);
     assert.equal(
       Boolean(holder.result),

@@ -1,11 +1,12 @@
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import type { RunBuildOptions } from "./RunBuildOptions";
+import { joinWorkspaceInput } from "./joinWorkspaceInput";
 
 /**
  * Collect the native check hosts' workspace reports for one check cycle.
  * Configs retain their first occurrence. The first reported owner of any
- * delegated config wins, and later observations supersede earlier ones for the
- * same path.
+ * delegated config wins, and observations of the same path are joined, so two
+ * hosts that disagree leave it as moved (`joinWorkspaceInput`).
  *
  * @evidence contracts/common.md#principled-implementation Every reported config is included once in encounter order. Owner selection requires a nonempty config report, and observed paths accumulate even when no config was delegated.
  * @evidence contracts/common.md#clear-and-simple-design Both one-shot and resident checks use the same collector. Each caller still decides when its check cycle ends.
@@ -39,8 +40,11 @@ export class WorkspaceCheckReports {
       this.owner ??= result.workspaceOwner;
       for (const config of result.workspaceConfigs) configs.add(config);
     }
-    if (result.workspaceInputs !== undefined)
-      Object.assign((this.inputs ??= {}), result.workspaceInputs);
+    if (result.workspaceInputs !== undefined) {
+      const inputs = (this.inputs ??= {});
+      for (const [file, observed] of Object.entries(result.workspaceInputs))
+        joinWorkspaceInput(inputs, file, observed);
+    }
   }
 
   /**

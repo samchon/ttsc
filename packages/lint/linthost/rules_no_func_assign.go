@@ -13,7 +13,10 @@ func (noFuncAssign) Name() string           { return "no-func-assign" }
 func (noFuncAssign) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindSourceFile} }
 func (noFuncAssign) NeedsTypeChecker() bool { return true }
 func (noFuncAssign) Check(ctx *Context, node *shimast.Node) {
-  checkImmutableBindingAssign(ctx, node, noFuncAssignDeclarationName, "function")
+  checkImmutableBindingAssign(ctx, node, []shimast.Kind{
+    shimast.KindFunctionDeclaration,
+    shimast.KindFunctionExpression,
+  }, noFuncAssignDeclarationName, "function")
 }
 
 // noFuncAssignDeclarationName returns the value-binding name introduced by a

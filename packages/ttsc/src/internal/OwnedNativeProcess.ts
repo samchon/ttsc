@@ -1,4 +1,9 @@
-import { type SpawnSyncReturns, spawn } from "node:child_process";
+import {
+  type ChildProcess,
+  type SpawnOptions,
+  type SpawnSyncReturns,
+  spawn,
+} from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,6 +54,12 @@ export namespace OwnedNativeProcess {
    * closed before that copy is made. It contains no command or environment data
    * and cannot grant closure authority. Trace IO can change scheduling.
    *
+   * @param command The program to own.
+   * @param args Its arguments.
+   * @param options Its spawn options and the consumer roots around it.
+   * @param signal Cancels the command and its descendants.
+   * @param observeRetirement Receives how the native boundary ended.
+   * @param start Starts the platform helper.
    * @evidence contracts/common.md#principled-implementation A private request carries exact command/options and a structurally checked native receipt is required after helper close; cancellation returns only after joined and empty-boundary proof.
    * @evidence contracts/common.md#clear-and-simple-design Control stdin is separate from target input, target output streams remain unchanged, and one finally owns listeners and private protocol storage.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unsupported modes and incompatible helper overrides reject explicitly rather than falling back to an uncontained child or asserting cleanup from helper exit alone.
@@ -95,6 +106,11 @@ export namespace OwnedNativeProcess {
         orphanReaping: string;
       }>,
     ) => void,
+    start: (
+      binary: string,
+      args: readonly string[],
+      options: SpawnOptions,
+    ) => ChildProcess = spawn,
   ): Promise<SpawnSyncReturns<string | Buffer>> {
     signal?.throwIfAborted();
     if (options.shell || options.uid !== undefined || options.gid !== undefined)
@@ -190,7 +206,7 @@ export namespace OwnedNativeProcess {
           : "pipe";
     const child = (() => {
       try {
-        return spawn(binary, ["__source-process", "--result", resultFile], {
+        return start(binary, ["__source-process", "--result", resultFile], {
           cwd: options.cwd,
           env: options.env ?? process.env,
           windowsHide: true,

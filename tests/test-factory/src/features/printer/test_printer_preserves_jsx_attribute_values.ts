@@ -67,59 +67,69 @@ export const test_printer_preserves_jsx_attribute_values = (): void => {
     ["combined lone payload", '\0\r\n\u2028\ud800&quot;\\n"'],
   ];
   const failures: string[] = [];
-  for (const [name, value] of cases)
-    for (const singleQuote of [false, true])
-      for (const printWidth of [1, 200]) {
-        const printer = new TsPrinter({ printWidth });
-        const literal = factory.createStringLiteral(value, singleQuote);
-        for (const expression of [false, true]) {
-          const title = `${name}, singleQuote=${singleQuote}, width=${printWidth}, expression=${expression}`;
-          try {
-            const node = factory.createJsxSelfClosingElement(
-              factory.createIdentifier("div"),
-              undefined,
-              factory.createJsxAttributes([
-                factory.createJsxAttribute(
-                  factory.createIdentifier("value"),
-                  expression
-                    ? factory.createJsxExpression(undefined, literal)
-                    : literal,
-                ),
-              ]),
-            );
-            const source = Buffer.from(printer.print(node), "utf8").toString(
-              "utf8",
-            );
-            parseClean(source, ts.ScriptKind.TSX);
-            const output = ts.transpileModule(`const result = ${source};`, {
-              fileName: "attribute.tsx",
-              compilerOptions: {
-                jsx: ts.JsxEmit.React,
-                jsxFactory: "jsx",
-                target: ts.ScriptTarget.ESNext,
-              },
-              reportDiagnostics: true,
-            });
-            assert.deepEqual(output.diagnostics ?? [], [], title);
-            parseClean(output.outputText, ts.ScriptKind.JS);
-            const actual: unknown = new Function(
-              "jsx",
-              `${output.outputText}\nreturn result;`,
-            )((_tag: unknown, props: { value: string }) => props.value);
-            assert.equal(actual, value, title);
-          } catch (error) {
-            failures.push(`${title}: ${String(error)}`);
-          }
-        }
+  for (const singleQuote of [false, true])
+    for (const printWidth of [1, 200]) {
+      const printer = new TsPrinter({ printWidth });
+      const print = (node: Parameters<TsPrinter["print"]>[0]): string =>
+        Buffer.from(printer.print(node), "utf8").toString("utf8");
+      const style = `singleQuote=${singleQuote}, width=${printWidth}`;
+      for (const expression of [false, true]) {
+        const title = `${style}, expression=${expression}`;
         try {
-          const source = Buffer.from(printer.print(literal), "utf8").toString(
-            "utf8",
-          );
-          assert.equal(new Function(`return (${source});`)(), value);
+          // Each element is printed alone, and one compile reads them all.
+          const elements = cases.map(([, value]) => {
+            const literal = factory.createStringLiteral(value, singleQuote);
+            return print(
+              factory.createJsxSelfClosingElement(
+                factory.createIdentifier("div"),
+                undefined,
+                factory.createJsxAttributes([
+                  factory.createJsxAttribute(
+                    factory.createIdentifier("value"),
+                    expression
+                      ? factory.createJsxExpression(undefined, literal)
+                      : literal,
+                  ),
+                ]),
+              ),
+            );
+          });
+          const source = `const result = [\n${elements.join(",\n")}\n];`;
+          parseClean(source, ts.ScriptKind.TSX);
+          const output = ts.transpileModule(source, {
+            fileName: "attribute.tsx",
+            compilerOptions: {
+              jsx: ts.JsxEmit.React,
+              jsxFactory: "jsx",
+              target: ts.ScriptTarget.ESNext,
+            },
+            reportDiagnostics: true,
+          });
+          assert.deepEqual(output.diagnostics ?? [], []);
+          parseClean(output.outputText, ts.ScriptKind.JS);
+          const actual: unknown[] = new Function(
+            "jsx",
+            `${output.outputText}\nreturn result;`,
+          )((_tag: unknown, props: { value: string }) => props.value);
+          assert.equal(actual.length, cases.length);
+          cases.forEach(([name, value], index) => {
+            if (actual[index] !== value)
+              failures.push(
+                `${name}, ${title}: ${JSON.stringify(actual[index])} from ${elements[index]}`,
+              );
+          });
         } catch (error) {
-          failures.push(`${name}, ordinary string: ${String(error)}`);
+          failures.push(`${title}: ${String(error)}`);
         }
       }
+      for (const [name, value] of cases)
+        try {
+          const source = print(factory.createStringLiteral(value, singleQuote));
+          assert.equal(new Function(`return (${source});`)(), value);
+        } catch (error) {
+          failures.push(`${name}, ${style}, ordinary string: ${String(error)}`);
+        }
+    }
   for (const printWidth of [1, 200]) {
     try {
       const literal = factory.createStringLiteral("\ud800");

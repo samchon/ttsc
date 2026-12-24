@@ -101,7 +101,7 @@ export const test_watch_topology_tracks_external_inputs_across_project_reference
 
       fs.writeFileSync(path.join(referenced, "api", "state.json"), "{}\n");
       notify(topology, path.join(referenced, "api", "state.json"), false);
-      await quiet(changes);
+      await quiet(topology, changes);
 
       fs.mkdirSync(path.join(external, "docs"), { recursive: true });
       let previous = projectChanges(changes);
@@ -111,7 +111,7 @@ export const test_watch_topology_tracks_external_inputs_across_project_reference
         "utf8",
       );
       notify(topology, path.join(external, "docs", "spec.md"));
-      await nextProjectChange(changes, previous);
+      await nextProjectChange(topology, changes, previous);
 
       previous = projectChanges(changes);
       fs.writeFileSync(
@@ -120,7 +120,7 @@ export const test_watch_topology_tracks_external_inputs_across_project_reference
         "utf8",
       );
       notify(topology, path.join(referenced, "api", "openapi.json"));
-      await nextProjectChange(changes, previous);
+      await nextProjectChange(topology, changes, previous);
     } finally {
       topology.close();
       assert.ok(watchers.every((watcher) => watcher.active === false));
@@ -132,28 +132,25 @@ function projectChanges(changes: readonly WatchInputChange[]): number {
 }
 
 async function nextProjectChange(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   previous: number,
 ): Promise<void> {
-  const deadline = Date.now() + 30_000;
-  while (projectChanges(changes) <= previous) {
-    if (Date.now() >= deadline) {
-      assert.fail(`expected a project change after ${previous}`);
-    }
-    await delay(25);
-  }
-  await delay();
+  await topology.whenIdle();
+  assert.ok(
+    projectChanges(changes) > previous,
+    `expected a project change after ${previous}`,
+  );
 }
 
-async function quiet(changes: readonly WatchInputChange[]): Promise<void> {
+async function quiet(
+  topology: WatchTopology,
+  changes: readonly WatchInputChange[],
+): Promise<void> {
   const count = changes.length;
-  await delay();
+  await topology.whenIdle();
   assert.equal(changes.length, count, JSON.stringify(changes.slice(count)));
   assert.deepEqual(changes, []);
-}
-
-function delay(milliseconds = 250): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function notify(

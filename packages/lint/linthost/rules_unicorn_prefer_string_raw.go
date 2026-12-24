@@ -37,15 +37,15 @@
 // with CR / CRLF collapsed to LF, the same normalization the TypeScript
 // scanner applies when it cooks a template token.
 //
-// Not ported: upstream also suppresses the report by POSITION
-// (`isStringRawRestricted` — directive prologues, property keys, module
-// specifiers, TypeScript literal types and enum members, …) and inside
-// Jest inline snapshots. Of that list only JSX attribute values are
-// covered here, and by value rather than by position: a JSX attribute
-// string has no escape sequences, so its cooked text keeps the doubled
-// backslash that the unescape above drops. Untagged template literals
-// WITH substitutions are out of scope too; this rule only addresses the
-// "single literal of fixed text" case.
+// A place where the grammar takes a literal but no tagged template is left
+// alone: module names, property names, literal types, directives and the
+// members of an enum. A JSX attribute value needs no such check: it has no
+// escape sequences, so its cooked text keeps the doubled backslash that the
+// unescape above drops.
+//
+// Not ported: Jest inline snapshots. Untagged template literals WITH
+// substitutions are out of scope too; this rule only addresses the "single
+// literal of fixed text" case.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-string-raw.md
 package linthost
 
@@ -65,7 +65,7 @@ func (unicornPreferStringRaw) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral}
 }
 func (unicornPreferStringRaw) Check(ctx *Context, node *shimast.Node) {
-  if ctx == nil || ctx.File == nil || node == nil {
+  if ctx == nil || ctx.File == nil || node == nil || unicornNeedsPlainLiteral(node) {
     return
   }
   switch node.Kind {
@@ -74,6 +74,23 @@ func (unicornPreferStringRaw) Check(ctx *Context, node *shimast.Node) {
   case shimast.KindNoSubstitutionTemplateLiteral:
     unicornPreferStringRawCheckTemplate(ctx, node)
   }
+}
+
+// unicornNeedsPlainLiteral reports whether the literal stands where the grammar
+// takes no tagged template, or where the compiler needs its constant value.
+func unicornNeedsPlainLiteral(node *shimast.Node) bool {
+  parent := node.Parent
+  switch parent.Kind {
+  case shimast.KindImportDeclaration, shimast.KindExportDeclaration, shimast.KindExternalModuleReference,
+    shimast.KindImportSpecifier, shimast.KindExportSpecifier, shimast.KindImportAttribute,
+    shimast.KindLiteralType, shimast.KindEnumMember:
+    return true
+  case shimast.KindExpressionStatement:
+    return node.Kind == shimast.KindStringLiteral
+  case shimast.KindBindingElement:
+    return parent.AsBindingElement().PropertyName == node
+  }
+  return parent.Name() == node
 }
 
 // unicornPreferStringRawCheckString reports a single-quoted or

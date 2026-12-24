@@ -89,7 +89,7 @@ func loadLinkedTransformProjects(entries []PluginEntry) (*linkedTransformProject
     plan.admitted[index] = true
   }
   for index, project := range plan.Entries {
-    plugin, ok := plan.pluginAt(index)
+    plugin, ok := linkedPluginState{entries: entries, transformScopes: &plan}.pluginAt(index)
     if !ok {
       return nil, fmt.Errorf("ttsc driver: linked plugin entry %d was requested but no linked plugin registered at that position", index)
     }
@@ -138,6 +138,9 @@ func (plan *linkedTransformProjects) pluginAt(index int) (any, bool) {
 }
 
 func (state linkedPluginState) pluginAt(index int) (any, bool) {
+  if index < len(state.entries) && state.entries[index].Plugin != nil {
+    return state.entries[index].Plugin, true
+  }
   return state.transformScopes.pluginAt(index)
 }
 

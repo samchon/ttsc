@@ -5,9 +5,9 @@
 //
 // AST-only: visit each `CallExpression`, match when the callee is a
 // `PropertyAccessExpression(_, removeEventListener)` and the second
-// argument (after stripping parens) is a fresh arrow function or
-// function expression. Fire on the call so the diagnostic lands at the
-// no-op site.
+// argument (after stripping parens) is a fresh arrow function,
+// function expression or `handler.bind(…)`, which returns a new function
+// each time. Fire on the call so the diagnostic lands at the no-op site.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-invalid-remove-event-listener.md
 package linthost
 
@@ -40,8 +40,12 @@ func (unicornNoInvalidRemoveEventListener) Check(ctx *Context, node *shimast.Nod
   if handler == nil {
     return
   }
-  switch handler.Kind {
-  case shimast.KindArrowFunction, shimast.KindFunctionExpression:
+  fresh := handler.Kind == shimast.KindArrowFunction || handler.Kind == shimast.KindFunctionExpression
+  if handler.Kind == shimast.KindCallExpression {
+    _, method, ok := propertyAccessParts(handler.Expression())
+    fresh = ok && method == "bind"
+  }
+  if fresh {
     ctx.Report(node, "Calling `removeEventListener` with a fresh function reference removes nothing — store and reuse the handler.")
   }
 }

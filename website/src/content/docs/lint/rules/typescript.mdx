@@ -23,7 +23,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-array-delete`](#rule-typescript-no-array-delete): Reject `delete arr[i]` against array elements.
 - [`typescript/no-array-for-each`](#rule-typescript-no-array-for-each): Prefer `for ... of` over `Array.prototype.forEach()`.
 - [`typescript/no-base-to-string`](#rule-typescript-no-base-to-string): Reject string-coercion contexts where `x` has a type.
-- [`typescript/no-extraneous-class`](#rule-typescript-no-extraneous-class): Reject classes that exist purely as a namespace for static members or that are entirely empty.
+- [`typescript/no-extraneous-class`](#rule-typescript-no-extraneous-class): Reject classes without an instance member.
 - [`typescript/no-confusing-non-null-assertion`](#rule-typescript-no-confusing-non-null-assertion): Reject non-null assertions placed where they visually merge with a following operator.
 - [`typescript/no-confusing-void-expression`](#rule-typescript-no-confusing-void-expression): Reject `void X` expressions used in any position.
 - [`typescript/no-deprecated`](#rule-typescript-no-deprecated): Reject references to declarations marked `@deprecated` in their JSDoc.
@@ -37,7 +37,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-for-in-array`](#rule-typescript-no-for-in-array): Reject `for (const k in arr)` where `arr` is statically typed as an array or tuple.
 - [`typescript/no-import-type-side-effects`](#rule-typescript-no-import-type-side-effects): Hoist inline `type` modifiers on individual imports into a single top-level `import type {}`.
 - [`typescript/no-inferrable-types`](#rule-typescript-no-inferrable-types): Reject explicit type annotations that TypeScript can already infer from the initializer.
-- [`typescript/no-invalid-void-type`](#rule-typescript-no-invalid-void-type): Reject `void` used as anything other than a function return type.
+- [`typescript/no-invalid-void-type`](#rule-typescript-no-invalid-void-type): Reject `void` used as anything other than a return type or a type argument.
 - [`typescript/no-magic-numbers`](#rule-typescript-no-magic-numbers): TypeScript-aware extension of `no-magic-numbers`.
 - [`typescript/no-meaningless-void-operator`](#rule-typescript-no-meaningless-void-operator): Reject `void X` where `X` is already statically typed `void`, the `void` operator adds nothing.
 - [`typescript/no-misused-new`](#rule-typescript-no-misused-new): Reject signatures that fake a constructor or an instance `new` method.
@@ -62,12 +62,12 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-unnecessary-type-constraint`](#rule-typescript-no-unnecessary-type-constraint): Reject `<T extends unknown>` and similar constraints.
 - [`typescript/no-unsafe-argument`](#rule-typescript-no-unsafe-argument): Reject passing an `any`-typed value into a parameter.
 - [`typescript/no-unsafe-assignment`](#rule-typescript-no-unsafe-assignment): Reject direct and nested `any` values escaping through assignment boundaries.
-- [`typescript/no-unsafe-call`](#rule-typescript-no-unsafe-call): Reject calling a value whose static type is `any`.
+- [`typescript/no-unsafe-call`](#rule-typescript-no-unsafe-call): Reject calling a value whose static type is `any` or `Function`.
 - [`typescript/no-unsafe-declaration-merging`](#rule-typescript-no-unsafe-declaration-merging): Reject declaration merging between an `interface` and a `class` with the same name.
-- [`typescript/no-unsafe-enum-comparison`](#rule-typescript-no-unsafe-enum-comparison): Reject `==` / `===` / `!=` / `!==` comparisons between an enum-typed value and a plain `number` or `string`.
+- [`typescript/no-unsafe-enum-comparison`](#rule-typescript-no-unsafe-enum-comparison): Reject comparisons between an enum-typed value and a plain `number` or `string`.
 - [`typescript/no-unsafe-function-type`](#rule-typescript-no-unsafe-function-type): Reject the unsafe `Function` type, which matches every callable regardless of signature.
-- [`typescript/no-unsafe-member-access`](#rule-typescript-no-unsafe-member-access): Reject property access on a receiver.
-- [`typescript/no-unsafe-return`](#rule-typescript-no-unsafe-return): Reject a `return` expression whose static type is `any` from a function whose declared return type is a concrete shape.
+- [`typescript/no-unsafe-member-access`](#rule-typescript-no-unsafe-member-access): Reject property access on a receiver, or by a key, whose static type is `any`.
+- [`typescript/no-unsafe-return`](#rule-typescript-no-unsafe-return): Reject returning `any` from a function that does not promise `any`, `unknown` or `void`.
 - [`typescript/no-unsafe-unary-minus`](#rule-typescript-no-unsafe-unary-minus): Reject the unary `-` operator applied to an operand.
 - [`typescript/no-useless-constructor`](#rule-typescript-no-useless-constructor): TypeScript-aware extension of `no-useless-constructor`.
 - [`typescript/no-useless-empty-export`](#rule-typescript-no-useless-empty-export): Reject redundant `export {}` declarations in module files.
@@ -78,7 +78,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/prefer-as-const`](#rule-typescript-prefer-as-const): Prefer `as const` over literal type assertions and matching literal type annotations.
 - [`typescript/prefer-enum-initializers`](#rule-typescript-prefer-enum-initializers): Require every `enum` member to have an explicit initializer.
 - [`typescript/prefer-find`](#rule-typescript-prefer-find): Prefer `arr.find(predicate)` over `arr.filter(predicate)[0]` and `arr.filter(predicate).at(0)`.
-- [`typescript/prefer-function-type`](#rule-typescript-prefer-function-type): Prefer a type alias over an interface.
+- [`typescript/prefer-function-type`](#rule-typescript-prefer-function-type): Prefer a function type over an interface or object type literal with a single call or construct signature.
 - [`typescript/prefer-includes`](#rule-typescript-prefer-includes): Prefer `array.includes(x)` over `array.indexOf(x) !== -1`.
 - [`typescript/prefer-literal-enum-member`](#rule-typescript-prefer-literal-enum-member): Prefer literal initializers for enum members over computed expressions.
 - [`typescript/prefer-namespace-keyword`](#rule-typescript-prefer-namespace-keyword): Prefer the `namespace` keyword over the legacy `module Foo {}` form.
@@ -102,7 +102,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/consistent-type-assertions`](#rule-typescript-consistent-type-assertions): Prefer the `as` form of type assertions over the angle-bracket form `<T>expr`.
 - [`typescript/consistent-generic-constructors`](#rule-typescript-consistent-generic-constructors): Reject the redundant pattern where a variable is annotated with a generic type AND the same generic arguments.
 - [`typescript/consistent-type-definitions`](#rule-typescript-consistent-type-definitions): Enforce one consistent shape for object types.
-- [`typescript/consistent-type-exports`](#rule-typescript-consistent-type-exports): Require type-only re-exports to use `export type { ... }` instead of the value form `export { ... }`.
+- [`typescript/consistent-type-exports`](#rule-typescript-consistent-type-exports): Require exports of types to use `export type { ... }` instead of the value form `export { ... }`.
 - [`typescript/consistent-type-imports`](#rule-typescript-consistent-type-imports): Require imports that only reference types to use `import type {}`.
 - [`typescript/sort-type-constituents`](#rule-typescript-sort-type-constituents): Require union and intersection type constituents.
 
@@ -114,13 +114,13 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/ban-ts-comment`](#rule-typescript-ban-ts-comment): Reject `@ts-<directive>` comments or require descriptions after directives.
 - [`typescript/ban-tslint-comment`](#rule-typescript-ban-tslint-comment): Reject `// tslint:disable` and related TSLint directive comments left behind from the legacy TSLint era.
 - [`typescript/class-literal-property-style`](#rule-typescript-class-literal-property-style): Prefer a `static readonly` field over a `get` accessor.
-- [`typescript/explicit-function-return-type`](#rule-typescript-explicit-function-return-type): Require every exported function and method declaration to carry an explicit return-type annotation.
+- [`typescript/explicit-function-return-type`](#rule-typescript-explicit-function-return-type): Require every function and method declaration to carry an explicit return-type annotation.
 - [`typescript/explicit-member-accessibility`](#rule-typescript-explicit-member-accessibility): Require an explicit accessibility modifier on every class member declaration.
 - [`typescript/method-signature-style`](#rule-typescript-method-signature-style): Prefer a function-property signature over a shorthand method signature in interfaces and type literals.
 - [`typescript/non-nullable-type-assertion-style`](#rule-typescript-non-nullable-type-assertion-style): Reject `x as Foo` assertions whose target type is the non-nullable version of `x`'s static type.
 - [`typescript/only-throw-error`](#rule-typescript-only-throw-error): Reject `throw X` where `X` is statically known not to derive from `Error`, string literals.
 - [`typescript/parameter-properties`](#rule-typescript-parameter-properties): Reject TypeScript parameter-property constructors (`constructor(public foo: T)`).
-- [`typescript/promise-function-async`](#rule-typescript-promise-function-async): Require functions whose return type is `Promise<T>` (or a Promise-like thenable).
+- [`typescript/promise-function-async`](#rule-typescript-promise-function-async): Require functions whose return type is `Promise<T>` to be `async`.
 - [`typescript/related-getter-setter-pairs`](#rule-typescript-related-getter-setter-pairs): Reject a `get` accessor whose declared return type does not match the parameter type of its companion `set` accessor.
 - [`typescript/restrict-plus-operands`](#rule-typescript-restrict-plus-operands): Reject `+` expressions whose operands are not both `number`, both `string`, or both `bigint`.
 - [`typescript/restrict-template-expressions`](#rule-typescript-restrict-template-expressions): Reject template-literal interpolations.
@@ -251,7 +251,9 @@ Prefer a `static readonly` field over a `get` accessor whose body is a single `r
 
 The getter form re-runs the body on every read and obscures that the value is fixed; a readonly field is shorter, narrows to the literal type, and signals "this is a constant" at the call site.
 
-Skipped when the class also declares a `set` accessor for the same member name, the setter's side effects cannot be reproduced by a field.
+Skipped when the class also declares a `set` accessor for the same member name, whose side effects a field cannot reproduce, and when the getter has `override`, because a field cannot override an accessor.
+
+Unlike upstream, a negative number (`-1`) counts as a literal, because it has a literal type as well.
 
 Example:
 
@@ -329,18 +331,18 @@ type Shape = {
 
 ### `typescript/consistent-type-exports`
 
-Require type-only re-exports to use `export type { ... }` instead of the value form `export { ... }` when the exported binding only refers to a type alias or interface in the same file.
+Require exports of names that are only types to use `export type { ... }` instead of the value form `export { ... }`.
 
 The type form has no runtime cost and signals intent to the downstream import.
+
+Type-aware via the Checker, which resolves names of the same file, imports, re-exports and `export *` alike. A type beside a value in one export is reported too.
 
 Example:
 
 ```ts
-interface MixedType {
+interface OnlyType {
   ok: true;
 }
-
-const mixedValue = { ok: true };
 
 // reports: typescript/consistent-type-exports (error)
 export { OnlyType };
@@ -350,7 +352,9 @@ export { OnlyType };
 
 ### `typescript/consistent-type-imports`
 
-Require imports that only reference types to use `import type {}` so the import has no runtime cost.
+Require imports that only reference types to use `import type {}` so the import has no runtime cost. A name used only as a type beside a value in one import is reported too, and so is a type written as `import("a").B`. An import that the file does not use or re-exports is accepted. So is one with import attributes that holds only types, because a type import may not have them.
+
+The rule does not read the compiler options, so two forms pass that upstream decides by them. The type of a decorated signature counts as a value, where upstream skips every import of a file that emits decorator metadata. In a file with JSX, an import that may be the JSX factory passes: `React`, a name without a written use, or one that qualifies a type, as `h` in `h.JSX`.
 
 Example:
 
@@ -365,9 +369,11 @@ const x: Foo | null = null;
 
 ### `typescript/explicit-function-return-type`
 
-Require every exported function and method declaration to carry an explicit return-type annotation.
+Require every function and method declaration with a body to carry an explicit return-type annotation.
 
 Implicit return types let downstream consumers depend on inference details that can shift with future edits; the explicit annotation pins the contract.
+
+A method of an object literal whose type is written, and a function that only returns a function with a written return type, are accepted.
 
 Example:
 
@@ -384,7 +390,7 @@ function noReturnType(x: number) {
 
 Require an explicit accessibility modifier (`public`, `private`, or `protected`) on every class member declaration.
 
-Implicit public is permitted by TypeScript but obscures intent, the modifier makes the encapsulation contract self-documenting. Members declared with the `#name` private-hash form are exempt.
+Implicit public is permitted by TypeScript but obscures intent, the modifier makes the encapsulation contract self-documenting. Constructors and parameter properties count as members. Members declared with the `#name` private-hash form are exempt.
 
 Example:
 
@@ -448,7 +454,7 @@ Example:
 
 Reject string-coercion contexts (`${x}`, `x + ""`, `String(x)`) where `x` has a type whose `toString` resolves to the default `Object.prototype.toString` and would print `"[object Object]"`.
 
-Type-aware via the Checker. Stringish primitives, `Date`, `Error`, arrays, regexes, and any object that overrides `toString` are safe.
+Type-aware via the Checker. Stringish primitives, `Date`, `Error`, arrays, regexes, and any object that overrides `toString` or declares `Symbol.toPrimitive` are safe. So is an own `valueOf` beside `+`.
 
 Plain `{}` literals, `Record<...>` shapes, and structural interfaces with no `toString` member are the ones that produce the useless default string.
 
@@ -465,9 +471,11 @@ const message = `value: ${plain}`;
 
 ### `typescript/no-extraneous-class`
 
-Reject classes that exist purely as a namespace for static members or that are entirely empty.
+Reject classes without an instance member: those that are empty, hold only static members, or hold nothing but a constructor.
 
 A namespace import or plain functions are clearer than `class Util { static foo() {} }`, the class adds indirection without providing instance behavior.
+
+A class that extends another one is accepted. Unlike upstream, so is one that `implements` an interface, because its instances stand for that interface.
 
 Example:
 
@@ -504,7 +512,9 @@ function f(x: number | null, y: number) {
 
 Reject `void X` expressions used in any position where the surrounding context expects a value, initializer, call argument, `return` operand, conditional, binary, or ternary subexpression.
 
-The only acceptable positions are an expression statement (`void x;`), an arrow function's concise body (`() => void x`), and the operand of an enclosing `void` operator (`void void x`).
+The acceptable positions discard the value: an expression statement (`void x;`), an arrow function's concise body (`() => void x`), the operand of an enclosing `void` operator (`void void x`), the initializer or incrementor of a `for`, and an operand of a comma before the last.
+
+A ternary branch and the right operand of `&&`, `||` or `??` are accepted when the whole expression stands in such a position (`ready && void run();`).
 
 Example:
 
@@ -523,9 +533,9 @@ Reject references to declarations marked `@deprecated` in their JSDoc.
 
 Type-aware via the Checker.
 
-The rule resolves the symbol at each identifier, property access, call, `new`, or JSX tag-name location, walks the symbol's declarations for an attached `@deprecated` JSDoc tag, and reports at the reference.
+The rule resolves the symbol at each identifier, property access, call, `new`, JSX tag, or destructured name, follows its imports, and reports the reference with the reason the tag gives.
 
-References inside the same declaration block as the deprecation marker are skipped so the deprecation site itself doesn't fire.
+A call is judged by the overload it resolves to. The names of import and export specifiers are skipped, and so is the declaration itself. A member of a deprecated class is not deprecated by its class.
 
 Example:
 
@@ -732,9 +742,9 @@ const a: number = 5;
 
 ### `typescript/no-invalid-void-type`
 
-Reject `void` used as anything other than a function return type. `void` in a union (`string | void`) or as a non-allow-listed generic argument is almost always a confusion with `undefined`.
+Reject `void` used as anything other than a return type or a type argument. `void` in a union (`string | void`) or as the type of a variable, parameter or property is almost always a confusion with `undefined`.
 
-Allowed positions: function/method/arrow return-type annotations and generic arguments to `Promise` / `Generator` / `AsyncGenerator` / `Iterator` / `AsyncIterator` / `IterableIterator` / `AsyncIterableIterator`.
+The type argument of a call, `f<void>()`, is reported. A union may hold `void` beside `never` and generics of `void`, or as the return type of an overload implementation.
 
 Example:
 
@@ -747,7 +757,7 @@ type Result = string | void;
 
 ### `typescript/no-magic-numbers`
 
-TypeScript-aware extension of `no-magic-numbers` that additionally ignores enum member values.
+TypeScript-aware extension of `no-magic-numbers` that additionally ignores numbers in type positions.
 
 Example:
 
@@ -947,7 +957,7 @@ f(1);
 
 Reject union and intersection type constituents that the type system absorbs anyway, `string | any` collapses to `any`.
 
-`T & never` collapses to `never`, `T & unknown` collapses to `T`, and repeated constituents add nothing.
+`T & any` collapses to `any`, `T & never` to `never`, `T & unknown` to `T`, and repeated constituents add nothing. `never` in the union that a function returns is accepted, because it documents that the function may throw.
 
 AST-only baseline: only the literal `any` / `unknown` / `never` keyword constituents and duplicates matched by textual identity are reported.
 
@@ -1056,7 +1066,7 @@ The conditional becomes either dead code (the always-false arm) or unconditional
 
 Type-aware via the Checker. The rule stays silent on `any`, `unknown`, plain `boolean`, plain `string`, plain `number`, unions that mix truthy and falsy outcomes.
 
-And any other shape whose runtime truthiness is not statically decidable, only the provably always-truthy / always-falsy positions are flagged.
+And any other shape whose runtime truthiness is not statically decidable, only the provably always-truthy / always-falsy positions are flagged. An entry read through an array index or an index signature may be absent, so it is never called always truthy. The literals `true` and `false` are accepted.
 
 Example:
 
@@ -1166,6 +1176,8 @@ Reject `x as T` and `<T>x` assertions whose target type is the same as `x`'s alr
 
 Also rejects `x!` non-null assertions when `x` is already statically non-nullable. The `as const` syntax is excluded because it produces a strictly different type and is handled by the `prefer-as-const` rule.
 
+An assertion that gives its expression a type is accepted: `let mode = "on" as "on"`, an object literal, or a call that infers its result from it. So is `x!` on a variable that may be read before its first assignment.
+
 Type-aware via the Checker.
 
 Example:
@@ -1198,7 +1210,7 @@ function identity<T extends unknown>(value: T): T {
 
 Reject passing an `any`-typed value into a parameter whose type is concrete. The call still runs, but every static guarantee the function's signature would otherwise enforce is silently dropped.
 
-Type-aware via the Checker. `unknown` is not flagged.
+Type-aware via the Checker. The rule compares each argument of a call, `new` or tagged template with its parameter in the resolved signature. `any` may flow into an `unknown` or `any` parameter. A nested `any` counts, such as a `Set<any>` for a `Set<string>`, and so does a spread of `any`, `any[]` or a tuple that holds one.
 
 Example:
 
@@ -1243,7 +1255,7 @@ const nested: Set<Set<string>> = new Set<Set<any>>();
 
 ### `typescript/no-unsafe-call`
 
-Reject calling a value whose static type is `any`. The runtime call still happens, but the signature is unchecked and the return type spreads `any` to every downstream use.
+Reject calling a value whose static type is `any` or the library's `Function`. The runtime call still happens, but the signature is unchecked and the return type spreads `any` to every downstream use.
 
 Type-aware via the Checker. Visits plain calls, `new`, and tagged templates. `unknown` is not flagged.
 
@@ -1281,13 +1293,13 @@ interface Merged {
 
 ### `typescript/no-unsafe-enum-comparison`
 
-Reject `==` / `===` / `!=` / `!==` comparisons between an enum-typed value and a plain `number` or `string` of the same widened primitive.
+Reject comparisons between an enum-typed value and a plain `number` or `string` of the same widened primitive: `==`, `===`, `!=`, `!==`, `<`, `<=`, `>`, `>=`, and each `case` of a `switch`.
 
 The comparison silently accepts unrelated enums and raw literals that happen to share the underlying primitive.
 
 Type-aware via the Checker. The rule fires when one side carries an enum type and the other is the widened primitive without naming the same enum.
 
-Comparisons against members of the same enum, and against `any` / `unknown` / `never` (to keep generic helpers quiet), pass through.
+Comparisons against members of the same enum, and against `any` / `unknown` / `never` (to keep generic helpers quiet), pass through. So does a value that both sides declare, such as `0` for `value: Fruit | 0`.
 
 Example:
 
@@ -1324,7 +1336,7 @@ type Callback = Function;
 
 Reject property access on a receiver whose static type is `any`. The lookup still resolves at runtime, but the property type is `any` and spreads through the rest of the program.
 
-Type-aware via the Checker. Visits dot access and computed element access. `unknown` is not flagged.
+Type-aware via the Checker. Visits dot access and computed element access. A chain such as `value.a.b` is reported once, at its first access, and a computed key of type `any` is reported on the key. `unknown` is not flagged.
 
 Example:
 
@@ -1339,11 +1351,11 @@ const prop = anyValue.displayName;
 
 ### `typescript/no-unsafe-return`
 
-Reject a `return` expression whose static type is `any` from a function whose declared return type is a concrete (non-`any` / non-`unknown` / non-`void`) shape.
+Reject returning `any` or `any[]` from a function that does not promise `any`, `unknown` or `void`, or a list of `any` or `unknown`.
 
 The `any` leaks past the type boundary and disables every downstream check on the returned value.
 
-Type-aware via the Checker. The rule walks each `return` to its enclosing function-like declaration, asks the Checker for that function's signature, and compares the declared return type against the expression type.
+Type-aware via the Checker. The rule judges each `return` and each arrow function without a block. The promised type is the annotated return type, or that of the function type its place expects. A function with neither would infer the `any`, so it is reported. A nested `any` counts, such as a `Set<any>` for a `Set<string>`, and an async function is judged by what its Promise holds.
 
 `unknown`-typed expressions pass through because they cannot be used without further narrowing.
 
@@ -1377,7 +1389,7 @@ const a = -text;
 
 ### `typescript/no-useless-constructor`
 
-TypeScript-aware extension of `no-useless-constructor` that tolerates a constructor existing solely to expose parameter properties.
+TypeScript-aware extension of `no-useless-constructor` that tolerates a constructor existing solely to expose parameter properties, to restrict or reopen its accessibility, or to carry parameter decorators.
 
 Example:
 
@@ -1394,7 +1406,7 @@ class EmptyNoParams {
 
 Reject redundant `export {}` declarations in module files.
 
-The file is already a module via its other top-level `import` / `export`.
+The file is already a module via its other top-level `import` / `export`. In an ambient module or namespace, `export {}` hides the declarations that are not exported, so only another export list or assignment makes it redundant.
 
 Example:
 
@@ -1542,7 +1554,7 @@ Type-aware via the Checker. Fires only when the receiver of `filter` is provably
 
 `find` short-circuits on the first match instead of materializing the whole filtered array, so it expresses the "get me the first match" intent more directly and is strictly faster on large inputs.
 
-Non-zero index accesses (`[1]`, `.at(1)`, ...) are intentionally skipped because `find` cannot express them.
+Non-zero index accesses (`[1]`, `.at(1)`, ...) and writes (`filter(f)[0] = x`) are intentionally skipped because `find` cannot express them. So is a project whose `lib` declares no `find`.
 
 Example:
 
@@ -1555,7 +1567,9 @@ const first = list.filter((s) => s.length > 0)[0];
 
 ### `typescript/prefer-function-type`
 
-Prefer a type alias over an interface that declares only a single call signature, the type form composes better with structural typing.
+Prefer a function type over an interface or an object type literal that declares only a single call or construct signature, the function type is shorter and composes better with structural typing. A signature without a return type is accepted.
+
+Unlike upstream, an interface that merges with another declaration of its name is accepted, because a type alias cannot merge.
 
 Example:
 
@@ -1572,7 +1586,7 @@ interface F {
 
 Prefer `array.includes(x)` over `array.indexOf(x) !== -1` (and the matching `=== -1`, `>= 0`, `< 0`, `> -1` shapes).
 
-Type-aware via the Checker. Fires only when the receiver of `indexOf` is provably an array, tuple, or string.
+Type-aware via the Checker. Fires only when the receiver of `indexOf` is provably an array, tuple, or string, and only when the `lib` of the project declares `includes` for it.
 
 The `includes`-style call states the intent directly and avoids the sentinel-vs-position confusion that comes with comparing an `indexOf` return value against `-1`.
 
@@ -1631,7 +1645,9 @@ Prefer `??` over `||` (and `??=` over `||=`, and `??` over the ternary `x ? x : 
 
 `||` short-circuits on every falsy value (0, "", false, NaN), so "default this if missing" silently coerces legitimate zeros and empty strings.
 
-The AST-only baseline skips operands the surrounding context already coerces to boolean (`if (a || b)`, `!(a || b)`, ternary condition, etc.).
+Type-aware via the Checker. Fires only when the tested value may be `null` or `undefined`, so `a > 1 || b > 1` passes. A project without `strictNullChecks` gets no findings, because its types do not tell.
+
+A chain whose result only counts as true or false (`if (a || b)`, `!(a || b)`, ternary condition, etc.) is skipped.
 
 Example:
 
@@ -1649,9 +1665,9 @@ const a = maybe || other;
 
 Prefer an optional chain (`a?.b?.c`) over chained boolean guards such as `a && a.b && a.b.c` or `a != null && a.b`.
 
-The optional-chain form is shorter and short-circuits to `undefined` instead of the leftmost falsy value, which is almost always the intent when guarding a property access against a nullish base.
+The optional-chain form is shorter and short-circuits to `undefined` instead of the leftmost falsy value, which is almost always the intent when guarding a property or element access against a nullish base.
 
-AST-only: the rule matches by the textual identity of the guard against the receiver of the right-hand access, and skips chains that cross a call expression with arguments.
+AST-only: the rule fires when the right-hand chain reads a member of the same reference that the left side guards, and skips chains that cross a call expression with arguments.
 
 Example:
 
@@ -1668,7 +1684,7 @@ const profile = obj && obj.profile;
 
 ### `typescript/prefer-promise-reject-errors`
 
-Reject `Promise.reject(value)` where `value` is statically known not to derive from `Error`, string literals, numbers, plain primitives, and the like.
+Reject `Promise.reject(value)` where `value` is statically known not to derive from `Error`, string literals, numbers, plain object literals, and the like.
 
 Type-aware via the Checker. Mirrors `typescript/only-throw-error` for the rejection side of the promise contract.
 
@@ -1693,11 +1709,9 @@ function rejectStringLiteral(): Promise<never> {
 
 Reject private class fields that could carry `readonly`.
 
-AST-only baseline: fires on a `PropertyDeclaration` inside a class body that is `private` (or uses the `#name` private-hash form), does not already carry `readonly`, and is initialized at the declaration site.
+Type-aware via the Checker. Fires on a `private` or `#name` field and on a private parameter property that no code of the source file writes outside the constructor.
 
-A field initialized at declaration time is set before the constructor runs, so locking it as `readonly` rules out accidental reassignments without changing runtime behavior.
-
-The fully type-aware upstream rule also walks assignments inside the constructor and other methods; the AST baseline targets the narrow but safe shape.
+A field that nothing assigns, an `accessor` field, and an initialized field without an annotation that the constructor assigns again pass. Reflective and `any`-typed writes are not seen.
 
 Example:
 
@@ -1718,7 +1732,7 @@ Type-aware via the Checker. The accumulator type bound through a call-site type 
 
 An `as` on the seed only widens the runtime value and lets the callback infer the accumulator's parameter type from the seed's widened literal shape instead.
 
-The rule fires only when the `.reduce` receiver is provably an array or tuple, the call has no existing type arguments, and the second argument is an `as` or angle-bracket type assertion.
+The rule fires only when the `.reduce` receiver is provably an array or tuple, the call has no existing type arguments, and the second argument is an `as` or angle-bracket type assertion. An assertion that the seed needs, such as `{} as Settings` with required properties, passes.
 
 Example:
 
@@ -1758,11 +1772,9 @@ const match = text.match(/invoice/);
 
 When an instance method always `return this`, declare its return type as `this` instead of the enclosing class name so subclass call sites keep the narrower receiver type and method-chaining stays polymorphic.
 
-Type-aware via the Checker. Fires only when the method declares an explicit non-`this` return-type annotation AND every value-returning `return` statement in the body returns exactly `this`.
+Type-aware via the Checker. Fires only when the return-type annotation of a method, or of an arrow function in a property, names the class and every completion returns exactly `this`. In a union such as `A | undefined`, returned values that are no instance are accepted beside it.
 
-Methods with no annotation, methods with at least one non-`this` return, `async` methods, generators, constructors.
-
-Accessors, and static methods are skipped, each has return-shape semantics the `this` rewrite does not preserve.
+Methods with no annotation, `async` methods, generators, constructors, accessors and static methods are skipped, each has return-shape semantics the `this` rewrite does not preserve.
 
 Example:
 
@@ -1788,7 +1800,7 @@ Prefer `str.startsWith(prefix)` / `str.endsWith(suffix)` over the `indexOf` / `l
 
 `str.indexOf(p, str.length - p.length) !== -1`, `str.lastIndexOf(p) === str.length - p.length`, `/^prefix/.test(str)`, and `/suffix$/.test(str)`.
 
-Type-aware via the Checker. Fires only when the string-position subject is provably a `string`-like type.
+Type-aware via the Checker. Fires only when the string-position subject is provably a `string`-like type, and only when the `lib` of the project declares the methods.
 
 The dedicated methods state the intent directly and avoid the off-by-one arithmetic and regex-anchor pitfalls of the older shapes.
 
@@ -1806,13 +1818,13 @@ const a = text.indexOf(needle) === 0;
 
 ### `typescript/promise-function-async`
 
-Require functions whose return type is `Promise<T>` (or a Promise-like thenable) to be declared with the `async` keyword.
+Require functions whose return type is `Promise<T>` to be declared with the `async` keyword.
 
 Type-aware via the Checker. An `async` function wraps a synchronous `throw` into a rejected Promise so the caller's `await` / `.catch(...)` observes it.
 
 The non-async equivalent throws synchronously and bypasses every Promise-aware handler downstream. Marking the function `async` keeps the rejection channel consistent with the declared return type.
 
-Overload signatures, abstract methods, and declaration-merging hosts (functions with no body) are skipped, there is no body to wrap.
+Overload signatures, abstract methods, and declaration-merging hosts (functions with no body) are skipped, there is no body to wrap. So are functions that declare another return type, such as `PromiseLike<T>` or `Promise<T> | T`, which the compiler rejects on an `async` function.
 
 Example:
 
@@ -1856,7 +1868,9 @@ Require `arr.sort()` and `arr.toSorted()` calls to pass an explicit `compareFunc
 
 Without a comparator both methods coerce elements to strings and sort lexically, so `[10, 2, 1].sort()` returns `[1, 10, 2]`, almost never the intent.
 
-Type-aware via the Checker: only fires when the receiver is provably an array or tuple, so user-defined methods named `sort` / `toSorted` on non-array types do not trigger the rule.
+Type-aware via the Checker: only fires when the receiver is provably an array or tuple, so user-defined methods named `sort` / `toSorted` on non-array types do not trigger the rule. An array or a tuple that holds nothing but strings passes.
+
+The Checker decides two cases that upstream leaves out: a list that may be missing (`list?.sort()`) counts as a list, and a union of string arrays counts as strings.
 
 Example:
 
@@ -1875,9 +1889,9 @@ Reject `async` functions that have no `await` expression and return no promise.
 
 An async function with no `await` only inflates the return type to `Promise<T>` without doing any asynchronous work; collapse it to a sync function.
 
-Type-aware via the Checker, which upstream uses for the same purpose: a function that returns a promise is accepted without an `await`, because marking it `async` states the contract for callers and forwards the inner promise. A `for await` loop counts as an await; it is spelled as a for-of carrying an await modifier rather than as an await expression.
+Type-aware via the Checker, which upstream uses for the same purpose: a function that returns a promise is accepted without an `await`, because marking it `async` states the contract for callers and forwards the inner promise. A `for await` loop and an `await using` declaration count as an await.
 
-Async generators are accepted as long as they have at least one `yield`.
+An empty function is accepted, and so is an async generator that yields a promise or delegates to an async iterable.
 
 Example:
 
@@ -1896,7 +1910,7 @@ async function noAwait(): Promise<number> {
 
 ### `typescript/restrict-plus-operands`
 
-Reject `+` expressions whose operands are not both `number`, both `string`, or both `bigint`.
+Reject `+` and `+=` expressions whose operands are not both `number`, both `string`, or both `bigint`.
 
 Type-aware via the Checker. `1 + "a"`, `null + 5`, and `obj + 1` are silently coerced by the runtime, almost always a bug.
 
@@ -1917,7 +1931,7 @@ Reject template-literal interpolations whose expression carries a type that does
 
 Type-aware via the Checker. Each `${...}` span's type must be string-like, number-like, bigint-like, or boolean-like.
 
-`any`, `unknown`, and `never` pass through to avoid false positives on generic helpers, matching upstream `allowAny` / `allowNever` defaults. Union and intersection types must have every constituent stringify cleanly.
+`any`, `unknown`, and `never` pass through to avoid false positives on generic helpers, matching upstream `allowAny` / `allowNever` defaults. Every member of a union must stringify cleanly, and one part of an intersection is enough, so a branded string passes. The values of a tagged template are not converted and pass too.
 
 Example:
 
@@ -1968,9 +1982,9 @@ Require union and intersection type constituents to be listed in a canonical gro
 
 Two authors writing the same set of values can otherwise disagree on the spelling, and the canonical order eliminates that discussion from review.
 
-AST-only baseline: ordering is decided by syntactic group (keyword primitive vs. named reference vs. nullish) and a within-group source-text sort.
+AST-only baseline: ordering is decided by syntactic group (keyword primitive vs. named reference vs. nullish) and a within-group sort of the source text that ignores case and compares digits as numbers.
 
-Nested unions / intersections are skipped, only the outermost shape, the one the author wrote, fires the diagnostic.
+An intersection inside a union is judged by itself.
 
 Example:
 
@@ -2070,9 +2084,11 @@ Reject referencing a class instance method as a value instead of calling it (`ob
 
 Type-aware via the Checker. JavaScript methods are not bound to their receiver, once extracted, `this` resolves to whatever the caller supplies (usually `undefined` in strict mode or the host object the value lands on).
 
-Safe positions, immediate call (`obj.method()`), assignment target, `typeof` / `delete` operand, `instanceof` / `in` operand, and tagged-template tag, pass through.
+Destructuring (`const { method } = obj`) is reported as well.
 
-Static methods are exempt because the constructor is stably bound.
+A place that uses the method without carrying it away passes: a call (`obj.method()`), an assignment target, the object of another access (`obj.method.bind(obj)`), a test, or a comparison.
+
+Methods that declare `this: void` are exempt. Static methods are exempt because the constructor is stably bound.
 
 Example:
 

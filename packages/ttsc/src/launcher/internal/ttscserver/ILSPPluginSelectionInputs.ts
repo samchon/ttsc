@@ -75,6 +75,14 @@ export interface ILSPPluginSelectionInputs {
   }[];
 
   /**
+   * The installed files, and the absent places, that decided which TypeScript
+   * compiler the session runs, without change times. The native host ends the
+   * session once a finished install replaced them, and waits while one has only
+   * removed them.
+   */
+  compilerFiles?: ILSPPluginSelectionInputs["workspaceFiles"];
+
+  /**
    * Every plugin source directory an observer watches
    * (`collectPluginSourceDirectories`), with the name of every file directly
    * inside it that the build keys on (`collectPluginSourceFiles`) and its

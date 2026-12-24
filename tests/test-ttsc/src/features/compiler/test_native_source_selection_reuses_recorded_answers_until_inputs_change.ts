@@ -3,154 +3,344 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
+import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
+import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginAdmission";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
- * Verifies a Go package selection is answered from its record only while every
- * input Go's selection reads is unchanged.
+ * Verifies a Go package selection is answered from its record until an input of
+ * the selection moves.
  *
  * A warm load used to copy the plugin module and run `go list` twice on every
- * launch (#1721). The recorded answer is keyed by the content of the module,
- * overlays and contributors, the toolchain and every Go variable; any change
- * must observe Go again, and a selection Go reported as erroneous must never be
- * recorded. Rewriting only the recorded package name distinguishes an answer
- * read from the record from one Go produced.
+ * launch (samchon/ttsc#1721). Its generated workspace was then asked again when
+ * a bundler switched `NODE_ENV`, which Go never reads (samchon/ttsc#1951), and
+ * a declared compiler source was missing from one of the two compared digests
+ * (samchon/ttsc#1877).
  *
- * 1. Select a nested entry, corrupt the recorded name and select again through a
- *    reopened store; the corrupted name proves Go did not run.
- * 2. Edit the entry's source, then change GOFLAGS, then select in proposal mode;
- *    each must observe Go and record a separate answer.
- * 3. Select a directory without Go files; its error must not be recorded.
+ * 1. Select once, then again: the second answer needs no Go. Move each input of
+ *    the selection, one at a time.
+ * 2. Move variables only a bundler or a terminal reads, then the lookup path of
+ *    the toolchain. Then share one batch of observations between two
+ *    selections.
+ * 3. Select a directory Go refuses, and select in proposal mode.
+ * 4. Move an input between its identity and Go's answer, then move it back. Then
+ *    damage the record.
  *
- * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages and propose run with a real record store and the selected Go toolchain; the returned package records and the answer files on disk are asserted.
- * @evidence contracts/testing.md#independent-expectations The authored `package main` and the literal corrupted name are the oracles; Go's own Error field marks the erroneous selection.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs reuse; a source edit, a GOFLAGS change and proposal mode each produce a new answer; an erroneous selection records nothing. Overlay and contributor changes follow the same digest rule covered by the content identity unit.
- * @evidence contracts/testing.md#execution-ownership The named unit calls the selection owner directly over a copied fixture module; real `go list` metadata runs, but no plugin binary is built and no product host starts.
+ * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call, as separate launches have; the case counts the Go commands each call starts.
+ * @evidence contracts/testing.md#independent-expectations Whether `go list` runs is a literal per row, from what a selection reads: the module, its contributors and overlays, the declared compiler source, Go's variables and its settings file.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against one edit per input, an unrelated variable against the toolchain lookup path, actual against proposal mode, a valid against an erroneous selection, an input that stood still against one that moved during the answer, and a whole against a damaged record.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` lists the copied files. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the request and every other answer.
  */
 export function test_native_source_selection_reuses_recorded_answers_until_inputs_change(): void {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-selection-answers-"),
   );
-  TestProject.copyDirectory(
-    path.join(
-      TestProject.WORKSPACE_ROOT,
-      "packages",
-      "ttsc",
-      "test",
-      "fixtures",
-      "unit",
-      "native_source_selection_reuses_recorded_answers_until_inputs_change",
-      "inputs-1",
-    ),
-    root,
-  );
   const module = path.join(root, "plugin");
   const tool = path.join(module, "cmd", "tool");
-  const main = path.join(tool, "main.go");
-  fs.renameSync(`${main}.txt`, main);
-  const cache = path.join(root, "cache");
-  const answers = path.join(cache, "answers");
-  const settle = (): void => {
-    const past = new Date(Date.now() - 3_600_000);
-    for (const file of listFiles(module)) fs.utimesSync(file, past, past);
+  const contributor = path.join(root, "contributor");
+  const overlay = path.join(root, "overlay");
+  const compiler = path.join(root, "compiler");
+  const settings = path.join(root, "settings");
+  TestProject.writeFiles(root, {
+    "compiler/go.mod": "module github.com/microsoft/TypeScript/tsc\n",
+    "compiler/revision.go": "package revision\n",
+    "contributor/rule.go": "package rule\n",
+    "host/go.mod": "module example.com/host\n",
+    "host/go.sum": "",
+    "overlay/go.mod": "module example.com/overlay\n",
+    "overlay/overlay.go": "package overlay\n",
+    "plugin/cmd/empty/notes.txt": "no Go file\n",
+    "plugin/cmd/tool/main.go": "package main\n",
+    "plugin/cmd/tool/tagged.go": "//go:build tagged\n\npackage main\n",
+    "plugin/go.mod": "module example.com/plugin\n",
+    settings: "",
+  });
+  const go = new AuthoredGoTool(path.join(root, "sdk"));
+  AuthoredGoTool.settle();
+  const base: NodeJS.ProcessEnv = {
+    GOENV: settings,
+    PATH: path.join(root, "bin"),
+    TTSC_GO_BINARY: go.binary,
   };
-  const open = (): PluginContentIdentities.Store => {
+  const declared = {
+    ...base,
+    [SourcePluginAdmission.COMPILER_SOURCE_ENV]: compiler,
+  };
+  const listed = <T>(
+    select: (store: PluginContentIdentities.Store) => T,
+  ): { listed: boolean; value: T } => {
     const store = PluginContentIdentities.open({
       projectRoot: root,
-      cacheDir: cache,
-      env: process.env,
+      cacheDir: path.join(root, "cache"),
+      env: base,
     });
     assert.ok(store);
-    return store;
+    const { commands, value } = go.record(() => select(store));
+    if (!commands.includes("list"))
+      assert.deepEqual(
+        commands.filter((name) => name !== "env"),
+        [],
+        "a recorded answer prepares no workspace",
+      );
+    return { listed: commands.includes("list"), value };
   };
-  const selections = (): string[] =>
-    fs.existsSync(answers)
-      ? fs
-          .readdirSync(answers)
-          .filter((name) => name.endsWith(".json"))
-          .map((name) => path.join(answers, name))
-          .filter((file) =>
-            JSON.stringify(JSON.parse(fs.readFileSync(file, "utf8"))).includes(
-              '"GoFiles"',
-            ),
-          )
-      : [];
-  const own = (env: NodeJS.ProcessEnv = process.env) =>
-    NativeSourcePackages.ownPackages(
-      [{ source: tool, label: "tool" }],
-      env,
-      undefined,
-      open(),
-    )[0]!;
-  const failures: unknown[] = [];
-  const verify = (name: string, run: () => void): void => {
-    try {
-      run();
-    } catch (cause) {
-      failures.push(new Error(name, { cause }));
-    }
-  };
+  const own = (
+    env: NodeJS.ProcessEnv = base,
+    source = tool,
+    readings?: NativeSourcePackages.SelectionReadings,
+  ) =>
+    listed(
+      (store) =>
+        NativeSourcePackages.ownPackages(
+          [{ source, label: "tool" }],
+          env,
+          undefined,
+          store,
+          readings ?? { overlays: [] },
+        )[0]!,
+    );
+  const host = (readings?: NativeSourcePackages.SelectionReadings) =>
+    listed(
+      (store) =>
+        NativeSourcePackages.inspect({
+          source: module,
+          pluginName: "tool",
+          env: base,
+          identities: store,
+          packages: [
+            { entry: "./contrib/rule", source: contributor, name: "rule" },
+          ],
+          readings: { overlays: [overlay], ...readings },
+        })[0]!,
+    );
 
-  settle();
-  verify("a cold selection runs Go and records its answer", () => {
-    const observed = own();
-    assert.equal(observed.Name, "main");
-    assert.deepEqual(observed.GoFiles, ["main.go"]);
-    assert.equal(selections().length, 1);
-  });
-  verify("unchanged inputs answer from the record", () => {
-    const [file] = selections();
-    const entry = JSON.parse(fs.readFileSync(file!, "utf8")) as {
-      value: Array<{ Name: string }>;
+  // 1. The record answers with the same package.
+  const first = own();
+  assert.equal(first.listed, true);
+  assert.equal(first.value.Name, "main");
+  assert.deepEqual(first.value.GoFiles, ["main.go"]);
+  const again = own();
+  assert.equal(again.listed, false);
+  assert.equal(again.value.Name, "main");
+  assert.deepEqual(again.value.GoFiles, ["main.go"]);
+
+  // Each input is one row: unchanged it needs no Go, moved it does.
+  const ledger = new TestFailureLedger();
+  const append = (file: string) => () => {
+    fs.appendFileSync(file, "\n// edited\n");
+    AuthoredGoTool.settle();
+  };
+  for (const [input, select, change] of [
+    ["entry source", own, append(path.join(tool, "main.go"))],
+    ["module manifest", own, append(path.join(module, "go.mod"))],
+    ["contributor", host, append(path.join(contributor, "rule.go"))],
+    ["overlay", host, append(path.join(overlay, "overlay.go"))],
+    [
+      "declared compiler source",
+      () => own(declared, tool, { overlays: [compiler] }),
+      append(path.join(compiler, "revision.go")),
+    ],
+  ] as const)
+    ledger.row(input, () => {
+      select();
+      assert.equal(select().listed, false, "it has not moved");
+      change();
+      assert.equal(select().listed, true, "it moved");
+      assert.equal(select().listed, false, "it is recorded again");
+    });
+  // Without a load's readings, the identity and its proof each find the
+  // installed overlays and the declared source themselves, and must agree.
+  assert.equal(own(declared, tool, {}).listed, true);
+  assert.equal(own(declared, tool, {}).listed, false);
+  append(path.join(compiler, "revision.go"))();
+  assert.equal(own(declared, tool, {}).listed, true);
+  assert.deepEqual(
+    own({ ...base, GOFLAGS: "-tags=tagged" }).value.GoFiles,
+    ["main.go", "tagged.go"],
+    "a variable of Go is an input",
+  );
+  fs.writeFileSync(settings, "GOFLAGS=-tags=tagged\n");
+  assert.deepEqual(own().value.GoFiles, ["main.go", "tagged.go"]);
+
+  // 2. The workspace asks what can select another toolchain, and no more.
+  const workspaces = () =>
+    go.commands.filter((args) => args[0] === "work").length;
+  let prepared = workspaces();
+  assert.equal(
+    own({ ...base, FORCE_COLOR: "1", NODE_ENV: "development" }).listed,
+    false,
+  );
+  assert.equal(workspaces(), prepared);
+  prepared = workspaces();
+  assert.equal(own({ ...base, PATH: path.join(root, "other") }).listed, true);
+  assert.ok(workspaces() > prepared);
+
+  // One batch asks the file system once per input, and believes that answer.
+  const shared = new Map<string, string>();
+  const batch = () => {
+    const start = PluginBuildEnvironmentWitness.observations();
+    const { listed } = host({ currentWitnessReadings: shared });
+    return {
+      listed,
+      observed: PluginBuildEnvironmentWitness.observations() - start,
     };
-    entry.value[0]!.Name = "recorded";
-    fs.writeFileSync(file!, JSON.stringify(entry));
-    assert.equal(own().Name, "recorded");
-  });
-  verify("an edited entry observes Go again", () => {
-    fs.writeFileSync(main, "package main\n\nfunc main() { _ = 1 }\n");
-    settle();
-    assert.equal(own().Name, "main");
-    assert.equal(selections().length, 2);
-  });
-  verify("a changed Go variable observes Go again", () => {
-    assert.equal(
-      own({ ...process.env, GOFLAGS: "-tags=selection" }).Name,
-      "main",
-    );
-    assert.equal(selections().length, 3);
-  });
-  verify("proposal mode keeps its own answer", () => {
-    const [proposal] = NativeSourcePackages.propose(
-      [{ source: tool, label: "tool" }],
-      process.env,
-      undefined,
-      open(),
-    );
-    assert.equal(proposal!.observation.Name, "main");
-    assert.equal(selections().length, 4);
-  });
-  verify("an erroneous selection is never recorded", () => {
-    const [empty] = NativeSourcePackages.ownPackages(
-      [{ source: path.join(module, "cmd", "empty"), label: "empty" }],
-      process.env,
-      undefined,
-      open(),
-    );
-    assert.ok(empty!.Error, "Go reports a directory without Go files");
-    assert.equal(selections().length, 4);
-  });
-  if (failures.length !== 0)
-    throw new AggregateError(
-      failures,
-      "package selection answer matrix failed",
-    );
-}
+  };
+  host();
+  const observed = batch();
+  assert.equal(observed.listed, false);
+  assert.ok(observed.observed > 0);
+  assert.equal(observed.observed, shared.size, "no input is asked twice");
+  assert.deepEqual(batch(), { listed: false, observed: 0 });
+  assert.ok(shared.has(settings));
+  shared.set(settings, "moved");
+  assert.equal(batch().listed, true);
 
-function listFiles(directory: string): string[] {
-  return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
-    const location = path.join(directory, entry.name);
-    return entry.isDirectory() ? listFiles(location) : [location];
-  });
+  // 3. Neither an error nor the other mode answers for a selection.
+  const empty = path.join(module, "cmd", "empty");
+  for (let attempt = 0; attempt < 2; ++attempt) {
+    const selections = new Map<string, NativeSourcePackages.Package>();
+    const refused = own(base, empty, { overlays: [], selections });
+    assert.equal(refused.listed, true, "an erroneous selection is not kept");
+    assert.equal(selections.size, 0, "nor is it shared");
+    assert.ok(refused.value.Error);
+  }
+  own(base, tool, { overlays: [overlay] });
+  const propose = () =>
+    listed((store) =>
+      NativeSourcePackages.propose(
+        [{ source: tool, label: "tool" }],
+        base,
+        undefined,
+        store,
+        { overlays: [overlay] },
+      ),
+    );
+  const proposed = propose();
+  assert.equal(proposed.listed, true, "each mode keeps its own answer");
+  assert.equal(proposed.value[0]!.observation.Name, "main");
+  assert.equal(propose().listed, false);
+
+  // 4. An input that moves around Go's answer, then returns, finds no record
+  // of the answer that was given in between.
+  const local = { ...base, GOTOOLCHAIN: "local" };
+  const main = path.join(tool, "main.go");
+  const rule = path.join(contributor, "rule.go");
+  // A load reads its digests before the selection copies the directories.
+  const digests = () =>
+    new Map(
+      [module, contributor, overlay].map((directory) => [
+        directory,
+        PluginContentIdentities.sourceDirectory(undefined, directory),
+      ]),
+    );
+  const direct = (readings?: NativeSourcePackages.SelectionReadings) =>
+    own(local, tool, readings);
+  // A proposal takes its root manifests from the generic host, so they are
+  // inputs of its answer although they lie in no copied directory.
+  const generic = (readings?: NativeSourcePackages.SelectionReadings) =>
+    listed((store) =>
+      NativeSourcePackages.inspect({
+        source: tool,
+        pluginName: "tool",
+        env: local,
+        identities: store,
+        packages: [{ entry: "./cmd/tool" }],
+        proposal: true,
+        proposalHost: path.join(root, "host"),
+        readings,
+      }),
+    );
+  for (const [input, file, select, early] of [
+    ["module", main, direct, true],
+    ["contributor", rule, host, true],
+    ["overlay", path.join(overlay, "overlay.go"), host, false],
+    ["settings", settings, direct, false],
+    ["host manifest", path.join(root, "host", "go.mod"), generic, false],
+    ["host checksums", path.join(root, "host", "go.sum"), generic, false],
+  ] as [
+    string,
+    string,
+    (readings?: NativeSourcePackages.SelectionReadings) => { listed: boolean },
+    boolean,
+  ][])
+    ledger.row(`${input} moves and returns`, () => {
+      const bytes = fs.readFileSync(file, "utf8");
+      const comment = file === settings ? "#" : "//";
+      const start = (text: string) => {
+        fs.writeFileSync(file, text);
+        AuthoredGoTool.settle();
+      };
+      // Every row starts from bytes no earlier row has recorded.
+      const fresh = `${bytes}\n${comment} fresh ${input}\n`;
+      const moved = `${bytes}\n${comment} moved ${input}\n`;
+      try {
+        start(fresh);
+        // What the builds of a load may take instead of asking Go again.
+        const between = new Map<string, NativeSourcePackages.Package>();
+        const still = new Map<string, NativeSourcePackages.Package>();
+        const readings = {
+          overlays: [overlay],
+          selections: between,
+          sources: digests(),
+        };
+        if (early) start(moved);
+        else
+          go.reply = ({ args }) => {
+            if (args[0] === "list") {
+              go.reply = () => undefined;
+              start(moved);
+            }
+            return undefined;
+          };
+        assert.equal(select(readings).listed, true);
+        start(fresh);
+        const plain = { overlays: [overlay], selections: still };
+        assert.equal(select(plain).listed, true, "it moved in between");
+        assert.deepEqual(
+          [between.size, still.size],
+          [0, select === generic ? 0 : 1],
+          "only a proven selection of the module itself is shared",
+        );
+        assert.equal(select(plain).listed, false, "it stood still");
+      } finally {
+        go.reply = () => undefined;
+        start(bytes);
+      }
+    });
+
+  // A record of another shape is asked again, not believed.
+  own();
+  const answers = path.join(
+    listed((store) => store.root).value,
+    SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME,
+  );
+  for (const value of [
+    [],
+    [{ Name: "main" }, { Name: "main" }],
+    [{ Name: 7 }],
+    ["main"],
+    { length: 1 },
+  ])
+    ledger.row(`the record ${JSON.stringify(value)}`, () => {
+      // A record an earlier row left damaged is asked again here.
+      own();
+      assert.equal(own().listed, false);
+      let damaged = 0;
+      for (const name of fs.readdirSync(answers)) {
+        const file = path.join(answers, name);
+        const entry = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (entry.kind !== "go-package-selection") continue;
+        fs.writeFileSync(file, JSON.stringify({ ...entry, value }));
+        ++damaged;
+      }
+      assert.ok(damaged > 0);
+      const asked = own();
+      assert.equal(asked.listed, true);
+      assert.deepEqual(asked.value.GoFiles, ["main.go", "tagged.go"]);
+    });
+  ledger.throwIfFailed("A selection was believed or asked again wrongly");
 }

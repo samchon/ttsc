@@ -48,6 +48,8 @@ export function reportSuccessDiagnostics(
   cached: TtscCachedProjectTransform,
   /** Delivery pass, or undefined for persistent generation reporting. */
   epoch: number | undefined,
+  /** Receives the formatted text; stderr when omitted. */
+  notice: (text: string) => void = (text) => void process.stderr.write(text),
 ): void {
   const result = cached.result;
   if (
@@ -67,6 +69,6 @@ export function reportSuccessDiagnostics(
   cached.diagnosticsEpoch = epoch;
   const text = formatDiagnostics(result.diagnostics);
   if (text.length !== 0) {
-    process.stderr.write(`${text}\n`);
+    notice(`${text}\n`);
   }
 }

@@ -62,6 +62,7 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
     let registers = 0;
     const instance: HostWatchBridge = {
       begin: () => ++seq,
+      changed: () => undefined,
       close: async () => {
         closed += 1;
       },
@@ -69,6 +70,7 @@ export async function test_esbuild_and_turbopack_isolate_multi_root_bridges(): P
       owes: () => false,
       register: () => {
         registers += 1;
+        return undefined;
       },
     };
     return {

@@ -13,9 +13,11 @@ import (
 // Authored go/types packages stand in for one internal package and one bridge,
 // so the cases isolate the printer's naming policy from module loading.
 //
-//  1. Declare internal Node and Hidden types, and a bridge aliasing only Node.
+//  1. Declare internal Node and Hidden types, and a bridge that aliases only Node
+//     and defines a generic List.
 //  2. Give the bridge functions over Node, over Hidden, and a generic over Hidden.
-//  3. Render the facade and assert each spelling or the generation failure.
+//  3. Render the facade and assert each spelling or the generation failure. Both
+//     types are aliases of the bridge's, so a value crosses either import path.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the production renderFacade and newAliasIndex and asserts the exact forwarded function, alias, held-variable and failure outputs.
 // @evidence contracts/testing.md#independent-expectations Literal facade lines and the unexposed type's name are written from the facade contract, not derived from generator output.
@@ -33,6 +35,10 @@ func TestFacadeSpellsInternalTypesThroughBridgeAliases(t *testing.T) {
     alias := types.NewTypeName(token.NoPos, pkg, "Node", nil)
     types.NewAlias(alias, node)
     pkg.Scope().Insert(alias)
+    // A type the bridge defines itself, generic so its parameters are spelled.
+    list := types.NewNamed(types.NewTypeName(token.NoPos, pkg, "List", nil), types.NewStruct(nil, nil), nil)
+    list.SetTypeParams([]*types.TypeParam{types.NewTypeParam(types.NewTypeName(token.NoPos, pkg, "T", nil), types.Universe.Lookup("any").Type())})
+    pkg.Scope().Insert(list.Obj())
     param := func(typ types.Type) *types.Tuple {
       return types.NewTuple(types.NewVar(token.NoPos, pkg, "n", typ))
     }
@@ -56,6 +62,7 @@ func TestFacadeSpellsInternalTypesThroughBridgeAliases(t *testing.T) {
   for _, want := range []string{
     `tscast "github.com/microsoft/TypeScript/tsc/shim/ast"`,
     "type Node = tscast.Node",
+    "type List[T any] = tscast.List[T]",
     "func Visit(p0 *tscast.Node) bool {\n  return tscast.Visit(p0)\n}",
     "// exposes (" + internalPrefix + "ast.Hidden).\nvar Peek = tscast.Peek",
   } {

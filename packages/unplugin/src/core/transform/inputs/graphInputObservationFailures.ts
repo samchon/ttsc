@@ -119,6 +119,7 @@ export function graphInputObservationFailures(
           observation.realpath.path,
           currentRealpath.path,
           identities,
+          filesystem,
         ))
     ) {
       failures.push("realpath-changed");

@@ -1,12 +1,13 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import path from "node:path";
 import { type Interface, createInterface } from "node:readline";
-import { parentPort, workerData } from "node:worker_threads";
+import { type MessagePort, parentPort } from "node:worker_threads";
 
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
-import type { ResidentCheckResult } from "./ResidentCheckResult";
+import type { StartHostProcess } from "./StartHostProcess";
 import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
 
 /**
@@ -53,12 +54,19 @@ export class ResidentCheckProcessHost {
   private closing = false;
   private didClose = false;
   private forced = false;
+  /** Whether a reply was still owed when the caller asked for the stop. */
+  private stoppedBusy = false;
   private flushDeadline: NodeJS.Timeout | undefined;
   private terminationTimer: NodeJS.Timeout | undefined;
   private terminationDeadline: NodeJS.Timeout | undefined;
   private releaseTransport: (() => void) | undefined;
 
-  public constructor(options: ResidentCheckProcessOptions) {
+  public constructor(
+    options: ResidentCheckProcessOptions,
+    start: StartHostProcess,
+    private readonly grace: number = TERMINATION_GRACE_MS,
+    private readonly platform: NodeJS.Platform = process.platform,
+  ) {
     const nativeArgs = [...options.args];
     const trace = E2ETrace.begin(
       options.binary,
@@ -66,7 +74,7 @@ export class ResidentCheckProcessHost {
       options,
       "resident-check",
     );
-    this.child = spawn(options.binary, nativeArgs, {
+    this.child = start(options.binary, nativeArgs, {
       cwd: options.cwd,
       env: options.env,
       windowsHide: true,
@@ -105,6 +113,8 @@ export class ResidentCheckProcessHost {
       this.stderr = (this.stderr + text).slice(-STDERR_TAIL_LIMIT);
     };
     const onError = (error: Error) => this.fail(error);
+    // Readline repeats an error of its input, which nobody else would hear.
+    this.reader.on("error", onError);
     this.reader.on("line", onLine);
     this.reader.on("close", onReaderClose);
     this.child.stderr?.on("data", onStderr);
@@ -156,7 +166,7 @@ export class ResidentCheckProcessHost {
    * @evidence contracts/performance.md#reuse-equivalent-work Each cycle is sent to the existing fixed-configuration Program owner; changes are effectful transitions and are not coalesced merely because request values match.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The transport retains one resolver pair and its queued line per outstanding call until reply or retirement; live requests wait without an implicit timeout or population limit.
    */
-  public request(line: string): Promise<ResidentCheckResult> {
+  public request(line: string): Promise<HostResult> {
     if (this.failure !== undefined) return Promise.reject(this.failure);
     const stdin = this.child.stdin;
     if (stdin === null || stdin.destroyed) {
@@ -164,7 +174,7 @@ export class ResidentCheckProcessHost {
       this.fail(error);
       return Promise.reject(error);
     }
-    return new Promise<ResidentCheckResult>((resolve, reject) => {
+    return new Promise<HostResult>((resolve, reject) => {
       const pending: PendingRequest = { reject, resolve, settled: false };
       this.pending.push(pending);
       try {
@@ -197,6 +207,8 @@ export class ResidentCheckProcessHost {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Disposal clears pending callbacks and requests stdin EOF while preserving output until actual close or a failed join timer. Failed join destroys/unrefs owned transport and removes request listeners without proving child/descendant termination; timer delivery depends on the event loop, and the client object can still retain its ChildProcess.
    */
   public dispose(): void {
+    if (this.failure === undefined)
+      this.stoppedBusy = this.pending.length > this.pendingHead;
     this.fail(new Error("ttsc: resident check host disposed"));
   }
 
@@ -205,11 +217,19 @@ export class ResidentCheckProcessHost {
    * forced, signalled or nonzero exit rejects; repeated calls share
    * retirement.
    *
-   * @evidence contracts/common.md#principled-implementation EOF is sent on the owned input and success requires the child's actual close with status zero, never merely a successful kill request.
+   * Two ends belong to an ordinary stop and succeed (samchon/ttsc#2311). A host
+   * in the middle of a check cannot read the end of its input, so the forced
+   * termination of a host that still owed a reply is the designed stop. A
+   * terminal sends its interrupt, and the hangup of its own end, to the whole
+   * process group, so a host can end by `SIGINT` or `SIGHUP` before it is
+   * asked. Windows reports that end as an exit code, without a signal. Both
+   * still require the actual close event.
+   *
+   * @evidence contracts/common.md#principled-implementation EOF is sent on the owned input and success requires the child's actual close, with status zero unless the stop itself ended a busy or interrupted child; a successful kill request alone never suffices.
    * @evidence contracts/common.md#clear-and-simple-design Retirement and join are shared with dispose; this awaitable boundary adds exit validation for callers that must release process ownership.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Forced and unknown termination remain failures rather than fabricated graceful completion.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unjoined termination, a forced idle child, another signal and a nonzero status remain failures rather than fabricated graceful completion.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the child-close authority, success condition and repeated-call behavior.
-   * @evidence contracts/portability.md#os-neutral-implementation Native stdin EOF and child close events work through Node's process API; forced signalling is a failure rather than a portable graceful-stop assumption.
+   * @evidence contracts/portability.md#os-neutral-implementation Native stdin EOF and child close events work through Node's process API; only the exit of a child that still owed a reply may come from forced signalling.
    * @evidence contracts/performance.md#efficient-algorithms Closing performs one retirement traversal and constant-time exit validation; no polling population grows over the lifetime.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated closes reuse the single actual-exit promise but never reuse an earlier process's exit as proof for another child.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Actual close clears termination timers. A failed event-loop-scheduled join deadline destroys/unrefs transport and removes request listeners while retaining terminal failure; unref releases event-loop liveness, not the client object's ChildProcess reference or proof of physical child/descendant termination.
@@ -219,8 +239,17 @@ export class ResidentCheckProcessHost {
     await this.exited;
     // A kill request can race with a natural exit. Actual zero-status close
     // remains graceful even when the request reached an already exiting child.
-    if (this.forced && this.child.signalCode === "SIGKILL")
+    if (this.forced && this.child.signalCode === "SIGKILL") {
+      if (this.stoppedBusy) return;
       throw new Error("ttsc: resident check host required forced termination");
+    }
+    if (
+      this.child.signalCode === "SIGINT" ||
+      this.child.signalCode === "SIGHUP" ||
+      (this.platform === "win32" &&
+        this.child.exitCode === STATUS_CONTROL_C_EXIT)
+    )
+      return;
     if (this.child.exitCode !== 0 || this.child.signalCode !== null)
       throw this.exitError();
   }
@@ -240,6 +269,65 @@ export class ResidentCheckProcessHost {
    */
   public waitForExit(): Promise<void> {
     return this.exited;
+  }
+
+  /**
+   * Own the host that the first command on `port` names, until it has ended.
+   *
+   * The port closes after the receipt of the host's end. A port retired before
+   * it named a host owned no child, so it closes without a receipt. A port that
+   * its other side closes retires the host.
+   *
+   * @param port The client's end of the protocol.
+   * @param start Start the host's process.
+   * @evidence contracts/common.md#principled-implementation The receipt follows the host's actual close, and a port without a host has nothing to certify.
+   * @evidence contracts/common.md#clear-and-simple-design One handler maps each command to the host's own operation; the thread entry only supplies its port and start operation.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Joining and strict status are reported apart, and a host that cannot start fails the thread instead of answering.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states when the port closes, with and without a host.
+   * @evidence contracts/portability.md#os-neutral-implementation Messages carry the commands; the start operation and the host deal with the platform.
+   * @evidence contracts/performance.md#efficient-algorithms Each command costs constant work beside the host's own.
+   * @evidence contracts/performance.md#reuse-equivalent-work One host answers every request of its port.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Closing the port releases its listeners and, with them, the thread.
+   */
+  public static serve(
+    port: Pick<MessagePort, "close" | "on" | "postMessage">,
+    start: StartHostProcess,
+  ): void {
+    const reply = (message: ResidentCheckProcessProtocol.Reply): void =>
+      port.postMessage(message);
+    let host: ResidentCheckProcessHost | undefined;
+    port.on("message", (command: ResidentCheckProcessProtocol.Command) => {
+      if (command.kind === "start") {
+        const started = new ResidentCheckProcessHost(command.options, start);
+        host = started;
+        void started.waitForExit().then(
+          async () => {
+            let closeError: Error | undefined;
+            try {
+              await started.close();
+            } catch (error) {
+              closeError = asError(error);
+            }
+            reply({ kind: "terminal", closeError });
+            port.close();
+          },
+          (joinError: Error) => {
+            reply({ kind: "terminal", joinError, closeError: joinError });
+            port.close();
+          },
+        );
+      } else if (command.kind === "retire") {
+        if (host === undefined) port.close();
+        else host.dispose();
+      } else {
+        const { id } = command;
+        void host!.request(command.line).then(
+          (result) => reply({ kind: "result", id, result }),
+          (error: Error) => reply({ kind: "error", id, error }),
+        );
+      }
+    });
+    port.on("close", () => host?.dispose());
   }
 
   private rejectExit: ((error: Error) => void) | undefined;
@@ -265,10 +353,7 @@ export class ResidentCheckProcessHost {
     this.settle(pending, result);
   }
 
-  private settle(
-    pending: PendingRequest,
-    result: Error | ResidentCheckResult,
-  ): void {
+  private settle(pending: PendingRequest, result: Error | HostResult): void {
     if (pending.settled) return;
     pending.settled = true;
     if (this.pending[this.pendingHead] === pending) {
@@ -314,7 +399,7 @@ export class ResidentCheckProcessHost {
           if (this.didClose || this.terminationTimer !== undefined) return;
           this.flushDeadline = setTimeout(
             () => this.forceTerminationAndJoin(),
-            TERMINATION_GRACE_MS,
+            this.grace,
           );
         });
         return;
@@ -337,7 +422,7 @@ export class ResidentCheckProcessHost {
       return;
     this.terminationTimer = setTimeout(
       () => this.forceTerminationAndJoin(),
-      TERMINATION_GRACE_MS,
+      this.grace,
     );
   }
 
@@ -359,7 +444,7 @@ export class ResidentCheckProcessHost {
       // but releasing our handles cannot prove a graceful physical join.
       this.releaseTransport?.();
       this.releaseTransport = undefined;
-    }, TERMINATION_GRACE_MS);
+    }, this.grace);
   }
 
   private static ignoreTransportError(): void {}
@@ -383,14 +468,18 @@ const REPLY_ECHO_LIMIT = 200;
 
 const TERMINATION_GRACE_MS = 1_000;
 
+type HostResult = Extract<
+  ResidentCheckProcessProtocol.Reply,
+  { kind: "result" }
+>["result"];
+
 type PendingRequest = {
   reject(reason: Error): void;
-  resolve(result: ResidentCheckResult): void;
+  resolve(result: HostResult): void;
   settled: boolean;
 };
-function parseResidentCheckResult(
-  line: string,
-): ResidentCheckResult | undefined {
+
+function parseResidentCheckResult(line: string): HostResult | undefined {
   let value: unknown;
   try {
     value = JSON.parse(line);
@@ -422,8 +511,16 @@ function parseResidentCheckResult(
   }
   // Optional: the resident Program's files, as absolute native paths or the
   // compiler's bundled default-library names. The session maps the latter to
-  // the selected compiler's own files; a host that omits the list, or sends
-  // anything else, leaves membership to the topology's listing.
+  // the selected compiler's own files. Without a list, or with anything else,
+  // the topology lists the project itself, unless the client still holds the
+  // host's last list. A host whose list was refused believes it is held, so the
+  // client must learn of it.
+  const programFilesHeld =
+    value.programFilesUnchanged === true
+      ? true
+      : value.programFiles === undefined
+        ? undefined
+        : false;
   const programFiles =
     Array.isArray(value.programFiles) &&
     value.programFiles.length !== 0 &&
@@ -448,6 +545,9 @@ function parseResidentCheckResult(
   } catch {
     return undefined;
   }
+  // What the linked plugins read for this request (#2429).
+  const inputs = parseHostInputs(value.hostInputs, value.hostInputHashes);
+  if (inputs === undefined) return undefined;
   // A complete Program report needs no independent recovery check (#1869).
   const reported =
     value.typeScriptDiagnosticsReported === true
@@ -455,13 +555,22 @@ function parseResidentCheckResult(
       : {};
   return {
     diagnostics: [],
+    ...(value.answersCandidates === true
+      ? { answersCandidates: true as const }
+      : {}),
+    ...(value.declined === true ? { declined: true as const } : {}),
     ...(value.membership === "moved" ||
     value.membership === "same" ||
     value.membership === "unknown"
       ? { membership: value.membership }
       : {}),
-    ...(programFiles === undefined ? {} : { programFiles }),
+    ...(programFiles !== undefined
+      ? { programFiles }
+      : programFilesHeld === undefined
+        ? {}
+        : { programFilesHeld }),
     ...workspace,
+    ...inputs,
     ...reported,
     status: value.status,
     stderr: value.stderr,
@@ -474,6 +583,40 @@ function parseResidentCheckResult(
     },
   };
 }
+
+/**
+ * The files a host's plugins read with what each held, nothing from a host that
+ * reports none, or undefined for a malformed report.
+ */
+function parseHostInputs(
+  files: unknown,
+  hashes: unknown,
+):
+  | {
+      hostInputs?: string[];
+      hostInputHashes?: Record<string, string | null>;
+    }
+  | undefined {
+  if (files === undefined && hashes === undefined) return {};
+  if (
+    !Array.isArray(files) ||
+    !files.every((file) => typeof file === "string" && path.isAbsolute(file)) ||
+    (hashes !== undefined && !isRecord(hashes))
+  )
+    return undefined;
+  const hostInputHashes: Record<string, string | null> = {};
+  for (const [file, hash] of Object.entries(hashes ?? {})) {
+    if (hash !== null && typeof hash !== "string") return undefined;
+    hostInputHashes[path.resolve(file)] = hash;
+  }
+  return {
+    hostInputs: (files as string[]).map((file) => path.resolve(file)),
+    hostInputHashes,
+  };
+}
+
+/** The exit code of a Windows process a control event of its console ended. */
+const STATUS_CONTROL_C_EXIT = 0xc000013a;
 
 /** How a Go host names a default library it read from the compiler bundle. */
 const BUNDLED_LIBRARY_PREFIX = "bundled:///libs/";
@@ -498,51 +641,8 @@ function asError(error: unknown): Error {
 // Every retirement observation stays on this loop. Moving only timers to a
 // worker would still let a parent-side verdict overtake pending exit and pipe
 // events, and treating worker exit as child close would lose descendant safety.
-if (parentPort !== null) {
-  const port = parentPort;
-  const host = new ResidentCheckProcessHost(
-    workerData as ResidentCheckProcessOptions,
+if (parentPort !== null)
+  ResidentCheckProcessHost.serve(
+    parentPort,
+    HostProcessStart.alone(HostProcessStart.lock),
   );
-  port.on("message", (command: ResidentCheckProcessProtocol.Command) => {
-    if (command.kind === "retire") host.dispose();
-    else
-      void host.request(command.line).then(
-        (result) =>
-          port.postMessage({
-            kind: "result",
-            id: command.id,
-            result,
-          } satisfies ResidentCheckProcessProtocol.Reply),
-        (error: Error) =>
-          port.postMessage({
-            kind: "error",
-            id: command.id,
-            error,
-          } satisfies ResidentCheckProcessProtocol.Reply),
-      );
-  });
-  port.once("close", () => host.dispose());
-  void host.waitForExit().then(
-    async () => {
-      let closeError: Error | undefined;
-      try {
-        await host.close();
-      } catch (error) {
-        closeError = asError(error);
-      }
-      port.postMessage({
-        kind: "terminal",
-        closeError,
-      } satisfies ResidentCheckProcessProtocol.Reply);
-      port.close();
-    },
-    (joinError: Error) => {
-      port.postMessage({
-        kind: "terminal",
-        joinError,
-        closeError: joinError,
-      } satisfies ResidentCheckProcessProtocol.Reply);
-      port.close();
-    },
-  );
-}

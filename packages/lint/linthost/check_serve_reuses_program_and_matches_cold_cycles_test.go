@@ -25,6 +25,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases An unchanged request avoids both loading and updating. Two same-topology edits update once each. A declared external JSON change preserves those counts. An added import and an added root each force a load. Removal and config changes belong to separate resident tests.
 // @evidence contracts/testing.md#execution-ownership Drives residentCheckState (run and apply) and RunCheckWithIO in the shared Go test process against one temporary project that the test rewrites on disk between cycles; no daemon process, stdin framing or built binary is started.
 func TestCheckServeReusesProgramAndMatchesColdCycles(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "var legacy = 1;\nJSON.stringify(legacy);\n")
   dependency := filepath.Join(root, "src", "dependency.ts")
   writeFile(t, dependency, "export const dependency = true;\n")

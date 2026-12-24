@@ -20,6 +20,12 @@ import (
 )
 
 func readGoTuple(goBinary string) (packageartifacts.Tuple, error) {
+  return readGoTupleFrom(goBinary, runGoProbe)
+}
+
+// readGoTupleFrom decides the tuple from what the Go executable answers. The
+// probe runs that executable with the given arguments and returns its output.
+func readGoTupleFrom(goBinary string, probe func(goBinary string, arguments ...string) ([]byte, error)) (packageartifacts.Tuple, error) {
   var tuple packageartifacts.Tuple
   if !filepath.IsAbs(goBinary) {
     return tuple, errors.New("artifact Go executable must be absolute")
@@ -38,7 +44,7 @@ func readGoTuple(goBinary string) (packageartifacts.Tuple, error) {
   if copyErr != nil || closeErr != nil {
     return tuple, errors.Join(copyErr, closeErr)
   }
-  output, err := runGoProbe(goBinary, "env", "-json", "GOVERSION", "GOOS", "GOARCH", "GOAMD64", "GOARM", "GOARM64", "GO386", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM", "CGO_ENABLED", "GOEXPERIMENT", "GOFLAGS")
+  output, err := probe(goBinary, "env", "-json", "GOVERSION", "GOOS", "GOARCH", "GOAMD64", "GOARM", "GOARM64", "GO386", "GOMIPS", "GOMIPS64", "GOPPC64", "GORISCV64", "GOWASM", "CGO_ENABLED", "GOEXPERIMENT", "GOFLAGS")
   if err != nil {
     return tuple, err
   }
@@ -57,7 +63,7 @@ func readGoTuple(goBinary string) (packageartifacts.Tuple, error) {
   }
   toolHash := sha256.New()
   for _, name := range []string{"asm", "cgo", "compile", "cover", "link", "vet"} {
-    version, err := runGoProbe(goBinary, "tool", name, "-V=full")
+    version, err := probe(goBinary, "tool", name, "-V=full")
     if err != nil {
       return tuple, fmt.Errorf("Go tool %s identity unavailable: %w", name, err)
     }
@@ -93,19 +99,22 @@ func runGoProbe(goBinary string, arguments ...string) ([]byte, error) {
   diagnostic := boundedBuffer{limit: 16 << 10}
   command.Stderr = &diagnostic
   if err := command.Run(); err != nil {
-    return nil, fmt.Errorf("stock Go probe %s failed: %w (%s)", strings.Join(arguments, " "), err, strings.TrimSpace(diagnostic.String()))
+    return nil, fmt.Errorf("stock Go probe %s failed: %w (%s)", strings.Join(arguments, " "), err, strings.TrimSpace(diagnostic.buffer.String()))
   }
-  return output.Bytes(), nil
+  return output.buffer.Bytes(), nil
 }
 
+// boundedBuffer refuses what a probe writes past its limit. The buffer is not
+// embedded: its ReadFrom would be promoted, and the copy of a process's stream
+// prefers that to Write, which holds the limit.
 type boundedBuffer struct {
-  bytes.Buffer
-  limit int
+  buffer bytes.Buffer
+  limit  int
 }
 
-func (buffer *boundedBuffer) Write(value []byte) (int, error) {
-  if len(value) > buffer.limit-buffer.Len() {
+func (bounded *boundedBuffer) Write(value []byte) (int, error) {
+  if len(value) > bounded.limit-bounded.buffer.Len() {
     return 0, errors.New("stock Go identity output is too large")
   }
-  return buffer.Buffer.Write(value)
+  return bounded.buffer.Write(value)
 }

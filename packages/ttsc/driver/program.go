@@ -347,10 +347,16 @@ type Program struct {
   compilationSnapshot *compilationSnapshotFS
   snapshotWrites      int
   inputObserver       *inputObservationFS
-  sourceInputs        *inputObservationFS
-  sourceTransforms    []sourceTransformSlot
-  sourceProjections   []*sourceProjection
-  projectedSources    []*ast.SourceFile
+  // configInputs is how many paths inputObserver was asked about before the
+  // compiler Program was built.
+  configInputs int
+  // replacedInputs holds the answers a reconstruction by AdvanceContent
+  // withdrew, until the graph takes those of the files it does not replay.
+  replacedInputs    *inputObservationFS
+  sourceInputs      *inputObservationFS
+  sourceTransforms  []sourceTransformSlot
+  sourceProjections []*sourceProjection
+  projectedSources  []*ast.SourceFile
 
   // SourcePreamble is the injected text used when correcting authored positions.
   SourcePreamble string
@@ -361,7 +367,9 @@ type Program struct {
   // borrowedForCheck keeps mutation off a Program that borrowed trees for a
   // check whose declared hooks leave them untouched.
   borrowedForCheck bool
-  pluginsApplyErr  error
+  // readOnly keeps mutation off this Program for good (LoadProgramOptions).
+  readOnly        bool
+  pluginsApplyErr error
 
   // incrementalDiagnostics enables the wrapper below (LoadProgramOptions).
   incrementalDiagnostics bool
@@ -372,7 +380,10 @@ type Program struct {
   // checkedFiles counts the files the latest whole-Program answer type-checked
   // under incrementalDiagnostics; a repeated answer checks none.
   checkedFiles int
-  parses       *atomic.Int64
+  // referenceLookups counts the files whose references a graph asked a checker
+  // for because no diagnostic answer had found them.
+  referenceLookups int
+  parses           *atomic.Int64
   // wholeDiagnostics is the compiler's whole-Program report for the
   // generation wholeDiagnosticsOf names. Upstream skips the semantic stage
   // when asked again after its checking found a global diagnostic, so a
@@ -464,6 +475,12 @@ type LoadProgramOptions struct {
   // Successful loads expose their graph through NewTransformGraph instead.
   OnFailureInputs func(*TransformGraph)
 
+  // OnFailurePluginInputs receives what the linked plugins reported to have
+  // read if this load ends without a Program, which otherwise answers for them
+  // (samchon/ttsc#2836). It runs synchronously, at most once, also when a
+  // plugin's own error ended the load.
+  OnFailurePluginInputs func(PluginInputReports)
+
   // IncrementalDiagnostics makes whole-Program Diagnostics carry upstream
   // per-file semantic diagnostics from one generation to the next, as
   // `tsc --watch` does (samchon/ttsc#2011). Only a resident host that moves the
@@ -482,6 +499,12 @@ type LoadProgramOptions struct {
   // LendFrom. A Program loaded this way cannot apply the mutating form of a
   // hook after borrowing. Checks that must mutate still load private trees.
   CheckLinkedPluginsOnly bool
+
+  // ReadOnly keeps every linked plugin from changing this Program's ASTs, so a
+  // resident host can keep and lend a Program whose plugins mutate.
+  // ApplyLinkedPlugins and the mutating form of a check fail on it; an emit runs
+  // on EmitGeneration instead (samchon/ttsc#2312).
+  ReadOnly bool
 
   // ParsedFiles is a parse cache a resident host shares among the Programs of
   // several projects, as TypeScript-Go's language server shares parsed files
@@ -514,9 +537,10 @@ func (p *Program) lends() bool {
 
 // astsClean reports whether every AST p parsed still holds what the compiler
 // parsed. Source projections write to separate trees. Other programs can
-// lend only before a ProgramPlugin runs and without mutating checks.
+// lend only before a ProgramPlugin runs and without mutating checks, or when
+// they were loaded ReadOnly.
 func (p *Program) astsClean() bool {
-  return p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
+  return p.readOnly || p.sourceInputs != nil || !p.plugins.hasMutatingCheckPlugins() && (!p.pluginsApplied || !p.plugins.hasProgramPlugins())
 }
 
 // CanLend reports whether a later load given p as LoadProgramOptions.LendFrom
@@ -553,6 +577,7 @@ func (p *Program) CanLend() bool {
 // @evidence contracts/performance.md#reuse-equivalent-work A later load still borrows the parsed files and incremental diagnostics; the released mappers were never shared with it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The host drops projected trees on both targets and closes any mapper processes. Close afterwards releases the checker lease and snapshot owner.
 func (p *Program) ReleaseContentMappers() error {
+  p.ResetSourceProjection()
   hosts := p.hosts
   p.hosts = nil
   return hosts.Close()
@@ -895,6 +920,13 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if err != nil {
     return nil, nil, err
   }
+  if options.OnFailurePluginInputs != nil {
+    defer func() {
+      if program == nil {
+        options.OnFailurePluginInputs(pluginState.inputReports())
+      }
+    }()
+  }
   preamble, err := pluginState.sourcePreamble()
   if err != nil {
     return nil, nil, err
@@ -908,7 +940,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   }
   // Selected as the caller named the project, before a wrapper replaces it.
   programFiles := programFilesReport(fs, directory, tsconfigPath)
-  fs, tsconfigPath, err = configoverlay.Open(fs, cwd, tsconfigPath)
+  fs, tsconfigPath, err = configoverlay.Open(fs, string(directory), tsconfigPath)
   if err != nil {
     return nil, nil, err
   }
@@ -1021,6 +1053,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     forceSingleChecker(parsed)
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
+  configInputs := len(inputObserver.observationOrder)
   var sourceTransforms []sourceTransformSlot
   // Content mappers stay off this path. Their host replaces file text after
   // the snapshot read, and a retained Program releases those processes, so a
@@ -1057,7 +1090,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     }
     constructionHost := countSourceLoads(host, parses)
     if options.ParsedFiles != nil || options.LendFrom != nil {
-      if sourceInputs != nil || pluginState.keepsASTs() {
+      if options.ReadOnly || sourceInputs != nil || pluginState.keepsASTs() {
         if options.ParsedFiles != nil {
           constructionHost = shimcompiler.ShareParsedFiles(options.ParsedFiles, constructionHost)
         }
@@ -1099,11 +1132,13 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     FS:                     fs,
     compilationSnapshot:    snapshot,
     inputObserver:          inputObserver,
+    configInputs:           configInputs,
     sourceInputs:           sourceInputs,
     sourceTransforms:       sourceTransforms,
     SourcePreamble:         options.SourcePreamble,
     incrementalDiagnostics: options.IncrementalDiagnostics,
     borrowedForCheck:       borrowedForCheck,
+    readOnly:               options.ReadOnly,
   }
   prog.plugins = pluginState
   if reused {
@@ -1367,6 +1402,10 @@ func (p *Program) ApplyLinkedPlugins() error {
   if p.linkedAnalysisActive {
     return nil
   }
+  // Not latched: a refused pass changed nothing a report must name.
+  if p.readOnly && p.plugins.hasProgramPlugins() {
+    return errReadOnlyProgram
+  }
   p.pluginsApplied = true
   if p.borrowedForCheck {
     p.pluginsApplyErr = errors.New("ttsc driver: cannot apply linked plugins to a Program that borrowed ASTs for read-only checks")
@@ -1375,7 +1414,10 @@ func (p *Program) ApplyLinkedPlugins() error {
   if p.sourceInputs != nil {
     p.pluginsApplyErr = p.projectSources()
   } else {
-    p.pluginsApplyErr = p.plugins.apply(p)
+    finish := p.resolveReexports()
+    if p.pluginsApplyErr = p.plugins.apply(p); p.pluginsApplyErr == nil {
+      finish()
+    }
   }
   return p.pluginsApplyErr
 }
@@ -1400,6 +1442,9 @@ func (p *Program) ApplyLinkedPlugins() error {
 func (p *Program) CheckLinkedPlugins() error {
   if p == nil || p.linkedAnalysisActive {
     return nil
+  }
+  if p.readOnly && p.plugins.hasMutatingCheckPlugins() {
+    return errReadOnlyProgram
   }
   defer p.beginLinkedAnalysis()()
   return p.plugins.check(p)
@@ -1578,27 +1623,6 @@ func (p *Program) PluginObservationsIncomplete() bool {
   return p != nil && p.plugins.inputs.hasIncompleteObservations()
 }
 
-// Diagnostics returns project diagnostics that must block compilation or
-// runtime execution before any JavaScript is emitted or evaluated. Under
-// IncrementalDiagnostics, files upstream proves unaffected since the previous
-// generation keep that generation's semantic diagnostics (#2011). A generation
-// asked again repeats its first answer: upstream skips the semantic stage when
-// asked again after its checking found a global diagnostic.
-// A linked analysis-only check can contribute diagnostics from that same
-// generation without becoming a Program mutation hook.
-//
-// @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures and explicitly linked read-only checks. Program mutation hooks stay outside the diagnostic query.
-// @evidence contracts/common.md#clear-and-simple-design Nil file selection delegates to the shared aggregation owner.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
-// @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
-// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost; the nil selection wrapper does not make delegated work constant-time.
-// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
-func (p *Program) Diagnostics() []Diagnostic {
-  return p.diagnostics(nil)
-}
-
 // InvalidateLinkedDiagnostics discards a linked check's answer after its
 // external inputs change. The caller must still update changed source files
 // through the Session. The next full diagnostic query rechecks the rules.
@@ -1740,27 +1764,24 @@ func (p *Program) MovedDeclarations(base weak.Pointer[shimcompiler.Program]) (ma
   return p.incremental.MovedDeclarations(base)
 }
 
-// DiagnosticsForFiles selects native diagnostic queries for the supplied files,
-// including program/global findings when the native syntax/options stages reach
-// them. Type resolution can still inspect dependencies outside that selection.
-// A nil slice requests the whole program; an empty non-nil slice performs no
-// compiler query but still reports any latched plugin failure. The resident graph shard producer uses it
-// for the compiler-invalidated closure; callers that need the complete project
-// continue to use Diagnostics.
+// Diagnostics returns project diagnostics that must block compilation or
+// runtime execution before any JavaScript is emitted or evaluated. Under
+// IncrementalDiagnostics, files upstream proves unaffected since the previous
+// generation keep that generation's semantic diagnostics (#2011). A generation
+// asked again repeats its first answer: upstream skips the semantic stage when
+// asked again after its checking found a global diagnostic.
+// A linked analysis-only check can contribute diagnostics from that same
+// generation without becoming a Program mutation hook.
 //
-// @evidence contracts/common.md#principled-implementation Selected-file queries preserve the native staged global/program qualification when applicable, and nil versus empty selection remains explicit.
-// @evidence contracts/common.md#clear-and-simple-design Selection delegates to the existing aggregation policy.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Global findings and current-generation diagnostics are not replaced by narrower cached success.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains selection and complete-project alternatives following the documentation skill.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation Resident AST selection performs no native path resolution.
-// @evidence contracts/performance.md#efficient-algorithms Each selected file invokes the native staged query, which can repeat global/config work and inspect dependent types; combined findings then undergo AST filtering, sorting/deduplication and message/location conversion. Selected-file count, checker/source work and accumulated finding/text size govern cost.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller owns invalidated-closure selection; this method owns no cache validity decision.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Native checker state remains with Program; copied diagnostics and raw source references transfer to the caller without a byte cap here. This selection entry acquires no separate cache or checker lease.
-func (p *Program) DiagnosticsForFiles(files []*ast.SourceFile) []Diagnostic {
-  return p.diagnostics(files)
-}
-
-func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
+// @evidence contracts/common.md#principled-implementation Full diagnostics include latched failures and explicitly linked read-only checks. Program mutation hooks stay outside the diagnostic query.
+// @evidence contracts/common.md#clear-and-simple-design One method gathers the compiler's, the driver's and the linked checks' findings of a generation.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The query neither fabricates success nor retries a plugin transform; native checker queries may populate their normal diagnostic state.
+// @evidence contracts/common.md#meaningful-documentation Native prose identifies the pre-execution boundary following the documentation skill.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation This entry selects resident compiler diagnostics without a native filename or filesystem policy of its own; any plugin-supplied error formatting remains that implementation's responsibility.
+// @evidence contracts/performance.md#efficient-algorithms The native staged whole-program query can bind/check resident sources, followed by AST-position filtering, diagnostic sorting/deduplication and message/location conversion. Under IncrementalDiagnostics a new generation hashes file versions and checks only unhashed or affected files. Source/checker work, finding count and compared/rendered text govern cost.
+// @evidence contracts/performance.md#reuse-equivalent-work Under IncrementalDiagnostics the upstream wrapper reuses per-file semantic diagnostics under its version, reference and signature proof. Linked diagnostics also require unchanged external rule inputs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The compiler and linked answers expire on generation changes or Close. External input changes also release the linked answer. The incremental wrapper keeps its per-file state until the next answer or Close. Converted diagnostics transfer to the caller without a result-byte cap.
+func (p *Program) Diagnostics() []Diagnostic {
   if p == nil || p.TSProgram == nil {
     return []Diagnostic{{Message: "driver: nil program"}}
   }
@@ -1802,48 +1823,41 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   }
   ctx := context.Background()
   var raw []*ast.Diagnostic
-  if files == nil && p.wholeDiagnosticsOf == p.TSProgram {
+  if p.wholeDiagnosticsOf == p.TSProgram {
     // Asking upstream again would skip the semantic stage once its checking
     // found a global diagnostic; the generation's answer has not moved.
-    raw = slices.Clone(p.wholeDiagnostics)
+    raw = p.wholeDiagnostics
     p.checkedFiles = 0
-  } else if files == nil && p.IncrementalDiagnostics() {
+  } else if p.IncrementalDiagnostics() {
     // An updated generation re-checks only what upstream marks affected and
     // the files whose stored diagnostics name a replaced file. Text versions
     // are what upstream compares, so ASTs a linked plugin mutated never reuse.
+    p.incremental.Report = filterDiagnostics
     raw = p.incremental.Diagnostics(ctx, p.TSProgram)
     p.checkedFiles = p.incremental.Checked()
-  } else if files == nil {
+  } else {
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
       p.TSProgram,
       nil,
       false,
       p.TSProgram.GetBindDiagnostics,
-      p.TSProgram.GetSemanticDiagnostics,
+      reportedSemantics(p.TSProgram),
     )
-  } else {
-    for _, file := range files {
-      raw = append(raw, fileDiagnostics(ctx, p.TSProgram, file)...)
-    }
   }
-  if files == nil && p.wholeDiagnosticsOf != p.TSProgram {
+  if p.wholeDiagnosticsOf != p.TSProgram {
     if p.sourceInputs != nil {
       p.inputObserver.mergeFrom(p.sourceInputs)
     }
-    p.wholeDiagnostics, p.wholeDiagnosticsOf = slices.Clone(raw), p.TSProgram
+    // The sort below copies what it orders, so both may hold one slice.
+    p.wholeDiagnostics, p.wholeDiagnosticsOf = raw, p.TSProgram
     // A Program that left the incremental path keeps no wrapper alive.
     if !p.IncrementalDiagnostics() {
       p.incremental = shimcompiler.ResidentDiagnostics{}
     }
   }
-  raw = filterDiagnostics(raw)
-  // filterDiagnostics runs first because it resolves a node from the position
-  // tsgo recorded, which only makes sense against the tree tsgo parsed. The
-  // preamble correction happens inside convertProgramDiagnostics, once the
-  // positions are no longer used to look anything up.
   out = append(out, p.convertProgramDiagnostics(shimcompiler.SortAndDeduplicateDiagnostics(raw))...)
-  if files == nil && !p.linkedAnalysisActive {
+  if !p.linkedAnalysisActive {
     if !p.linkedDiagnosticsCurrent {
       p.linkedDiagnostics = p.plugins.diagnostics(p)
       p.reportedChanges = reportedChanges{}
@@ -1854,44 +1868,65 @@ func (p *Program) diagnostics(files []*ast.SourceFile) []Diagnostic {
   return out
 }
 
-// filterDiagnostics removes diagnostics that are false positives in ttsc's
-// compilation model. Currently it suppresses unused type-parameter warnings
-// on overload signatures that have no body (see isUnusedOverloadSignatureTypeParameterDiagnostic).
+// filterDiagnostics returns in without the findings this driver withholds: the
+// unused type parameters of overload signatures (see
+// isUnusedOverloadSignatureTypeParameterDiagnostic). It leaves in as it is. A
+// withheld finding belongs in no report and stops no emit, so every conversion
+// of compiler findings and every noEmitOnError gate asks here
+// (samchon/ttsc#2462).
 func filterDiagnostics(in []*ast.Diagnostic) []*ast.Diagnostic {
-  out := in[:0]
-  for _, d := range in {
-    if isUnusedOverloadSignatureTypeParameterDiagnostic(d) {
-      continue
-    }
-    out = append(out, d)
+  if !slices.ContainsFunc(in, isUnusedOverloadSignatureTypeParameterDiagnostic) {
+    return in
   }
-  return out
+  return slices.DeleteFunc(slices.Clone(in), isUnusedOverloadSignatureTypeParameterDiagnostic)
 }
 
 // isUnusedOverloadSignatureTypeParameterDiagnostic reports true when the
 // diagnostic is TS6196 ("unused declaration") or TS6205 ("all type parameters
-// are unused") on a function declaration that has no body — i.e., an overload
-// signature. tsgo fires these on overloads whose type parameters are used only
-// in the implementation signature, which is a false positive: the overload
-// signatures are required for narrowing and their type parameters are
-// effectively forwarded to the implementation.
+// are unused") about the type parameters an overload signature declares itself.
+// An overload signature is a function, method, call or construct signature
+// without a body that another declaration of the same symbol follows. tsgo
+// checks every declaration of a symbol, where tsc checks only the last, so
+// these are false positives. The last declaration, a callback type and an
+// `infer` type inside a signature stay reported. So does an implementation or a
+// class that a later namespace or interface merges with, although tsc is silent
+// there too: its type parameter is unused.
 func isUnusedOverloadSignatureTypeParameterDiagnostic(d *ast.Diagnostic) bool {
   if d == nil || d.File() == nil {
     return false
   }
+  // TS6205 starts at the "<" of the owner's list, TS6196 inside the parameter.
+  var owner *ast.Node
   switch d.Code() {
-  case 6196, 6205: // unused declaration / all type parameters are unused
+  case 6205:
+    owner = ast.GetNodeAtPosition(d.File(), d.Pos(), false)
+  case 6196:
+    parameter := ast.GetNodeAtPosition(d.File(), d.Pos(), false)
+    for parameter != nil && parameter.Kind != ast.KindTypeParameter {
+      parameter = parameter.Parent
+    }
+    if parameter != nil {
+      owner = parameter.Parent
+    }
+  }
+  if owner == nil {
+    return false
+  }
+  switch owner.Kind {
+  case ast.KindFunctionDeclaration, ast.KindMethodDeclaration:
+    if owner.Body() != nil {
+      return false
+    }
+  case ast.KindMethodSignature, ast.KindCallSignature, ast.KindConstructSignature:
   default:
     return false
   }
-  node := ast.GetNodeAtPosition(d.File(), d.Pos(), false)
-  for node != nil {
-    if node.Kind == ast.KindFunctionDeclaration {
-      return node.Body() == nil
-    }
-    node = node.Parent
+  symbol := owner.Symbol()
+  if symbol == nil {
+    return false
   }
-  return false
+  declarations := ast.SymbolDeclarationsOf(symbol)
+  return len(declarations) != 0 && declarations[len(declarations)-1] != owner
 }
 
 // convertDiagnostics translates shim-specific diagnostics into the plain

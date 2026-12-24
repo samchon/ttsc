@@ -19,12 +19,13 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The actual native build parses forwarded options, loads and checks real TypeScript, drives normal output and provenance writers and returns its status. The successful profiles require exact emitted and admitted artifact sets. Failed check or configuration profiles must leave both absent.
 // @evidence contracts/testing.md#independent-expectations Authored numeric and nullable expressions, declaration settings and output directories prescribe output and failure. Expected filenames, status and CommonJS symbol are literals independent of the producer manifest.
-// @evidence contracts/testing.md#distinguishing-cases Ordinary JS/declarations/maps, lowercase forwarded outDir and disabled declarations, declaration-only and analysis-only exercise distinct branches. A strictness flag's false and true values admit or reject identical nullable source. Separate source and option failures exercise syntax and removed AMD/outFile.
+// @evidence contracts/testing.md#distinguishing-cases Ordinary JS/declarations/maps, lowercase forwarded outDir and disabled declarations, declaration-only and analysis-only exercise distinct branches. A strictness flag's false and true values admit or reject identical nullable source. The same type error is emitted without the check, reported when a later flag restores it, and a syntax error is reported either way. Separate source and option failures exercise syntax and removed AMD/outFile.
 // @evidence contracts/testing.md#execution-ownership This Go unit calls native runBuild on isolated filesystem inputs. No subprocess, installed consumer or native build is needed. Public launch transport, listing/timing text and execution of output stay with boundary owners.
 func TestBuildPreservesEmitAndDiagnosticModes(t *testing.T) {
   const mainSource = "export const value: number = 5;\n"
   const nullableSource = "export const value = (input: string | null) => input.length;\n"
-  const config = `{"compilerOptions":{"declaration":true,"sourceMap":true,"outDir":"dist","types":[]},"files":["main.ts"]}`
+  const mistypedSource = "export const value: string = 5;\n"
+  const config = `{"compilerOptions":{"lib":["es5"],"declaration":true,"sourceMap":true,"outDir":"dist","types":[]},"files":["main.ts"]}`
   const declarationConfig = `{"extends":"./ordinary.json","compilerOptions":{"emitDeclarationOnly":true}}`
   const checkConfig = `{"extends":"./ordinary.json","compilerOptions":{"noEmit":true}}`
   cases := []struct {
@@ -45,6 +46,9 @@ func TestBuildPreservesEmitAndDiagnosticModes(t *testing.T) {
     {"disabled forwarded strictness admits nullable access", config, nullableSource, nil, []string{"--module", "commonjs", "--strictNullChecks", "false"}, 0, []string{"dist/main.d.ts", "dist/main.js", "dist/main.js.map"}},
     {"enabled forwarded strictness rejects nullable access", config, nullableSource, nil, []string{"--strictNullChecks", "true"}, 2, nil},
     {"syntax diagnostics prevent emit", config, "export const broken = ;\n", nil, nil, 2, nil},
+    {"skipped check emits a type error", config, mistypedSource, nil, []string{"--noCheck", "--module", "commonjs"}, 0, []string{"dist/main.d.ts", "dist/main.js", "dist/main.js.map"}},
+    {"later option restores the check", config, mistypedSource, nil, []string{"--noCheck", "--noCheck", "false"}, 2, nil},
+    {"skipped check still reports syntax", config, "export const broken = ;\n", nil, []string{"--noCheck"}, 2, nil},
     {"removed AMD and outFile", config, mainSource, nil, []string{"--module", "amd", "--outFile", "dist/bundle.js"}, 2, nil},
   }
   for _, row := range cases {

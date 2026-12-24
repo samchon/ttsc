@@ -17,7 +17,6 @@ package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type preferFind struct{}
@@ -39,28 +38,23 @@ func (preferFind) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindElementAccessExpression:
     access := node.AsElementAccessExpression()
-    if access == nil || access.Expression == nil || access.ArgumentExpression == nil {
-      return
-    }
     // Index must be the literal `0`.
     if !preferFindIsZeroLiteral(access.ArgumentExpression) {
       return
     }
-    if !preferFindIsArrayFilterCall(ctx, access.Expression) {
+    // A write replaces an entry of the filtered array, which `find` has not.
+    if !preferFindIsArrayFilterCall(ctx, access.Expression) || isWrittenReference(skipParents(node)) {
       return
     }
     ctx.Report(node, preferFindMessage)
   case shimast.KindCallExpression:
     call := node.AsCallExpression()
-    if call == nil || call.Expression == nil {
-      return
-    }
     // Match `<filter-call>.at(0)`.
     receiver, method, ok := promisePropertyAccessParts(call.Expression)
     if !ok || method != "at" {
       return
     }
-    if call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+    if len(call.Arguments.Nodes) != 1 {
       return
     }
     if !preferFindIsZeroLiteral(call.Arguments.Nodes[0]) {
@@ -82,24 +76,11 @@ const preferFindMessage = "Prefer `.find(predicate)` over `.filter(predicate)[0]
 // `arr[-0]` resolves the same. Keeps the rule's noise floor narrow.
 func preferFindIsZeroLiteral(node *shimast.Node) bool {
   node = stripParens(node)
-  if node == nil {
-    return false
-  }
-  if node.Kind == shimast.KindNumericLiteral {
-    return numericLiteralText(node) == "0"
-  }
   if node.Kind == shimast.KindPrefixUnaryExpression {
     prefix := node.AsPrefixUnaryExpression()
-    if prefix == nil || prefix.Operand == nil {
-      return false
-    }
-    if prefix.Operator != shimast.KindPlusToken {
-      return false
-    }
-    return prefix.Operand.Kind == shimast.KindNumericLiteral &&
-      numericLiteralText(prefix.Operand) == "0"
+    return prefix.Operator == shimast.KindPlusToken && numericLiteralText(prefix.Operand) == "0"
   }
-  return false
+  return numericLiteralText(node) == "0"
 }
 
 // preferFindIsArrayFilterCall reports whether `node` (after stripping
@@ -109,68 +90,23 @@ func preferFindIsZeroLiteral(node *shimast.Node) bool {
 // `filter` method should NOT trigger the rule.
 func preferFindIsArrayFilterCall(ctx *Context, node *shimast.Node) bool {
   node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindCallExpression {
+  if node.Kind != shimast.KindCallExpression {
     return false
   }
   call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return false
-  }
   receiver, method, ok := promisePropertyAccessParts(call.Expression)
   if !ok || method != "filter" {
-    return false
-  }
-  if receiver == nil {
     return false
   }
   // `.filter` accepts an optional `thisArg`, so require at least one
   // argument (the predicate) — a zero-arg call would not parse on the
   // real lib.es5 declaration and is conservatively skipped.
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
+  if len(call.Arguments.Nodes) == 0 {
     return false
   }
+  // `list?.filter(f)[0]` becomes `list?.find(f)`, so a missing list is fine.
   t := ctx.Checker.GetTypeAtLocation(receiver)
-  if t == nil {
-    return false
-  }
-  return preferFindIsArrayLike(ctx.Checker, t)
-}
-
-// preferFindIsArrayLike reports whether t is provably an array or
-// tuple. The constituent-recursion shape mirrors
-// `preferIncludesIsArrayOrString`: a union like `T[] | T[]` is still
-// accepted because every constituent is rewritable. `any` / `unknown` /
-// `never` are intentionally NOT treated as matching — they leak from
-// generic helpers and would explode the false-positive volume on
-// user-defined `filter` methods. Strings are NOT included here even
-// though they expose a `.filter`-shaped method via lib polyfills,
-// because the upstream rule only fires on the genuine `Array#filter`.
-func preferFindIsArrayLike(checker *shimchecker.Checker, t *shimchecker.Type) bool {
-  if checker == nil || t == nil {
-    return false
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return false
-  }
-  if flags&(shimchecker.TypeFlagsUnion|shimchecker.TypeFlagsIntersection) != 0 {
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      if !preferFindIsArrayLike(checker, part) {
-        return false
-      }
-    }
-    return true
-  }
-  if shimchecker.Checker_isArrayType(checker, t) {
-    return true
-  }
-  if shimchecker.IsTupleType(t) {
-    return true
-  }
-  return false
+  return noForInArrayIsArrayLike(ctx.Checker, t) && typeDeclares(ctx.Checker, t, "find")
 }
 
 func init() {

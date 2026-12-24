@@ -224,8 +224,8 @@ export function test_ttsc_descriptor_input_report_preserves_order_and_failure():
   const missingRecords = selectedRecords.filter(
     (record) => record.resolved === missingSelected,
   );
-  assert.ok(missingRecords.length >= (selected.cjsMissing === null ? 1 : 2));
-  assert.ok(missingRecords.every((record) => record.unstable === true));
+  assert.equal(missingRecords.length, 1);
+  assert.equal(missingRecords[0]!.unstable, true);
   assert.ok(
     selectedRecords.some(
       (record) =>

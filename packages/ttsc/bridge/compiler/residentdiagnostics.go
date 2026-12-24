@@ -6,10 +6,15 @@
 package compiler
 
 import (
+  "bytes"
   "context"
+  "crypto/sha256"
+  "encoding/base64"
+  "encoding/binary"
   "fmt"
   "iter"
   "reflect"
+  "slices"
   "sync"
   "sync/atomic"
   "time"
@@ -34,8 +39,10 @@ import (
 // and clears it by assigning the zero value.
 //
 // Upstream decides which files an edit affects, from file versions, references
-// and declaration signatures. Four of its decisions need help from outside,
-// because its source stays unmodified:
+// and declaration signatures, and it alone finds diagnostics and computes
+// signatures. In ten cases that is not enough for the answer of a cold load. The
+// state then withdraws something upstream stored, or asks upstream's own
+// function for it earlier. It never supplies a result of its own:
 //
 //   - A loaded file's recorded signature is its text hash, which never equals
 //     a declaration signature, so the first edit of a file would check every
@@ -45,38 +52,68 @@ import (
 //     computed against. A diagnostic that names a file this generation replaced
 //     is dropped before the query, so only the file that owns it is checked
 //     again.
+//   - A signature is a hash of declaration text, so a file that names the same
+//     modules keeps its signature although they resolve to other files now. Such
+//     a file loses its recorded signature, and its importers are checked again.
+//   - A report on a relative import that lacks its extension suggests one, from
+//     the files that lie there, although no resolution changed. Such a result is
+//     dropped when modules resolved again.
+//   - A file renamed only in letter case keeps its path key and its text, but
+//     messages write its name. Such a rename starts over. Build information
+//     records the key alone, so WriteBuildInfo adds how each name was spelled.
+//   - Build information stores locations as offsets and no module resolution.
+//     A result it restores is dropped when a file it points into changed, or when
+//     its file imports a module without a declaration.
 //   - TypeScript 7.0 does not mark every file affected when a file that affects
 //     the global scope changes its declarations. Such a change starts over.
 //   - A generation whose query stopped at a syntax error never compared its
 //     changes. They stay pending here until a later generation compares them.
+//   - A checker raises a report without a location, such as a missing global
+//     type, once, and upstream stores it with the file that was checked first.
+//     When no stored result holds it any more, a file that was not checked again
+//     may still raise it, so all are checked.
+//   - Comparing declarations asks the same checkers and may raise such a report
+//     first, which hides it from the check. Checkers of their own check the files
+//     then.
 //
 // Reuse requires that each SourceFile's text is what the compiler parsed: a
 // host whose plugins mutate ASTs before checking must use a zero value for
 // every generation. A value is not safe for concurrent use.
 //
-// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, removes results computed against replaced SourceFiles and withdraws reuse after a global declaration change.
+// @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, withdraws those of files whose references moved, removes results computed against replaced SourceFiles and withdraws reuse after a global declaration change.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the wrapper, its pending changes and its counters, so every resident host follows the same rules through one method.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result, and the upstream engine is not modified or re-implemented.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the four upstream decisions that need completion and the parsed-text premise.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the ten cases that need more than upstream's reuse, what the state may do in them and the parsed-text premise.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program, checkers included, until the next generation's wrapper is built; pending global changes hold path keys and hashes only.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program until the next generation's wrapper is built, and its checkers until then or until a resting host exchanges the Program; pending global changes hold path keys and hashes only.
 type ResidentDiagnostics struct {
   // BeforeQuery, when set, runs after the new generation's wrapper replaced the
   // previous one and before any file is checked. Nothing the state owns reaches
   // the previous Program from then on.
   BeforeQuery func()
+  // Report, when set, returns the semantic findings the host reports out of
+  // those the compiler found, before upstream decides from their number whether
+  // to ask for declaration diagnostics. What is stored stays complete.
+  Report func([]*innerast.Diagnostic) []*innerast.Diagnostic
 
   wrapper *incremental.Program
   // globals maps each file that affects the global scope, before or after a
   // change nothing has compared yet, to the signature the stored diagnostics
   // were computed against.
   globals map[tspath.PathKey]string
+  // unlocated holds the messages of the reports without a location that were
+  // stored before the changes no query has answered yet.
+  unlocated map[string]struct{}
   // restart withdraws every stored result at the next comparison.
   restart bool
-  checked int
-  whole   bool
+  // suggestions is true after modules resolved again, until a check drops the
+  // results whose text can follow that. A generation that stops at a syntax
+  // error keeps them, so build information it emits names what tsc's does.
+  suggestions bool
+  checked     int
+  whole       bool
   // settled is the generation whose changes the latest comparison settled and
   // base the one it compared against. moved holds the files whose declarations
   // differ between the two.
@@ -88,6 +125,12 @@ type ResidentDiagnostics struct {
   // fromBuildInfo is true while wrapper was loaded from disk build info and
   // holds no *compiler.Program yet (calling wrapper.GetProgram would panic).
   fromBuildInfo bool
+  // spellings are the file names the loaded build info was written for, nil
+  // when it does not say.
+  spellings fileSpellings
+  // plain is true while wrapper was loaded from the project's own build info,
+  // which never says it. tsc trusts that file, and so does a host in its place.
+  plain bool
 }
 
 // Checked returns how many files the latest Diagnostics call type-checked. A
@@ -131,10 +174,57 @@ func (s *ResidentDiagnostics) CheckedWholeProgram() bool { return s.whole }
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The slice is replaced on the next Diagnostics call and borrows no Program.
 func (s *ResidentDiagnostics) CheckedPaths() []tspath.PathKey { return s.checkedPaths }
 
+// ReferencedFilePaths returns GetReferencedFilePaths's answer from the
+// reference sets upstream computed for the latest queried generation, and
+// whether it could. It cannot when program is not that generation or when
+// upstream kept no state for file; the caller then asks a checker.
+//
+// @evidence contracts/common.md#principled-implementation Upstream builds its set with the same function GetReferencedFilePaths calls, over the same Program, and both sets pass one adaptation.
+// @evidence contracts/common.md#clear-and-simple-design One query beside the state that owns the sets keeps their layout out of the hosts.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Another generation's set is never returned, and a file without a record is unknown rather than without references.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the source of the answer, both unknown cases and what the caller does then.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler; no native operation runs here.
+// @evidence contracts/performance.md#efficient-algorithms Two map lookups replace one symbol lookup per import and one visit of every ambient module per file.
+// @evidence contracts/performance.md#reuse-equivalent-work The diagnostic query already paid for the sets of its generation.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The state owned the sets before; the returned slice belongs to the caller.
+func (s *ResidentDiagnostics) ReferencedFilePaths(program *Program, file *innerast.SourceFile) ([]tspath.PathKey, bool) {
+  if s.wrapper == nil || s.fromBuildInfo || s.wrapper.GetProgram() != program {
+    return nil, false
+  }
+  snapshot := snapshotOf(s.wrapper)
+  // Upstream records every file it computed a set for, and stores no set for a
+  // file without references.
+  if _, computed := snapshot.fileInfos.Load(file.PathKey()); !computed {
+    return nil, false
+  }
+  set, _ := incrementalGetReferences(snapshot.references(), file.PathKey())
+  return referencedPaths(program, file, set), true
+}
+
+// Settled reports whether the latest Diagnostics call compared its generation
+// with the one before. A call that stopped at a syntax error, or that ran under
+// noCheck, did not: Checked and CheckedPaths then say nothing about which files
+// the changes reach.
+//
+// @evidence contracts/common.md#principled-implementation The answer is the generation settleChanges recorded, compared with the one the state holds.
+// @evidence contracts/common.md#clear-and-simple-design One accessor serves the writer of build information and every host that keeps results of its own beside it.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Neither an empty result nor a report's content stands in for the recorded comparison.
+// @evidence contracts/common.md#meaningful-documentation Native prose names both causes and what the other accessors do not say then.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Comparing generation identities performs no native operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms Constant comparison over recorded state.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The accessor retains nothing.
+func (s *ResidentDiagnostics) Settled() bool {
+  return s.wrapper != nil && !s.fromBuildInfo && s.settled == weak.Make(s.wrapper.GetProgram())
+}
+
 // LoadBuildInfo initializes this state from a serialized upstream build-info
 // payload anchored at logicalBuildInfoPath so the next Diagnostics call reuses
 // unaffected files across processes. Corrupt, non-incremental, foreign-version
 // or mapper-mismatched payloads leave the state unchanged and return false.
+// Where the filesystem ignores letter case, a payload that does not say how its
+// file names were spelled, or a file spelled otherwise now, makes the next call
+// check every file.
 //
 // Reading from data avoids touching host.FS, keeping transient state files out
 // of compiler input observations. logicalBuildInfoPath must be an absolute
@@ -156,36 +246,44 @@ func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommand
   if !ok {
     return false
   }
+  data, spellings, ok := splitFileSpellings(data)
+  if !ok {
+    return false
+  }
   old := readBuildInfoProgramFromBytes(parsed, host, rooted, data)
   if old == nil {
     return false
   }
-  s.wrapper = old
-  s.fromBuildInfo = true
-  s.globals = nil
-  s.restart = false
-  s.checked = 0
-  s.whole = false
-  s.checkedPaths = nil
-  s.settled, s.base, s.moved = weak.Pointer[Program]{}, weak.Pointer[Program]{}, nil
+  s.restore(old)
+  s.spellings = spellings
   return true
+}
+
+// restore replaces the state with old, a wrapper read from build information.
+// A nil old leaves the state without a previous generation.
+func (s *ResidentDiagnostics) restore(old *incremental.Program) {
+  *s = ResidentDiagnostics{BeforeQuery: s.BeforeQuery, Report: s.Report, wrapper: old, fromBuildInfo: old != nil}
 }
 
 // WriteBuildInfo serializes the current incremental wrapper's state using
 // upstream's own build-info emitter anchored at logicalBuildInfoPath, without
-// writing to the host filesystem. Returns nil bytes when no wrapper exists or
-// upstream reports no pending build-info update.
+// writing to the host filesystem. Returns nil bytes when the state is not
+// Settled or upstream reports no pending build-info update. An unsettled state
+// holds changes, such as a file's new spelling, that the document cannot
+// express, so what was written before it stands. Where the filesystem ignores
+// letter case, a line after upstream's document says how the file names were
+// spelled (samchon/ttsc#2686). LoadBuildInfo reads it; tsc would not.
 //
-// @evidence contracts/common.md#principled-implementation Delegates build-info construction and JSON encoding to upstream incremental.Program.Emit under noEmit so the format matches tsc --incremental byte for byte.
+// @evidence contracts/common.md#principled-implementation Delegates build-info construction and JSON encoding to upstream incremental.Program.Emit under noEmit so the document matches tsc --incremental byte for byte.
 // @evidence contracts/common.md#clear-and-simple-design One scoped option override supplies the logical anchor and captures output through EmitOptions.WriteFile, restoring compiler options via defer.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts No custom build-info serializer or field subset is constructed; upstream owns every field and version stamp.
-// @evidence contracts/common.md#meaningful-documentation Native prose states the logical anchor, filesystem isolation and nil return when no update is pending.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No custom build-info serializer or field subset is constructed; upstream owns every field and version stamp, and the added line stands outside its document.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the logical anchor, filesystem isolation and both causes of a nil return.
 // @evidence contracts/portability.md#os-neutral-implementation logicalBuildInfoPath converts through tspath.TryRootedFilePathFromAbsolute; no native filesystem path is written here.
 // @evidence contracts/performance.md#efficient-algorithms Traverses the current snapshot once inside upstream snapshotToBuildInfo and encodes one JSON payload in memory.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Serializes already-computed incremental state for a later process rather than caching within this call.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The serialized byte slice transfers to the caller; temporary option overrides are restored via defer before returning.
 func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildInfoPath string) ([]byte, error) {
-  if s.wrapper == nil || s.fromBuildInfo {
+  if !s.Settled() {
     return nil, nil
   }
   rooted, ok := tspath.TryRootedFilePathFromAbsolute(logicalBuildInfoPath)
@@ -212,13 +310,82 @@ func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildIn
       return nil
     },
   })
+  if program := s.wrapper.GetProgram(); len(captured) != 0 && program.CaseSensitivity().IsCaseInsensitive() {
+    captured = appendFileSpellings(captured, program)
+  }
   return captured, nil
 }
 
-// MovedDeclarations returns the files of the latest checked generation whose
-// declaration output differs from base's, and whether that is known. It is
-// known only when the latest comparison ran between base and that generation
-// and kept stored results. A file that is absent from the result, and from
+// fileSpellings holds a digest of each file name of one Program. A digest
+// keeps the record small, and a name is only ever looked up.
+type fileSpellings map[uint64]struct{}
+
+// spellingBytes is the length of one digest.
+const spellingBytes = 8
+
+func spellingOf(name tspath.RootedFilePath) uint64 {
+  sum := sha256.Sum256([]byte(name))
+  return binary.BigEndian.Uint64(sum[:spellingBytes])
+}
+
+// appendFileSpellings adds a line with program's file names to document, which
+// is upstream's JSON and holds no line break.
+func appendFileSpellings(document []byte, program *Program) []byte {
+  files := program.GetSourceFiles()
+  digests := make([]uint64, len(files))
+  for index, file := range files {
+    digests[index] = spellingOf(file.FileName())
+  }
+  // One set of names is one payload, whatever order the files came in.
+  slices.Sort(digests)
+  packed := make([]byte, 0, len(digests)*spellingBytes)
+  for _, digest := range digests {
+    packed = binary.BigEndian.AppendUint64(packed, digest)
+  }
+  return base64.StdEncoding.AppendEncode(append(document, '\n'), packed)
+}
+
+// splitFileSpellings takes the line appendFileSpellings added off data. The
+// spellings are nil when there is none. ok is false for a damaged line.
+func splitFileSpellings(data []byte) (document []byte, spellings fileSpellings, ok bool) {
+  document, line, found := bytes.Cut(data, []byte{'\n'})
+  if !found {
+    return data, nil, true
+  }
+  packed, err := base64.StdEncoding.DecodeString(string(line))
+  if err != nil || len(packed)%spellingBytes != 0 {
+    return nil, nil, false
+  }
+  spellings = make(fileSpellings, len(packed)/spellingBytes)
+  for ; len(packed) != 0; packed = packed[spellingBytes:] {
+    spellings[binary.BigEndian.Uint64(packed)] = struct{}{}
+  }
+  return document, spellings, true
+}
+
+// spell reports whether every file of program that old knew has the name it had
+// then. A case-sensitive filesystem gives another spelling another path key, so
+// its files need no record.
+func (s fileSpellings) spell(program *Program, old incrementalSnapshot) bool {
+  if program.CaseSensitivity().IsCaseSensitive() {
+    return true
+  }
+  for _, file := range program.GetSourceFiles() {
+    if _, known := old.fileInfos.Load(file.PathKey()); !known {
+      continue
+    }
+    if _, same := s[spellingOf(file.FileName())]; !same {
+      return false
+    }
+  }
+  return true
+}
+
+// MovedDeclarations returns the files of the latest queried generation whose
+// declaration output differs from base's or names files that moved since, and
+// whether that is known. It is known only when that query compared exactly
+// these two generations and kept stored results: a query that stopped at a
+// syntax error compared none. A file that is absent from the result, and from
 // base, is new. A file whose text and declarations are the same can still have
 // references that resolve elsewhere, which the caller compares itself.
 //
@@ -236,37 +403,202 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
   if s.base != base || s.base == (weak.Pointer[Program]{}) {
     return nil, false
   }
+  // A query that stopped at a syntax error settled nothing, so the record still
+  // describes the generation before this one.
+  if !s.Settled() {
+    return nil, false
+  }
   return s.moved, true
 }
 
-// Diagnostics returns program's raw whole-Program report, equal to a cold
-// load's, and makes program the generation the next call reuses. Every
-// SourceFile the report names is program's own. The previous generation is
-// released before the query, so its checkers are collectable while program is
-// checked.
+// Diagnostics returns program's whole-Program report, equal to a cold load's,
+// and makes program the generation the next call reuses. The report is raw
+// unless Report is set. Every SourceFile it names is program's own. The previous
+// generation is released before the query, so its checkers are collectable while
+// program is checked.
 //
 // A query that stops before the semantic stage keeps program's wrapper, whose
 // pending changes the next generation compares.
 //
 // @evidence contracts/common.md#principled-implementation Missing signatures are completed on the generation that still holds the old text, the wrapper replaces its predecessor before checking, and results naming replaced files are removed inside the semantic stage, so upstream checks exactly the remaining files once.
-// @evidence contracts/common.md#clear-and-simple-design Construction, comparison and query are three steps over one wrapper, with upstream's own stage order around them.
+// @evidence contracts/common.md#clear-and-simple-design Construction, comparison and query are three steps over the state's present wrapper, with upstream's own stage order around them.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A freshly computed diagnostic is never checked again whatever file it names, and no code, message or path is special-cased.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the cold-load equality, the release order and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFiles; no native operation runs here.
-// @evidence contracts/performance.md#efficient-algorithms Upstream hashes every file's text and resolves its references per generation; this adds one pointer comparison per file, one declaration emit per first-edited file and one lookup per SourceFile a stored diagnostic names.
-// @evidence contracts/performance.md#reuse-equivalent-work Every stored result upstream proves current is reused unless it names a replaced file or a global declaration changed, and neither case runs a second query.
+// @evidence contracts/performance.md#efficient-algorithms Upstream hashes every file's text and resolves its references per generation; this adds one pointer comparison per file, one comparison per resolved name when the generation resolved its modules again, one declaration emit per first-edited file and one lookup per SourceFile a stored diagnostic names.
+// @evidence contracts/performance.md#reuse-equivalent-work Every stored result upstream proves current is reused unless it names a replaced file or a global declaration changed, and neither case runs a second query. Only a report without a location that its file no longer raises asks the remaining files.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
+  s.begin(ctx, program)
+  view := &residentProgram{incrementalProgram: s.wrapper, state: s}
+  return GetDiagnosticsOfAnyProgram(ctx, view, nil, false, view.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+    found := view.GetSemanticDiagnostics(ctx, file)
+    if s.Report != nil {
+      found = s.Report(found)
+    }
+    return found
+  })
+}
+
+// replaceProgram has the current generation answer from next in place of program.
+// Both hold the same files and resolutions, so every stored result stands. It
+// does nothing when program is not the current generation.
+func (s *ResidentDiagnostics) replaceProgram(program, next *Program) {
+  if s.wrapper == nil || s.fromBuildInfo || s.wrapper.GetProgram() != program {
+    return
+  }
+  if s.settled == weak.Make(program) {
+    s.settled = weak.Make(next)
+  }
+  *(**Program)(unsafe.Add(unsafe.Pointer(s.wrapper), incrementalLayout().program)) = next
+}
+
+// begin makes program the current generation and releases the previous one, so
+// that semantic and settleChanges answer for program.
+func (s *ResidentDiagnostics) begin(ctx context.Context, program *Program) {
   s.advance(ctx, program)
   s.checked, s.whole, s.checkedPaths = 0, false, nil
   if s.BeforeQuery != nil {
     s.BeforeQuery()
   }
-  wrapper := s.wrapper
-  return GetDiagnosticsOfAnyProgram(ctx, wrapper, nil, false, wrapper.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
-    s.compare(ctx)
-    return wrapper.GetSemanticDiagnostics(ctx, file)
+}
+
+// semantic is the semantic stage of the current generation's report. It checks
+// the files without a result that still holds, and answers for file, or for
+// every file when file is nil.
+func (s *ResidentDiagnostics) semantic(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+  s.compare(ctx)
+  program := s.wrapper.GetProgram()
+  checking := checkingProgram(ctx, program)
+  s.checkThrough(ctx, checking)
+  answer := s.wrapper.GetSemanticDiagnostics(ctx, file)
+  if ctx.Err() == nil && s.settleUnlocated(program) {
+    s.checkThrough(ctx, checking)
+    answer = s.wrapper.GetSemanticDiagnostics(ctx, file)
+  }
+  return answer
+}
+
+// checkingProgram returns the Program whose checkers must check program's
+// files. That is program itself unless comparing declarations made its checkers
+// raise a report without a location. They raise it once, so the check that
+// follows would neither store it with the file that needs it nor tell whether
+// one does. A Program over the same files with checkers of its own is returned
+// then. The semantic stage starts only without such a report, so any there is
+// now comes from the comparison.
+func checkingProgram(ctx context.Context, program *Program) *Program {
+  if len(program.GetGlobalDiagnostics(ctx)) == 0 {
+    return program
+  }
+  for _, file := range program.GetSourceFiles() {
+    if file.ContentMapper() != "" {
+      continue
+    }
+    host := loadedFilesHost{CompilerHost: program.Host(), program: program}
+    if fresh, _, _, err := program.UpdateProgram(ctx, file.PathKey(), host, nil, nil); err == nil && fresh != nil {
+      return fresh
+    }
+    break
+  }
+  return program
+}
+
+// loadedFilesHost answers a Program built again with the files program holds.
+type loadedFilesHost struct {
+  innercompiler.CompilerHost
+  program *Program
+}
+
+func (h loadedFilesHost) GetSourceFile(options innerast.SourceFileParseOptions) *innerast.SourceFile {
+  if file := h.program.GetSourceFileByPath(options.PathKey); file != nil {
+    return file
+  }
+  return h.CompilerHost.GetSourceFile(options)
+}
+
+// checkThrough has upstream check the files without a stored result with the
+// checkers of checking, a Program over the same files. Upstream carries every
+// stored result to a generation over checking, checks the others there and
+// carries all of them back, so the state holds a new wrapper of its own Program
+// afterwards. Nothing happens when checking is that Program or every file has a
+// stored result.
+func (s *ResidentDiagnostics) checkThrough(ctx context.Context, checking *Program) {
+  program := s.wrapper.GetProgram()
+  if checking == program || ctx.Err() != nil || snapshotOf(s.wrapper).semanticDiagnostics.Size() == len(program.GetSourceFiles()) {
+    return
+  }
+  host := incremental.CreateHost(program.Host())
+  through := incremental.NewProgram(checking, s.wrapper, host, time.Now, false)
+  through.GetSemanticDiagnostics(ctx, nil)
+  if ctx.Err() != nil {
+    return
+  }
+  s.wrapper = incremental.NewProgram(program, through, host, time.Now, false)
+}
+
+// recordUnlocated keeps the reports without a location that previous stored,
+// before program's changes drop some of its results.
+func (s *ResidentDiagnostics) recordUnlocated(program *Program, previous incrementalSnapshot, fromBuildInfo bool) {
+  files := program.GetSourceFiles()
+  previous.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
+    diagnostics := heldDiagnostics(stored)
+    if fromBuildInfo && len(files) != 0 {
+      // The file only anchors locations, which are not asked for here.
+      file := program.GetSourceFileByPath(path)
+      if file == nil {
+        file = files[0]
+      }
+      diagnostics = incrementalGetDiagnostics(stored, program, file)
+    }
+    for _, diagnostic := range diagnostics {
+      if diagnostic.File() == nil {
+        if s.unlocated == nil {
+          s.unlocated = make(map[string]struct{})
+        }
+        s.unlocated[diagnostic.String()] = struct{}{}
+      }
+    }
+    return true
   })
+}
+
+// settleUnlocated reports whether a report without a location is no longer
+// stored with any file while some files were not checked in this query. Their
+// results are removed then, since one of them may raise the report too.
+func (s *ResidentDiagnostics) settleUnlocated(program *Program) bool {
+  unlocated := s.unlocated
+  s.unlocated = nil
+  if len(unlocated) == 0 || s.wrapper.Options().NoCheck.IsTrue() {
+    return false
+  }
+  snapshot := snapshotOf(s.wrapper)
+  // A result still in its build-information form holds no such report:
+  // dropUnprovenResults removed those.
+  snapshot.semanticDiagnostics.Range(func(_ tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
+    for _, diagnostic := range heldDiagnostics(stored) {
+      if diagnostic.File() == nil {
+        delete(unlocated, diagnostic.String())
+      }
+    }
+    return true
+  })
+  if len(unlocated) == 0 {
+    return false
+  }
+  checked := make(map[tspath.PathKey]struct{}, len(s.checkedPaths))
+  for _, path := range s.checkedPaths {
+    checked[path] = struct{}{}
+  }
+  for _, file := range program.GetSourceFiles() {
+    path := file.PathKey()
+    if _, done := checked[path]; !done {
+      snapshot.semanticDiagnostics.Delete(path)
+      s.checked++
+      s.checkedPaths = append(s.checkedPaths, path)
+      s.whole = true
+    }
+  }
+  return len(s.checkedPaths) != len(checked)
 }
 
 // advance wraps program over the current generation and replaces it.
@@ -285,9 +617,25 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
   }
   s.wrapper = incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
   s.fromBuildInfo = false
-  if previous != nil {
-    s.trackGlobals(snapshotOf(previous), snapshotOf(s.wrapper))
+  if previous == nil {
+    return
   }
+  old, next := snapshotOf(previous), snapshotOf(s.wrapper)
+  s.recordUnlocated(program, old, fromBuildInfo)
+  var prior *Program
+  if fromBuildInfo {
+    s.restart = s.restart || !s.plain && !s.spellings.spell(program, old)
+    s.spellings, s.plain = nil, false
+    next.dropUnprovenResults(ctx, program, old)
+  } else {
+    prior = previous.GetProgram()
+    if !ResolutionsOf(prior).Shared(ResolutionsOf(program)) {
+      s.suggestions = true
+      s.restart = s.restart || spellsFilesAnew(prior, program)
+    }
+  }
+  next.withdrawMovedSignatures(program, old, prior)
+  s.trackGlobals(old, next)
 }
 
 // recordDeclarationSignatures computes, on previous, the declaration signature
@@ -421,29 +769,104 @@ func (s *ResidentDiagnostics) trackGlobals(previous, next incrementalSnapshot) {
     if !(existed && old.AffectsGlobalScope()) && !(exists && current.AffectsGlobalScope()) {
       return true
     }
-    if _, tracked := s.globals[path]; tracked {
+    // The new generation starts from the old signature, or from none for a new
+    // file and for one whose references moved.
+    signature := ""
+    if exists {
+      signature = current.Signature()
+    }
+    if _, tracked := s.globals[path]; tracked && signature != "" {
       return true
     }
     if s.globals == nil {
       s.globals = make(map[tspath.PathKey]string)
     }
-    if existed {
-      s.globals[path] = old.Signature()
-    } else {
-      s.globals[path] = ""
-    }
+    s.globals[path] = signature
     return true
   })
 }
 
-// compare settles the wrapper's pending changes and removes every stored result
-// this generation cannot repeat, so the query that follows checks the rest.
+// withdrawMovedSignatures clears the recorded signature of every file whose
+// references moved, and has the next comparison visit it. Upstream compares
+// declarations as text, so a barrel that names the same modules counts as
+// unchanged although they are other files now, and its importers would keep
+// their results. No declaration equals an absent signature.
+//
+// prior is the Program old describes, or nil when old was read from disk.
+func (s incrementalSnapshot) withdrawMovedSignatures(program *Program, old incrementalSnapshot, prior *Program) {
+  next := ResolutionsOf(program)
+  resolutions := next
+  if prior != nil {
+    if resolutions = ResolutionsOf(prior); resolutions.Shared(next) {
+      return
+    }
+  }
+  for _, file := range program.GetSourceFiles() {
+    path := file.PathKey()
+    before, existed := old.fileInfos.Load(path)
+    info, ok := s.fileInfos.Load(path)
+    if !existed || !ok {
+      continue
+    }
+    if before.ImpliedNodeFormat() == info.ImpliedNodeFormat() && resolutions.Agree(next, path) {
+      references, _ := incrementalGetReferences(old.references(), path)
+      current, _ := incrementalGetReferences(s.references(), path)
+      if references.Equals(current) {
+        continue
+      }
+      // An edit explains what the file no longer asks for. Only the earlier
+      // resolutions tell that from a reference that moved.
+      if prior != nil && before.Version() != info.Version() {
+        dropped := resolutions.droppedTargets(next, prior, path)
+        moved := false
+        for reference := range references.Keys() {
+          if _, explained := dropped[reference]; !explained && !current.Has(reference) {
+            moved = true
+            break
+          }
+        }
+        if !moved {
+          continue
+        }
+      }
+    }
+    *s.signature(info) = ""
+    s.changedFiles.Add(path)
+  }
+}
+
+// compare settles the wrapper's pending changes and records the files the query
+// that follows has to check.
 func (s *ResidentDiagnostics) compare(ctx context.Context) {
-  if s.wrapper.Options().NoCheck.IsTrue() {
+  if s.wrapper.Options().NoCheck.IsTrue() || !s.settleChanges(ctx) {
     return
   }
   snapshot := snapshotOf(s.wrapper)
+  if s.suggestions {
+    snapshot.dropExtensionSuggestions(s.wrapper.GetProgram())
+    s.suggestions = false
+  }
+  for _, file := range s.wrapper.GetProgram().GetSourceFiles() {
+    if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
+      s.checked++
+      s.checkedPaths = append(s.checkedPaths, file.PathKey())
+    }
+  }
+}
+
+// settleChanges compares the wrapper's pending changes and removes every stored
+// result this generation cannot repeat. It reports whether that is done, which
+// only a cancelled context prevents. A generation is settled once.
+//
+// An emit settles its generation too: a report that stopped at a syntax error
+// compared nothing, and upstream's emit would compare the changes without the
+// help this state gives.
+func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
+  snapshot := snapshotOf(s.wrapper)
   program := s.wrapper.GetProgram()
+  if s.settled == weak.Make(program) {
+    return true
+  }
   before := make(map[tspath.PathKey]string)
   snapshot.changedFiles.Range(func(path tspath.PathKey) bool {
     if info, ok := snapshot.fileInfos.Load(path); ok {
@@ -453,7 +876,7 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   })
   WithInternalDeclarations(program, func() { incrementalCollectAllAffectedFiles(ctx, s.wrapper) })
   if ctx.Err() != nil {
-    return
+    return false
   }
   for path, before := range s.globals {
     if info, ok := snapshot.fileInfos.Load(path); !ok || info.Signature() != before {
@@ -469,22 +892,13 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   }
   s.recordMoved(program, snapshot, before)
   s.globals, s.restart = nil, false
-  for _, file := range program.GetSourceFiles() {
-    if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
-      s.checked++
-      s.checkedPaths = append(s.checkedPaths, file.PathKey())
-    }
-  }
+  return true
 }
 
 // recordMoved keeps which of the files this comparison settled changed their
 // declarations, for MovedDeclarations. A restart compared nothing.
 func (s *ResidentDiagnostics) recordMoved(program *Program, snapshot incrementalSnapshot, before map[tspath.PathKey]string) {
-  current := weak.Make(program)
-  if s.settled == current {
-    return
-  }
-  s.base, s.settled, s.moved = s.settled, current, nil
+  s.base, s.settled, s.moved = s.settled, weak.Make(program), nil
   if s.restart {
     s.base = weak.Pointer[Program]{}
     return
@@ -537,11 +951,11 @@ type incrementalSnapshot struct {
 }
 
 // incrementalLayout holds the offsets of the unexported fields read through
-// incrementalSnapshot. A field that is absent or has another type is a compiler
-// this file was not updated for, which stops the first use instead of reading
-// unrelated memory.
+// incrementalSnapshot and of the Program replaceProgram exchanges. A field that
+// is absent or has another type is a compiler this file was not updated for,
+// which stops the first use instead of reading unrelated memory.
 var incrementalLayout = sync.OnceValue(func() (layout struct {
-  snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending uintptr
+  program, snapshot, fileInfos, semanticDiagnostics, emitDiagnostics, changedFiles, references, signature, diagnostics, buildInfoEmitPending uintptr
 }) {
   wrapper := reflect.TypeFor[incremental.Program]()
   field := func(owner reflect.Type, name string, want reflect.Type) reflect.StructField {
@@ -552,6 +966,7 @@ var incrementalLayout = sync.OnceValue(func() (layout struct {
     return found
   }
   diagnosticsMap := reflect.TypeFor[collections.SyncMap[tspath.PathKey, *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName]]()
+  layout.program = field(wrapper, "program", reflect.TypeFor[*Program]()).Offset
   pointer := field(wrapper, "snapshot", nil)
   layout.snapshot = pointer.Offset
   snapshot := pointer.Type.Elem()
@@ -584,6 +999,11 @@ func (incrementalSnapshot) signature(info *incremental.FileInfo) *string {
   return (*string)(unsafe.Add(unsafe.Pointer(info), incrementalLayout().signature))
 }
 
+// references addresses the snapshot's reference map.
+func (s incrementalSnapshot) references() unsafe.Pointer {
+  return unsafe.Add(s.pointer, incrementalLayout().references)
+}
+
 // restart returns the snapshot to the state of a first generation: no stored
 // result, and every signature its file's text hash.
 func (s incrementalSnapshot) restart(program *Program) {
@@ -602,14 +1022,19 @@ func (s incrementalSnapshot) restart(program *Program) {
   }
 }
 
+// heldDiagnostics returns the diagnostics of a result computed in this process,
+// and none for one still in its build-information form.
+func heldDiagnostics(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) []*innerast.Diagnostic {
+  return *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(stored), incrementalLayout().diagnostics))
+}
+
 // dropStale removes the stored results that name a SourceFile program replaced.
 // Upstream copies an unaffected file's diagnostics with their related locations
 // unchanged, so an edit that keeps a declaration signature leaves its
 // importers' diagnostics at positions in the old text.
 func (s incrementalSnapshot) dropStale(program *Program) {
-  offset := incrementalLayout().diagnostics
   stale := func(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
-    return !namesCurrentFiles(program, *(*[]*innerast.Diagnostic)(unsafe.Add(unsafe.Pointer(stored), offset)))
+    return !namesCurrentFiles(program, heldDiagnostics(stored))
   }
   s.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     if stale(stored) {
@@ -623,6 +1048,99 @@ func (s incrementalSnapshot) dropStale(program *Program) {
     }
     return true
   })
+}
+
+// dropUnprovenResults removes the results read from old, a snapshot from disk,
+// that the build information cannot prove for program.
+//
+// It stores each location as a path and an offset, and upstream reads both
+// against the current file, so a location in a file whose text changed points
+// elsewhere. It also stores no resolution: a file whose import reaches no
+// declaration reports one thing for a missing module and another for an untyped
+// one, and nothing recorded says which of them the result saw.
+func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *Program, old incrementalSnapshot) {
+  s.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
+    file := program.GetSourceFileByPath(path)
+    if file == nil || !s.keepsLocations(old, incrementalGetDiagnostics(stored, program, file)) || reachesNoDeclaration(ctx, program, file) {
+      s.semanticDiagnostics.Delete(path)
+    }
+    return true
+  })
+  s.emitDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
+    file := program.GetSourceFileByPath(path)
+    if file == nil || !s.keepsLocations(old, incrementalGetDiagnostics(stored, program, file)) {
+      incrementalAddPendingEmit(s.pointer, path, incremental.GetFileEmitKind(program.Options()))
+    }
+    return true
+  })
+}
+
+// dropExtensionSuggestions removes the stored results of files with an unresolved
+// relative import that names no extension. Under node16 and nodenext the checker
+// asks the disk which extension would have worked and writes it in the message,
+// so the text follows files that no resolution or reference names.
+func (s incrementalSnapshot) dropExtensionSuggestions(program *Program) {
+  for path, names := range program.GetResolvedModules() {
+    for name, resolved := range names {
+      if resolvedModuleName(resolved) == "" && tspath.PathIsRelative(name.Name) && !tspath.HasExtension(name.Name) {
+        s.semanticDiagnostics.Delete(path)
+        break
+      }
+    }
+  }
+}
+
+// spellsFilesAnew reports whether program names a file of prior in another
+// letter case. Messages write the name, from whichever file reaches a type of
+// that module, while the path key and the text stay the same.
+func spellsFilesAnew(prior, program *Program) bool {
+  for _, file := range program.GetSourceFiles() {
+    before := prior.GetSourceFileByPath(file.PathKey())
+    if before != nil && before != file && before.FileName() != file.FileName() {
+      return true
+    }
+  }
+  return false
+}
+
+// keepsLocations reports whether every file the diagnostics and their related
+// locations name, at any depth, has the text it had in old. Upstream gives a
+// location in a file the Program lost no file at all.
+func (s incrementalSnapshot) keepsLocations(old incrementalSnapshot, diagnostics []*innerast.Diagnostic) bool {
+  for _, diagnostic := range diagnostics {
+    file := diagnostic.File()
+    if file == nil {
+      return false
+    }
+    before, existed := old.fileInfos.Load(file.PathKey())
+    current, exists := s.fileInfos.Load(file.PathKey())
+    if !existed || !exists || before.Version() != current.Version() || !s.keepsLocations(old, diagnostic.RelatedInformation()) {
+      return false
+    }
+  }
+  return true
+}
+
+// reachesNoDeclaration reports whether file names a module that is neither a
+// file of program nor an ambient module.
+func reachesNoDeclaration(ctx context.Context, program *Program, file *innerast.SourceFile) bool {
+  missing := map[string]struct{}{}
+  for name, resolved := range program.GetResolvedModules()[file.PathKey()] {
+    if resolvedModuleName(resolved) == "" || program.GetSourceFileForResolvedModule(resolved) == nil {
+      missing[name.Name] = struct{}{}
+    }
+  }
+  if len(missing) == 0 {
+    return false
+  }
+  checker, done := program.GetTypeCheckerForFileExclusive(ctx, file)
+  defer done()
+  for _, name := range file.Imports() {
+    if _, unresolved := missing[name.Text()]; unresolved && checker.GetSymbolAtLocation(name) != nil {
+      delete(missing, name.Text())
+    }
+  }
+  return len(missing) != 0
 }
 
 // dependentsOfPendingChanges returns the files whose changes no query has
@@ -640,7 +1158,7 @@ func (s incrementalSnapshot) dependentsOfPendingChanges() map[tspath.PathKey]str
     visit(path)
     return true
   })
-  references := unsafe.Add(s.pointer, incrementalLayout().references)
+  references := s.references()
   for len(queue) > 0 {
     path := queue[len(queue)-1]
     queue = queue[:len(queue)-1]
@@ -707,6 +1225,9 @@ func readBuildInfoProgramFromBytes(parsed *innertsoptions.ParsedCommandLine, hos
 //go:linkname incrementalCollectAllAffectedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.collectAllAffectedFiles
 func incrementalCollectAllAffectedFiles(ctx context.Context, program *incremental.Program)
 
+//go:linkname incrementalGetDiagnostics github.com/microsoft/TypeScript/tsc/internal/execute/incremental.(*DiagnosticsOrBuildInfoDiagnosticsWithFileName).getDiagnostics
+func incrementalGetDiagnostics(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName, program *Program, file *innerast.SourceFile) []*innerast.Diagnostic
+
 // ttsc:receiver Program.snapshot
 //
 //go:linkname incrementalComputeSignature github.com/microsoft/TypeScript/tsc/internal/execute/incremental.(*snapshot).computeSignatureWithDiagnostics
@@ -721,3 +1242,8 @@ func incrementalAddPendingEmit(snapshot unsafe.Pointer, path tspath.PathKey, kin
 //
 //go:linkname incrementalGetReferencedBy github.com/microsoft/TypeScript/tsc/internal/execute/incremental.(*referenceMap).getReferencedBy
 func incrementalGetReferencedBy(references unsafe.Pointer, path tspath.PathKey) iter.Seq[tspath.PathKey]
+
+// ttsc:receiver &Program.snapshot.referencedMap
+//
+//go:linkname incrementalGetReferences github.com/microsoft/TypeScript/tsc/internal/execute/incremental.(*referenceMap).getReferences
+func incrementalGetReferences(references unsafe.Pointer, path tspath.PathKey) (*collections.Set[tspath.PathKey], bool)

@@ -9,60 +9,51 @@ import (
   shared "github.com/samchon/ttsc/packages/strip/test/internal/shared"
 )
 
-// TestCommandLoadsConfigFromFile verifies that the strip command reads its
-// configuration from a strip.config.json file, both when specified via
-// configFile and when auto-discovered from the tsconfig directory.
+// TestCommandLoadsConfigFromFile verifies that transform strips by the policy
+// its configuration source selects: the default without a file, the file
+// configFile names, and the file discovered beside the tsconfig.
 //
-// Locks the config-file loading path in loadStripConfigMap and its integration
-// with ApplyProgram so that the file-based configuration contract is observable
-// from the command boundary. The call the file names (console.warn) must be
-// absent from output, and a call it does not name (console.info) must survive.
+// Locks the loading path in loadStripConfigMap and its integration with
+// ApplyProgram, so the configuration contract is observable from the command
+// boundary. Each policy removes what the other keeps.
 //
-//  1. Create a project with src/main.ts containing console.warn (stripped) and
-//     console.info (kept); supply config via strip.config.json.
-//  2. Run transform via configFile (explicit) and via auto-discovery (implicit).
-//  3. Assert console.warn is absent and console.info is present in both cases.
+//  1. Create one project whose source holds a target of each policy.
+//  2. Run transform with no file, with an explicit configFile and with a
+//     discovered strip.config.json.
+//  3. Assert each run removes its own targets and retains the other statements.
 //
-// @evidence contracts/testing.md#behavioral-verification Explicit configFile and auto-discovery each load calls:[console.warn],statements:[] through transform; warn disappears and console.info("keep") remains in successful JSON output.
-// @evidence contracts/testing.md#independent-expectations The authored JSON explicitly selects warn and leaves info outside the target set, so literal absent/present output gives an independent option oracle.
-// @evidence contracts/testing.md#distinguishing-cases Separate disposable explicit and implicit projects use the same policy. Retained info detects over-stripping; both source-selection routes must carry the policy into transform.
+// @evidence contracts/testing.md#behavioral-verification Without a file transform removes debugger and console.log and retains console.warn. An explicit configFile and a discovered strip.config.json holding calls:[console.warn],statements:[] remove only console.warn. Every run retains console.info("keep") and export const value = "ok" in successful JSON output.
+// @evidence contracts/testing.md#independent-expectations The documented default targets and the authored JSON name disjoint statements, so literal absent and present output gives an independent option oracle.
+// @evidence contracts/testing.md#distinguishing-cases One source serves three configuration sources. A policy that ignored its file keeps console.warn and drops debugger; one that lost the default does the opposite. The explicit file has a name discovery does not know, so discovery cannot supply it.
 // @evidence contracts/testing.md#execution-ownership Unit entry TestCommandLoadsConfigFromFile is discovered in test/unit by `go test ./packages/strip/...`, the root `test:go` command. It dispatches through utility.RunCommandWithIO, the same entry the standalone sidecar's main delegates to, with invocation-owned buffers and a t.TempDir fixture; no producer binary or child process is built or started. The real compiler-plus-installed-package connection is owned by the strip scenes of tests/test-e2e.
 func TestCommandLoadsConfigFromFile(t *testing.T) {
+  const policy = `{"calls":["console.warn"],"statements":[]}`
   for _, scenario := range []struct {
-    label  string
-    config map[string]any
-    files  map[string]string
+    label    string
+    file     string
+    explicit bool
+    removed  []string
+    retained []string
   }{
-    {
-      label: "explicit configFile",
-      config: map[string]any{
-        "transform":  "@ttsc/strip",
-        "configFile": "strip.config.json",
-      },
-      files: map[string]string{
-        "tsconfig.json":     `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`,
-        "strip.config.json": `{"calls":["console.warn"],"statements":[]}`,
-        "src/main.ts":       "console.warn(\"drop\");\nconsole.info(\"keep\");\nexport const v = 1;\n",
-      },
-    },
-    {
-      label: "auto-discovered",
-      config: map[string]any{
-        "transform": "@ttsc/strip",
-      },
-      files: map[string]string{
-        "tsconfig.json":     `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`,
-        "strip.config.json": `{"calls":["console.warn"],"statements":[]}`,
-        "src/main.ts":       "console.warn(\"drop\");\nconsole.info(\"keep\");\nexport const v = 1;\n",
-      },
-    },
+    {label: "default", removed: []string{"debugger", "console.log"}, retained: []string{`console.warn("custom")`}},
+    {label: "explicit", file: "policy.json", explicit: true, removed: []string{"console.warn"}, retained: []string{"debugger", `console.log("drop")`}},
+    {label: "discovered", file: "strip.config.json", removed: []string{"console.warn"}, retained: []string{"debugger", `console.log("drop")`}},
   } {
     t.Run(scenario.label, func(t *testing.T) {
-      root := shared.SeedProject(t, scenario.files)
+      root := seedStripProject(t, false)
+      source := filepath.Join(root, "src", "main.ts")
+      shared.WriteFile(t, source, readFile(t, source)+"console.warn(\"custom\");\nconsole.info(\"keep\");\n")
+      config := map[string]any{"transform": "@ttsc/strip"}
+      if scenario.file != "" {
+        shared.WriteFile(t, filepath.Join(root, scenario.file), policy)
+      }
+      if scenario.explicit {
+        config["configFile"] = scenario.file
+      }
       manifest := shared.MustJSON(t, []map[string]any{{
         "name":   "@ttsc/strip",
         "stage":  "transform",
-        "config": scenario.config,
+        "config": config,
       }})
       code, stdout, stderr := runPlugin(t, "transform",
         "--cwd="+root,
@@ -77,11 +68,15 @@ func TestCommandLoadsConfigFromFile(t *testing.T) {
         t.Fatalf("transform output is not JSON: %v\n%s", err, stdout)
       }
       main := result.TypeScript["src/main.ts"]
-      if strings.Contains(main, "console.warn") {
-        t.Fatalf("console.warn not stripped:\n%s", main)
+      for _, text := range scenario.removed {
+        if strings.Contains(main, text) {
+          t.Errorf("%s not stripped:\n%s", text, main)
+        }
       }
-      if !strings.Contains(main, `console.info("keep")`) {
-        t.Fatalf("console.info missing from output:\n%s", main)
+      for _, text := range append(scenario.retained, `console.info("keep")`, `export const value = "ok"`) {
+        if !strings.Contains(main, text) {
+          t.Errorf("%s missing from output:\n%s", text, main)
+        }
       }
     })
   }

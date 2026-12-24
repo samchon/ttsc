@@ -2,9 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { EmitOwnershipIndex } from "../../../compiler/internal/EmitOwnershipIndex";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeEmitProvenance } from "./RuntimeEmitProvenance";
 import type { RuntimeManifest } from "./RuntimeManifest";
-import { realPath } from "./realPath";
 
 /**
  * Every checked entry emit this runtime may serve from, and the lookup that
@@ -369,12 +369,8 @@ export namespace RuntimeManifestRegistry {
       ) {
         return false;
       }
-      const options = manifest.moduleOptions as Record<string, unknown>;
-      for (const key of ["module", "target"]) {
-        if (options[key] !== undefined && typeof options[key] !== "string") {
-          return false;
-        }
-      }
+      const { module } = manifest.moduleOptions as Record<string, unknown>;
+      if (module !== undefined && typeof module !== "string") return false;
     }
     return manifest.plugins === undefined || manifest.plugins === false;
   }

@@ -17,7 +17,7 @@ import (
  *
  * @evidence contracts/testing.md#behavioral-verification swaggerOperationUnit must accept post/members with its literal digest and get/members without one, preserving each supplied value without problems.
  * @evidence contracts/testing.md#independent-expectations The Go constructor must transfer a normalized operation digest exactly and leave a missing one empty.
- * @evidence contracts/testing.md#distinguishing-cases Digest-present versus digest-absent operations challenge accidental synthesis or loss; normalization and schema reachability belong to the real bridge case.
+ * @evidence contracts/testing.md#distinguishing-cases Digest-present versus digest-absent operations challenge accidental synthesis or loss; test-evidence owns normalization and schema reachability.
  * @evidence contracts/testing.md#execution-ownership TestSwaggerUnitsCarryTheirNormalizedDigests is a selectable native Go unit entry exercising the owning operations named in its behavioral answer in-process. Its direct fixture values and local comparisons require no installed artifact or product process.
  */
 func TestSwaggerUnitsCarryTheirNormalizedDigests(t *testing.T) {

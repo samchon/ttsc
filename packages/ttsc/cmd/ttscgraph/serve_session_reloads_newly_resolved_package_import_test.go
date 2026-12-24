@@ -24,7 +24,7 @@ func TestServeSessionReloadsNewlyResolvedPackageImport(t *testing.T) {
   "imports": { "#generated/*": "./generated/*.js" }
 }`)
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "nodenext", "moduleResolution": "nodenext" },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "nodenext", "moduleResolution": "nodenext" },
   "files": ["src/index.ts"]
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "import { generated } from '#generated/value';\nexport function main(): void { generated(); }\n")

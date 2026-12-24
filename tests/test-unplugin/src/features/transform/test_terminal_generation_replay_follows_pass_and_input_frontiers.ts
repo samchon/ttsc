@@ -29,21 +29,26 @@ import { matchesUniversalHostInputs } from "../../../../../packages/unplugin/src
 import { walkSnapshotComplete } from "../../../../../packages/unplugin/src/core/transform/validation/walkSnapshotComplete";
 import type { TtscWatchInput } from "../../../../../packages/unplugin/src/core/transform/watch/TtscWatchInput";
 import { notifyRejectedGenerationInputs } from "../../../../../packages/unplugin/src/core/transform/watch/notifyRejectedGenerationInputs";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { observerWaves } from "../../internal/observerWaves";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
 /**
  * Verifies retained failures respect their pass and observed input frontier.
  *
- * Failed envelopes and unstable errors are supported consumer inputs, not
- * synthetic compiler attempts. Actual capture and its retry assembly are
- * outside this unit. An unreadable null graph baseline also feeds a ready
- * owner: four actual deliveries keep that owner without earning a content reuse
- * signature. A separate native dangling host link retains null content and no
- * signature; exposing bytes through its cache read alone must reject that host
- * proof. Its valid native config proof separately contrasts with an omitted
- * hash key: recorded null and missing publication authority are different
- * inputs.
+ * A terminal failure is replayed so that every module of a pass reports it
+ * without another compile. A replay beyond its pass or its inputs would keep an
+ * error the user has repaired.
+ *
+ * 1. Retain a failure and an unstable generation, and require a replay only for
+ *    their own pass and unchanged inputs, with one confirmation per turn.
+ * 2. Refute the replay of a plugin workspace by an edit of its tool, and require
+ *    its watch to report an edit of its sources.
+ * 3. Make an unreadable input readable, omit a proof or let the producer refuse a
+ *    candidate, and require the exact terminal error in every delivery.
+ * 4. Refuse a project listing, require one recovery registration per rejection,
+ *    then deliver from a repaired generation in the next pass.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual retainPassVerdict and replaysTerminalGeneration retain one current failed promise, reject successful/no-pass/replaced retention, replay only its epoch, and share one stable environment confirmation across forty deliveries before observing an actual next-turn edit. Actual graph proof and external capture validators classify missing content authority and producer candidate failure; actual error rendering preserves two supplied attempt records, eight retained witnesses and omission. Four coordinator callers and a later wave receive that same terminal error from its retained promise. EACCES graph reads match recorded null without gaining a signature, while recorded SHA remains a content contradiction; restored bytes produce exact graph/content-changed. Actual universal capture and validation separately admit a dangling native host link as unreadable without a signature, serve four ready deliveries, then reject exposed bytes as host/content-changed under unchanged native metadata and retain the exact formatted Error/Promise across two four-caller waves.
  *   Actual EIO directory enumeration also supplies a retained failed walk: initial rejected-owner delivery and same-pass terminal replay each automatically register one failed recovery batch. Ordinary source paths omit generation proof while selected config carries its independently observed current bytes; the next pass rejects the old verdict and a supplied repaired ready owner delivers successfully.
@@ -274,7 +279,7 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
       assert.deepEqual(reports, [], "recovery is initially quiet");
       fs.appendFileSync(goSource, "// repaired source\n");
       for (const listener of listeners.values()) listener("change", goSource);
-      await new Promise<void>((resolve) => setTimeout(resolve, 30));
+      await observerWaves();
       assert.deepEqual(reports, [fixture.file]);
     } finally {
       await observer.dispose();
@@ -314,6 +319,8 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
       fs.writeFileSync(file, "export const external = 1;\n");
     const candidate = path.join(root, "node_modules", "candidate", "index.ts");
     fs.mkdirSync(path.dirname(candidate), { recursive: true });
+    // A name of its own answers the directory's case policy without a process.
+    fs.writeFileSync(path.join(path.dirname(candidate), "kept.txt"), "");
     assert.equal(fs.existsSync(candidate), false);
     const relative = (file: string) =>
       path.relative(root, file).split(path.sep).join("/");
@@ -761,6 +768,7 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
       TRANSFORM_RESULT_FILESYSTEM.delete(hostResult);
       fs.rmSync(unreadableHost, { recursive: true, force: true });
     }
+    const ledger = new TestFailureLedger();
     for (const mode of [
       "missing-content",
       "producer-candidate",
@@ -1008,10 +1016,14 @@ export async function test_terminal_generation_replay_follows_pass_and_input_fro
           false,
           "explicit owner removal withdraws this retained verdict",
         );
+      } catch (cause) {
+        ledger.add(new Error(mode, { cause }));
       } finally {
+        cache.delete(fixture.key);
         TRANSFORM_RESULT_FILESYSTEM.delete(result);
       }
     }
+    ledger.throwIfFailed("a terminal verdict was replayed wrongly");
     const transient = path.join(root, "src", "transient-recovery");
     fs.mkdirSync(transient);
     fs.writeFileSync(

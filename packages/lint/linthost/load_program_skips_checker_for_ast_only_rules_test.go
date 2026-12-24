@@ -24,6 +24,7 @@ func TestLoadProgramSkipsCheckerForAstOnlyRules(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,
@@ -35,7 +36,7 @@ func TestLoadProgramSkipsCheckerForAstOnlyRules(t *testing.T) {
 `)
   writeFile(t, filepath.Join(root, "src", "main.ts"), "export const value = 1;\n")
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
     checkers: 8,
   })
   if err != nil {

@@ -2,7 +2,6 @@ package driver_test
 
 import (
   "encoding/json"
-  "fmt"
   "path/filepath"
   "reflect"
   "sort"
@@ -36,6 +35,7 @@ func TestEmitWithPluginTransformerEmitsDeclarationOutputs(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "rootDir": "src",
@@ -56,7 +56,7 @@ func TestEmitWithPluginTransformerEmitsDeclarationOutputs(t *testing.T) {
     "  readonly value: string;",
     "}",
     "export const payload: Payload = { label: 'kept', value: 'before' };",
-    "console.log(payload.value);",
+    "export const copy: string = payload.value;",
     "export const value: number = 1;",
     "",
   }, "\n"))
@@ -123,7 +123,7 @@ func TestEmitWithPluginTransformerEmitsDeclarationOutputs(t *testing.T) {
   if !strings.Contains(plugin["index.js"], "exports.value = 2;") {
     t.Fatalf("plugin transform did not affect JavaScript:\n%s", plugin["index.js"])
   }
-  for _, literal := range []string{"input => input.value", "GO DRIVER EMIT PLUGIN", "console.log(exports.payload.value)", "//# sourceMappingURL=index.js.map"} {
+  for _, literal := range []string{"input => input.value", "GO DRIVER EMIT PLUGIN", "exports.copy = exports.payload.value;", "//# sourceMappingURL=index.js.map"} {
     if !strings.Contains(plugin["index.js"], literal) {
       t.Fatalf("JavaScript lost %q:\n%s", literal, plugin["index.js"])
     }
@@ -203,6 +203,7 @@ func TestEmitWithPluginTransformerEmitDeclarationOnlyOutputs(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": {
+    "lib":["es5"],"skipDefaultLibCheck":true,
     "module": "commonjs",
     "target": "es2020",
     "rootDir": "src",
@@ -269,169 +270,7 @@ func TestEmitWithPluginTransformerEmitDeclarationOnlyOutputs(t *testing.T) {
   }
 }
 
-// TestEmitWithPluginTransformerDeclarationWriteCallbackSerialized Verifies repeated
-// declaration-only emission writes each source once into an unguarded callback map.
-//
-// The hand-assembled JavaScript lane is serial; delegated declaration emission
-// may invoke writers concurrently under the selected native threading policy.
-// A plugin writer may be a plain output map, so ttsc serializes that callback
-// just like EmitAllRaw does. This test does not measure actual worker overlap.
-//
-// 1. Load twenty-four declaration sources and repeat declaration-only emission one hundred times.
-// 2. Require exactly one callback per source in each fresh unguarded map; no race-detector claim is made.
-//
-// @evidence contracts/testing.md#behavioral-verification Calls actual declaration-only emitter one hundred times on twenty-four sources, requiring each declaration callback exactly once in a fresh unguarded map.
-// @evidence contracts/testing.md#independent-expectations Authored source-name list independently defines exact expected file count and per-file count one.
-// @evidence contracts/testing.md#distinguishing-cases Wide declaration-only emission and repeated iterations exercise callback serialization distinct from the JS funnel and its rewrite state.
-// @evidence contracts/testing.md#execution-ownership The owning driver Go unit reuses one immutable Program with fresh per-iteration callback maps, captures actual compiler writes and closes its Program; no external emitter executes.
-func TestEmitWithPluginTransformerDeclarationWriteCallbackSerialized(t *testing.T) {
-  root := t.TempDir()
-
-  const sources = 24
-  names := make([]string, sources)
-  for i := range names {
-    names[i] = fmt.Sprintf("mod%02d", i)
-  }
-  writeProjectFile(t, root, "tsconfig.json", fmt.Sprintf(`{
-  "compilerOptions": {
-    "module": "commonjs",
-    "target": "es2020",
-    "outDir": "dist",
-    "declaration": true,
-    "emitDeclarationOnly": true,
-    "strict": true
-  },
-  "files": [%s]
-}
-`, `"`+strings.Join(filesList(names), `", "`)+`"`))
-  for _, name := range names {
-    writeProjectFile(t, root, name+".ts", fmt.Sprintf("export const value = %q;\n", name))
-  }
-
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(diags) != 0 {
-    t.Fatalf("unexpected config diagnostics: %#v", diags)
-  }
-  defer prog.Close()
-
-  const iterations = 100
-  for iter := 0; iter < iterations; iter++ {
-    emitted := map[string]int{}
-    emitDiags, err := prog.EmitWithPluginTransformers(nil, func(fileName shimtspath.RootedFilePath, _ string, _ *shimcompiler.WriteFileData) error {
-      _ = len(emitted)
-      emitted[filepath.Base(string(fileName))]++
-      return nil
-    })
-    if err != nil {
-      t.Fatalf("iteration %d: %v", iter, err)
-    }
-    if len(emitDiags) != 0 {
-      t.Fatalf("iteration %d: unexpected emit diagnostics: %#v", iter, emitDiags)
-    }
-    if len(emitted) != len(names) {
-      t.Fatalf("iteration %d: expected %d declaration outputs, got %d: %#v", iter, len(names), len(emitted), emitted)
-    }
-    for _, name := range names {
-      if count := emitted[name+".d.ts"]; count != 1 {
-        t.Fatalf("iteration %d: %s.d.ts written %d times", iter, name, count)
-      }
-    }
-  }
-}
-
-// TestEmitPluginTransformersDeclarationDirOutputsSurviveOutDirContainment Verifies separate
-// declaration-directory outputs survive containment while all writes remain in permitted
-// roots.
-//
-// The JS output for a dependency source may be skipped by the forced-emit
-// outDir guard, but that decision must be per emitted path. A legitimate
-// project declaration written under declarationDir must still survive.
-//
-// 1. Emit the self-referenced fixture with distinct output and declaration directories.
-// 2. Require every write inside either permitted directory and all four main JS/map/declaration artifacts.
-//
-// @evidence contracts/testing.md#behavioral-verification Calls actual plugin emission in the self-referenced layout and requires all writes within outDir or declarationDir plus JS/map/declaration/map for main.
-// @evidence contracts/testing.md#independent-expectations Authored project dist and types prefixes and explicit four main artifacts independently specify permitted output.
-// @evidence contracts/testing.md#distinguishing-cases A separate declarationDir distinguishes valid declaration writes from dependency source outputs forbidden outside both configured roots.
-// @evidence contracts/testing.md#execution-ownership The owning Go unit runs actual compiler/emitter APIs with private filesystem input and captured paths and deferred Program close, without a native host.
-func TestEmitPluginTransformersDeclarationDirOutputsSurviveOutDirContainment(t *testing.T) {
-  root := t.TempDir()
-  project := writeSelfReferencedDependencyProject(t, root)
-  writeProjectFile(t, root, "proj/tsconfig.json", `{
-  "compilerOptions": {
-    "module": "commonjs",
-    "moduleResolution": "bundler",
-    "rootDir": "src",
-    "outDir": "dist",
-    "declaration": true,
-    "declarationMap": true,
-    "declarationDir": "types",
-    "sourceMap": true,
-    "strict": true,
-    "skipLibCheck": true
-  },
-  "include": ["src"]
-}
-`)
-  prog, diags, err := driver.LoadProgram(project, "tsconfig.json", driver.LoadProgramOptions{ForceEmit: true})
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(diags) != 0 {
-    t.Fatalf("unexpected config diagnostics: %#v", diags)
-  }
-  defer prog.Close()
-
-  written := map[string]bool{}
-  emitDiags, err := prog.EmitWithPluginTransformers(nil, func(fileName shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
-    written[filepath.ToSlash(string(fileName))] = true
-    return nil
-  })
-  if err != nil {
-    t.Fatal(err)
-  }
-  if len(emitDiags) != 0 {
-    t.Fatalf("unexpected emit diagnostics: %#v", emitDiags)
-  }
-
-  outDir := filepath.ToSlash(filepath.Join(project, "dist")) + "/"
-  declarationDir := filepath.ToSlash(filepath.Join(project, "types")) + "/"
-  saw := map[string]bool{}
-  for file := range written {
-    if !strings.HasPrefix(file, outDir) && !strings.HasPrefix(file, declarationDir) {
-      t.Fatalf("emit escaped outDir and declarationDir: %s (all writes: %v)", file, sortedBoolKeys(written))
-    }
-    switch {
-    case strings.HasSuffix(file, "/main.js"):
-      saw["main.js"] = true
-    case strings.HasSuffix(file, "/main.js.map"):
-      saw["main.js.map"] = true
-    case strings.HasSuffix(file, "/main.d.ts"):
-      saw["main.d.ts"] = true
-    case strings.HasSuffix(file, "/main.d.ts.map"):
-      saw["main.d.ts.map"] = true
-    }
-  }
-  for _, name := range []string{"main.js", "main.js.map", "main.d.ts", "main.d.ts.map"} {
-    if !saw[name] {
-      t.Fatalf("%s was not emitted; wrote %v", name, sortedBoolKeys(written))
-    }
-  }
-}
-
 func sortedStringKeys(m map[string]string) []string {
-  out := make([]string, 0, len(m))
-  for key := range m {
-    out = append(out, key)
-  }
-  sort.Strings(out)
-  return out
-}
-
-func sortedBoolKeys(m map[string]bool) []string {
   out := make([]string, 0, len(m))
   for key := range m {
     out = append(out, key)

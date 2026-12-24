@@ -3,11 +3,11 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
-import { GoToolResolution } from "../../../../../packages/ttsc/src/plugin/internal/source/GoToolResolution";
 import { SourcePluginWorkspace } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace";
 import { pluginModuleReplaceDirectories } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginModuleReplaceDirectories";
-import { resolveGoCompiler } from "../../../../../packages/ttsc/src/plugin/internal/source/resolveGoCompiler";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
+import { answerCommands } from "../../internal/answerCommands";
 
 /**
  * Verifies copied Go manifests share parsing without hiding current edits.
@@ -23,10 +23,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Feed unavailable environment transport through the existing launch owner and
  *    require each successful manifest query to execute a fresh parse.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual selected Go parses maintained manifest bytes; early watch projection and later source queries share selected-tool/load syntax while keeping each caller's failure label, equal copies return the same parsed record, edited bytes change module identity, different byte strings with equal decoded UTF-8 acquire independent native records, missing manifests return no module, malformed syntax throws with each current caller's name and restored bytes recover the same shared record. An actual GOENV-file edit makes native Go reject an invalid toolchain selection even with unchanged variables; the warm reader must refuse, then reacquire equivalent syntax after repair. A separate reader returns equivalent but independently acquired data. Authored null/array/scalar/malformed/incomplete environment replies use the existing owned launch adapter; each leaves syntax sharing unavailable while two actual reader calls independently execute their manifest parse.
+ * @evidence contracts/testing.md#behavioral-verification The production reader reads authored manifest bytes; early watch projection and later source queries share selected-tool/load syntax while keeping each caller's failure label, equal copies return the same parsed record, edited bytes change module identity, different byte strings with equal decoded UTF-8 acquire independent native records, missing manifests return no module, malformed syntax throws with each current caller's name and restored bytes recover the same shared record. A GOENV-file edit selects an invalid toolchain under unchanged variables, which Go rejects; the warm reader must refuse, then reacquire equivalent syntax after repair. A separate reader returns equivalent but independently acquired data. Authored null/array/scalar/malformed/incomplete environment replies use the existing owned launch adapter; each leaves syntax sharing unavailable while two reader calls independently execute their manifest parse.
  * @evidence contracts/testing.md#independent-expectations The maintained fixture declares example.com/plugin; an authored module-name edit declares example.com/changed. Identity equality contrasts reuse with fresh acquisition, and native removal/invalid syntax independently require absence/refusal.
  * @evidence contracts/testing.md#distinguishing-cases Early watch selection with a literal remote replacement, same bytes at different scratch addresses, changed bytes at the same address, valid replacement-character versus invalid UTF-8 bytes, missing/repaired manifest, invalid grammar from distinct diagnostic callers, actual native environment-file invalidation/repair, different reader contexts, unavailable environment transports and launch/exit/JSON failure ownership distinguish content reuse from pathname or global positive caching. Missing and directory launchers skip optional environment execution while preserving exactly one actual parse-boundary attempt and its current caller's failure.
- * @evidence contracts/testing.md#execution-ownership Discovered ttsc source unit copies the existing native fixture and invokes real selected Go mod edit through the actual reader, including actual missing-tool refusal. Supplemental transport cases use the existing OwnedSynchronousProcess launch boundary with real capture files and authored replies, counting parse/environment requests without launching native commands. The same supported boundary separately supplies native launch refusal, nonzero exit and malformed JSON, asserting the active caller's diagnostic owner; literal missing and directory paths independently decide whether optional environment acquisition is attempted. These supplemental replies do not certify native Go grammar or process retirement. No compiler/plugin binary is built, no tool method is replaced, and no consumer install or host starts; TestProject owns temporary cleanup.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` answers `go env` and `go mod edit` through the launch owner of the product, and the later rows give that owner their own refusals, exits and malformed replies with real capture files. A missing tool is answered with the ENOENT of a spawn. `AuthoredGoTool` holds the one spelling of Go's answers these cases share.
  */
 export function test_go_manifest_reader_shares_bytes_only_in_its_tool_context(): void {
   const root = TestProject.tmpdir("ttsc-manifest-context-");
@@ -42,11 +42,8 @@ export function test_go_manifest_reader_shares_bytes_only_in_its_tool_context():
   fs.writeFileSync(environmentFile, "");
   const env: NodeJS.ProcessEnv = { ...process.env, GOENV: environmentFile };
   delete env.GOTOOLCHAIN;
-  const go = GoToolResolution.resolveGoToolForBuild(
-    resolveGoCompiler(env).binary,
-    env,
-    first,
-  );
+  const tool = new AuthoredGoTool(path.join(root, "sdk"));
+  const go = tool.binary;
   // A remote versioned replacement invokes Go syntax parsing while yielding no
   // external directory, matching early watch projection before metadata/build.
   for (const directory of [first, second])
@@ -54,137 +51,146 @@ export function test_go_manifest_reader_shares_bytes_only_in_its_tool_context():
       path.join(directory, "go.mod"),
       "\nreplace example.com/remote v1.0.0 => example.com/other v1.0.1\n",
     );
-  const readers = new Map<string, SourcePluginWorkspace.GoModReader>();
-  assert.deepEqual(
-    pluginModuleReplaceDirectories(first, env, go, undefined, readers),
-    [],
-  );
-  const early = readers.get(go);
-  assert.ok(early !== undefined);
-  const watched = early.read(first);
-  const reader = SourcePluginWorkspace.createGoModReader(
-    go,
-    "manifest-context",
-    env,
-    readers,
-  );
-  const original = fs.readFileSync(path.join(first, "go.mod"), "utf8");
-  const parsed = reader.read(first);
-  assert.equal(
-    parsed,
-    watched,
-    "initial watch syntax is shared with later source queries",
-  );
-  assert.equal(parsed.modulePath, "example.com/plugin");
-  assert.equal(
-    reader.read(second),
-    parsed,
-    "identical materialized bytes share one actual Go parse",
-  );
-  const manifest = path.join(second, "go.mod");
-  fs.writeFileSync(
-    manifest,
-    original.replace("example.com/plugin", "example.com/changed"),
-  );
-  const changed = reader.read(second);
-  assert.notEqual(changed, parsed);
-  assert.equal(changed.modulePath, "example.com/changed");
-  fs.unlinkSync(manifest);
-  assert.equal(reader.read(second).modulePath, null);
-  fs.writeFileSync(manifest, "this is not a Go module directive\n");
-  assert.throws(
-    () => reader.read(second),
-    /reading go.mod for plugin "manifest-context"/,
-  );
-  const anotherCaller = SourcePluginWorkspace.createGoModReader(
-    go,
-    "another-plugin",
-    env,
-    readers,
-  );
-  assert.throws(
-    () => anotherCaller.read(second),
-    /reading go.mod for plugin "another-plugin"/,
-  );
-  fs.writeFileSync(manifest, original);
-  assert.equal(reader.read(second), parsed);
-  assert.equal(
-    anotherCaller.read(second),
-    parsed,
-    "caller views share repaired syntax",
-  );
-  // Literal unequal bytes can decode to equal text and Go JSON. That does not
-  // satisfy the reader's exact-byte sharing contract.
-  const validEncoding = Buffer.from(
-    original.replace("example.com/plugin", "example.com/\ufffd"),
-  );
-  const replacementOffset = validEncoding.indexOf(Buffer.from("\ufffd"));
-  assert.ok(replacementOffset >= 0);
-  const invalidEncoding = Buffer.concat([
-    validEncoding.subarray(0, replacementOffset),
-    Buffer.from([0xff]),
-    validEncoding.subarray(replacementOffset + 3),
-  ]);
-  assert.notDeepEqual(invalidEncoding, validEncoding);
-  assert.equal(
-    invalidEncoding.toString("utf8"),
-    validEncoding.toString("utf8"),
-  );
-  fs.writeFileSync(manifest, validEncoding);
-  const validRecord = reader.read(second);
-  assert.equal(validRecord.modulePath, "example.com/\ufffd");
-  fs.writeFileSync(manifest, invalidEncoding);
-  const invalidRecord = reader.read(second);
-  assert.notEqual(
-    invalidRecord,
-    validRecord,
-    "different bytes cannot share syntax",
-  );
-  assert.deepEqual(
-    invalidRecord,
-    validRecord,
-    "Go still owns syntax and JSON encoding",
-  );
-  fs.writeFileSync(manifest, original);
-  assert.equal(reader.read(second), parsed);
-  // Fixed variable strings do not freeze the actual GOENV file. A fresh Go
-  // command rejects this authored invalid selection, so a warm reader must too.
-  fs.writeFileSync(environmentFile, "GOTOOLCHAIN=invalid-native-selection\n");
-  assert.throws(() => reader.read(first), /invalid GOTOOLCHAIN/);
-  fs.writeFileSync(environmentFile, "");
-  const repairedEnvironment = reader.read(first);
-  assert.notEqual(
-    repairedEnvironment,
-    parsed,
-    "environment movement discards old syntax authority",
-  );
-  assert.deepEqual(repairedEnvironment, parsed);
-  const separate = SourcePluginWorkspace.createGoModReader(
-    go,
-    "another-load",
-    env,
-  ).read(first);
-  assert.notEqual(separate, repairedEnvironment);
-  assert.notEqual(
-    separate,
-    parsed,
-    "a new tool/load context acquires its own Go observation",
-  );
-  assert.deepEqual(separate, parsed);
+  tool.run(() => {
+    const readers = new Map<string, SourcePluginWorkspace.GoModReader>();
+    assert.deepEqual(
+      pluginModuleReplaceDirectories(first, env, go, undefined, readers),
+      [],
+    );
+    const early = readers.get(go);
+    assert.ok(early !== undefined);
+    const watched = early.read(first);
+    const reader = SourcePluginWorkspace.createGoModReader(
+      go,
+      "manifest-context",
+      env,
+      readers,
+    );
+    const original = fs.readFileSync(path.join(first, "go.mod"), "utf8");
+    const parsed = reader.read(first);
+    assert.equal(
+      parsed,
+      watched,
+      "initial watch syntax is shared with later source queries",
+    );
+    assert.equal(parsed.modulePath, "example.com/plugin");
+    assert.equal(
+      reader.read(second),
+      parsed,
+      "identical materialized bytes share one actual Go parse",
+    );
+    const manifest = path.join(second, "go.mod");
+    fs.writeFileSync(
+      manifest,
+      original.replace("example.com/plugin", "example.com/changed"),
+    );
+    const changed = reader.read(second);
+    assert.notEqual(changed, parsed);
+    assert.equal(changed.modulePath, "example.com/changed");
+    fs.unlinkSync(manifest);
+    assert.equal(reader.read(second).modulePath, null);
+    fs.writeFileSync(manifest, "this is not a Go module directive\n");
+    assert.throws(
+      () => reader.read(second),
+      /reading go.mod for plugin "manifest-context"/,
+    );
+    const anotherCaller = SourcePluginWorkspace.createGoModReader(
+      go,
+      "another-plugin",
+      env,
+      readers,
+    );
+    assert.throws(
+      () => anotherCaller.read(second),
+      /reading go.mod for plugin "another-plugin"/,
+    );
+    fs.writeFileSync(manifest, original);
+    assert.equal(reader.read(second), parsed);
+    assert.equal(
+      anotherCaller.read(second),
+      parsed,
+      "caller views share repaired syntax",
+    );
+    // Literal unequal bytes can decode to equal text and Go JSON. That does not
+    // satisfy the reader's exact-byte sharing contract.
+    const validEncoding = Buffer.from(
+      original.replace("example.com/plugin", "example.com/\ufffd"),
+    );
+    const replacementOffset = validEncoding.indexOf(Buffer.from("\ufffd"));
+    assert.ok(replacementOffset >= 0);
+    const invalidEncoding = Buffer.concat([
+      validEncoding.subarray(0, replacementOffset),
+      Buffer.from([0xff]),
+      validEncoding.subarray(replacementOffset + 3),
+    ]);
+    assert.notDeepEqual(invalidEncoding, validEncoding);
+    assert.equal(
+      invalidEncoding.toString("utf8"),
+      validEncoding.toString("utf8"),
+    );
+    fs.writeFileSync(manifest, validEncoding);
+    const validRecord = reader.read(second);
+    assert.equal(validRecord.modulePath, "example.com/\ufffd");
+    fs.writeFileSync(manifest, invalidEncoding);
+    const invalidRecord = reader.read(second);
+    assert.notEqual(
+      invalidRecord,
+      validRecord,
+      "different bytes cannot share syntax",
+    );
+    assert.deepEqual(
+      invalidRecord,
+      validRecord,
+      "Go still owns syntax and JSON encoding",
+    );
+    fs.writeFileSync(manifest, original);
+    assert.equal(reader.read(second), parsed);
+    // Fixed variable strings do not freeze the actual GOENV file. A fresh Go
+    // command rejects this authored invalid selection, so a warm reader must too.
+    fs.writeFileSync(environmentFile, "GOTOOLCHAIN=invalid-native-selection\n");
+    assert.throws(() => reader.read(first), /invalid GOTOOLCHAIN/);
+    fs.writeFileSync(environmentFile, "");
+    const repairedEnvironment = reader.read(first);
+    assert.notEqual(
+      repairedEnvironment,
+      parsed,
+      "environment movement discards old syntax authority",
+    );
+    assert.deepEqual(repairedEnvironment, parsed);
+    const separate = SourcePluginWorkspace.createGoModReader(
+      go,
+      "another-load",
+      env,
+    ).read(first);
+    assert.notEqual(separate, repairedEnvironment);
+    assert.notEqual(
+      separate,
+      parsed,
+      "a new tool/load context acquires its own Go observation",
+    );
+    assert.deepEqual(separate, parsed);
+  });
   const missingTool = path.join(root, "absent-go.exe");
   const failures: unknown[] = [];
   try {
+    const error = Object.assign(new Error("spawnSync ENOENT"), {
+      code: "ENOENT",
+    });
     assert.throws(
       () =>
-        SourcePluginWorkspace.createGoModReader(
-          missingTool,
-          "missing-tool-context",
-          env,
-        ).read(first),
+        answerCommands(
+          () => ({ error }),
+          () =>
+            SourcePluginWorkspace.createGoModReader(
+              missingTool,
+              "missing-tool-context",
+              env,
+            ).read(first),
+        ),
       /building plugin "missing-tool-context".*Go toolchain was not found/,
     );
   } catch (cause) {
-    failures.push(new Error("actual missing native tool", { cause }));
+    failures.push(new Error("missing native tool", { cause }));
   }
   for (const output of ["null", "[]", "42", '"text"', "{broken", "{}"]) {
     try {

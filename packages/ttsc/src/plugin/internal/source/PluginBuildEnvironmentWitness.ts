@@ -281,7 +281,13 @@ export namespace PluginBuildEnvironmentWitness {
    * input disagree, their combined reading has no proof for that input. A
    * refusal stays in force across subsequent reads.
    *
-   * @evidence contracts/common.md#principled-implementation New observations extend the caller's proof. Conflicting or refused observations leave proof of the combined reading unavailable.
+   * Two states that differ in nothing but the change time keep the older one.
+   * It holds no more, so the combination is as unproved as a refused one, but
+   * {@link renew} can still settle it by the content. Which one is older is read
+   * from the change times, so this assumes a clock that was not set back
+   * between the two observations.
+   *
+   * @evidence contracts/common.md#principled-implementation New observations extend the caller's proof. Conflicting or refused observations leave proof of the combined reading unavailable; a moved change time alone leaves the state a later reading of the content is compared with.
    * @evidence contracts/common.md#clear-and-simple-design The witness owner interprets the refusal sentinel when composing readings.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An earlier positive stat cannot hide a nested refusal, and a later positive stat cannot recover it.
    * @evidence contracts/common.md#meaningful-documentation Describes how repeated observations and explicit refusal affect combined proof.
@@ -295,7 +301,10 @@ export namespace PluginBuildEnvironmentWitness {
     for (const [key, observed] of source) {
       const previous = target.get(key);
       if (previous === undefined) target.set(key, observed);
-      else if (previous !== observed) refuse(target, key);
+      else if (previous === observed) continue;
+      else if (!differsInChangeTime(previous, observed)) refuse(target, key);
+      else if (changeTime(observed) < changeTime(previous))
+        target.set(key, observed);
     }
   }
 
@@ -386,7 +395,9 @@ export namespace PluginBuildEnvironmentWitness {
    * preparation and build epochs in that trace; it does not change validation
    * or authorize publication. A supplied native observation map belongs to one
    * synchronous batch only; never reuse it after an await, delivery,
-   * environment mutation or publication boundary.
+   * environment mutation or publication boundary. `host` carries the ambient
+   * variables and the platform whose naming rule finds them, by default those
+   * of this process.
    *
    * @evidence contracts/common.md#principled-implementation Universal comparison requires every dependency to match its pre-read signature and immediately rejects a refused or changed path.
    * @evidence contracts/common.md#clear-and-simple-design Validation uses the same signature helper as capture, keeping identity and timestamp policy in one place.
@@ -403,6 +414,7 @@ export namespace PluginBuildEnvironmentWitness {
     observation?: string,
     currentReadings?: Map<string, string>,
     references?: ReadonlyMap<bigint, bigint>,
+    host: Pick<NodeJS.Process, "env" | "platform"> = process,
   ): boolean {
     let observed = 0;
     for (const [file, recorded] of witness) {
@@ -420,9 +432,10 @@ export namespace PluginBuildEnvironmentWitness {
         return false;
       let current = currentReadings?.get(file);
       if (current === undefined) {
-        current = currentSignature(file);
+        current = currentSignature(file, host);
         currentReadings?.set(file, current);
         ++observed;
+        ++nativeObservations;
       }
       if (current !== recorded) {
         E2ETrace.capabilityResolution(
@@ -446,10 +459,106 @@ export namespace PluginBuildEnvironmentWitness {
   }
 
   /**
+   * How many native observations every {@link holds} of this process has taken.
+   * A synchronous batch that shares its readings leaves the count alone, which
+   * is how a case proves the sharing without timing it.
+   *
+   * @evidence contracts/common.md#principled-implementation The check that takes an observation counts it; a shared reading is not counted.
+   * @evidence contracts/common.md#clear-and-simple-design One number answers whether a check asked the file system.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The count decides nothing in the product.
+   * @evidence contracts/common.md#meaningful-documentation The comment names what is counted and who reads it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation An integer has no platform behavior.
+   * @evidence contracts/performance.md#efficient-algorithms One increment beside a native query.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The count authorizes no reuse.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One number per process.
+   */
+  export function observations(): number {
+    return nativeObservations;
+  }
+
+  let nativeObservations = 0;
+
+  /**
+   * Carry records over files of which nothing but the change time moved.
+   *
+   * A new hard link moves the change time of a file and leaves its bytes as
+   * they are. pnpm links every installation of a package to one file of its
+   * store, so an installation elsewhere moves the Go toolchain a build is
+   * running with. `reread` takes the reading again, which judges the moved
+   * files by their content, and returns its witness when it equals the first
+   * one. The records then hold the state that reading saw. Every other
+   * difference, a refused row and a moved file the new reading does not cover
+   * leave the records as they are.
+   *
+   * An edit that was taken back, with the modification time restored, looks the
+   * same as a link and is accepted too, since the content is again the one the
+   * reading had. A caller that has to know of it asks {@link holds}.
+   *
+   * One equal reading decides. The records state the files as that reading
+   * found them, so a link that lands meanwhile does not take it back, and
+   * neither does it hide a later edit: the records no longer hold, and the next
+   * check compares the content again.
+   *
+   * @param records The witness of the reading and its projections.
+   * @param reread Takes the reading again and returns its witness, or
+   *   `undefined` when it differs from the first one.
+   * @returns Whether the records now state the new reading.
+   * @evidence contracts/common.md#principled-implementation Identity, mode, size and modification time are still the recorded ones and an equal reading of the content covers each moved file, so the recorded reading describes the present files.
+   * @evidence contracts/common.md#clear-and-simple-design The witness decides which difference a content comparison may settle; the reader the caller names compares the content.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A moved change time is never ignored: without an equal reading of that file nothing is carried over.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the cause, the refusals and the one edit it cannot tell from a link.
+   * @evidence contracts/portability.md#os-neutral-implementation The rule compares native metadata fields. It also covers Windows, which moves the change time of a new executable when it first runs.
+   * @evidence contracts/performance.md#efficient-algorithms One observation per recorded key, ended by the first difference no reading can settle, and one reading.
+   * @evidence contracts/performance.md#reuse-equivalent-work The reading's own records answer for every file that did not move.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the records; a carried row replaces the one it had.
+   */
+  export function renew(
+    records: readonly Record[],
+    reread: () => Record | undefined,
+  ): boolean {
+    const moved = new Set<string>();
+    for (const record of records)
+      for (const [key, recorded] of record) {
+        if (key === TOOLCHAIN_PROBE || moved.has(key)) continue;
+        const current = currentSignature(key);
+        if (current === recorded) continue;
+        if (!differsInChangeTime(recorded, current)) return false;
+        moved.add(key);
+      }
+    if (moved.size === 0) return true;
+    const reading = reread();
+    if (reading === undefined) return false;
+    const carried: [Record, string, string][] = [];
+    for (const record of records)
+      for (const key of moved) {
+        const recorded = record.get(key);
+        if (recorded === undefined) continue;
+        const signature = reading.get(key);
+        if (recorded === signature) continue;
+        if (
+          signature === undefined ||
+          !differsInChangeTime(recorded, signature)
+        )
+          return false;
+        carried.push([record, key, signature]);
+        // The clock tick of the new link can still be open.
+        const content = reading.get(CONTENT_PREFIX + key);
+        if (content !== undefined)
+          carried.push([record, CONTENT_PREFIX + key, content]);
+      }
+    for (const [record, key, signature] of carried) record.set(key, signature);
+    return true;
+  }
+
+  /**
    * Distinguish a moved native observation from a refused or unproved read. A
    * refusal still cannot authorize reuse.
    *
-   * @evidence contracts/common.md#principled-implementation A changed previously observed signature signals drift. Probe and refusal markers do not claim a native state.
+   * A change time that moved alone is no change here, since a hard link made
+   * elsewhere moves it. The witness still does not hold, so {@link holds}
+   * refuses its reuse and {@link renew} compares the content.
+   *
+   * @evidence contracts/common.md#principled-implementation Any other difference from a previously observed signature signals drift. Probe and refusal markers do not claim a native state, and a moved change time alone leaves the question to the content.
    * @evidence contracts/common.md#clear-and-simple-design Reuses the validation owner's current native signatures.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unchanged result here does not qualify a witness for reuse.
    * @evidence contracts/common.md#meaningful-documentation Distinguishes evidence movement from missing authority.
@@ -459,13 +568,12 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no observations or handles.
    */
   export function hasChanged(witness: Record): boolean {
-    for (const [key, recorded] of witness)
-      if (
-        key !== TOOLCHAIN_PROBE &&
-        recorded !== UNWITNESSABLE &&
-        currentSignature(key) !== recorded
-      )
+    for (const [key, recorded] of witness) {
+      if (key === TOOLCHAIN_PROBE || recorded === UNWITNESSABLE) continue;
+      const current = currentSignature(key);
+      if (current !== recorded && !differsInChangeTime(recorded, current))
         return true;
+    }
     return false;
   }
 
@@ -579,7 +687,10 @@ export namespace PluginBuildEnvironmentWitness {
     return digest;
   }
 
-  function currentSignature(file: string): string {
+  function currentSignature(
+    file: string,
+    host: Pick<NodeJS.Process, "env" | "platform"> = process,
+  ): string {
     if (file.startsWith(CONTENT_PREFIX)) {
       try {
         return executableDigest(file.slice(CONTENT_PREFIX.length));
@@ -588,7 +699,7 @@ export namespace PluginBuildEnvironmentWitness {
       }
     }
     if (file.startsWith(ENVIRONMENT_PREFIX))
-      return environmentSignature(file.slice(ENVIRONMENT_PREFIX.length));
+      return environmentSignature(file.slice(ENVIRONMENT_PREFIX.length), host);
     if (file.startsWith(LINK_PREFIX))
       return linkSignature(file.slice(LINK_PREFIX.length));
     if (file.startsWith(DIRECTORY_PREFIX))
@@ -605,15 +716,18 @@ export namespace PluginBuildEnvironmentWitness {
   const ENVIRONMENT_PREFIX = "\0environment:";
   const TOOLCHAIN_PROBE = "\0requires-toolchain-probe";
 
-  function environmentSignature(name: string): string {
+  function environmentSignature(
+    name: string,
+    host: Pick<NodeJS.Process, "env" | "platform">,
+  ): string {
     const actualName =
-      process.platform === "win32"
-        ? Object.keys(process.env).find(
+      host.platform === "win32"
+        ? Object.keys(host.env).find(
             (key) => key.toLowerCase() === name.toLowerCase(),
           )
         : name;
     return JSON.stringify([
-      actualName === undefined ? null : (process.env[actualName] ?? null),
+      actualName === undefined ? null : (host.env[actualName] ?? null),
     ]);
   }
 
@@ -667,6 +781,24 @@ export namespace PluginBuildEnvironmentWitness {
       return "missing";
     }
   }
+
+  /** Whether two states of a file differ in nothing but the change time. */
+  function differsInChangeTime(left: string, right: string): boolean {
+    const known = CHANGE_TIME.exec(left);
+    return (
+      known !== null &&
+      left !== right &&
+      known[1] === CHANGE_TIME.exec(right)?.[1]
+    );
+  }
+
+  /** The change time of a state {@link differsInChangeTime} accepted. */
+  function changeTime(state: string): bigint {
+    return BigInt(CHANGE_TIME.exec(state)![2]!);
+  }
+
+  /** A `signature`: everything before its change time, and the change time. */
+  const CHANGE_TIME = /^(-?\d+(?::-?\d+){4}):(-?\d+)$/;
 
   /**
    * The metadata a replacement moves: identity, mode, size, and modification

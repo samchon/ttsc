@@ -28,8 +28,11 @@ import (
 // preferred shape compares equal and emits nothing.
 type formatArrowParens struct{ optionsRule }
 
+// formatArrowParensOptions holds the preference and the effective `semi`
+// setting, which decides how a statement may begin with a parenthesis.
 type formatArrowParensOptions struct {
   Prefer string `json:"prefer"`
+  Semi   *bool  `json:"semi"`
 }
 
 var formatArrowParensOptionsCache = newJSONOptionsCache[formatArrowParensOptions](nil)
@@ -49,7 +52,7 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
   if arrow == nil || arrow.Parameters == nil {
     return
   }
-  params := arrow.Parameters.Nodes
+  params := authoredNodes(arrow.Parameters.Nodes)
   if len(params) != 1 || params[0] == nil {
     return
   }
@@ -60,11 +63,12 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
   // A type-parameter list (`<T>(x) => …`) forces the parameter parens in
   // both modes (a bare `<T>x =>` is not valid), so leave such an arrow
   // alone, its parens are mandatory, not stylistic.
-  if arrow.TypeParameters != nil && len(arrow.TypeParameters.Nodes) > 0 {
+  if arrow.TypeParameters != nil && len(authoredNodes(arrow.TypeParameters.Nodes)) > 0 {
     return
   }
-  // A return-type annotation (`(x): T => …`) also requires the parens.
-  if arrow.Type != nil {
+  // A return-type annotation (`(x): T => …`) also requires the parens. A type
+  // that `@returns` declares is not one.
+  if arrow.Type != nil && !isJSDocGraft(arrow.Type) {
     return
   }
 
@@ -81,47 +85,52 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  // A comment in the parameter region makes the whitespace-only scans an
-  // insufficient ownership test for a repair. Abstain before those scans:
-  // removing the enclosing span could delete a comment. Prettier's parameter
-  // and dangling-comment checks likewise prevent parenthesis omission, not
-  // all formatting changes to the arrow.
+  // Removing the enclosing span could delete a comment in it. Prettier's
+  // parameter and dangling-comment checks likewise prevent parenthesis
+  // omission, not all formatting changes to the arrow.
   if arrowParamRegionHasComment(src, param.Pos(), nameStart, nameEnd) {
     return
   }
 
-  // Is the parameter already wrapped in `(` … `)`? Scan over whitespace on
-  // each side; the sole parameter of an arrow is delimited by the
-  // parameter-list parens when present. The forward scan starts at the
-  // parameter *list*'s end, not the name's: the list span covers a legal
-  // trailing comma (`(x,)` — that is how the AST records HasTrailingComma),
-  // so a trailing-comma list is classified as wrapped instead of the `,`
-  // byte aborting the scan and mis-reporting a bare name.
-  openParen := scanBackForByte(src, nameStart, '(')
-  closeParen := scanForwardForByte(src, arrow.Parameters.End(), ')')
-  wrapped := openParen >= 0 && closeParen >= 0
+  // The `)` tells whether the parameter is wrapped, since the `(` before the
+  // one of `f(x => x)` belongs to the call. The search starts at the end of the
+  // list and not of the name, because the list covers a trailing comma. A node
+  // starts where the token before it ends, so the `(` stands right before the
+  // parameter.
+  closeParen := findTokenAfter(src, arrow.Parameters.End(), ')')
+  wrapped := closeParen >= 0
+  openParen := param.Pos() - 1
 
   switch prefer {
   case "avoid":
     if !wrapped {
       return // already bare
     }
-    // Replace `( … name … )` with just the name.
+    // Replace `( … name … )` with just the name, apart from a keyword that
+    // touches the parenthesis (`async(x) => x`).
+    name := src[nameStart:nameEnd]
+    if openParen > 0 && isBraceContinuationIdentifierByte(src[openParen-1]) {
+      name = " " + name
+    }
     ctx.ReportRangeFix(
       openParen,
       closeParen+1,
       "Single-parameter arrow should omit parentheses.",
-      TextEdit{Pos: openParen, End: closeParen + 1, Text: src[nameStart:nameEnd]},
+      TextEdit{Pos: openParen, End: closeParen + 1, Text: name},
     )
   default: // always
     if wrapped {
       return // already parenthesized
     }
+    open := leadingParenthesis(src, node, nameStart, opts.Semi == nil || *opts.Semi)
+    if open == "" {
+      return
+    }
     ctx.ReportRangeFix(
       nameStart,
       nameEnd,
       "Single-parameter arrow should keep parentheses.",
-      TextEdit{Pos: nameStart, End: nameEnd, Text: "(" + src[nameStart:nameEnd] + ")"},
+      TextEdit{Pos: nameStart, End: nameEnd, Text: open + src[nameStart:nameEnd] + ")"},
     )
   }
 }
@@ -130,14 +139,16 @@ func (formatArrowParens) Check(ctx *Context, node *shimast.Node) {
 // parameter: no rest `...`, no optional `?`, no type annotation, no default,
 // no modifier (a parameter property), and an identifier name. Only such a
 // parameter is eligible for arrow-paren normalization; every richer shape
-// keeps its parentheses in both Prettier modes.
+// keeps its parentheses in both Prettier modes. The type and the optionality
+// `@param` declares are not part of the parameter's own text.
 func isBareIdentifierParam(param *shimast.Node) bool {
   decl := param.AsParameterDeclaration()
   if decl == nil {
     return false
   }
-  if decl.DotDotDotToken != nil || decl.QuestionToken != nil ||
-    decl.Type != nil || decl.Initializer != nil {
+  if decl.DotDotDotToken != nil || decl.Initializer != nil ||
+    decl.QuestionToken != nil && !isJSDocGraft(decl.QuestionToken) ||
+    decl.Type != nil && !isJSDocGraft(decl.Type) {
     return false
   }
   if mods := param.Modifiers(); mods != nil && len(mods.Nodes) > 0 {
@@ -147,78 +158,24 @@ func isBareIdentifierParam(param *shimast.Node) bool {
   return name != nil && name.Kind == shimast.KindIdentifier
 }
 
-// scanBackForByte returns the offset of the nearest `target` byte at or
-// before `from`-1, scanning over whitespace only; -1 if a non-whitespace,
-// non-target byte is reached first.
-func scanBackForByte(src string, from int, target byte) int {
-  for i := from - 1; i >= 0; i-- {
-    c := src[i]
-    if c == target {
-      return i
-    }
-    if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-      return -1
-    }
-  }
-  return -1
-}
-
-// scanForwardForByte returns the offset of the nearest `target` byte at or
-// after `from`, scanning over whitespace only; -1 if a non-whitespace,
-// non-target byte is reached first.
-func scanForwardForByte(src string, from int, target byte) int {
-  for i := from; i < len(src); i++ {
-    c := src[i]
-    if c == target {
-      return i
-    }
-    if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-      return -1
-    }
-  }
-  return -1
-}
-
-// arrowParamRegionHasComment reports whether a `//` or `/*` comment sits in the
-// single parameter's region — its leading trivia (`[paramPos, nameStart)`) or
-// the trailing trivia after the name up to the first real token (`)` or `=>`).
-// The byte scan is safe here because a bare-identifier parameter region holds
-// only comments, whitespace, the identifier, and parentheses (no strings:
-// typed/defaulted params are already excluded by isBareIdentifierParam).
+// arrowParamRegionHasComment reports whether a comment stands before the name
+// of the single parameter or between it and `=>`, beside the comma and the
+// parenthesis there. Prettier keeps the parentheses for a comment behind them
+// too (`(x) /* c */ => x`).
 func arrowParamRegionHasComment(src string, paramPos, nameStart, nameEnd int) bool {
-  for i := paramPos; i+1 < nameStart && i+1 < len(src); i++ {
-    if src[i] == '/' && (src[i+1] == '*' || src[i+1] == '/') {
+  if gapHasComment(src, paramPos, nameStart) {
+    return true
+  }
+  for pos := nameEnd; ; pos++ {
+    next := shimscanner.SkipTrivia(src, pos)
+    if gapHasComment(src, pos, next) {
       return true
     }
+    if next >= len(src) || src[next] != ',' && src[next] != ')' {
+      return false
+    }
+    pos = next
   }
-  // Trailing trivia after the identifier, up to `=>`. Tolerate one closing
-  // paren so a comment between `)` and `=>` (`(x) /* c */ => x`) — which in
-  // "avoid" mode is deliberately retained by this rule — is also detected.
-  // Prettier retains parens when that comment is attached as dangling.
-  // Likewise tolerate one trailing comma before the paren so a
-  // comment on either side of it (`(x /* c */,) => x`, `(x, /* c */) => x`) —
-  // which the "avoid" deletion would destroy — is also detected.
-  sawComma := false
-  sawParen := false
-  for i := nameEnd; i+1 < len(src); i++ {
-    c := src[i]
-    if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
-      continue
-    }
-    if c == '/' && (src[i+1] == '*' || src[i+1] == '/') {
-      return true
-    }
-    if c == ',' && !sawComma && !sawParen {
-      sawComma = true
-      continue
-    }
-    if c == ')' && !sawParen {
-      sawParen = true
-      continue
-    }
-    break
-  }
-  return false
 }
 
 func init() {

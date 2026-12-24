@@ -1,0 +1,115 @@
+package linthost
+
+import (
+  "reflect"
+  "strings"
+  "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
+
+// TestHookRulesFollowTheScopeAndThePathOfACall verifies the React and TanStack
+// Query rules ask where a name is declared and whether a call always runs.
+//
+// The rules once guessed both. A list of global names decided what a render can
+// change, so `fetch`, a ref or a module constant became a missing dependency. A
+// hook in the condition of an `if` counted as conditional, `a && useB()` not.
+//
+//  1. Compare the dependencies named in the message with those a render changes.
+//  2. Compare the reported text of the other rules, in order.
+//
+// @evidence contracts/testing.md#behavioral-verification The engine runs each registered rule on parsed TSX and returns its findings.
+// @evidence contracts/testing.md#independent-expectations ECMAScript scoping and the values React documents as stable decide each authored row.
+// @evidence contracts/testing.md#distinguishing-cases Each stable, foreign or shadowed name stands beside a changing one, and each always evaluated position beside a skipped one.
+// @evidence contracts/testing.md#execution-ownership Every row parses one text in the lint Go process without a Program or a React installation.
+func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
+  run := func(rule, source string) []*Finding {
+    t.Helper()
+    engine, err := newRuleSnapshotEngine(rule, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    return engine.Run([]*shimast.SourceFile{parseTSXFile(t, "/virtual/test.tsx", source)}, nil)
+  }
+
+  for _, row := range []struct{ source, missing string }{
+    {"function C(p) { const [s] = useState(0); useEffect(() => { s; p; }, []); }", `"p", "s"`},
+    {"function C() { const r = useRef(0); const [, setS] = useState(0); const [, d] = useReducer(f, 0); useEffect(() => { r.current = 1; setS(1); d(); }, []); }", ""},
+    {"import i from 'm'; const L = 1; function g() {} function C() { const k = 'a'; useEffect(() => { L; g(); i; k; fetch(L); window.x; }, []); }", ""},
+    {"function C({ setValue, items: [a] }) { useEffect(() => { setValue(a); }, []); }", `"a", "setValue"`},
+    {"function C(p) { useEffect(() => { const q = 1; f((z) => p + q + z); }, []); }", `"p"`},
+    {"function C(p) { useEffect(() => { f({ p: 1 }, q.p); let t: typeof p; p: for (;;) { break p; } }, []); }", ""},
+    {"function C(p) { useEffect(() => { f({ p }); }, []); }", `"p"`},
+    {"function C(p) { const f = () => r.current; const r = useRef(0); const g = () => p; function h() { h(); } useEffect(() => { f(); g(); h(); }, []); }", `"g"`},
+    {"function C(p) { function a() { b(); p; } function b() { a(); } useEffect(() => { a(); b(); }, []); }", `"a", "b"`},
+    {"function C() { function a() { b(); } function b() { a(); } useEffect(() => { a(); b(); }, []); }", ""},
+    {"function C() { const [a, b] = useTransition(); const [c, d] = useActionState(f, 0); const e = useEffectEvent(() => {}); useEffect(() => { a; b(); c; d(); e(); }, []); }", `"a", "c"`},
+    {"function C(p) { const { current } = useRef(p); useEffect(() => { current; }, []); }", `"current"`},
+    {"function C() { const run = useCallback(() => run(), []); }", ""},
+    {"function make(o) { return function C() { useEffect(() => { o; }, []); }; }", ""},
+    {"function C(p) { useEffect((p) => { p; { let p = 1; p; } }, []); }", ""},
+    {"function C(p, q) { useEffect(() => { p.a; q; }, [p!.a, (q)]); }", ""},
+    {"function C() { let n = 1; const x = /a/; useEffect(() => { n; x; }, []); }", `"n", "x"`},
+    {"function C(p) { const T = p.t; const div = p.d; return useMemo(() => <T><div /></T>, []); }", `"T"`},
+    {"useEffect(() => { a; }, []);", ""},
+  } {
+    var got, want []string
+    for _, finding := range run("react/exhaustive-deps", row.source) {
+      got = append(got, finding.Message)
+    }
+    if row.missing != "" {
+      want = []string{"React Hook has missing dependencies: " + row.missing + "."}
+    }
+    if !reflect.DeepEqual(got, want) {
+      t.Errorf("react/exhaustive-deps on %q says %q, want %q", row.source, got, want)
+    }
+  }
+
+  query := "import { useQuery } from '@tanstack/react-query'; "
+  for _, row := range []struct {
+    rule, source string
+    want         []string
+  }{
+    {"tanstack-query/exhaustive-deps", query + "const L = 1; function C(id) { useQuery({ queryKey: ['a'], queryFn: ({ signal }) => fetch(L, { signal, headers: { id: 1 } }).then((r) => r.json()) }); }", nil},
+    {"tanstack-query/exhaustive-deps", query + "function C(b, a) { useQuery({ queryKey: [], queryFn: () => f(b, a, b) }); }", []string{"b", "a"}},
+    {"tanstack-query/exhaustive-deps", query + "function C(o, id) { useQuery({ queryKey: [o.id], queryFn: () => f(o, { id }) }); }", []string{"id"}},
+    {"tanstack-query/exhaustive-deps", query + "function C(o) { useQuery({ queryKey: [o.id], queryFn: function g(o) { return g(o); } }); }", nil},
+
+    {"react/rules-of-hooks", "function C() { if (useA()) {} useB() ? 1 : 2; switch (useC()) {} for (let i = useD(); ; ) {} for (const x of useE()) {} useF() && a; useG()?.b; }", nil},
+    {"react/rules-of-hooks", "function C() { if (a) useA(); a ? useB() : 1; a && useC(); a || useD(); a ?? useE(); b ??= useF(); const { c = useG() } = d; a?.b(useH()); while (useI()) {} for (; useJ(); ) {} }", []string{"useA()", "useB()", "useC()", "useD()", "useE()", "useF()", "useG()", "useH()", "useI()", "useJ()"}},
+    {"react/rules-of-hooks", "function C() { switch (a) { case 1: useA(); default: useB(); } do { useC(); } while (a); for (const x of a) { useD(); } for (const x in a) { useE(); } try {} catch { useF(); } }", []string{"useA()", "useB()", "useC()", "useD()", "useE()", "useF()"}},
+    {"react/rules-of-hooks", "function C() { for (const x of a) { if (x) return; } useA(); }", []string{"useA()"}},
+    {"react/rules-of-hooks", "function C() { try { return f(); } catch {} useA(); }", []string{"useA()"}},
+    {"react/rules-of-hooks", "function C() { switch (a) { case 1: return; } useA(); }", []string{"useA()"}},
+    {"react/rules-of-hooks", "function C() { const o = { a() { return 1; }, get b() { return 2; } }; class D { c() { return 3; } } f(() => { return 4; }); useA(); return 5; }", nil},
+    {"react/rules-of-hooks", "const c = memo(() => { useA(); return null; }); React.forwardRef(function (p, r) { useB(); return null; });", nil},
+    {"react/rules-of-hooks", "f(() => { useA(); }); memo(a, () => { useB(); });", []string{"useA()", "useB()"}},
+
+    {"react/set-state-in-render", "function C() { const [, setA] = useState(0); const [b, setB] = useReducer(f, 0); setA(1); setB(2); }", []string{"setA(1)", "setB(2)"}},
+    {"react/set-state-in-render", "function C() { const [run] = useState(f); const [{ a, b }] = useState(g); run(1); b(2); }", nil},
+    {"react/set-state-in-render", "function C(v) { const [p, setP] = useState(v); if (p !== v) setP(v); p && setP(1); if (v) return; setP(2); }", nil},
+    {"react/set-state-in-render", "function C() { const [, setA] = useState(0); f((setA) => setA(1)); { const setA = g; setA(3); } setA!(4); }", []string{"setA!(4)"}},
+    {"react/set-state-in-effect", "function C() { const [, setA] = useState(0); useEffect(() => { if (a) setA(1); f(() => setA(2)); { const setA = h; setA(3); } }); useMemo(() => { setA(4); }); }", []string{"setA(1)"}},
+    {"react/immutability", "function C({ a, b: { c }, ...d }) { a.x = 1; c.x = 2; d.e.x = 3; b.x = 4; [1].map((a) => { a.x = 5; }); }", []string{"a.x = 1", "c.x = 2", "d.e.x = 3"}},
+    {"react/immutability", "function useA(ref) { ref.current = 1; } function C({ inputRef, ...p }) { inputRef.current.x = 1; p.aRef.current = 2; p.current = 3; p.ref = 4; p['bRef'].current = 5; }", []string{"p.current = 3", "p.ref = 4"}},
+    {"react/refs", "function C() { const r = useRef(null), s = useRef(null); if (r.current === null) r.current = f(); if (null != s.current) {} else { s.current = 1; } }", nil},
+    {"react/refs", "function C() { const r = useRef(null), s = useRef(null); if (r.current == undefined) { r.current = 1; (r.current) = 2; s.current = 3; r.current.x = 4; r.current += 5; } }", []string{"r.current", "s.current", "r.current", "r.current"}},
+    {"react/refs", "function C() { const r = useRef(null); if (!r.current) r.current = 1; if (r.current === 0) {} if (r.current === null && a) {} const e = r.current === null; while (r.current === null) {} if (-r.current) r.current = 2; }", []string{"r.current", "r.current", "r.current", "r.current", "r.current", "r.current", "r.current"}},
+    {"react/immutability", "function C(p) { const [{ x }, setX] = useState(f); const s = useState(g); x.y = 1; s.a = 2; p.b++; --p.c; setX.d = 3; }", []string{"x.y = 1", "s.a = 2", "p.b++", "--p.c"}},
+    {"react/refs", "function C() { const r = useRef(0); (r as any).current; r!.current = 1; f(() => r.current); q.current; }", []string{"(r as any).current", "r!.current"}},
+    {"react/use-memo", "function C() { useMemo(() => { f({ a() { return 1; } }); }, []); useMemo(() => { return 1; }, []); useMemo(() => 1, []); }", []string{"() => { f({ a() { return 1; } }); }"}},
+  } {
+    var got []string
+    for _, finding := range run(row.rule, row.source) {
+      got = append(got, row.source[finding.Pos:finding.End])
+    }
+    if !reflect.DeepEqual(got, row.want) {
+      t.Errorf("%s on %q reports %q, want %q", row.rule, row.source, got, row.want)
+    }
+  }
+
+  repeated := query + "function C(b) { useQuery({ queryKey: [], queryFn: () => f(b, b) }); }"
+  if findings := run("tanstack-query/exhaustive-deps", repeated); len(findings) != 1 || findings[0].Pos != strings.Index(repeated, "b, b") {
+    t.Errorf("a dependency read twice has the findings %v, want its first read", findings)
+  }
+}

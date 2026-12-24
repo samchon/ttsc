@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+
+import { isProcessRunning } from "../../../../../../utils/src/isProcessRunning";
 import {
   assert,
   commonJsProject,
@@ -5,13 +8,18 @@ import {
   path,
   spawn,
   ttscBin,
+  workspaceRoot,
 } from "../../../../internal/ttsc/internal/plugin-corpus";
 import { WatchSession } from "../../../../internal/ttsc/internal/watch";
 
 /**
  * Verifies a plugin-free check watch keeps upstream incremental state private
  * to its own session, takes membership from its own compiler run, and that two
- * watches over the same sources never share that state (#1865, #1866).
+ * watches over the same sources never share that state (#1865, #1866). Their
+ * project's compiler declares no commit, so no resident host may stand for it
+ * and it runs again for each save. A third watch emits a project that installs
+ * one: a resident host answers for it (#2601) and rewrites only the output of
+ * the edited file.
  *
  * 1. Start two `ttsc --noEmit --watch` sessions on one plugin-free project whose
  *    source has a type error.
@@ -19,24 +27,44 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  *    sessions settle after each save.
  * 3. Require each session's own build-info directory outside the project, no
  *    listing after the first build, and the error reported again as a cold
- *    `ttsc --noEmit` reports it.
- * 4. Close both and require both directories gone and nothing new in the project.
+ *    `ttsc --noEmit` reports it. Close both and require both directories gone
+ *    and nothing new in the project.
+ * 4. Beside them, break and fix one file of an emitting watch. Require the last
+ *    good output to outlive the error, the other output to keep its time, and
+ *    no build info in the project. Put a folder in the place of an output, then
+ *    take it away and edit the other file: the refused output must be there.
+ *    Require one host for every save, which names the installed version, loads
+ *    no Program again and is gone after close.
  *
- * @evidence contracts/testing.md#behavioral-verification Two real watches must each name a distinct existing private directory holding upstream build info outside the project, start no listing per cycle, report the reintroduced error identically to a cold check, and remove the directories on close; a shared, leaked or project-local state, a per-cycle listing or a changed diagnostic each fails an assertion.
- * @evidence contracts/testing.md#independent-expectations The expected diagnostic is the cold one-shot compiler's own line for the same source, and the expected project contents are the files the test wrote. The launcher idle receipt separates startup reconciliation from the two saves, neither of which may list the project again.
- * @evidence contracts/testing.md#distinguishing-cases Owns the plugin-free analysis lane with concurrent sessions, a failing, passing and failing-again sequence; test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin owns the plugin lanes.
- * @evidence contracts/testing.md#execution-ownership The watch-compiler-incremental-state receipt calls this export; both WatchSessions are joined before the final assertions.
- * @evidence contracts/e2e.md#necessary-boundary Incremental state, membership reporting and temporary-directory ownership cross the real launcher, the installed tsgo and the topology worker; a unit cannot show two processes keeping separate state.
- * @evidence contracts/e2e.md#shared-execution Two sessions share one temporary project for the concurrency case and one cold control run; no plugin cache is involved.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity The temporary project belongs to this test; each session's state directory is asserted removed after close.
+ * @evidence contracts/testing.md#behavioral-verification Two real watches must each name a distinct existing private directory holding upstream build info outside the project, start no listing per cycle, report the reintroduced error identically to a cold check, and remove the directories on close; a shared, leaked or project-local state, a per-cycle listing or a changed diagnostic each fails an assertion. The emitting watch must keep the backdated output of the unedited file and the last good output of the edited one, while its resident host answers every save from the Program it loaded at startup.
+ * @evidence contracts/testing.md#independent-expectations The expected diagnostic is the cold one-shot compiler's own line for the same source, the expected version is the installed manifest's, and the expected project contents are the files the test wrote. The launcher idle receipt separates startup reconciliation from the two saves, neither of which may list the project again.
+ * @evidence contracts/testing.md#distinguishing-cases Owns the plugin-free analysis lane with concurrent sessions, a failing, passing and failing-again sequence, and the plugin-free emit of a changed, broken, fixed and refused file; test_plugin_corpus_check_watch_keeps_resident_checks_beside_a_transform_plugin owns the plugin lanes.
+ * @evidence contracts/testing.md#execution-ownership The watch-compiler-incremental-state receipt calls this export; all three WatchSessions are joined before the final assertions.
+ * @evidence contracts/e2e.md#necessary-boundary Incremental state, membership reporting and temporary-directory ownership cross the real launcher, the installed tsgo and the topology worker; a unit cannot show two processes keeping separate state. Only the built helper beside the installed package can show that both hold one compiler commit.
+ * @evidence contracts/e2e.md#shared-execution Two sessions share one temporary project for the concurrency case and one cold control run; the emitting session runs at the same time over its own project. No plugin cache is involved.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Both temporary projects belong to this test; each session's state directory is asserted removed after close.
  * @evidence contracts/e2e.md#preserved-coverage The idle boundary isolates the original per-save listing assertion. Both sessions, all diagnostics and private-state cleanup remain covered.
  */
 export async function test_ttsc_watch_plugin_free_check_keeps_private_incremental_state(): Promise<void> {
+  const results = await Promise.allSettled([
+    checksKeepPrivateState(),
+    emitsStayIncremental(),
+  ]);
+  const failures = results.flatMap((result) =>
+    result.status === "rejected" ? [result.reason] : [],
+  );
+  if (failures.length === 1) throw failures[0];
+  if (failures.length !== 0)
+    throw new AggregateError(failures, "Both plugin-free watches failed");
+}
+
+async function checksKeepPrivateState(): Promise<void> {
   const failing = "export const value: number = 'text';\n";
   const root = commonJsProject(
     { "src/main.ts": failing, "src/other.ts": "export const other = 1;\n" },
     { compilerOptions: { noEmit: true } },
   );
+  installUndeclaredCompiler(root);
   const source = path.join(root, "src", "main.ts");
   const before = listProject(root);
   const sessions = [0, 1].map(
@@ -109,6 +137,143 @@ export async function test_ttsc_watch_plugin_free_check_keeps_private_incrementa
   for (const directory of directories)
     assert.equal(fs.existsSync(directory), false, directory);
   assert.deepEqual(listProject(root), before);
+}
+
+async function emitsStayIncremental(): Promise<void> {
+  const root = commonJsProject({
+    "src/main.ts": "export const value: number = 1;\n",
+    "src/other.ts": "export const other = 1;\n",
+  });
+  const installed = fs.realpathSync.native(
+    path.join(workspaceRoot, "node_modules", "typescript"),
+  );
+  fs.mkdirSync(path.join(root, "node_modules"));
+  fs.symlinkSync(
+    installed,
+    path.join(root, "node_modules", "typescript"),
+    "junction",
+  );
+  const { version } = JSON.parse(
+    fs.readFileSync(path.join(installed, "package.json"), "utf8"),
+  ) as { version: string };
+  const source = path.join(root, "src", "main.ts");
+  const edited = path.join(root, "dist", "main.js");
+  const untouched = path.join(root, "dist", "other.js");
+  const session = new WatchSession(root, {
+    env: { TTSC_WATCH_DEBUG_INPUTS: "1" },
+  });
+  let startup: CompilerReply[] = [];
+  const save = async (text: string, builds: number): Promise<string> => {
+    fs.writeFileSync(source, text);
+    await session.waitForBuilds(builds);
+    await session.waitForIdle();
+    return fs.readFileSync(edited, "utf8");
+  };
+  try {
+    await session.waitForBuilds(1);
+    await session.waitForIdle();
+    assert.match(fs.readFileSync(edited, "utf8"), /exports\.value = 1;/);
+    startup = compilerReplies(session.transcript());
+    const old = new Date(Date.now() - 60_000);
+    fs.utimesSync(untouched, old, old);
+    const kept = fs.statSync(untouched).mtimeMs;
+    assert.match(
+      await save("export const value: number = 2;\n", 2),
+      /exports\.value = 2;/,
+    );
+    assert.match(
+      await save("export const value: number = 'text';\n", 3),
+      /exports\.value = 2;/,
+    );
+    assert.match(session.transcript(), /TS2322/);
+    assert.match(
+      await save("export const value: number = 3;\n", 4),
+      /exports\.value = 3;/,
+    );
+    assert.equal(fs.statSync(untouched).mtimeMs, kept, session.transcript());
+    // No system writes a file over a folder. The build that follows owes the
+    // refused output, although only another source changed.
+    fs.unlinkSync(edited);
+    fs.mkdirSync(edited);
+    fs.writeFileSync(source, "export const value: number = 4;\n");
+    await session.waitForBuilds(5);
+    await session.waitForIdle();
+    assert.match(session.transcript(), /TS5033/);
+    fs.rmdirSync(edited);
+    fs.writeFileSync(
+      path.join(root, "src", "other.ts"),
+      "export const other = 2;\n",
+    );
+    await session.waitForBuilds(6);
+    await session.waitForIdle();
+    assert.match(fs.readFileSync(edited, "utf8"), /exports\.value = 4;/);
+    assert.match(fs.readFileSync(untouched, "utf8"), /exports\.other = 2;/);
+  } finally {
+    await session.close();
+  }
+  const transcript = session.transcript();
+  const loaded = startup.at(-1);
+  assert.ok(loaded, transcript);
+  const saves = compilerReplies(transcript).slice(startup.length);
+  assert.ok(saves.length >= 5, transcript);
+  for (const reply of [loaded, ...saves]) {
+    assert.equal(reply.compiler, version, transcript);
+    assert.equal(reply.declined, false, transcript);
+  }
+  for (const reply of saves) {
+    assert.equal(reply.pid, loaded.pid, transcript);
+    assert.equal(reply.programLoads, loaded.programLoads, transcript);
+    assert.equal(reply.reused, true, transcript);
+  }
+  assert.equal(isProcessRunning(loaded.pid), false, transcript);
+  assert.deepEqual(
+    listProject(root).filter((file) => file.endsWith(".tsbuildinfo")),
+    [],
+  );
+}
+
+/**
+ * Install the workspace's compiler without the commit its manifest declares, so
+ * no resident host stands for it. A project without any would find the
+ * workspace's own from a temporary root inside the checkout.
+ */
+function installUndeclaredCompiler(root: string): void {
+  const installed = fs.realpathSync.native(
+    path.join(workspaceRoot, "node_modules", "typescript"),
+  );
+  const manifest = path.join(installed, "package.json");
+  const { gitHead, ...undeclared } = JSON.parse(
+    fs.readFileSync(manifest, "utf8"),
+  ) as { gitHead?: string };
+  assert.equal(typeof gitHead, "string");
+  const modules = path.join(root, "node_modules");
+  fs.cpSync(installed, path.join(modules, "typescript"), { recursive: true });
+  fs.writeFileSync(
+    path.join(modules, "typescript", "package.json"),
+    JSON.stringify(undeclared),
+  );
+  const platform = `@typescript/typescript-${process.platform}-${process.arch}`;
+  fs.mkdirSync(path.join(modules, "@typescript"));
+  fs.symlinkSync(
+    path.dirname(createRequire(manifest).resolve(`${platform}/package.json`)),
+    path.join(modules, platform),
+    "junction",
+  );
+}
+
+/** One answer of the host that stands for the installed compiler. */
+interface CompilerReply {
+  compiler: string;
+  declined: boolean;
+  pid: number;
+  programLoads: number;
+  reused: boolean;
+}
+
+function compilerReplies(transcript: string): CompilerReply[] {
+  return [
+    ...transcript.matchAll(/\[ttsc:debug\] resident reply (\{.*\})/g),
+  ].map((match) => JSON.parse(match[1]!) as CompilerReply);
 }
 
 /** Every path below the project, so a stray state file shows up. */

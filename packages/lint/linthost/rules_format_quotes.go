@@ -9,12 +9,11 @@ import (
 // formatQuotes normalizes string-literal quote style. Mirrors
 // prettier's `singleQuote` option:
 //
-//   - `prefer: "double"` (default) converts single-quoted literals to
-//     double-quoted when the escape cost is equal or better.
-//   - `prefer: "single"` does the reverse.
+//   - `prefer: "double"` (default) writes double quotes.
+//   - `prefer: "single"` writes single quotes.
 //
-// In both directions the escape-cost tie-breaker holds: if conversion
-// would strictly increase the escape count, the literal is left alone.
+// The quote that needs fewer escapes comes first, and the preference only
+// decides a tie: `"\""` becomes `'"'` under either preference.
 //
 // JSX attribute initializers (`<div className="foo" />`) are skipped on
 // purpose. Prettier exposes a separate `jsxSingleQuote` option for that
@@ -51,216 +50,69 @@ func (formatQuotes) Check(ctx *Context, node *shimast.Node) {
     return
   }
   opts, _ := formatQuotesOptionsCache.getForContext(ctx)
-  preferSingle := opts.Prefer == "single"
+  preferred := byte('"')
+  if opts.Prefer == "single" {
+    preferred = '\''
+  }
 
   pos, end := tokenRange(ctx.File, node)
   if pos < 0 || end-pos < 2 {
     return
   }
   src := ctx.File.Text()
-  raw := src[pos:end]
-  isDouble := raw[0] == '"' && raw[len(raw)-1] == '"'
-  isSingle := raw[0] == '\'' && raw[len(raw)-1] == '\''
-  if !isDouble && !isSingle {
+  quote, other, message := src[pos], byte('\''), "Strings must use single quotes."
+  if quote == '\'' {
+    other, message = '"', "Strings must use double quotes."
+  }
+  inner := src[pos+1 : end-1]
+  escaped, needed := countQuoteEscapes(inner, quote, other)
+  if needed > escaped || needed == escaped && quote == preferred {
     return
   }
-  inner := raw[1 : len(raw)-1]
-
-  // Prettier's quote rule chooses the quote that yields fewer escapes and
-  // only falls back to the configured preference on a tie. So the rule
-  // must inspect both directions regardless of the literal's current
-  // quote: a double-quoted `"\""` (one escape) is rewritten to single
-  // `'"'` (zero escapes) even under prefer:"double", and symmetrically a
-  // single-quoted literal flips to double when double is strictly cheaper
-  // even under prefer:"single". On a tie the preferred quote wins, which
-  // for a literal already in the preferred quote means no edit (keeping
-  // the rule idempotent).
-  if preferSingle {
-    if isDouble {
-      // Tie resolves to single (the preference), so convert whenever
-      // single is no worse, exactly convertDoubleQuotedToSingle's `ok`.
-      converted, ok := convertDoubleQuotedToSingle(inner)
-      if ok && converted != raw {
-        ctx.ReportRangeFix(pos, end, "Strings must use single quotes.",
-          TextEdit{Pos: pos, End: end, Text: converted})
-      }
-      return
-    }
-    // Already single: only flip to double when double is STRICTLY cheaper,
-    // so a tie keeps the preferred single quote.
-    escapedSingle, unescapedDouble := countSingleEscapes(inner)
-    if unescapedDouble < escapedSingle {
-      if converted, ok := convertSingleQuotedToDouble(inner); ok && converted != raw {
-        ctx.ReportRangeFix(pos, end, "Strings must use double quotes.",
-          TextEdit{Pos: pos, End: end, Text: converted})
-      }
-    }
-    return
-  }
-  if isSingle {
-    // Tie resolves to double (the preference), so convert whenever double
-    // is no worse, exactly convertSingleQuotedToDouble's `ok`.
-    converted, ok := convertSingleQuotedToDouble(inner)
-    if ok && converted != raw {
-      ctx.ReportRangeFix(pos, end, "Strings must use double quotes.",
-        TextEdit{Pos: pos, End: end, Text: converted})
-    }
-    return
-  }
-  // Already double: only flip to single when single is STRICTLY cheaper,
-  // so a tie keeps the preferred double quote.
-  escapedDouble, unescapedSingle := countDoubleEscapes(inner)
-  if unescapedSingle < escapedDouble {
-    if converted, ok := convertDoubleQuotedToSingle(inner); ok && converted != raw {
-      ctx.ReportRangeFix(pos, end, "Strings must use single quotes.",
-        TextEdit{Pos: pos, End: end, Text: converted})
-    }
-  }
+  ctx.ReportRangeFix(pos, end, message, TextEdit{Pos: pos, End: end, Text: requote(inner, quote, other)})
 }
 
-// convertDoubleQuotedToSingle walks the inner text of a double-quoted
-// literal and returns the single-quoted equivalent, plus an `ok`
-// boolean. `ok=false` means converting would require strictly more
-// escapes than the source (prettier's tie-breaker rule), so the
-// caller should leave the literal alone.
+// countQuoteEscapes returns how many escapes the text of a literal in quote
+// spends on that quote, and how many it would need on other instead.
 //
-// Conversion is escape-aware:
-//   - `\"` becomes a bare `"` (no longer needs escaping).
-//   - Bare `'` becomes `\'` (now must be escaped).
-//   - Every other escape sequence (`\n`, `\\`, `\u{…}`) survives intact.
-func convertDoubleQuotedToSingle(inner string) (string, bool) {
-  escapedDouble, unescapedSingle := countDoubleEscapes(inner)
-  if unescapedSingle > escapedDouble {
-    return "", false
+// The other quote reaches the value bare or behind a needless escape
+// (`"a\'b"`). Both count, or such a literal would look like a tie, where
+// Prettier keeps the quote that saves the escape.
+func countQuoteEscapes(inner string, quote, other byte) (escaped, needed int) {
+  for i := 0; i < len(inner); i++ {
+    if inner[i] == '\\' && i+1 < len(inner) {
+      i++
+      if inner[i] == quote {
+        escaped++
+      }
+    }
+    if inner[i] == other {
+      needed++
+    }
   }
+  return escaped, needed
+}
+
+// requote writes the text of a literal in quote as a literal in other. The
+// quote loses its escape and a bare other gains one. Every other escape stays
+// as it is written.
+func requote(inner string, quote, other byte) string {
   var b strings.Builder
   b.Grow(len(inner) + 2)
-  b.WriteByte('\'')
-  for i := 0; i < len(inner); {
+  b.WriteByte(other)
+  for i := 0; i < len(inner); i++ {
     if inner[i] == '\\' && i+1 < len(inner) {
-      if inner[i+1] == '"' {
-        b.WriteByte('"')
-        i += 2
-        continue
-      }
-      b.WriteByte(inner[i])
-      b.WriteByte(inner[i+1])
-      i += 2
-      continue
-    }
-    if inner[i] == '\'' {
-      b.WriteByte('\\')
-      b.WriteByte('\'')
       i++
-      continue
+      if inner[i] != quote {
+        b.WriteByte('\\')
+      }
+    } else if inner[i] == other {
+      b.WriteByte('\\')
     }
     b.WriteByte(inner[i])
-    i++
   }
-  b.WriteByte('\'')
-  return b.String(), true
-}
-
-// countDoubleEscapes returns, for a double-quoted literal's text, the
-// escape cost of each quote style: `escapedDouble` is how many `"` are
-// escaped today, `unescapedSingle` is how many `'` characters the value
-// holds (each would need escaping if the literal were single-quoted).
-// Pairs with countSingleEscapes.
-//
-// A `'` reaches the value two ways inside double quotes: bare (`'`) or as
-// a redundant escape (`\'`). Both are a single-quote character in the
-// cooked string, so both count toward unescapedSingle, otherwise a
-// literal like `"a\'b"` looks like a 0-vs-0 tie and flips to single,
-// where Prettier keeps double because single would cost the one escape.
-func countDoubleEscapes(inner string) (escapedDouble, unescapedSingle int) {
-  for i := 0; i < len(inner); {
-    if inner[i] == '\\' && i+1 < len(inner) {
-      switch inner[i+1] {
-      case '"':
-        escapedDouble++
-      case '\'':
-        unescapedSingle++
-      }
-      i += 2
-      continue
-    }
-    if inner[i] == '\'' {
-      unescapedSingle++
-    }
-    i++
-  }
-  return escapedDouble, unescapedSingle
-}
-
-// convertSingleQuotedToDouble walks the inner text of a single-quoted
-// literal and returns the double-quoted equivalent, plus an `ok`
-// boolean. `ok=false` means converting would require strictly more
-// escapes than the source (prettier's tie-breaker rule), so the
-// caller should leave the literal alone.
-//
-// Conversion is escape-aware:
-//   - `\'` becomes a bare `'` (no longer needs escaping).
-//   - Bare `"` becomes `\"` (now must be escaped).
-//   - Every other escape sequence (`\n`, `\\`, `\u{…}`) survives intact.
-func convertSingleQuotedToDouble(inner string) (string, bool) {
-  escapedSingle, unescapedDouble := countSingleEscapes(inner)
-  if unescapedDouble > escapedSingle {
-    return "", false
-  }
-  var b strings.Builder
-  b.Grow(len(inner) + 2)
-  b.WriteByte('"')
-  for i := 0; i < len(inner); {
-    if inner[i] == '\\' && i+1 < len(inner) {
-      if inner[i+1] == '\'' {
-        b.WriteByte('\'')
-        i += 2
-        continue
-      }
-      b.WriteByte(inner[i])
-      b.WriteByte(inner[i+1])
-      i += 2
-      continue
-    }
-    if inner[i] == '"' {
-      b.WriteByte('\\')
-      b.WriteByte('"')
-      i++
-      continue
-    }
-    b.WriteByte(inner[i])
-    i++
-  }
-  b.WriteByte('"')
-  return b.String(), true
-}
-
-// countSingleEscapes is the mirror of countDoubleEscapes for a
-// single-quoted literal's text: `escapedSingle` is how many `'` are
-// escaped today, `unescapedDouble` is how many `"` characters the value
-// holds (each would need escaping if the literal were double-quoted). A
-// `"` reaches the value either bare (`"`) or as a redundant escape
-// (`\"`), and both count toward unescapedDouble so a literal like
-// `'a\"b'` does not look like a tie and flip to double, Prettier keeps
-// single because double would cost the one escape.
-func countSingleEscapes(inner string) (escapedSingle, unescapedDouble int) {
-  for i := 0; i < len(inner); {
-    if inner[i] == '\\' && i+1 < len(inner) {
-      switch inner[i+1] {
-      case '\'':
-        escapedSingle++
-      case '"':
-        unescapedDouble++
-      }
-      i += 2
-      continue
-    }
-    if inner[i] == '"' {
-      unescapedDouble++
-    }
-    i++
-  }
-  return escapedSingle, unescapedDouble
+  b.WriteByte(other)
+  return b.String()
 }
 
 func init() {

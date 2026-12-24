@@ -21,7 +21,7 @@ import (
 func TestNoUnsafeAssignmentPreservesMigratedAssignmentSites(t *testing.T) {
   source := "declare const leaked: any;\n\nconst explicit: string = leaked;\nconst allowedUnknown: unknown = leaked;\nconst inferred = leaked;\nconst [destructured] = leaked;\n\nfunction withDefault(value = leaked): unknown {\n  return value;\n}\n\nclass Container {\n  public value = leaked;\n  public accessor accessorValue = leaked;\n}\n\nconst genericTarget: Set<Set<string>> = new Set<Set<any>>();\n\nexport {\n  allowedUnknown,\n  Container,\n  destructured,\n  explicit,\n  genericTarget,\n  inferred,\n  withDefault,\n};\n"
   root := seedNoUnsafeAssignmentProject(t, "main.ts", source)
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true,"rootDir":"src"},"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true,"rootDir":"src"},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(root, "package.json"), `{"devDependencies":{"@ttsc/lint":"*"}}`)
   seedLintRules(t, root, map[string]string{"typescript/no-unsafe-assignment": "error"})
   code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})

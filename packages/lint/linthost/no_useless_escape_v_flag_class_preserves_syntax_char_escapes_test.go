@@ -21,6 +21,9 @@ import "testing"
 //     nothing (no finding, no corrupting fix).
 //  2. Assert the `u`-flag twin still fixes `/[\(]/u` to `/[(]/u`.
 //  3. Assert the malformed raw `/[\a]/v` control still edits to `/[a]/v`.
+//  4. Decide by what surrounds the backslash (#2374): nested classes, reserved
+//     double punctuators, quantifier braces and JSX attribute strings, each
+//     beside a neighbor whose escape stays useless.
 //
 // @evidence contracts/testing.md#behavioral-verification Seven Unicode-set syntax-character tokens produce no findings; the u-paren and malformed raw v-a controls apply edits and compare complete literal output bytes.
 // @evidence contracts/testing.md#independent-expectations ECMAScript v class grammar requires the seven punctuation escapes; independently authored u/v output bytes pin the edit policy. The v-a input is not a grammar-valid identity escape, and this body does not certify admission or runtime equivalence.
@@ -57,4 +60,49 @@ func TestNoUselessEscapeVFlagClassPreservesSyntaxCharEscapes(t *testing.T) {
       "const re = /[a]/v;\n",
     )
   })
+
+  // What surrounds a backslash decides too. An empty `fixed` means the escape is
+  // needed and stays unreported.
+  for _, tc := range []struct{ name, source, fixed string }{
+    {"nested class ends before its owner", `const re = /[[a]\q{bc}]/v;`, ""},
+    {"nested class still strips", `const re = /[[a]\.]/v;`, `const re = /[[a].]/v;`},
+    {"a bracket in a u class does not nest", `const re = /[[\.]\./u;`, `const re = /[[.]\./u;`},
+    {"pair opened by the escape", `const re = /[\&&]/v;`, ""},
+    {"pair closed by the escape", `const re = /[&\&]/v;`, ""},
+    {"lone double punctuator", `const re = /[\&a]/v;`, `const re = /[&a]/v;`},
+    {"pair outside a class", `const re = /\&&/v;`, `const re = /&&/v;`},
+    {"pair without the flag", `const re = /[\&&]/u;`, `const re = /[&&]/u;`},
+    {"comma without a lower bound", `const re = /a{\,2}/;`, `const re = /a{,2}/;`},
+    {"comma without a closing brace", `const re = /a{1\,b}/;`, `const re = /a{1,b}/;`},
+    {"comma braces in a class", `const re = /[{1\,2}]/;`, `const re = /[{1,2}]/;`},
+    {"dash at the start of a class", `const re = /[\-a]/;`, `const re = /[-a]/;`},
+    {"dash at the end of a class", `const re = /[a\-]/u;`, `const re = /[a-]/u;`},
+    {"dash between characters", `const re = /[a\-b]|[^\-a]/;`, ""},
+    {"dash in a v class", `const re = /[\-a]|[a\-]/v;`, ""},
+    {"caret at the start of a class", `const re = /a[\^b]|[[\^b]]/v;`, ""},
+    {"caret pair in a v class", `const re = /[a\^^]/v;`, ""},
+    {"lone caret in a v class", `const re = /[a\^b]/v;`, `const re = /[a^b]/v;`},
+    {"caret behind the start", `const re = /[a\^]/;`, `const re = /[a^]/;`},
+    {"caret in a negated class", `const re = /[^\^]/;`, `const re = /[^^]/;`},
+    {"expression in a JSX attribute", `const el = <input pattern={"\-"} />;`, `const el = <input pattern={"-"} />;`},
+    {"JSX attribute string", `const el = <input pattern="\d+\.\d" title='\a' />;`, ""},
+  } {
+    t.Run(tc.name, func(t *testing.T) {
+      _, _, findings := runRuleFindingsSnapshotFile(t, "no-useless-escape", "main.tsx", tc.source, nil)
+      if tc.fixed == "" {
+        if len(findings) != 0 {
+          t.Fatalf("a needed escape is reported: %+v", findings)
+        }
+        return
+      }
+      if got, applied := applyFindingFixesToText(tc.source, findings); applied != 1 || got != tc.fixed {
+        t.Fatalf("applied=%d\nwant %q\ngot  %q", applied, tc.fixed, got)
+      }
+    })
+  }
+  for _, source := range []string{`const re = /a{1\,2}/;`, `const re = /a{12\,}/;`} {
+    t.Run("quantifier braces "+source, func(t *testing.T) {
+      assertReportOnlySnapshot(t, "no-useless-escape", source)
+    })
+  }
 }

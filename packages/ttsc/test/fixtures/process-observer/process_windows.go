@@ -41,6 +41,11 @@ func (ref *windowsReference) poll(milliseconds int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return exitedState(state)
+}
+
+// exitedState reads the end of a wait for the process object.
+func exitedState(state uint32) (bool, error) {
 	switch state {
 	case windows.WAIT_OBJECT_0:
 		return true, nil

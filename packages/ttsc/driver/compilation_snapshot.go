@@ -3,7 +3,9 @@ package driver
 import (
   "encoding/base64"
   "encoding/json"
+  "errors"
   "fmt"
+  "maps"
   "os"
   "path/filepath"
   "slices"
@@ -11,6 +13,7 @@ import (
   "time"
   "unicode/utf8"
 
+  "github.com/microsoft/typescript-go/shim/bundled"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
 )
@@ -21,15 +24,17 @@ import (
 // read-once compiler view, not an atomic snapshot of the whole physical volume.
 // Writes remain with the underlying filesystem and cannot replace captured reads.
 // The invocation owns the uncapped captured text and removes its document after
-// all stages finish. The mutex serializes native compiler readers within a stage;
-// the owning JS coordinator runs stages sequentially, never concurrent writers.
+// all stages finish. The mutex guards the answers, not the disk requests behind
+// them; the owning JS coordinator runs stages sequentially, never concurrent writers.
 type compilationSnapshotFS struct {
   vfs.FS
   caseSensitivity shimtspath.CaseSensitivity
   mu              sync.Mutex
   path            string
   data            compilationSnapshotData
-  dirty           bool
+  // invocation holds the document advance opened until the Program followed it.
+  invocation compilationSnapshotData
+  dirty      bool
   // publish is false when no later stage will read the document. The
   // in-memory answers and their identifier stay; save writes nothing
   // (samchon/ttsc#2165).
@@ -62,46 +67,46 @@ func (i *compilationSnapshotInfo) ModTime() time.Time { return i.Modified }
 func (i *compilationSnapshotInfo) IsDir() bool        { return i.Bits.IsDir() }
 func (i *compilationSnapshotInfo) Sys() any           { return nil }
 
+// compilationSnapshotRead has no JSON method, because the encoder scans and
+// copies the result of one again (samchon/ttsc#2795). Encoding is set only in a
+// document, for a text that is not UTF-8 and that JSON cannot hold.
 type compilationSnapshotRead struct {
-  Text string `json:"text"`
-  OK   bool   `json:"ok"`
-}
-
-// compilationSnapshotReadWire keeps normal UTF-8 readable and encodes only
-// text JSON cannot represent losslessly. Decoding happens once when opening a
-// stage, not on each cached compiler read.
-type compilationSnapshotReadWire struct {
   Text     string `json:"text"`
   OK       bool   `json:"ok"`
   Encoding string `json:"encoding,omitempty"`
 }
 
-func (r compilationSnapshotRead) MarshalJSON() ([]byte, error) {
-  value := compilationSnapshotReadWire{Text: r.Text, OK: r.OK}
-  if !utf8.ValidString(value.Text) {
-    value.Text = base64.StdEncoding.EncodeToString([]byte(value.Text))
-    value.Encoding = "base64"
+// encodeSnapshotReads returns reads as a document holds them.
+func encodeSnapshotReads(reads map[string]compilationSnapshotRead) map[string]compilationSnapshotRead {
+  encoded, copied := reads, false
+  for key, read := range reads {
+    if utf8.ValidString(read.Text) {
+      continue
+    }
+    if !copied {
+      encoded, copied = maps.Clone(reads), true
+    }
+    read.Text, read.Encoding = base64.StdEncoding.EncodeToString([]byte(read.Text)), "base64"
+    encoded[key] = read
   }
-  return json.Marshal(value)
+  return encoded
 }
 
-func (r *compilationSnapshotRead) UnmarshalJSON(bytes []byte) error {
-  var value compilationSnapshotReadWire
-  if err := json.Unmarshal(bytes, &value); err != nil {
-    return err
-  }
-  switch value.Encoding {
-  case "":
-  case "base64":
-    decoded, err := base64.StdEncoding.DecodeString(value.Text)
-    if err != nil {
-      return fmt.Errorf("invalid compilation snapshot text: %w", err)
+// decodeSnapshotReads turns the reads of a document back into their texts.
+func decodeSnapshotReads(reads map[string]compilationSnapshotRead) error {
+  for key, read := range reads {
+    switch read.Encoding {
+    case "":
+    case "base64":
+      text, err := base64.StdEncoding.DecodeString(read.Text)
+      if err != nil {
+        return fmt.Errorf("invalid compilation snapshot text: %w", err)
+      }
+      reads[key] = compilationSnapshotRead{Text: string(text), OK: read.OK}
+    default:
+      return fmt.Errorf("unknown compilation snapshot text encoding %q", read.Encoding)
     }
-    value.Text = string(decoded)
-  default:
-    return fmt.Errorf("unknown compilation snapshot text encoding %q", value.Encoding)
   }
-  r.Text, r.OK = value.Text, value.OK
   return nil
 }
 
@@ -119,6 +124,9 @@ func openCompilationSnapshot(inner vfs.FS, path string) (*compilationSnapshotFS,
   }
   if data.Version != 1 || data.ID == "" || data.Reads == nil || data.Files == nil || data.Directories == nil || data.Entries == nil || data.Realpaths == nil || data.Stats == nil {
     return nil, fmt.Errorf("invalid compilation snapshot %q", path)
+  }
+  if err := decodeSnapshotReads(data.Reads); err != nil {
+    return nil, err
   }
   return &compilationSnapshotFS{
     FS:              inner,
@@ -182,7 +190,39 @@ func (s *compilationSnapshotFS) advance(document string, paths []shimtspath.Root
     s.data.Reads[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = value
   }
   s.path, s.publish, s.data.ID, s.writes = next.path, next.publish, next.data.ID, 0
+  s.invocation = next.data
   return texts, true
+}
+
+// renew forgets the answers a rebuilt Program asks again, so it finds what was
+// created, deleted or relinked since they were recorded. The texts of files,
+// with the paths they resolved to, stay: the caller knows which of them moved.
+// The answers of the invocation this view advanced to come back, because one
+// identifier names one state.
+func (s *compilationSnapshotFS) renew(files []shimtspath.RootedFilePath) {
+  s.mu.Lock()
+  defer s.mu.Unlock()
+  held := s.data
+  s.data = compilationSnapshotData{
+    Version: held.Version, ID: held.ID,
+    Reads: map[string]compilationSnapshotRead{}, Files: map[string]bool{}, Directories: map[string]bool{},
+    Entries: map[string]vfs.Entries{}, Realpaths: map[string]string{}, Stats: map[string]*compilationSnapshotInfo{},
+  }
+  for _, file := range files {
+    key := s.key(string(file))
+    if text, found := held.Reads[key]; found {
+      s.data.Reads[key] = text
+    }
+    if physical, found := held.Realpaths[key]; found {
+      s.data.Realpaths[key] = physical
+    }
+  }
+  maps.Copy(s.data.Reads, s.invocation.Reads)
+  maps.Copy(s.data.Files, s.invocation.Files)
+  maps.Copy(s.data.Directories, s.invocation.Directories)
+  maps.Copy(s.data.Entries, s.invocation.Entries)
+  maps.Copy(s.data.Realpaths, s.invocation.Realpaths)
+  maps.Copy(s.data.Stats, s.invocation.Stats)
 }
 
 // agrees reports whether every answer next holds about something this view
@@ -238,13 +278,42 @@ func (s *compilationSnapshotFS) realpath(path shimtspath.RootedPath) shimtspath.
   return value
 }
 
-func (s *compilationSnapshotFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
+// snapshotAnswer returns the answer held about path, or records what ask finds.
+// The disk is asked outside the lock, so lookups do not wait for each other,
+// and the first recorded answer wins. A bundled library is part of every native
+// binary, so its answers do not enter the document (samchon/ttsc#2783).
+func snapshotAnswer[T any](s *compilationSnapshotFS, path string, held func(*compilationSnapshotData) map[string]T, ask func() T) T {
+  if bundled.IsBundled(path) {
+    return ask()
+  }
+  key := s.key(path)
+  s.mu.Lock()
+  value, found := held(&s.data)[key]
+  s.mu.Unlock()
+  if found {
+    return value
+  }
+  value = ask()
   s.mu.Lock()
   defer s.mu.Unlock()
-  return s.realpath(path)
+  answers := held(&s.data)
+  if first, found := answers[key]; found {
+    return first
+  }
+  answers[key] = value
+  s.dirty = true
+  return value
+}
+
+func (s *compilationSnapshotFS) Realpath(path shimtspath.RootedPath) shimtspath.RootedPath {
+  realpaths := func(data *compilationSnapshotData) map[string]string { return data.Realpaths }
+  return shimtspath.RootedPath(snapshotAnswer(s, string(path), realpaths, func() string { return string(s.FS.Realpath(path)) }))
 }
 
 func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
+  if bundled.IsBundled(string(path)) {
+    return s.FS.ReadFile(path)
+  }
   s.mu.Lock()
   key := s.key(string(path))
   if value, ok := s.data.Reads[key]; ok {
@@ -292,53 +361,37 @@ func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string
 }
 
 func (s *compilationSnapshotFS) FileExists(path shimtspath.RootedFilePath) bool {
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  key := s.key(string(path))
-  if value, ok := s.data.Files[key]; ok {
-    return value
-  }
-  value := s.FS.FileExists(path)
-  s.data.Files[key] = value
-  s.dirty = true
-  if value {
-    s.realpath(shimtspath.RootedPath(path))
-  }
-  return value
+  files := func(data *compilationSnapshotData) map[string]bool { return data.Files }
+  return snapshotAnswer(s, string(path), files, func() bool {
+    exists := s.FS.FileExists(path)
+    if exists {
+      s.Realpath(shimtspath.RootedPath(path))
+    }
+    return exists
+  })
 }
 
 func (s *compilationSnapshotFS) DirectoryExists(path shimtspath.RootedDirectoryPath) bool {
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  key := s.key(string(path))
-  if value, ok := s.data.Directories[key]; ok {
-    return value
-  }
-  value := s.FS.DirectoryExists(path)
-  s.data.Directories[key] = value
-  s.dirty = true
-  if value {
-    s.realpath(shimtspath.RootedPath(path))
-  }
-  return value
+  directories := func(data *compilationSnapshotData) map[string]bool { return data.Directories }
+  return snapshotAnswer(s, string(path), directories, func() bool {
+    exists := s.FS.DirectoryExists(path)
+    if exists {
+      s.Realpath(shimtspath.RootedPath(path))
+    }
+    return exists
+  })
 }
 
 func (s *compilationSnapshotFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  key := s.key(string(path))
-  value, found := s.data.Stats[key]
-  if !found {
+  stats := func(data *compilationSnapshotData) map[string]*compilationSnapshotInfo { return data.Stats }
+  value := snapshotAnswer(s, string(path), stats, func() *compilationSnapshotInfo {
     info := s.FS.Stat(path)
-    if info != nil {
-      value = &compilationSnapshotInfo{Filename: info.Name(), Length: info.Size(), Bits: info.Mode(), Modified: info.ModTime()}
+    if info == nil {
+      return nil
     }
-    s.data.Stats[key] = value
-    s.dirty = true
-    if info != nil {
-      s.realpath(path)
-    }
-  }
+    s.Realpath(path)
+    return &compilationSnapshotInfo{Filename: info.Name(), Length: info.Size(), Bits: info.Mode(), Modified: info.ModTime()}
+  })
   if value == nil {
     return nil
   }
@@ -346,17 +399,13 @@ func (s *compilationSnapshotFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
 }
 
 func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirectoryPath) vfs.Entries {
-  s.mu.Lock()
-  defer s.mu.Unlock()
-  key := s.key(string(path))
-  value, ok := s.data.Entries[key]
-  if !ok {
-    value = s.FS.GetAccessibleEntries(path)
-    value.Files = append([]string{}, value.Files...)
-    value.Directories = append([]string{}, value.Directories...)
-    s.data.Entries[key] = value
-    s.dirty = true
-  }
+  held := func(data *compilationSnapshotData) map[string]vfs.Entries { return data.Entries }
+  value := snapshotAnswer(s, string(path), held, func() vfs.Entries {
+    entries := s.FS.GetAccessibleEntries(path)
+    entries.Files = append([]string{}, entries.Files...)
+    entries.Directories = append([]string{}, entries.Directories...)
+    return entries
+  })
   // The compiler owns its returned slices and may sort them in place.
   value.Files = append([]string{}, value.Files...)
   value.Directories = append([]string{}, value.Directories...)
@@ -380,12 +429,16 @@ func (s *compilationSnapshotFS) save() error {
   if !s.dirty || !s.publish {
     return nil
   }
-  bytes, err := json.Marshal(s.data)
+  document := s.data
+  document.Reads = encodeSnapshotReads(s.data.Reads)
+  staging := s.path + ".next"
+  file, err := os.OpenFile(staging, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
   if err != nil {
     return err
   }
-  staging := s.path + ".next"
-  if err := os.WriteFile(staging, bytes, 0600); err != nil {
+  // The document holds all source text, so it is written from the encoder's
+  // buffer and not from a copy of it.
+  if err := errors.Join(json.NewEncoder(file).Encode(document), file.Close()); err != nil {
     return err
   }
   if err := os.Rename(staging, s.path); err != nil {

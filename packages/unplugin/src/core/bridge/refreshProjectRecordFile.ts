@@ -7,6 +7,7 @@ import { privateProjectRecordAvailable } from "./privateProjectRecordAvailable";
 import { projectRecordArgumentsMatch } from "./projectRecordArgumentsMatch";
 import { projectRecordMoved } from "./projectRecordMoved";
 import { projectRecordWatchInputs } from "./projectRecordWatchInputs";
+import { projectSignals } from "./projectSignals";
 import { readProjectRecordFile } from "./readProjectRecordFile";
 import { signalProjectRecordFile } from "./signalProjectRecordFile";
 
@@ -45,6 +46,8 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  *
  * @param file The project record (`projectRecordFile`).
  * @param bridge The watching session's bridge, when the host has one.
+ * @param holds Proves one recorded input, for a start over many records that
+ *   shares the answers.
  * @returns False when this record needs a new workspace delivery.
  * @throws When startup requires invalidation and the record cannot be moved.
  * @evidence contracts/common.md#principled-implementation
@@ -61,7 +64,7 @@ import { signalProjectRecordFile } from "./signalProjectRecordFile";
  *   Native paragraphs explain cached-session restoration and proof failure effects,
  *   with lifecycle comments and tag separation per documentation guidance.
  * @evidence contracts/portability.md#os-neutral-implementation Record persistence remains on the host's native filesystem, while project existence and proof use the supplied observation view. Required native effects report failure to the restoring host.
- * @evidence contracts/performance.md#bound-retention-and-release-resources It keeps no handle. A record whose tsconfig is gone is removed, which ends a record no generation will write again, and a removal another process blocks is retried by the next proof.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources It keeps no handle. The signals of deleted modules stay until a delivery writes the record again. A record whose tsconfig is gone is removed, which ends a record no generation will write again, and a removal another process blocks is retried by the next proof.
  * @evidence contracts/performance.md#efficient-algorithms
  *   Record reading parses and validates byte/list populations. Detached replay
  *   pays clock admission, input codec native/byte/tree work and any membership
@@ -81,6 +84,7 @@ export function refreshProjectRecordFile(
   privateStorage = false,
   required = false,
   opaqueRestore = false,
+  holds?: Parameters<typeof projectRecordMoved>[3],
 ): false | void {
   if (privateStorage && !privateProjectRecordAvailable(file)) {
     if (required)
@@ -110,6 +114,8 @@ export function refreshProjectRecordFile(
   // going away, and it ends there.
   if (!filesystem.exists(record.tsconfig)) {
     try {
+      // The signals first: a record left behind brings the next proof here.
+      projectSignals.remove(file);
       fs.rmSync(file, { force: true });
     } catch (cause) {
       if (required)
@@ -145,10 +151,18 @@ export function refreshProjectRecordFile(
   // a record the next proof can run over.
   let moved: string | undefined;
   try {
-    moved = projectRecordMoved(record, filesystem, compilerArgumentsIdentity);
+    moved = projectRecordMoved(
+      record,
+      filesystem,
+      compilerArgumentsIdentity,
+      holds,
+    );
   } catch {
     moved = record.root;
   }
-  if (moved !== undefined)
-    signalProjectRecordFile(file, privateStorage, required);
+  if (moved === undefined) return;
+  // One signal runs every module. The signal of a module deleted meanwhile goes
+  // with the next delivery's record (`restoredModules.tell`), so no module is
+  // looked up here.
+  signalProjectRecordFile(file, privateStorage, required);
 }

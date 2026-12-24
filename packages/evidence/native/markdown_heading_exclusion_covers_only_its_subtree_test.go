@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule excludes Create and requires exactly two missing findings naming Cancel and Refund, with no missing Validate target.
  * @evidence contracts/testing.md#independent-expectations An H2's scope ends at the next equal-rank heading, so its exclusion covers only Create/Validate.
  * @evidence contracts/testing.md#distinguishing-cases The adjacent Cancel subtree detects a cascade widened to all following headings; exact missing-count and explicit targets distinguish under- and over-coverage.
- * @evidence contracts/testing.md#execution-ownership TestMarkdownHeadingExclusionCoversOnlyItsSubtree is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestMarkdownHeadingExclusionCoversOnlyItsSubtree is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestMarkdownHeadingExclusionCoversOnlyItsSubtree(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

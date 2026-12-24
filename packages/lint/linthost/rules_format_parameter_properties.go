@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -23,7 +24,8 @@ import (
 // width-driven reflow. The rule rewrites only the `(...)` parameter
 // region and emits no trailing comma, format/trailing-comma adds it on
 // the now-multi-line list, so the two rules stay disjoint. Idempotent:
-// an already-broken list contains a newline and is skipped.
+// a list whose parameters and closing parenthesis all start their own line is
+// skipped.
 type formatParameterProperties struct{ optionsRule }
 
 // formatParameterPropertiesOptions carries the indentation + EOL settings
@@ -66,7 +68,7 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   if ctorStart < 0 || ctorStart > len(src) {
     return
   }
-  lineStart := lineStartOffset(src, ctorStart)
+  lineStart := lineStartOffset(ctx.File, ctorStart)
   for i := lineStart; i < ctorStart; i++ {
     if src[i] != ' ' && src[i] != '\t' {
       return
@@ -74,35 +76,35 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   }
   indent := src[lineStart:ctorStart]
 
-  // Locate the `(` immediately preceding the first parameter (scanning
-  // back over whitespace only, so a parameter decorator's own `(` is
-  // never mistaken for it) and the matching `)`.
-  firstStart := shimscanner.SkipTrivia(src, params[0].Pos())
-  openPos := -1
-  for i := firstStart - 1; i >= 0; i-- {
-    c := src[i]
-    if c == '(' {
-      openPos = i
-      break
-    }
-    if c != ' ' && c != '\t' && c != '\r' && c != '\n' {
-      return
-    }
-  }
-  if openPos < 0 {
-    return
-  }
-  closePos := findCloseTokenAfter(src, ctor.Parameters.End(), ')')
+  // A node starts where the token before it ends, so the `(` stands right
+  // before the first parameter.
+  openPos := params[0].Pos() - 1
+  closePos := findTokenAfter(src, ctor.Parameters.End(), ')')
   if closePos < 0 {
     return
   }
   region := src[openPos : closePos+1]
   if strings.ContainsRune(region, '\n') {
-    return // already multi-line
+    ownLine := func(pos int) bool {
+      return isIndentation(src[lineStartOffset(ctx.File, pos):pos])
+    }
+    broken := ownLine(closePos)
+    for _, param := range params {
+      start := shimscanner.SkipTrivia(src, param.Pos())
+      // Moving a parameter over several lines would leave its inner lines behind.
+      if sliceContainsNewline(src, start, param.End()) {
+        return
+      }
+      broken = broken && ownLine(start)
+    }
+    if broken {
+      return
+    }
   }
-  // A comment inside the region cannot survive the param-by-param
-  // reconstruction, so abstain rather than drop it.
-  if strings.Contains(region, "//") || strings.Contains(region, "/*") {
+  // The rewrite copies each parameter with the comments inside it. One outside
+  // of them would be lost, so abstain.
+  gaps := commentGaps{src: src, cursor: openPos}
+  if slices.ContainsFunc(params, gaps.commentBefore) || gapHasComment(src, gaps.cursor, closePos) {
     return
   }
 
@@ -143,15 +145,11 @@ func (formatParameterProperties) Check(ctx *Context, node *shimast.Node) {
   }
   b.WriteString(indent)
   b.WriteByte(')')
-  newText := b.String()
-  if newText == region {
-    return
-  }
   ctx.ReportRangeFix(
     openPos,
     closePos+1,
     "Constructor with parameter properties should list one parameter per line.",
-    TextEdit{Pos: openPos, End: closePos + 1, Text: newText},
+    TextEdit{Pos: openPos, End: closePos + 1, Text: b.String()},
   )
 }
 

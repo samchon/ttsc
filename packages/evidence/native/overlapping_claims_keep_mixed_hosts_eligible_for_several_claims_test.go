@@ -17,7 +17,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects an exported execute/value statement through function and property claims; its shared block must satisfy both cleanly.
  * @evidence contracts/testing.md#independent-expectations One physical documentation host may legitimately support both semantic selectors in a mixed declaration.
  * @evidence contracts/testing.md#distinguishing-cases Callable execute and data value challenge single-owner assignment; silence would not distinguish loss of one claim's activation.
- * @evidence contracts/testing.md#execution-ownership TestOverlappingClaimsKeepMixedHostsEligibleForSeveralClaims is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestOverlappingClaimsKeepMixedHostsEligibleForSeveralClaims is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestOverlappingClaimsKeepMixedHostsEligibleForSeveralClaims(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

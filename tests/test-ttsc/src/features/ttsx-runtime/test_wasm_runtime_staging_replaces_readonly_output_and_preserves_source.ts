@@ -16,7 +16,7 @@ import path from "node:path";
  * @evidence contracts/testing.md#behavioral-verification The actual staging function overwrites a read-only generated file twice and preserves SDK bytes/permissions. Directory, shared-inode and source-as-destination refusal must happen before chmod or copying, preserving every neighboring authored body and permission bit.
  * @evidence contracts/testing.md#independent-expectations Authored v1/v2 source bytes, explicit read-only/writable permission bits and a distinct authored directory determine the expected behavior.
  * @evidence contracts/testing.md#distinguishing-cases Read-only ordinary output and repeated changed-content staging contrast a directory, a hard-linked SDK inode, a hard-linked unrelated neighbor and the unlinked SDK itself as destination. Actual native hard-link creation supplies the identity cases; no mocked metadata or OS-name assumption does. The actual workspace build validates assembly.
- * @evidence contracts/testing.md#execution-ownership The unit runner discovers the named export and calls the production staging operation over portable files; loading its build module reads Git metadata but starts no compiler, consumer installation or native host.
+ * @evidence contracts/testing.md#execution-ownership The unit runner discovers the named export and calls the production staging operation over portable files; loading its build module starts no process.
  */
 export function test_wasm_runtime_staging_replaces_readonly_output_and_preserves_source(): void {
   const require = createRequire(import.meta.url);

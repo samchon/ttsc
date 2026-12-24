@@ -12,24 +12,7 @@ import (
   "testing"
 
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
-  publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
-
-type siblingProjectWitnessRule struct {
-  name string
-}
-
-func (r siblingProjectWitnessRule) Name() string { return r.name }
-
-func (r siblingProjectWitnessRule) UsesProjectInputReader() bool { return true }
-
-func (r siblingProjectWitnessRule) Check(ctx *publicrule.ProjectContext) {
-  if ctx == nil || ctx.Checker == nil {
-    ctx.Report("missing standalone checker")
-    return
-  }
-  ctx.Report("sibling-project:" + filepath.Base(ctx.Identity.LogicalProjectRoot))
-}
 
 // TestCheckSingleProgramWorkspaceLint verifies sibling workspace packages are
 // linted in-process on the consumer's single TypeScript-Go Program using only
@@ -49,12 +32,11 @@ func (r siblingProjectWitnessRule) Check(ctx *publicrule.ProjectContext) {
 // @evidence contracts/testing.md#behavioral-verification Drives real residentCheckState, RunCheckWithIO, and LoadedProgramCheckState.CheckLoadedProgram cycles over temporary pnpm workspaces, verifying single-Program telemetry, per-sibling diagnostics, warm whole-sibling reuse, workspace input observations, lazy checker allocation, and missing-contributor fallback.
 // @evidence contracts/testing.md#independent-expectations Authored var, debugger, console.log, await-number, project-rule, unknown-rule, and contributor configs independently fix every expected diagnostic, reuse counter, observation digest, and fallback config path.
 // @evidence contracts/testing.md#distinguishing-cases Contrasts an enabled CommonJS sibling under a NodeNext consumer, a sibling without @ttsc/lint, a sibling with enabled:false overriding package.json, a consumer-only edit vs sibling lint-config edit, a lazy standalone checker under an AST-only consumer, a borrowed Program check, and an uncompiled contributor vs a genuine unknown-rule typo.
-// @evidence contracts/testing.md#execution-ownership Executes in-process native lint host entry points over temporary directories without spawning external ttsc builds or daemons; any temporary registered project rule is cleaned up on subtest completion.
+// @evidence contracts/testing.md#execution-ownership Executes in-process native lint host entry points over temporary directories without spawning external ttsc builds or daemons; TestMain registers the project rule.
 func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-
+  runBesideOthers(t)
   t.Run("different-module-and-rules-one-program", func(t *testing.T) {
+    t.Parallel()
     root := realProjectPath(t.TempDir())
     app := filepath.Join(root, "app")
     api := filepath.Join(root, "packages", "api")
@@ -64,7 +46,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, packages/*]\n")
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root","private":true}`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app","type":"module","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), strings.Join([]string{
       `import { apiValue } from "../../packages/api/src/index.js";`,
       `import { quietValue } from "../../packages/quiet/src/index.js";`,
@@ -75,7 +57,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     // CommonJS sibling with @ttsc/lint in devDependencies and its own AST + type-aware rules.
     writeFile(t, filepath.Join(api, "package.json"), `{"name":"api","devDependencies":{"@ttsc/lint":"workspace:*"}}`)
-    writeFile(t, filepath.Join(api, "tsconfig.json"), `{"compilerOptions":{"module":"CommonJS","strict":true},"files":["src/index.ts"]}`)
+    writeFile(t, filepath.Join(api, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"CommonJS","strict":true},"files":["src/index.ts"]}`)
     writeFile(t, filepath.Join(api, "src", "index.ts"), strings.Join([]string{
       `export var apiValue = 1;`,
       `export async function runApi() {`,
@@ -91,12 +73,12 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     // Sibling without @ttsc/lint at all: must not be linted by consumer rules or delegated.
     writeFile(t, filepath.Join(quiet, "package.json"), `{"name":"quiet"}`)
-    writeFile(t, filepath.Join(quiet, "tsconfig.json"), `{"compilerOptions":{"module":"CommonJS"},"files":["src/index.ts"]}`)
+    writeFile(t, filepath.Join(quiet, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"CommonJS"},"files":["src/index.ts"]}`)
     writeFile(t, filepath.Join(quiet, "src", "index.ts"), "export var quietValue = 2;\ndebugger;\n")
 
     // Sibling with @ttsc/lint in package.json but enabled: false in tsconfig.json.
     writeFile(t, filepath.Join(disabled, "package.json"), `{"name":"disabled","dependencies":{"@ttsc/lint":"workspace:*"}}`)
-    writeFile(t, filepath.Join(disabled, "tsconfig.json"), `{"compilerOptions":{"module":"CommonJS","plugins":[{"transform":"@ttsc/lint","enabled":false}]},"files":["src/index.ts"]}`)
+    writeFile(t, filepath.Join(disabled, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"CommonJS","plugins":[{"transform":"@ttsc/lint","enabled":false}]},"files":["src/index.ts"]}`)
     writeFile(t, filepath.Join(disabled, "src", "index.ts"), "export var disabledValue = 3;\ndebugger;\n")
     seedLintRules(t, disabled, map[string]string{"no-debugger": "error"})
 
@@ -107,7 +89,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
       t.Fatal(err)
     }
     opts.noEmit = true
-    state := &residentCheckState{}
+    state := workspaceCheckState()
     defer state.close()
 
     first := state.run(opts, false)
@@ -174,21 +156,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
   })
 
   t.Run("lazy-checker-and-borrowed-program", func(t *testing.T) {
-    const ruleName = "test/single-program-sibling-project-witness"
-    if _, exists := registeredProjectRules[ruleName]; exists {
-      t.Fatalf("test project rule %q already registered", ruleName)
-    }
-    adapter, err := inspectProjectContributor(siblingProjectWitnessRule{name: ruleName})
-    if err != nil {
-      t.Fatal(err)
-    }
-    registeredProjectRules[ruleName] = adapter
-    invalidateRuntimeRuleCodes()
-    t.Cleanup(func() {
-      delete(registeredProjectRules, ruleName)
-      invalidateRuntimeRuleCodes()
-    })
-
+    t.Parallel()
     root := realProjectPath(t.TempDir())
     app := filepath.Join(root, "app")
     api := filepath.Join(root, "packages", "api")
@@ -197,26 +165,27 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "tsconfig.base.json"), `{
       // Base config with explicit @ttsc/lint and custom configFile.
       "compilerOptions": {
+        "skipDefaultLibCheck": true,
         "plugins": [{"transform": "@ttsc/lint", "configFile": "./custom-lint.json"}],
       }
     }`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), `export { apiValue } from "../../packages/api/src/index";`+"\n")
     // Consumer is AST-only (prog.checker starts nil!).
     seedLintRules(t, app, map[string]string{"no-var": "error"})
 
     writeFile(t, filepath.Join(api, "package.json"), `{"name":"api"}`)
     writeFile(t, filepath.Join(api, "tsconfig.json"), `{"extends":"../../tsconfig.base.json","files":["src/index.ts"]}`)
-    writeFile(t, filepath.Join(api, "custom-lint.json"), `{"rules":{"`+ruleName+`":"error"}}`)
+    writeFile(t, filepath.Join(api, "custom-lint.json"), `{"rules":{"`+siblingProjectWitnessRuleName+`":"error"}}`)
     writeFile(t, filepath.Join(api, "src", "index.ts"), "export const apiValue = 1;\n")
 
     report := filepath.Join(root, "check.json")
     var stdout, stderr bytes.Buffer
-    status := RunCheckWithIO([]string{
+    status := runCheck([]string{
       "--cwd", app, "--tsconfig", filepath.Join(app, "tsconfig.json"), "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr)
+    }, &stdout, &stderr, suppliedPackages())
     if status != 2 || !strings.Contains(stderr.String(), "sibling-project:api") {
       t.Fatalf("lazy standalone checker for sibling project rule failed: status=%d\n%s", status, stderr.String())
     }
@@ -254,7 +223,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
       t.Fatalf("loadProgram: diags=%v err=%v", diags, err)
     }
     defer prog.close()
-    var borrowedState LoadedProgramCheckState
+    borrowedState := LoadedProgramCheckState{discovery: suppliedPackages()}
     borrowed, err := borrowedState.CheckLoadedProgram(prog.tsProgram, prog.parsed, prog.checker, osvfs.FS(), []string{
       "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
     }, LoadedProgramHistory{})
@@ -273,9 +242,18 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     if !foundWitness {
       t.Fatalf("borrowed check missing sibling project diagnostic: %+v", borrowed.Diagnostics)
     }
+
+    // Only the sibling needs a checker, and a borrowed Program builds none.
+    without := LoadedProgramCheckState{discovery: suppliedPackages()}
+    if _, err := without.CheckLoadedProgram(prog.tsProgram, prog.parsed, nil, osvfs.FS(), []string{
+      "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
+    }, LoadedProgramHistory{}); err == nil || !strings.Contains(err.Error(), "the loaded Program has no checker") {
+      t.Fatalf("a sibling that needs a checker ran without one: %v", err)
+    }
   })
 
   t.Run("missing-compiled-contributor-falls-back", func(t *testing.T) {
+    t.Parallel()
     root := realProjectPath(t.TempDir())
     app := filepath.Join(root, "app")
     custom := filepath.Join(root, "packages", "custom")
@@ -284,7 +262,7 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
     writeFile(t, filepath.Join(root, "package.json"), `{"name":"workspace-root"}`)
     writeFile(t, filepath.Join(root, "tsconfig.json"), `{"files":["app/src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "package.json"), `{"name":"app"}`)
-    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["src/main.ts"]}`)
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"strict":true},"files":["src/main.ts"]}`)
     writeFile(t, filepath.Join(app, "src", "main.ts"), strings.Join([]string{
       `export { customVal } from "../../packages/custom/src/index";`,
       `export { typoVal } from "../../packages/typo/src/index";`,
@@ -306,10 +284,10 @@ func TestCheckSingleProgramWorkspaceLint(t *testing.T) {
 
     report := filepath.Join(root, "check.json")
     var stdout, stderr bytes.Buffer
-    status := RunCheckWithIO([]string{
+    status := runCheck([]string{
       "--cwd", app, "--tsconfig", filepath.Join(app, "tsconfig.json"), "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr)
+    }, &stdout, &stderr, suppliedPackages())
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
 
     wantDelegated := []string{filepath.Join(custom, "tsconfig.json")}

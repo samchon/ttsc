@@ -5,7 +5,6 @@
 package banner_test
 
 import (
-  "os"
   _ "unsafe"
 
   _ "github.com/samchon/ttsc/packages/banner/driver"
@@ -39,6 +38,12 @@ func bannerNodePackageManifestFrom(anchor, pkg string) string
 //go:linkname bannerNodePlatformPairFor github.com/samchon/ttsc/packages/banner/driver.nodePlatformPairFor
 func bannerNodePlatformPairFor(goos, goarch string) (string, string)
 
+//go:linkname bannerPlatformCompilerFrom github.com/samchon/ttsc/packages/banner/driver.platformCompilerFrom
+func bannerPlatformCompilerFrom(packageDir, platform, arch string) string
+
+//go:linkname bannerLinkNodeModules github.com/samchon/ttsc/packages/banner/driver.linkNodeModules
+func bannerLinkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error
+
 //go:linkname bannerNodeConfigLoaderEnv github.com/samchon/ttsc/packages/banner/driver.nodeConfigLoaderEnv
 func bannerNodeConfigLoaderEnv(location string) []string
 
@@ -51,17 +56,8 @@ func bannerSetEnv(env []string, key, value string) []string
 //go:linkname bannerSanitizeJSDocLine github.com/samchon/ttsc/packages/banner/driver.sanitizeJSDocLine
 func bannerSanitizeJSDocLine(line string) string
 
-//go:linkname bannerPrepareTypeScriptConfigLoader github.com/samchon/ttsc/packages/banner/driver.prepareBannerTypeScriptConfigLoader
-func bannerPrepareTypeScriptConfigLoader(tempDir, location string, link func(string, string) error, write func(string, []byte, os.FileMode) error) (string, string, error)
-
 //go:linkname bannerRelativeImportSpecifier github.com/samchon/ttsc/packages/banner/driver.relativeImportSpecifier
 func bannerRelativeImportSpecifier(fromDir, location string) (string, error)
 
-//go:linkname bannerTypeScriptConfigLoaderSource github.com/samchon/ttsc/packages/banner/driver.bannerTypeScriptConfigLoaderSource
-func bannerTypeScriptConfigLoaderSource(importLiteral, recorderLiteral string) string
-
 //go:linkname bannerShouldRunTtsxThroughNode github.com/samchon/ttsc/packages/banner/driver.shouldRunTtsxThroughNode
 func bannerShouldRunTtsxThroughNode(binary string) bool
-
-//go:linkname bannerPhysicalHostInput github.com/samchon/ttsc/packages/banner/driver.physicalHostInput
-func bannerPhysicalHostInput(location string) *string

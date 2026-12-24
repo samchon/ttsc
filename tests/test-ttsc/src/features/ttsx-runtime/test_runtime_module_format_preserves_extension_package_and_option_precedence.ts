@@ -12,12 +12,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * spelling.
  *
  * 1. Create module, CommonJS, silent and malformed nearest package scopes.
- * 2. Classify extensions and owning module/target decisions directly.
+ * 2. Classify extensions and owning module decisions directly.
  * 3. Assert exact formats, including dependency overrides and their negative twin.
  *
  * @evidence contracts/testing.md#behavioral-verification The authored moduleFormat function reads actual fixture package scopes and returns formats for extension, compiler-option and package-precedence branches.
- * @evidence contracts/testing.md#independent-expectations Explicit .mts/.cts extensions and Node package type determine their contracted formats; upstream compiler emit precedence establishes preserve, node-family, target-derived and dependency override expectations independently of classifier output.
- * @evidence contracts/testing.md#distinguishing-cases Module/commonjs/missing/malformed package types, both authoritative extensions, preserve versus commonjs, all node-family kinds, implicit targets, literal node_modules versus miscased directory, explicit versus silent dependency types and null ownership cover adjacent policy branches.
+ * @evidence contracts/testing.md#independent-expectations Explicit .mts/.cts extensions and Node package type determine their contracted formats; upstream compiler emit precedence establishes preserve, node-family, absent-kind and dependency override expectations independently of classifier output.
+ * @evidence contracts/testing.md#distinguishing-cases Module/commonjs/missing/malformed package types, both authoritative extensions, preserve versus commonjs, all node-family kinds, an absent and an unset kind, another letter case, an unreadable scope inside a readable one, no scope at all, literal node_modules versus miscased directory, explicit versus silent dependency types and null ownership cover adjacent policy branches.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/ttsx-runtime; it calls RuntimeModuleFormat.moduleFormat over package.json manifests written by TestProject.createProject, which the classifier reads as resolver input. No compiler, emit or Node module hook runs.
  */
 export function test_runtime_module_format_preserves_extension_package_and_option_precedence() {
@@ -26,6 +26,7 @@ export function test_runtime_module_format_preserves_extension_package_and_optio
     "commonjs/package.json": '{"type":"commonjs"}',
     "silent/package.json": "{}",
     "malformed/package.json": "{",
+    "module/broken/package.json": "{",
     "node_modules/cjs/package.json": '{"type":"commonjs"}',
     "node_modules/esm/package.json": '{"type":"module"}',
     "node_modules/silent/package.json": "{}",
@@ -34,7 +35,7 @@ export function test_runtime_module_format_preserves_extension_package_and_optio
   const format = (
     scope: string,
     filename: string,
-    options: { module?: string; target?: string } | null,
+    options: { module?: string } | null,
   ) =>
     RuntimeModuleFormat.moduleFormat(path.join(root, scope, filename), options);
   for (const scope of ["module", "commonjs", "silent", "malformed"]) {
@@ -60,18 +61,8 @@ export function test_runtime_module_format_preserves_extension_package_and_optio
       "commonjs",
       scope,
     );
-    for (const target of [undefined, "es6", "ES2019", "es2022", "ESNext"]) {
-      assert.equal(
-        format(scope, "main.ts", { target }),
-        "module",
-        scope + String(target),
-      );
-      assert.equal(
-        format(scope, "main.ts", { module: "none", target }),
-        "module",
-        scope + String(target),
-      );
-    }
+    assert.equal(format(scope, "main.ts", {}), "module", scope);
+    assert.equal(format(scope, "main.ts", { module: "none" }), "module", scope);
     for (const module of ["node16", "node18", "node20", "nodenext"]) {
       assert.equal(
         format(scope, "main.ts", { module }),
@@ -85,6 +76,23 @@ export function test_runtime_module_format_preserves_extension_package_and_optio
       scope,
     );
   }
+  // A config spells its options in any case.
+  assert.equal(format("module", "main.ts", { module: "CommonJS" }), "commonjs");
+  assert.equal(
+    format("commonjs", "main.ts", { module: "NodeNext" }),
+    "commonjs",
+  );
+  // A manifest that cannot be read still ends the search for a scope.
+  assert.equal(format("module/broken", "main.ts", null), "commonjs");
+  assert.equal(format("module/deep/er", "main.ts", null), "module");
+  // Without any manifest up to the root of the volume, Node's default holds.
+  assert.equal(
+    RuntimeModuleFormat.moduleFormat(
+      path.join(path.parse(root).root, "ttsc-absent", "main.ts"),
+      null,
+    ),
+    "commonjs",
+  );
   assert.equal(
     format("node_modules/cjs", "main.ts", { module: "esnext" }),
     "commonjs",

@@ -30,14 +30,14 @@ func TestServeSessionTracksDiamondProjectReferencesOnce(t *testing.T) {
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "export const root = 1;\n")
   for _, side := range []string{"left", "right"} {
     writeGraphFile(t, filepath.Join(root, side, "tsconfig.json"), `{
-  "compilerOptions": { "composite": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "composite": true },
   "files": ["src/index.ts"],
   "references": [{ "path": "../shared" }]
 }`)
     writeGraphFile(t, filepath.Join(root, side, "src", "index.ts"), "export const side = 1;\n")
   }
   writeGraphFile(t, filepath.Join(root, "shared", "tsconfig.json"), `{
-  "compilerOptions": { "composite": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "composite": true },
   "files": ["src/index.ts"]
 }`)
   writeGraphFile(t, filepath.Join(root, "shared", "src", "index.ts"), "export const shared = 1;\n")

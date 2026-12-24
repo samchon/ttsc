@@ -9,7 +9,8 @@
 // property access whose method identifier is `reverse`, and require zero
 // arguments — `reverse` accepts none, so a non-empty argument list is
 // almost certainly a different `reverse` on a user-defined type and is
-// excluded by design.
+// excluded by design. A statement `xs.reverse();` asks for the mutation, and
+// `xs.toReversed();` in its place would do nothing.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-reverse.md
 package linthost
 
@@ -33,10 +34,17 @@ func (unicornNoArrayReverse) Check(ctx *Context, node *shimast.Node) {
   if identifierText(access.Name()) != "reverse" {
     return
   }
-  if call.Arguments != nil && len(call.Arguments.Nodes) != 0 {
+  if call.Arguments != nil && len(call.Arguments.Nodes) != 0 || isStatementExpression(node) {
     return
   }
   ctx.Report(node, "Prefer `Array#toReversed()` over the mutating `Array#reverse()`.")
+}
+
+// isStatementExpression reports whether node is a statement of its own, so that
+// nothing reads its value.
+func isStatementExpression(node *shimast.Node) bool {
+  _, parent := outsideWrappers(node)
+  return parent != nil && parent.Kind == shimast.KindExpressionStatement
 }
 
 func init() {

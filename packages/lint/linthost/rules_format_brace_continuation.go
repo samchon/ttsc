@@ -1,8 +1,6 @@
 package linthost
 
 import (
-  "strings"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
@@ -69,9 +67,7 @@ type braceContinuation struct {
   // keyword is the exact lexeme expected at the right edge of the gap. The
   // following node cannot bound the scan: a catch clause and a finally block
   // both start at the preceding clause's end, so their Pos() is the gap's left
-  // edge, not its right. Matching the lexeme instead is also what makes a
-  // comment in the gap detectable, since the first non-whitespace byte is then
-  // the comment rather than the keyword.
+  // edge, not its right.
   keyword string
 }
 
@@ -140,15 +136,11 @@ func placeBraceContinuation(
   if gapStart < 0 || gapStart > len(src) {
     return
   }
-  // The gap is the whitespace run after the preceding clause. The bytes that
-  // follow it must be the continuation keyword itself: a comment there is
-  // content the rewrite would delete, and it shows up as a first non-whitespace
-  // byte that is not the keyword.
-  keywordStart := gapStart
-  for keywordStart < len(src) && isBraceContinuationGapByte(src[keywordStart]) {
-    keywordStart++
-  }
-  if !braceContinuationKeywordAt(src, keywordStart, continuation.keyword) {
+  // The gap reaches to the continuation keyword. A comment in it is content the
+  // rewrite would delete.
+  keywordStart := shimscanner.SkipTrivia(src, gapStart)
+  if gapHasComment(src, gapStart, keywordStart) ||
+    !braceContinuationKeywordAt(src, keywordStart, continuation.keyword) {
     return
   }
 
@@ -158,7 +150,7 @@ func placeBraceContinuation(
     // statement that owns it. The whole gap is the target, so a keyword already
     // on its own line at the wrong column is corrected by the same comparison
     // instead of being ceded to a rule that never visits that line.
-    indent, ok := braceContinuationIndent(src, node)
+    indent, ok := braceContinuationIndent(ctx.File, node)
     if !ok {
       return
     }
@@ -179,53 +171,30 @@ func placeBraceContinuation(
 // statement starts on, which is the column Prettier gives the pushed-down
 // keyword, and reports whether that column is knowable yet.
 //
-// A statement sharing its line with something else has no column of its own,
+// A block comment in front of the statement, a label, and the `else` of an
+// `else if` chain belong to the statement's own line. Nothing would ever give
+// the statement behind them a line, so the column is that of the first of them.
+//
+// A statement sharing its line with another one has no column of its own,
 // and nothing would repair a keyword pushed to column zero: `format/indent`
 // visits statement-list members, closing-brace lines, and member headers, and a
 // continuation-keyword line is none of the three. So the rule abstains, lets
 // `format/statement-split` give the statement its own line first, and reads the
 // real column on the next cascade pass. `format/indent` takes the same
 // not-first-on-its-line abstention for the same reason.
-func braceContinuationIndent(src string, node *shimast.Node) (string, bool) {
-  start := shimscanner.SkipTrivia(src, node.Pos())
-  if start < 0 || start > len(src) {
-    return "", false
-  }
-  lineStart := lineStartOffset(src, start)
-  indentEnd := lineStart
-  for indentEnd < start && (src[indentEnd] == ' ' || src[indentEnd] == '\t') {
-    indentEnd++
-  }
-  // A label prefix is part of the statement's own line rather than another
-  // statement sharing it, and nothing downstream would ever give a labeled body
-  // its own line, so refusing here would strand the keyword permanently.
-  if !isBraceContinuationLabelPrefix(src[indentEnd:start]) {
-    return "", false
-  }
-  return src[lineStart:indentEnd], true
-}
-
-// isBraceContinuationLabelPrefix reports whether `prefix` is empty or a run of
-// `identifier :` labels, the only thing allowed to precede a statement on the
-// line whose indent the pushed-down keyword adopts.
-func isBraceContinuationLabelPrefix(prefix string) bool {
+func braceContinuationIndent(file *shimast.SourceFile, node *shimast.Node) (string, bool) {
+  src := file.Text()
   for {
-    prefix = strings.TrimLeft(prefix, " \t")
-    if prefix == "" {
-      return true
+    start := leadingCommentOnLine(src, node.Pos(), shimscanner.SkipTrivia(src, node.Pos()))
+    if indent := src[lineStartOffset(file, start):start]; isIndentation(indent) {
+      return indent, true
     }
-    name := 0
-    for name < len(prefix) && isBraceContinuationIdentifierByte(prefix[name]) {
-      name++
+    parent := node.Parent
+    if parent == nil || parent.Kind != shimast.KindLabeledStatement &&
+      (parent.Kind != shimast.KindIfStatement || parent.AsIfStatement().ElseStatement != node) {
+      return "", false
     }
-    if name == 0 {
-      return false
-    }
-    rest := strings.TrimLeft(prefix[name:], " \t")
-    if !strings.HasPrefix(rest, ":") {
-      return false
-    }
-    prefix = rest[1:]
+    node = parent
   }
 }
 
@@ -255,12 +224,6 @@ func braceContinuationKeywordAt(src string, offset int, keyword string) bool {
 func isBraceContinuationIdentifierByte(c byte) bool {
   return c == 0x5f || c == 0x24 ||
     (c >= 0x61 && c <= 0x7a) || (c >= 0x41 && c <= 0x5a) || (c >= 0x30 && c <= 0x39)
-}
-
-// isBraceContinuationGapByte reports whether `c` is whitespace that may appear
-// between a clause and the keyword continuing it.
-func isBraceContinuationGapByte(c byte) bool {
-  return c == ' ' || c == '\t' || c == '\r' || c == '\n'
 }
 
 func init() {

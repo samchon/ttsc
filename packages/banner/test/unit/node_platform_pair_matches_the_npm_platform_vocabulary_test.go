@@ -1,6 +1,7 @@
 package banner_test
 
 import (
+  "path/filepath"
   "runtime"
   "testing"
 
@@ -19,14 +20,15 @@ import (
 // packages/ttsc/build/platform-package.cjs, not from this function's own output.
 //
 //  1. Map every target the workspace publishes a platform package for.
-//  2. Assert the divergent members are translated and the rest pass through.
+//  2. Assert the divergent members are translated and the rest pass through, and
+//     require the executable that each platform names.
 //  3. Assert the host's own pair no longer carries the Go spellings windows,
 //     amd64 or 386, so fixtures built from it stay honest.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls bannerNodePlatformPairFor for explicit OS/architecture pairs and checks literal npm names, then excludes untranslated windows, amd64 and 386 in the runtime wrapper result.
+// @evidence contracts/testing.md#behavioral-verification Calls bannerNodePlatformPairFor for explicit OS/architecture pairs and checks literal npm names and the executable found in an installed platform package, then excludes untranslated windows, amd64 and 386 in the runtime wrapper result.
 // @evidence contracts/testing.md#independent-expectations The independent table uses npm win32, sunos, x64, ia32 and ppc64 spellings and preserves other names. It does not derive answers from platform fixture helpers.
 // @evidence contracts/testing.md#distinguishing-cases Owns Windows/macOS/Linux architectures, Solaris, ppc64le and FreeBSD/s390x passthrough. The runtime wrapper assertion excludes known untranslated names only.
-// @evidence contracts/testing.md#execution-ownership Unit entry TestNodePlatformPairMatchesTheNpmPlatformVocabulary is selected from test/unit by the root test:go command (`go test ./packages/banner/...`). Runs bannerNodePlatformPairFor and bannerNodePlatformPair in the Go process with literal inputs; no install, artifact or subprocess is needed.
+// @evidence contracts/testing.md#execution-ownership Unit entry TestNodePlatformPairMatchesTheNpmPlatformVocabulary is selected from test/unit by the root test:go command (`go test ./packages/banner/...`). Runs bannerNodePlatformPairFor and bannerNodePlatformPair in the Go process with literal inputs and empty files in a temporary directory; no artifact or subprocess is needed.
 func TestNodePlatformPairMatchesTheNpmPlatformVocabulary(t *testing.T) {
   cases := []struct{ goos, goarch, platform, arch string }{
     {"windows", "amd64", "win32", "x64"},
@@ -43,6 +45,7 @@ func TestNodePlatformPairMatchesTheNpmPlatformVocabulary(t *testing.T) {
     // rather than fall into a default branch that invents a name.
     {"freebsd", "s390x", "freebsd", "s390x"},
   }
+  root := shared.BannerRealpathIfPossible(t.TempDir())
   for _, testCase := range cases {
     platform, arch := bannerNodePlatformPairFor(testCase.goos, testCase.goarch)
     if platform != testCase.platform || arch != testCase.arch {
@@ -52,6 +55,24 @@ func TestNodePlatformPairMatchesTheNpmPlatformVocabulary(t *testing.T) {
         platform, arch,
         testCase.platform, testCase.arch,
       )
+    }
+    // Windows alone names its executable with an extension, and the other name
+    // beside it is no compiler there.
+    name, other := "tsc", "tsc.exe"
+    if testCase.goos == "windows" {
+      name, other = other, name
+    }
+    packageDir := filepath.Join(root, testCase.goos+"-"+testCase.goarch, "typescript")
+    installed := filepath.Join(packageDir, "node_modules", "@typescript", "typescript-"+testCase.platform+"-"+testCase.arch)
+    shared.WriteFile(t, filepath.Join(installed, "package.json"), "{}")
+    shared.WriteFile(t, filepath.Join(installed, "lib", other), "")
+    if found := bannerPlatformCompilerFrom(packageDir, platform, arch); found != "" {
+      t.Fatalf("%s-%s took %q for its compiler", testCase.goos, testCase.goarch, found)
+    }
+    want := filepath.Join(installed, "lib", name)
+    shared.WriteFile(t, want, "")
+    if found := bannerPlatformCompilerFrom(packageDir, platform, arch); found != want {
+      t.Fatalf("compiler of %s-%s = %q, want %q", testCase.goos, testCase.goarch, found, want)
     }
   }
 

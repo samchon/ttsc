@@ -31,6 +31,13 @@ import type { ITtscCompilerTransformation } from "ttsc";
  */
 export interface TtscSharedCompilePublication {
   /**
+   * The publisher's whole environment (`compilerEnvironment.whole`), where the
+   * result says that a plugin may have read variables it did not report. Only
+   * an adopter with an equal one may then take it (samchon/ttsc#2746).
+   */
+  environment?: string;
+
+  /**
    * Content hash of each external input the publisher recorded right after its
    * compile, keyed by absolute path. A plugin-reported dependency outside the
    * project carries no compile-time proof in the envelope, so an adopter must
@@ -46,6 +53,10 @@ export interface TtscSharedCompilePublication {
    * as much a function of the published state as an envelope is
    * (samchon/ttsc#1458). Never an `exception`, which may come from a transient
    * crash that every worker must be free to attempt again.
+   *
+   * An adopter's texts and source maps are read from the store and verified on
+   * each use, which throws `TtscSharedPayloadError` for a missing or altered
+   * one (samchon/ttsc#2313).
    */
   result: ITtscCompilerTransformation;
 

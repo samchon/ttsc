@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -17,8 +18,14 @@ func (r reactRule) Visits() []shimast.Kind {
   switch r.name {
   case "no-find-dom-node", "no-is-mounted":
     return []shimast.Kind{shimast.KindCallExpression}
+  case "button-has-type", "no-array-index-key":
+    return []shimast.Kind{shimast.KindJsxElement, shimast.KindJsxSelfClosingElement, shimast.KindCallExpression}
   case "no-direct-mutation-state":
-    return []shimast.Kind{shimast.KindBinaryExpression}
+    return []shimast.Kind{
+      shimast.KindBinaryExpression,
+      shimast.KindPrefixUnaryExpression,
+      shimast.KindPostfixUnaryExpression,
+    }
   case "no-unescaped-entities":
     return []shimast.Kind{shimast.KindJsxText}
   case "jsx-no-useless-fragment":
@@ -73,37 +80,191 @@ func checkReactJSXKey(ctx *Context, node *shimast.Node) {
   if info.opening == nil || reactJSXHasAttr(info.attrs, "key") {
     return
   }
-  if reactJSXNeedsKey(node) {
+  if reactJSXNeedsKey(ctx, node) {
     ctx.Report(info.opening, "Missing key prop for element in array or iterator.")
   }
 }
 
 func checkReactJSXNoDuplicateProps(ctx *Context, node *shimast.Node) {
   info := reactJSXElementFromNode(node)
-  seen := map[string]*shimast.Node{}
+  seen := map[string]bool{}
   for _, attr := range info.attrs {
-    name := strings.ToLower(attr.name)
-    if name == "" {
-      continue
-    }
-    if prev := seen[name]; prev != nil {
+    if seen[attr.name] {
       ctx.Report(attr.node, "No duplicate props allowed.")
-      continue
     }
-    seen[name] = attr.node
+    seen[attr.name] = true
   }
 }
 
 func checkReactNoArrayIndexKey(ctx *Context, node *shimast.Node) {
-  info := reactJSXElementFromNode(node)
-  attr, ok := reactFindJSXAttr(info.attrs, "key")
-  if !ok {
-    return
+  var holder, key *shimast.Node
+  if node.Kind == shimast.KindCallExpression {
+    arguments := node.Arguments()
+    if len(arguments) < 2 {
+      return
+    }
+    holder = objectProperty(stripParens(arguments[1]), "key")
+    if holder == nil || !reactCalls(ctx, node.AsCallExpression(), "createElement", "cloneElement") {
+      return
+    }
+    switch holder.Kind {
+    case shimast.KindPropertyAssignment:
+      key = holder.Initializer()
+    case shimast.KindShorthandPropertyAssignment:
+      key = holder.Name()
+    }
+  } else if attr, ok := reactFindJSXAttr(reactJSXElementFromNode(node).attrs, "key"); ok {
+    holder, key = attr.node, reactJSXAttrExpression(attr)
   }
-  name := reactJSXAttrExpressionIdentifier(attr)
-  if name != "" && reactJSXNeedsKey(node) && reactJSXKeyUsesMapIndex(node, name) {
-    ctx.Report(attr.node, "Do not use array index as key.")
+  if reactKeySpellsIndex(ctx, key) {
+    ctx.Report(holder, "Do not use array index as key.")
   }
+}
+
+// reactCalls reports whether call calls a function of React with one of the
+// names, under whatever name the file has for it.
+func reactCalls(ctx *Context, call *shimast.CallExpression, names ...string) bool {
+  return slices.Contains(names, reactMemberName(ctx, stripParens(call.Expression)))
+}
+
+// reactMemberName returns the name of the member of React that node reads, by an
+// import, a `require` or a variable that holds it, or "". The name `React` means
+// the module also in a file that does not declare it.
+func reactMemberName(ctx *Context, node *shimast.Node) string {
+  if member := reactMemberOfGlobal(node); member != "" {
+    return member
+  }
+  if source := securityModulePathOf(ctx, node); source != nil {
+    if source.module == "react" && len(source.path) == 1 {
+      return source.path[0]
+    }
+    return ""
+  }
+  if identifierText(node) == "" {
+    return ""
+  }
+  binding := lexicalScopesOf(ctx, node).bindingOf(node)
+  if binding == nil || binding.declaration.Kind != shimast.KindVariableDeclaration {
+    return ""
+  }
+  initializer := stripParens(binding.declaration.Initializer())
+  path, known := destructuredNames(binding.name, binding.declaration)
+  switch {
+  case known && len(path) == 0:
+    return reactMemberOfGlobal(initializer)
+  case known && len(path) == 1 && identifierText(initializer) == "React":
+    return path[0]
+  }
+  return ""
+}
+
+// reactMemberOfGlobal returns the name of the member in `React.member`, or "".
+func reactMemberOfGlobal(node *shimast.Node) string {
+  object, member, ok := reactPropertyAccessParts(node)
+  if !ok || identifierText(stripParens(object)) != "React" {
+    return ""
+  }
+  return member
+}
+
+// reactKeySpellsIndex reports whether a key is the index of an iteration, a
+// template or an operation with it, or its conversion to a string.
+func reactKeySpellsIndex(ctx *Context, key *shimast.Node) bool {
+  key = unwrapReferenceExpression(key)
+  if key == nil {
+    return false
+  }
+  switch key.Kind {
+  case shimast.KindIdentifier:
+    return reactIsIterationIndex(ctx, key)
+  case shimast.KindTemplateExpression:
+    return slices.ContainsFunc(key.AsTemplateExpression().TemplateSpans.Nodes, func(span *shimast.Node) bool {
+      return reactIsIterationIndex(ctx, span.Expression())
+    })
+  case shimast.KindBinaryExpression:
+    return reactOperatesOnIndex(ctx, key)
+  case shimast.KindCallExpression:
+    arguments := key.Arguments()
+    if readsGlobal(ctx, key.Expression(), "String") != "" {
+      return len(arguments) != 0 && reactIsIterationIndex(ctx, arguments[0])
+    }
+    object, method, ok := reactPropertyAccessParts(key.Expression())
+    return ok && method == "toString" && reactIsIterationIndex(ctx, object)
+  }
+  return false
+}
+
+// reactOperatesOnIndex reports whether node is the index of an iteration, or an
+// operation that has it as an operand. `a ?? b` and `(a, b)` give one operand as
+// it is and are no operation.
+func reactOperatesOnIndex(ctx *Context, node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
+  if node.Kind != shimast.KindBinaryExpression {
+    return reactIsIterationIndex(ctx, node)
+  }
+  binary := node.AsBinaryExpression()
+  switch operator := binary.OperatorToken.Kind; operator {
+  case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken, shimast.KindCommaToken:
+    return false
+  default:
+    return !isAssignmentOperator(operator) &&
+      (reactOperatesOnIndex(ctx, binary.Left) || reactOperatesOnIndex(ctx, binary.Right))
+  }
+}
+
+// reactIterationIndexes gives the place of the index among the parameters of the
+// callback of each array method.
+var reactIterationIndexes = map[string]int{
+  "every":       1,
+  "filter":      1,
+  "find":        1,
+  "findIndex":   1,
+  "flatMap":     1,
+  "forEach":     1,
+  "map":         1,
+  "reduce":      2,
+  "reduceRight": 2,
+  "some":        1,
+}
+
+// reactIsIterationIndex reports whether node reads the index parameter of the
+// callback of an array method, or of `Children.map` and `Children.forEach`.
+// `Array.from` counts the elements it makes, which often have no other key.
+func reactIsIterationIndex(ctx *Context, node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
+  if node == nil || node.Kind != shimast.KindIdentifier {
+    return false
+  }
+  binding := lexicalScopesOf(ctx, node).bindingOf(node)
+  if binding == nil || binding.declaration.Kind != shimast.KindParameter || binding.declaration.Name() != binding.name {
+    return false
+  }
+  callback := binding.declaration.Parent
+  argument, parent := outsideWrappers(callback)
+  if parent == nil || parent.Kind != shimast.KindCallExpression {
+    return false
+  }
+  object, method, ok := reactPropertyAccessParts(parent.Expression())
+  place, iterates := reactIterationIndexes[method]
+  if !ok || !iterates {
+    return false
+  }
+  taken := 0
+  if (method == "map" || method == "forEach") && reactNamesChildren(object) {
+    taken = 1
+  }
+  arguments, parameters := parent.Arguments(), callback.Parameters()
+  return len(arguments) > taken && arguments[taken] == argument &&
+    len(parameters) > place && parameters[place] == binding.declaration
+}
+
+// reactNamesChildren reports whether node reads `Children` or `React.Children`.
+func reactNamesChildren(node *shimast.Node) bool {
+  node = stripParens(node)
+  if object, member, ok := reactPropertyAccessParts(node); ok {
+    return member == "Children" && identifierText(stripParens(object)) == "React"
+  }
+  return identifierText(node) == "Children"
 }
 
 func checkReactNoChildrenProp(ctx *Context, node *shimast.Node) {
@@ -129,13 +290,65 @@ func checkReactNoDangerWithChildren(ctx *Context, node *shimast.Node) {
 }
 
 func checkReactNoDirectMutationState(ctx *Context, node *shimast.Node) {
-  expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) {
-    return
+  var target *shimast.Node
+  switch node.Kind {
+  case shimast.KindBinaryExpression:
+    expr := node.AsBinaryExpression()
+    // A `=` inside a pattern gives a default and is no assignment.
+    if !isAssignmentOperator(expr.OperatorToken.Kind) || isDestructuringAssignmentTarget(node) {
+      return
+    }
+    target = expr.Left
+  case shimast.KindPrefixUnaryExpression:
+    expr := node.AsPrefixUnaryExpression()
+    if expr.Operator != shimast.KindPlusPlusToken && expr.Operator != shimast.KindMinusMinusToken {
+      return
+    }
+    target = expr.Operand
+  case shimast.KindPostfixUnaryExpression:
+    target = node.AsPostfixUnaryExpression().Operand
   }
-  if reactIsThisStateAccess(expr.Left) && !reactIsConstructorThisStateInitialization(node) {
-    ctx.Report(expr.Left, "Do not mutate this.state directly.")
+  if reactIsThisStateAccess(target) && reactOwnsMountedState(node) {
+    ctx.Report(target, "Do not mutate this.state directly.")
   }
+}
+
+// reactOwnsMountedState reports whether the state that node writes belongs to a
+// component that may be mounted. A constructor fills it before that, except in
+// a callback, which can run later.
+func reactOwnsMountedState(node *shimast.Node) bool {
+  inCall := false
+  for cur := node.Parent; cur != nil; cur = cur.Parent {
+    switch cur.Kind {
+    case shimast.KindCallExpression:
+      inCall = true
+    case shimast.KindConstructor:
+      if !inCall {
+        return false
+      }
+    case shimast.KindClassDeclaration, shimast.KindClassExpression:
+      return reactIsComponentClass(cur)
+    case shimast.KindObjectLiteralExpression:
+      if _, parent := outsideWrappers(cur); parent != nil && parent.Kind == shimast.KindCallExpression {
+        call := parent.AsCallExpression()
+        if callCalleeName(call) == "createReactClass" || reactIsNamedPropertyCall(call, "createReactClass") {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+// reactIsComponentClass reports whether a class extends React's `Component` or
+// `PureComponent`.
+func reactIsComponentClass(class *shimast.Node) bool {
+  base := unwrapReferenceExpression(superclassExpression(class))
+  name := identifierText(base)
+  if object, member, ok := reactPropertyAccessParts(base); ok && identifierText(object) == "React" {
+    name = member
+  }
+  return name == "Component" || name == "PureComponent"
 }
 
 func checkReactNoFindDOMNode(ctx *Context, node *shimast.Node) {
@@ -149,19 +362,31 @@ func checkReactNoFindDOMNode(ctx *Context, node *shimast.Node) {
 }
 
 func checkReactNoIsMounted(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil {
+  object, method, ok := reactPropertyAccessParts(node.Expression())
+  if object = unwrapReferenceExpression(object); !ok || method != "isMounted" || object.Kind != shimast.KindThisKeyword {
     return
   }
-  if callCalleeName(call) == "isMounted" || reactIsNamedPropertyCall(call, "isMounted") {
-    ctx.Report(node, "Do not use isMounted.")
+  // Only a method can stand for one of a component.
+  for cur := node.Parent; cur != nil; cur = cur.Parent {
+    switch cur.Kind {
+    case shimast.KindMethodDeclaration, shimast.KindGetAccessor, shimast.KindSetAccessor, shimast.KindConstructor, shimast.KindPropertyAssignment:
+      ctx.Report(node, "Do not use isMounted.")
+      return
+    }
   }
 }
 
 func checkReactNoStringRefs(ctx *Context, node *shimast.Node) {
   info := reactJSXElementFromNode(node)
   attr, ok := reactFindJSXAttr(info.attrs, "ref")
-  if ok && attr.known && attr.value != "" {
+  if !ok {
+    return
+  }
+  value := attr.node.AsJsxAttribute().Initializer
+  if expression := reactJSXAttrExpression(attr); expression != nil {
+    value = stripParens(expression)
+  }
+  if value != nil && value.Kind == shimast.KindStringLiteral {
     ctx.Report(attr.node, "String refs are deprecated.")
   }
 }
@@ -181,23 +406,57 @@ func checkReactNoUnescapedEntities(ctx *Context, node *shimast.Node) {
 }
 
 func checkReactButtonHasType(ctx *Context, node *shimast.Node) {
-  info := reactJSXElementFromNode(node)
-  if info.tag != "button" {
-    return
+  element, holder, valid := node, (*shimast.Node)(nil), true
+  if node.Kind == shimast.KindCallExpression {
+    arguments := node.Arguments()
+    if len(arguments) == 0 || stringLiteralText(stripParens(arguments[0])) != "button" ||
+      !reactCalls(ctx, node.AsCallExpression(), "createElement") {
+      return
+    }
+    if len(arguments) > 1 {
+      props := stripParens(arguments[1])
+      holder = objectProperty(props, "type")
+      valid = reactMayBeButtonType(objectPropertyValue(props, "type"))
+    }
+  } else {
+    info := reactJSXElementFromNode(node)
+    if info.tag != "button" {
+      return
+    }
+    element = info.opening
+    if attr, ok := reactFindJSXAttr(info.attrs, "type"); ok {
+      holder = attr.node
+      if attr.known {
+        valid = reactIsButtonType(attr.value)
+      } else {
+        valid = reactMayBeButtonType(reactJSXAttrExpression(attr))
+      }
+    }
   }
-  attr, ok := reactFindJSXAttr(info.attrs, "type")
-  if !ok {
-    ctx.Report(info.opening, "button elements must have an explicit type.")
-    return
+  if holder == nil {
+    ctx.Report(element, "button elements must have an explicit type.")
+  } else if !valid {
+    ctx.Report(holder, "button type must be button, submit, or reset.")
   }
-  if !attr.known {
-    return
+}
+
+func reactIsButtonType(value string) bool {
+  return value == "button" || value == "submit" || value == "reset"
+}
+
+// reactMayBeButtonType reports whether an expression can give the type of a
+// button. Only a text, or one in an arm of a condition, tells that it cannot:
+// the type of the prop holds every other expression to the three values.
+func reactMayBeButtonType(node *shimast.Node) bool {
+  node = stripParens(node)
+  if node == nil {
+    return true
   }
-  switch strings.ToLower(strings.TrimSpace(attr.value)) {
-  case "button", "submit", "reset":
-    return
+  if node.Kind == shimast.KindConditionalExpression {
+    conditional := node.AsConditionalExpression()
+    return reactMayBeButtonType(conditional.WhenTrue) && reactMayBeButtonType(conditional.WhenFalse)
   }
-  ctx.Report(attr.node, "button type must be button, submit, or reset.")
+  return !isPlainText(node) || reactIsButtonType(stringLiteralText(node))
 }
 
 func checkReactIframeMissingSandbox(ctx *Context, node *shimast.Node) {
@@ -229,6 +488,10 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
   if strings.TrimSpace(target.value) != "_blank" {
     return
   }
+  // Without an href nothing opens.
+  if href, ok := reactFindJSXAttr(info.attrs, "href"); !ok || href.known && !reactIsExternalURL(href.value) {
+    return
+  }
   rel, ok := reactFindJSXAttr(info.attrs, "rel")
   if ok && rel.known && strings.Contains(rel.value, "noreferrer") {
     return
@@ -236,9 +499,21 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
   ctx.Report(info.opening, "JSX elements with `target=\"_blank\"` must include `rel=\"noreferrer\"` (or `noopener noreferrer`).")
 }
 
+// reactIsExternalURL reports whether a URL names a scheme or a host, so that it
+// can leave the site of the page.
+func reactIsExternalURL(value string) bool {
+  value = strings.TrimSpace(value)
+  if strings.HasPrefix(value, "//") {
+    return true
+  }
+  scheme, _, found := strings.Cut(value, ":")
+  return found && scheme != "" && !strings.ContainsAny(scheme, "/?#")
+}
+
 func checkReactJSXNoUselessFragment(ctx *Context, node *shimast.Node) {
   children, ok := reactUselessFragmentChildren(node)
-  if !ok {
+  if !ok || reactJSXHasAttr(reactJSXElementFromNode(node).attrs, "key") {
+    // The short form takes no key, so a keyed fragment has no shorter form.
     return
   }
   meaningful := reactMeaningfulJSXChildren(children)
@@ -531,19 +806,17 @@ func reactJSXAttrValueKnown(node *shimast.Node) bool {
   return false
 }
 
-func reactJSXAttrExpressionIdentifier(attr reactJSXAttr) string {
+// reactJSXAttrExpression returns the expression in the braces of an attribute,
+// or nil for one without braces.
+func reactJSXAttrExpression(attr reactJSXAttr) *shimast.Node {
   if attr.node == nil {
-    return ""
+    return nil
   }
-  jsxAttr := attr.node.AsJsxAttribute()
-  if jsxAttr == nil || jsxAttr.Initializer == nil || jsxAttr.Initializer.Kind != shimast.KindJsxExpression {
-    return ""
+  initializer := attr.node.AsJsxAttribute().Initializer
+  if initializer == nil || initializer.Kind != shimast.KindJsxExpression {
+    return nil
   }
-  expr := jsxAttr.Initializer.AsJsxExpression()
-  if expr == nil || expr.Expression == nil {
-    return ""
-  }
-  return identifierText(stripParens(expr.Expression))
+  return initializer.AsJsxExpression().Expression
 }
 
 func reactJSXHasContent(children *shimast.NodeList) bool {
@@ -580,11 +853,11 @@ func nilSafeSourceFile(node *shimast.Node) *shimast.SourceFile {
   return nil
 }
 
-func reactJSXNeedsKey(node *shimast.Node) bool {
+func reactJSXNeedsKey(ctx *Context, node *shimast.Node) bool {
   if reactInsideArrayLiteral(node) {
     return true
   }
-  return reactIsMapCallbackReturn(node)
+  return reactIsMapCallbackReturn(ctx, node)
 }
 
 func reactInsideArrayLiteral(node *shimast.Node) bool {
@@ -602,9 +875,9 @@ func reactInsideArrayLiteral(node *shimast.Node) bool {
   return false
 }
 
-func reactIsMapCallbackReturn(node *shimast.Node) bool {
+func reactIsMapCallbackReturn(ctx *Context, node *shimast.Node) bool {
   fn := reactNearestFunctionLike(node)
-  if fn == nil || !reactIsMapCallback(fn) {
+  if fn == nil || !reactIsMapCallback(ctx, fn) {
     return false
   }
   body := fn.Body()
@@ -643,39 +916,29 @@ func reactJSXIsReturnedExpression(node, expr *shimast.Node) bool {
   return false
 }
 
-func reactIsMapCallback(fn *shimast.Node) bool {
-  if fn == nil || fn.Parent == nil || fn.Parent.Kind != shimast.KindCallExpression {
+// reactIsMapCallback reports whether fn makes the elements of an array: the
+// callback of map or flatMap, or the second argument of Array.from.
+func reactIsMapCallback(ctx *Context, fn *shimast.Node) bool {
+  argument, parent := outsideWrappers(fn)
+  if parent == nil || parent.Kind != shimast.KindCallExpression {
     return false
   }
-  call := fn.Parent.AsCallExpression()
-  if call == nil || call.Arguments == nil {
+  call := parent.AsCallExpression()
+  position := -1
+  if call.Arguments != nil {
+    position = slices.Index(call.Arguments.Nodes, argument)
+  }
+  object, method, ok := reactPropertyAccessParts(call.Expression)
+  if !ok {
     return false
   }
-  found := false
-  for _, arg := range call.Arguments.Nodes {
-    if stripParens(arg) == fn {
-      found = true
-      break
-    }
+  switch method {
+  case "map", "flatMap":
+    return position >= 0
+  case "from":
+    return position == 1 && readsGlobal(ctx, object, "Array") != ""
   }
-  if !found {
-    return false
-  }
-  _, method, ok := reactPropertyAccessParts(call.Expression)
-  return ok && method == "map"
-}
-
-func reactJSXKeyUsesMapIndex(node *shimast.Node, name string) bool {
-  fn := reactNearestFunctionLike(node)
-  if fn == nil || !reactIsMapCallback(fn) {
-    return false
-  }
-  params := fn.Parameters()
-  if len(params) < 2 {
-    return false
-  }
-  param := params[1].AsParameterDeclaration()
-  return param != nil && identifierText(param.Name()) == name
+  return false
 }
 
 func reactPropertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
@@ -700,41 +963,31 @@ func reactIsNamedPropertyCall(call *shimast.CallExpression, name string) bool {
 }
 
 func reactIsThisStateAccess(node *shimast.Node) bool {
-  for cur := stripParens(node); cur != nil; {
-    obj, prop, ok := reactPropertyAccessParts(cur)
+  for current := unwrapReferenceExpression(node); current != nil; {
+    if reactIsExactThisState(current) {
+      return true
+    }
+    member, ok := referenceMemberParts(current)
     if !ok {
       return false
     }
-    if prop == "state" && obj != nil && obj.Kind == shimast.KindThisKeyword {
-      return true
-    }
-    cur = obj
+    current = unwrapReferenceExpression(member.object)
   }
   return false
 }
 
-func reactIsConstructorThisStateInitialization(node *shimast.Node) bool {
-  if !reactIsExactThisStateAssignment(node) {
+// reactIsExactThisState reports whether node reads `this.state` itself.
+func reactIsExactThisState(node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
+  if node == nil {
     return false
   }
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if cur.Kind == shimast.KindConstructor {
-      return true
-    }
-    if isFunctionLikeKind(cur) && cur.Kind != shimast.KindConstructor {
-      return false
-    }
-  }
-  return false
-}
-
-func reactIsExactThisStateAssignment(node *shimast.Node) bool {
-  expr := node.AsBinaryExpression()
-  if expr == nil || expr.Left == nil {
+  member, ok := referenceMemberParts(node)
+  if !ok || member.private || member.staticKey == nil || *member.staticKey != "state" {
     return false
   }
-  obj, prop, ok := reactPropertyAccessParts(expr.Left)
-  return ok && prop == "state" && obj != nil && obj.Kind == shimast.KindThisKeyword
+  object := unwrapReferenceExpression(member.object)
+  return object != nil && object.Kind == shimast.KindThisKeyword
 }
 
 func reactVoidDOMElement(tag string) bool {

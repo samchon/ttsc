@@ -28,7 +28,8 @@
 // contract — the same shape the native sidecars implement — so the wasm and
 // the native CLI can share their Run* entry points byte-for-byte.
 //
-// JavaScript bindings use //go:build js && wasm. A native build selects a
-// no-op Expose with the same signature and the shared project/plugin helpers;
-// checking the bodies of js/wasm-only files requires a js/wasm build.
+// API runs every endpoint in process and builds on each target. Only the
+// JavaScript binding uses //go:build js && wasm: it converts values and settles
+// promises. A native build selects a no-op Expose with the same signature, and
+// checking the body of the binding requires a js/wasm build.
 package host

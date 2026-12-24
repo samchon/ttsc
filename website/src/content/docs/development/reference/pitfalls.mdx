@@ -265,6 +265,12 @@ For the full cache-key formula and the env vars that enter it, see [Architecture
 npx ttsc clean
 ```
 
+## A Patch of the Installed `ttsc` Has No Effect
+
+Patch the separate `lib/**/*.js` files of `ttsc`, never `lib/pack.js` or `lib/pack.txt`. `ttsc`, `ttsx` and `ttscserver` load their modules from `lib/pack.txt`, which holds the same code in one file. A module whose separate file was edited runs from that file.
+
+The edit may come from any patch tool or from an editor. It needs no mark and no `npx ttsc clean`: builds that `ttsc` stored before the edit are not reused. An edited module may also load files that you add below `lib`.
+
 ## `version` is a smoke verb
 
 The shipped utility plugins implement `version` as a sanity check (each prints a build-id line) so a maintainer can `go run ./plugin version` to confirm the binary is wired up. `ttsc` itself never invokes `version`. Plugin authors who skip `version` lose the smoke-test path but break nothing on the host side.

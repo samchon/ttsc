@@ -29,7 +29,7 @@ func TestUtilityTransformRunsLinkedChecksBeforeApply(t *testing.T) {
   t.Cleanup(resetLinkedPluginRegistry)
   t.Setenv("TTSC_LINKED_CHECK_DIAGNOSTICS", "transform")
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", "export const value = 1;\n")
   state := &utilityTransformCheckState{}
   driver.RegisterPlugin(utilityApplyAfterCheck{state})

@@ -172,7 +172,23 @@ export const jsxChildren = (text: string): string => {
 export const jsxEmit = (text: string): string =>
   signature(parseClean(transpileJsx(text), ts.ScriptKind.JS));
 
+/**
+ * What the pinned compiler makes of `text`. A case prints one tree at several
+ * widths, most of which agree, and compares each with the same expectation, so
+ * each text is compiled once.
+ */
 const transpileJsx = (text: string): string => {
+  let compiled: string | undefined = transpiled.get(text);
+  if (compiled === undefined) {
+    compiled = compileJsx(text);
+    transpiled.set(text, compiled);
+  }
+  return compiled;
+};
+
+const transpiled: Map<string, string> = new Map();
+
+const compileJsx = (text: string): string => {
   const output: ts.TranspileOutput = ts.transpileModule(text, {
     compilerOptions: {
       jsx: ts.JsxEmit.ReactJSX,

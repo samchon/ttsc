@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule loads a prose-only Markdown document for a live function; the no-selected-units finding must appear without per-host cardinality.
  * @evidence contracts/testing.md#independent-expectations No selected units leaves no answerable per-host citation demand, even though the document loaded successfully.
  * @evidence contracts/testing.md#distinguishing-cases A matched headingless file distinguishes healthy emptiness from an unmatched glob or loader failure; the total population finding count is not asserted.
- * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolDerivesNothingFromAHealthyEmptyReference is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolDerivesNothingFromAHealthyEmptyReference is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestSingleEvidencePerSymbolDerivesNothingFromAHealthyEmptyReference(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

@@ -5,6 +5,9 @@ import type {
   TtscPluginSourceInputsHandler,
   TtscProjectInputsHandler,
 } from "../../../structures/internal/TtscSingleFileEmitOptions";
+import type { resolveTsgo } from "../resolveTsgo";
+import type { BuildEdges } from "./BuildEdges";
+import type { BuildExecution } from "./BuildExecution";
 import type { RuntimeBuildCache } from "./RuntimeBuildCache";
 import type { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 
@@ -23,6 +26,9 @@ import type { RuntimeIncrementalState } from "./RuntimeIncrementalState";
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing, so there is no work to share.
  */
 export type RunBuildOptions = TtscBuildOptions & {
+  /** Answers in place of the programs this build would start. */
+  edges?: BuildEdges;
+
   /**
    * Run checks for sibling projects delegated by a CLI check host. The consumer
    * report, when supplied, establishes which diagnostics it printed.
@@ -64,11 +70,18 @@ export type RunBuildOptions = TtscBuildOptions & {
   /** Owning run of this isolated output. */
   runtimeBuildRunDir?: string;
 
+  /**
+   * Told just before a compile whose result no stored build answers, so a ttsx
+   * run starts its background builds only when it has something to build
+   * (samchon/ttsc#2200). A restored or adopted build never calls it.
+   */
+  onRuntimeCompile?: () => void;
+
   /** Prefer a run-owned bundle for admitted runtime outputs. */
   bundleRuntimeOutputs?: boolean;
 
   /**
-   * Skip the independent direct-compiler type-check gate and the added
+   * Skip the type-check gate of a direct-compiler emit, which is the added
    * `--noEmitOnError` guard. Configured plugin checks and native hosts still
    * apply their own diagnostic policy. It does not erase returned status or
    * make failed plugin checks successful. The ttsx dependency lane may judge
@@ -80,10 +93,10 @@ export type RunBuildOptions = TtscBuildOptions & {
 
   /**
    * A complete check of this Program already passed in this build: a check
-   * host's acknowledged TypeScript report or the independent no-emit pass. The
-   * emitting compiler then runs with `--noCheck`, as does one whose caller
-   * skips the diagnostics check, so it emits without checking every file a
-   * second time. Syntax and emit diagnostics are still reported.
+   * host's acknowledged TypeScript report. The emitting compiler then runs with
+   * `--noCheck`, as does one whose caller skips the diagnostics check, so it
+   * emits without checking every file a second time. Syntax and emit
+   * diagnostics are still reported.
    */
   programChecked?: boolean;
 
@@ -221,6 +234,22 @@ export type RunBuildOptions = TtscBuildOptions & {
   reportProgramFiles?: boolean;
 
   /**
+   * The last file of the last list known to be whole, kept by the watch's owner
+   * for one project. A failing run's list counts only when it is known to be
+   * whole (`CompilerProgramFiles.known`). With this memory a refused list is
+   * replaced by one counted listing, whose end the next failing run repeats;
+   * without it the reader lists the project after every failing run.
+   */
+  lastProgramFile?: { file?: string };
+
+  /**
+   * Hear each file that decides which compiler is selected, just before it is
+   * read, absent ones included. Only a watch, which has to notice another
+   * compiler later, sets it.
+   */
+  onCompilerInput?: (file: string) => void;
+
+  /**
    * Allow the native driver used by an emitting watch transform host to leave
    * byte-identical regular outputs in place. Only the watch coordinator sets
    * this for a one-shot emit cycle; other builds and check commands clear the
@@ -236,18 +265,66 @@ export type RunBuildOptions = TtscBuildOptions & {
    */
   watchBuildInfoFile?: string;
 
+  /**
+   * Ask the watch's resident transform host for an emit. Undefined means that
+   * no host answered and the one-shot build must run. A rejection fails the
+   * build: a host that did not exit could still write outputs beside it. Only
+   * the watch coordinator sets this; a runtime build ignores it, because its
+   * proof belongs to the one run that emitted.
+   */
+  residentBuild?: (
+    options: RunBuildOptions,
+    execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
+  ) => Promise<TtscBuildResult | undefined>;
+
+  /**
+   * The place of the file transform plan a resident host reads again for each
+   * emit, so a host that serves several projects' chains stays resident
+   * (samchon/ttsc#2427). The name stands for the chain: another chain needs
+   * another host. Undefined means that no private place exists and the emit is
+   * a one-shot build. Only the watch coordinator sets this.
+   */
+  residentPlanFile?: (name: `plan-${string}.json`) => string | undefined;
+
+  /**
+   * Ask the watch's resident compiler host for one run of the installed
+   * compiler (samchon/ttsc#2601). The command is that of the process the host
+   * stands for. Undefined means that no host answered and the process must run.
+   * A rejection fails the build, as with `residentBuild`. Only the watch
+   * coordinator sets this.
+   */
+  residentCompile?: (
+    command: {
+      args: readonly string[];
+      cwd: string;
+      env: NodeJS.ProcessEnv;
+    },
+    execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
+  ) => Promise<
+    | Pick<TtscBuildResult, "programFiles" | "status" | "stderr" | "stdout">
+    | undefined
+  >;
+
+  /**
+   * Whether what changed since the last emit may bring in a source that the
+   * given files of its Program lack. The transform plan then lists the Program
+   * before it lets the upstream compiler emit, whose own report comes after its
+   * outputs (samchon/ttsc#2585). Only the watch coordinator sets this.
+   */
+  sourcesMayJoin?: (files: readonly string[]) => boolean;
+
+  /**
+   * Every file that changed since the last emit, when the watch certifies that
+   * nothing else did. The transform plan then keeps its last answer about which
+   * package owns each source. Only the watch coordinator sets this.
+   */
+  editedFiles?: readonly string[];
+
   /** Retire upstream incremental state when a workspace host takes over emit. */
   onWorkspaceEmit?: () => void;
 
   /** Include owner Go sources in the watch's plugin reload population. */
   onWorkspaceSources?: TtscPluginSourceInputsHandler;
-
-  /**
-   * Session-private upstream `.tsbuildinfo` path for the pre-emit type-check
-   * pass of an emitting watch cycle whose check plugins do not report
-   * TypeScript diagnostics.
-   */
-  watchCheckBuildInfoFile?: string;
 
   /**
    * Receives selected native-plugin source roots after the project resolves.
@@ -280,11 +357,19 @@ export type RunBuildOptions = TtscBuildOptions & {
   resolvedProject?: ITtscParsedProjectConfig;
 
   /**
-   * Run-private directory holding persisted check-phase incremental state
-   * (`check.tsbuildinfo` and `lint-state.json`) passed to check hosts declaring
-   * `checkIncrementalState`.
+   * The compiler the caller already found for this project under the same
+   * `binary` and environment. A run whose builds and program must share one
+   * compiler looks it up once and passes it here (samchon/ttsc#2835).
    */
-  runtimeIncrementalCheckDir?: string;
+  resolvedCompiler?: ReturnType<typeof resolveTsgo>;
+
+  /**
+   * Open the run-private directory holding persisted check-phase incremental
+   * state (`check.tsbuildinfo` and `lint-state.json`), passed to check hosts
+   * declaring `checkIncrementalState`. The first call creates it; undefined
+   * when it cannot be created.
+   */
+  runtimeIncrementalCheckDir?: () => string | undefined;
 
   /**
    * Enable upstream `--incremental true` into

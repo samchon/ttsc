@@ -22,6 +22,19 @@ type sourceTransformPlugin interface {
   SourceTransform(PluginContext) (func(*ast.SourceFile) *ast.SourceFile, error)
 }
 
+// resumedSourceTransform is a sourceTransformPlugin whose outputs depend on more
+// than their own file, so every generation asks for all of them again. It can
+// recognize an output that stays the same, and returns the tree it made before.
+//
+// previous is the state the last generation of this Program returned, and nil in
+// the first. The driver keeps the state with the Program, so it may hold trees
+// of that Program's files and what was projected from them, and nothing else of
+// a generation: neither its compiler Program nor its checker.
+type resumedSourceTransform interface {
+  sourceTransformPlugin
+  ResumeSourceTransform(ctx PluginContext, previous any) (project func(*ast.SourceFile) *ast.SourceFile, state any, err error)
+}
+
 // sourceTransformSlot is one projecting plugin and its manifest index.
 type sourceTransformSlot struct {
   index  int
@@ -84,7 +97,8 @@ func (state linkedPluginState) sourceTransforms() []sourceTransformSlot {
 // input loads a new Program, which starts without them. Its transform is bound
 // to the compiler Program it was created for, whose checker it may have kept,
 // so an edit that replaces that Program creates the transform again. Any other
-// plugin projects every file again.
+// plugin projects every file again, over the state a resumedSourceTransform
+// left.
 type sourceProjection struct {
   plugin  sourceTransformPlugin
   context PluginContext
@@ -92,6 +106,23 @@ type sourceProjection struct {
   bound   *shimcompiler.Program
   settled bool
   results map[*ast.SourceFile]*ast.SourceFile
+  state   any
+}
+
+// bind creates the transform for the current generation of p.
+func (projection *sourceProjection) bind(p *Program) (err error) {
+  // The projection may read the clean Program's checker. It must not keep
+  // a node from it (samchon/ttsc#2161).
+  projection.context.program = p
+  if resumed, ok := projection.plugin.(resumedSourceTransform); ok {
+    projection.project, projection.state, err = resumed.ResumeSourceTransform(projection.context, projection.state)
+  } else {
+    projection.project, err = projection.plugin.SourceTransform(projection.context)
+  }
+  if err == nil {
+    projection.bound = p.TSProgram
+  }
+  return err
 }
 
 func (p *Program) projectSources() error {
@@ -106,14 +137,9 @@ func (p *Program) projectSources() error {
   files := p.sourceFilesRaw()
   for index, projection := range p.sourceProjections {
     if !projection.settled || projection.bound != p.TSProgram {
-      // The projection may read the clean Program's checker. It must not keep
-      // a node from it (samchon/ttsc#2161).
-      projection.context.program = p
-      project, err := projection.plugin.SourceTransform(projection.context)
-      if err != nil {
+      if err := projection.bind(p); err != nil {
         return err
       }
-      projection.project, projection.bound = project, p.TSProgram
     }
     results := map[*ast.SourceFile]*ast.SourceFile{}
     if projection.project != nil {
@@ -127,6 +153,7 @@ func (p *Program) projectSources() error {
       }
     }
     projection.settled = p.plugins.declarations.lookup(p.sourceTransforms[index].index).coversEveryFile()
+    projection.results = nil
     if projection.settled {
       projection.results = results
     }

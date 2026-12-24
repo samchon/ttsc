@@ -21,14 +21,3 @@ func assertTypedRuleRenderedErrors(t *testing.T, ruleName, stderr string, expect
     }
   }
 }
-
-func assertTypedRuleCleanSource(t *testing.T, ruleName, source string) {
-  t.Helper()
-  root := seedLintProject(t, source)
-  seedLintRules(t, root, map[string]string{ruleName: "error"})
-  code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})
-  if code != 0 || stdout != "" {
-    t.Fatalf("%s clean boundary: code %d stdout %q stderr %s", ruleName, code, stdout, stderr)
-  }
-  assertTypedRuleRenderedErrors(t, ruleName, stderr)
-}

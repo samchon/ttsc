@@ -4,10 +4,11 @@ package configloaderscratch
 
 import (
   "os"
-  "os/exec"
   "path/filepath"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestCreateLoaderTempDirFollowsTheConfigVolume verifies the base order of the
@@ -21,19 +22,19 @@ import (
 //
 //  1. Use the invocation's identity directory for a cross-drive TEMP and for a
 //     TEMP that contains the config, without changing the project directory.
-//  2. Use an independent same-drive TEMP.
-//  3. With a blocked identity directory and a disqualified platform temp, use
+//     Use an independent same-drive TEMP.
+//  2. With a blocked identity directory and a disqualified platform temp, use
 //     the installation's node_modules/.cache/ttsc/temp; once the platform
 //     temp qualifies, use it.
-//  4. Refuse a blocked node_modules/.cache and a project without an
+//  3. Refuse a blocked node_modules/.cache and a project without an
 //     installation, leaving the config directory untouched.
-//  5. Use the private directory below a junction node_modules' physical
+//  4. Use the private directory below a junction node_modules' physical
 //     target, which the ESM runtime imports the loader from.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls CreateLoaderTempDir on authored projects, drives, record stores and profiles, then asserts the created directory's parent or the refusal.
 // @evidence contracts/testing.md#independent-expectations Each expected parent is an authored fixture directory resolved by filepath.EvalSymlinks or os.SameFile, and the project's stat and listing before allocation detect churn.
 // @evidence contracts/testing.md#distinguishing-cases Cross-drive and ancestor TEMP with an identity directory, independent same-drive TEMP, a blocked identity directory with a disqualified and a qualified platform temp, a blocked cache, no installation, and a junction installation.
-// @evidence contracts/testing.md#execution-ownership This Windows Go unit calls the allocator in-process on its own tree. It redirects only USERPROFILE through t.Setenv, and cmd mklink /J only creates a junction fixture.
+// @evidence contracts/testing.md#execution-ownership This Windows Go unit calls the allocator in-process on its own tree. It redirects only USERPROFILE through t.Setenv, and creates its junction fixture in process.
 func TestCreateLoaderTempDirFollowsTheConfigVolume(t *testing.T) {
   root, err := canonicalDirectory(t.TempDir())
   if err != nil {
@@ -172,8 +173,8 @@ func TestCreateLoaderTempDirFollowsTheConfigVolume(t *testing.T) {
     }
   }
   junction := filepath.Join(linked, "node_modules")
-  if out, err := exec.Command("cmd", "/c", "mklink", "/J", junction, realModules).CombinedOutput(); err != nil {
-    t.Fatalf("mklink /J failed: %v: %s", err, out)
+  if err := windowsjunction.Create(junction, realModules); err != nil {
+    t.Fatalf("junction failed: %v", err)
   }
   t.Cleanup(func() { _ = os.Remove(junction) })
   created := create(filepath.Join(linked, "banner.config.ts"), otherTemp, "")

@@ -30,7 +30,7 @@ import { projectModuleOptions } from "./runtime/projectModuleOptions";
  * @param effectiveOptions - A reader already resolved for this exact build's
  *   project and forwarded arguments, or null after compiler rejection.
  * @evidence contracts/common.md#principled-implementation Reading effective options in compiler order classifies the actual emit, and the two map booleans prevent asking for conflicting external and inline maps.
- * @evidence contracts/common.md#clear-and-simple-design The profile carries only module classification and whether a map must be requested; the local boolean reader normalizes supported true spellings.
+ * @evidence contracts/common.md#clear-and-simple-design The profile carries only module classification and whether a map must be requested; the shared option reader already returns real booleans.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid forwarded arguments retain the compiler's own rejection path; config fallback is provisional classification rather than silently dropping those arguments.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs and parameter comments explain emit-derived decisions and the two failure modes this boundary avoids; result members retain separate native comments.
  * @evidence contracts/portability.md#os-neutral-implementation Native response-file interpretation stays with effective-option resolution; this adapter passes binary identity and argument tokens without shell quoting or guessed filesystem case rules.
@@ -57,15 +57,12 @@ export function runtimeEmitProfile(
   const compilerOptions = project.compilerOptions as Record<string, unknown>;
   // Invalid forwarded flags fail the build on their own; the config answers
   // until then.
-  const read = (name: string, aliases?: readonly string[]): unknown =>
-    option === null ? compilerOptions[name] : option(name, aliases);
+  const read = (name: string): unknown =>
+    option === null ? compilerOptions[name] : option(name);
   return {
-    moduleOptions: projectModuleOptions({
-      module: read("module", ["m"]),
-      target: read("target", ["t"]),
-    }),
+    moduleOptions: projectModuleOptions({ module: read("module") }),
     forceRuntimeSourceMap:
-      isOn(read("sourceMap")) || isOn(read("inlineSourceMap"))
+      read("sourceMap") === true || read("inlineSourceMap") === true
         ? undefined
         : overridesInlineMap(passthrough) ||
             (typeof read("mapRoot") === "string" && read("mapRoot") !== "")
@@ -84,9 +81,4 @@ function overridesInlineMap(passthrough: readonly string[]): boolean {
     forwarded.values.has("inlineSourceMap") ||
     forwarded.responseFiles.length !== 0
   );
-}
-
-/** Whether a config value or a forwarded flag value turns an option on. */
-function isOn(value: unknown): boolean {
-  return value === true || value === "true";
 }

@@ -5,7 +5,9 @@ import { ConfigJsonText } from "../../../internal/ConfigJsonText";
 
 /**
  * The version of this ttsc package, read from its own manifest once per
- * process, or `"0.0.0"` when the manifest cannot be read or names none.
+ * process, or `"0.0.0"` when the manifest cannot be read or names none. It
+ * selects published artifacts; a stored record names its writer by
+ * `ttscBuildLabel`, which a patch moves.
  *
  * WARNING (#1726): a reader that only needs ttsc's own version must take it
  * here, never from `pluginBuildVersions`, which also resolves the project's

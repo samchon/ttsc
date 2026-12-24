@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { fallbackToolDirectoryLocation } from "../../../../../packages/unplugin/src/core/bridge/fallbackToolDirectoryLocation";
 import { openHostWatchBridge } from "../../../../../packages/unplugin/src/core/bridge/openHostWatchBridge";
 import { projectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/projectRecordFile";
+import { projectSignals } from "../../../../../packages/unplugin/src/core/bridge/projectSignals";
 import { readProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/readProjectRecordFile";
 import { refreshProjectRecordFiles } from "../../../../../packages/unplugin/src/core/bridge/refreshProjectRecordFiles";
 import { signalProjectRecordFile } from "../../../../../packages/unplugin/src/core/bridge/signalProjectRecordFile";
@@ -27,19 +29,26 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Write a project's record, overwrite it with half of its bytes as a writer
  *    caught mid-write leaves it, and signal it, and assert the signal wrote a
- *    bare signal rather than a record.
- * 2. Refresh without a bridge and then with one, and assert each moves the bytes
- *    again, which still read as no record.
- * 3. Remove the file and signal it, as a start that listed it before another
+ *    bare signal rather than a record. Refresh without a bridge and then with
+ *    one, and assert each moves the bytes again, which still read as no record.
+ *    Remove the file and signal it, as a start that listed it before another
  *    process removed it does, and assert it stays removed.
- * 4. Signal readable records starting at zero and two finite values whose binary64
- *    successor cannot be obtained by adding one. Each of two requests must move
- *    bytes and preserve readable finite signal/project evidence; no particular
- *    counter encoding or concurrent-writer uniqueness is required.
+ * 2. Signal readable records starting at zero, nine and two finite values whose
+ *    binary64 successor cannot be obtained by adding one. Each of two requests
+ *    must move bytes and preserve readable finite signal/project evidence. Then
+ *    signal a record of thousands of inputs a full decode would refuse and
+ *    assert only the digits change (samchon/ttsc#2333), and, beside a signal
+ *    that runs every module, the mark that all were told (samchon/ttsc#2669).
+ * 3. Signal bytes that hold a signal member without ending as a record, and assert
+ *    each becomes a bare signal. Then signal what cannot be written, and assert
+ *    a host that required the move is stopped.
+ * 4. Signal a record in private storage, with its mark and without it, and assert
+ *    both end as the marked record one signal later, told once a signal of all
+ *    modules moved with it.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls record writing, signaling and refresh with and without openHostWatchBridge; asserts truncated records become bare signals, both refresh paths change those bytes while remaining unreadable, and signaling a removed file does not recreate it. Readable signal 0, 9007199254740992 and Number.MAX_VALUE each receive two requests; bytes must move each time while the record stays finite/readable with unchanged project proof.
+ * @evidence contracts/testing.md#behavioral-verification Calls record writing, signaling and refresh with and without openHostWatchBridge; asserts truncated records become bare signals, both refresh paths change those bytes while remaining unreadable, and signaling a removed file does not recreate it. Readable signal 0, 9, 9007199254740992 and Number.MAX_VALUE each receive two requests; bytes must move each time while the record stays finite/readable with unchanged project proof. A 4,000-input record in unsorted order with refused evidence keeps every byte but the digits and its inode, which neither a decode nor a full rewrite would leave.
  * @evidence contracts/testing.md#independent-expectations An unreadable record cannot establish cache validity, so the watched signal must move at the next build start. Distinct raw bytes and undefined decoded records express that requirement without reconstructing the signal algorithm. Every finite signal is accepted by the disk schema, so large finite values cannot silently suppress invalidation; immediate before/after raw-byte inequality is the oracle, not a computed successor.
- * @evidence contracts/testing.md#distinguishing-cases Owns half-written, bare-signal, bridge/no-bridge and removed-record states, plus ordinary zero, the first unsupported unit-increment magnitude and the maximum finite signal. Sequential byte movement does not certify cross-process receipt or atomic uniqueness. Quiet watch/poll seams retain no native handles and the bridge closes in finally; no host cache replay is exercised.
+ * @evidence contracts/testing.md#distinguishing-cases Owns half-written, bare-signal, bridge/no-bridge and removed-record states, five endings that only resemble a record's, a missing file, a directory and unqualified private storage, plus ordinary zero, the first unsupported unit-increment magnitude and the maximum finite signal. Sequential byte movement does not certify cross-process receipt or atomic uniqueness. Quiet watch/poll seams retain no native handles and the bridge closes in finally; no host cache replay is exercised.
  * @evidence contracts/testing.md#execution-ownership Unit test: calls the real writeProjectRecordFile, signalProjectRecordFile, readProjectRecordFile and refreshProjectRecordFiles (without and then with an openHostWatchBridge built on quiet seams) over a record file in a real temporary directory. No host cache or build is run.
  */
 export async function test_project_record_that_cannot_be_read_moves_at_a_build_start(): Promise<void> {
@@ -53,7 +62,9 @@ export async function test_project_record_that_cannot_be_read_moves_at_a_build_s
   });
   const tool = path.join(root, ".ttsc");
   const record = projectRecordFile(tool, tsconfig);
-  for (const signal of [0, 9007199254740992, Number.MAX_VALUE]) {
+  assertSignalTouchesOnlyTheEnd(root);
+  assertPrivateRecordsKeepTheirMark(root);
+  for (const signal of [0, 9, 9007199254740992, Number.MAX_VALUE]) {
     writeProjectRecordFile(record, {
       compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
       inputs: {},
@@ -131,4 +142,129 @@ export async function test_project_record_that_cannot_be_read_moves_at_a_build_s
     false,
     "a record another process removed stays removed",
   );
+}
+
+/**
+ * A signal's work must not follow the record's size. The record below holds
+ * thousands of inputs in an order the full writer would sort, and one a full
+ * decode would refuse, so either route would leave other bytes.
+ */
+function assertSignalTouchesOnlyTheEnd(root: string): void {
+  const file = path.join(root, "large", "record.json");
+  const inputs = Array.from(
+    { length: 4_000 },
+    (_, index) => `"/${4_000 - index}.ts":{"signal":7}`,
+  ).join(",");
+  const head = `{"inputs":{${inputs}},"membership":null,"root":"/프로젝트"`;
+  for (const [before, after, end] of [
+    ["9", "10", `,"tsconfig":"/프로젝트/a,\\"signal\\":3.json"}`],
+    ["1.7976931348623157e+308", "0", `,"tsconfig":"/a.json"}`],
+    ["41", "42", `,"tsconfig":"/a.json","workspaceReplayRequired":true}`],
+  ] as const) {
+    TestProject.writeFiles(root, {
+      "large/record.json": `${head},"signal":${before}${end}`,
+    });
+    const inode = fs.statSync(file, { bigint: true }).ino;
+    assert.equal(signalProjectRecordFile(file), true);
+    assert.equal(
+      fs.readFileSync(file, "utf8") === `${head},"signal":${after}${end}`,
+      true,
+      `signal ${before} changes nothing but its own digits`,
+    );
+    assert.equal(fs.statSync(file, { bigint: true }).ino, inode);
+  }
+
+  // Once a file that runs every module moved with it, the record says so, once.
+  const modules = projectSignals.ofProject(file);
+  projectSignals.ensure(modules, "");
+  const end = ',"tsconfig":"/a.json"}';
+  fs.writeFileSync(file, `${head},"signal":8${end}`);
+  for (const signal of [9, 10]) {
+    assert.equal(signalProjectRecordFile(file), true);
+    assert.equal(
+      fs.readFileSync(file, "utf8") ===
+        `${head},"signal":${signal},"told":true${end}`,
+      true,
+      `signal ${signal} marks the record`,
+    );
+  }
+  projectSignals.discard(modules);
+
+  // Bytes that hold a signal member and still do not end as a record does.
+  for (const [label, text] of [
+    ["torn after a nested signal", '{"inputs":{"/a.ts":{"at":1,"signal":7}'],
+    ["a signal in quotes", `${head},"signal":"9","tsconfig":"/a.json"}`],
+    ["an infinite signal", `${head},"signal":1e999,"tsconfig":"/a.json"}`],
+    ["bytes past its end", `${head},"signal":9,"tsconfig":"/a.json"}}`],
+    ["no signal", "{}"],
+  ] as const) {
+    fs.writeFileSync(file, text);
+    assert.equal(signalProjectRecordFile(file), true, label);
+    assert.match(fs.readFileSync(file, "utf8"), /^\d+:\d+$/, label);
+  }
+
+  // What cannot move says so, and stops a host that required the move.
+  const absent = path.join(root, "large", "absent.json");
+  const directory = path.join(root, "large", "directory.json");
+  fs.mkdirSync(directory);
+  const before = fs.readFileSync(file, "utf8");
+  for (const [target, privateStorage] of [
+    [absent, false],
+    [directory, false],
+    // An ordinary directory is no private storage, even for a whole file.
+    [file, true],
+  ] as const) {
+    assert.equal(signalProjectRecordFile(target, privateStorage), false);
+    assert.throws(
+      () => signalProjectRecordFile(target, privateStorage, true),
+      (error: Error) =>
+        error.message.includes("cannot invalidate project record") &&
+        error.message.includes(target) &&
+        error.cause instanceof Error,
+    );
+  }
+  assert.equal(fs.existsSync(absent), false);
+  assert.equal(fs.readFileSync(file, "utf8"), before);
+
+  // Hosts depend on the project's signal, so its move counts without the record.
+  projectSignals.ensure(projectSignals.ofProject(directory), "");
+  assert.equal(signalProjectRecordFile(directory), true);
+}
+
+/**
+ * A marked record in private storage moves in place. One that lost its mark is
+ * written whole, with the mark its storage requires. Either way it says that
+ * all modules were told once their signal moved.
+ */
+function assertPrivateRecordsKeepTheirMark(root: string): void {
+  const toolDirectory = fallbackToolDirectoryLocation(root);
+  assert.ok(toolDirectory);
+  const file = path.join(toolDirectory, "records", "signaled.json");
+  const mark = ',"privateStorage":true';
+  try {
+    writeProjectRecordFile(file, {
+      compilerArguments: captureCompilerArguments(resolveCompilerEnvironment()),
+      inputs: {},
+      membership: null,
+      privateStorage: true,
+      root,
+      signal: 6,
+      tsconfig: path.join(root, "tsconfig.json"),
+    });
+    const marked = fs.readFileSync(file, "utf8");
+    assert.ok(marked.includes(mark));
+    for (const told of ["", '"told":true,']) {
+      if (told !== "")
+        projectSignals.ensure(projectSignals.ofProject(file), "", true);
+      const moved = marked.replace('"signal":6,', `"signal":7,${told}`);
+      assert.notEqual(moved, marked);
+      for (const before of [marked, marked.replace(mark, "")]) {
+        fs.writeFileSync(file, before);
+        assert.equal(signalProjectRecordFile(file, true), true);
+        assert.equal(fs.readFileSync(file, "utf8"), moved);
+      }
+    }
+  } finally {
+    fs.rmSync(toolDirectory, { force: true, recursive: true });
+  }
 }

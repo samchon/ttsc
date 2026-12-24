@@ -72,7 +72,10 @@ func (residentStripPlugin) CheckProgram(*driver.Program, driver.PluginContext) e
 
 func (plugin residentStripPlugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFile) *shimast.SourceFile, error) {
   if !plugin.active(ctx.Program(), ctx) {
-    return nil, nil
+    return func(file *shimast.SourceFile) *shimast.SourceFile {
+      *plugin.projected++
+      return file
+    }, nil
   }
   var visitor *shimast.NodeVisitor
   visitor = shimast.NewNodeVisitor(func(node *shimast.Node) *shimast.Node {
@@ -170,11 +173,16 @@ func (host *residentTransform) ask(label string, request residentTransformReques
   return host.askWith(label, request, document)
 }
 
+// askWith is ask under the snapshot document given, or under none when it is
+// empty.
 func (host *residentTransform) askWith(label string, request residentTransformRequest, document string) residentTransformReply {
   t := host.t
   t.Helper()
   request.Nonce, request.Args = "n-"+label, host.args()
-  request.Environment = map[string]*string{"TTSC_COMPILATION_SNAPSHOT": &document}
+  request.Environment = map[string]*string{"TTSC_COMPILATION_SNAPSHOT": nil}
+  if document != "" {
+    request.Environment["TTSC_COMPILATION_SNAPSHOT"] = &document
+  }
   line, err := json.Marshal(request)
   if err != nil {
     t.Fatal(err)
@@ -201,7 +209,7 @@ func (host *residentTransform) askWith(label string, request residentTransformRe
     t.Fatalf("%s: envelope %q: %v", label, envelope, err)
   }
 
-  expected := host.oneShot(label, reply.Status)
+  expected := host.oneShot(label, reply.Status, document != "")
   merged := mergeResidentEnvelope(t, label, host, reply.raw, request.WholeGraph)
   normalizeResidentEnvelope(merged)
   if !reflect.DeepEqual(merged, expected) {
@@ -215,10 +223,13 @@ func (host *residentTransform) askWith(label string, request residentTransformRe
   return reply
 }
 
-// oneShot runs `transform` over the same files and returns its envelope.
-func (host *residentTransform) oneShot(label string, status int) map[string]any {
+// oneShot runs `transform` over the same files, under a snapshot document of its
+// own if snapshot is set, and returns its envelope.
+func (host *residentTransform) oneShot(label string, status int, snapshot bool) map[string]any {
   host.t.Helper()
-  host.t.Setenv("TTSC_COMPILATION_SNAPSHOT", residentSnapshotDocument(host.t, `{}`))
+  if snapshot {
+    host.t.Setenv("TTSC_COMPILATION_SNAPSHOT", residentSnapshotDocument(host.t, `{}`))
+  }
   var out, errOut bytes.Buffer
   if code := utility.RunTransformWithIO(host.args(), &out, &errOut); code != status {
     host.t.Fatalf("%s: resident status %d, one-shot %d: %s", label, status, code, errOut.String())
@@ -375,11 +386,13 @@ func registerResidentPlugins(strip residentStripPlugin) {
 }
 
 // residentTransformProject writes four sources: two that import nothing, one
-// importer and one global declaration.
+// importer and one global declaration. Every answer is compared with a one-shot
+// run that loads and checks its libraries again, so the project names the
+// smallest one.
 func residentTransformProject(t *testing.T) string {
   t.Helper()
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
   writeProjectFile(t, root, "src/a.ts", "export const a = 1;\n")
   writeProjectFile(t, root, "src/b.ts", "debugger;\nexport const b = 1;\n")
   writeProjectFile(t, root, "src/c.ts", "import { a } from \"./a\";\nexport function c(): number {\n  return a;\n}\n")

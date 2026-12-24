@@ -16,7 +16,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule cites only Sale.prototype.price and requires three remaining missing acknowledgements.
  * @evidence contracts/testing.md#independent-expectations The class fixture independently contains four public selected members; one field citation covers exactly one.
  * @evidence contracts/testing.md#distinguishing-cases A narrow field citation detects accidental widening to the whole class; the three messages are counted without individually checking their targets.
- * @evidence contracts/testing.md#execution-ownership TestCitingOneClassMemberLeavesTheRestOwing is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestCitingOneClassMemberLeavesTheRestOwing is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestCitingOneClassMemberLeavesTheRestOwing(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

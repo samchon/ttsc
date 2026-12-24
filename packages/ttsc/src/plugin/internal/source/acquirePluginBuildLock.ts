@@ -1,9 +1,10 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
 import { E2ETrace } from "../../../internal/E2ETrace";
+import { LockHolder } from "../../../internal/LockHolder";
+import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
 import type { PluginBuildLockLease } from "./PluginBuildLockLease";
@@ -20,10 +21,13 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  *
  * The caller releases the returned lease in finally after its actual payload
  * callback ends. Its independent completion nonce qualifies that task's marker.
- * The persistent protocol root and retired identities outlive the binary cache
- * entry. Old v2 clients use another namespace and do not share this version's
- * build serialization. Legacy clients also cannot provide a cross-path
- * compare-and-swap.
+ * The holder shows a first sign of life; a caller whose work may block it for
+ * minutes, such as a build, calls `LockHolder.sustain` before that work, so
+ * that waiters on another process table do not take the lock from it. The
+ * protocol root and retired identities outlive the binary cache entry until
+ * nobody can act on them any more (`prunePluginCacheRoot`). Old v2 clients use
+ * another namespace and do not share this version's build serialization. Legacy
+ * clients also cannot provide a cross-path compare-and-swap.
  *
  * Pending native guards return null so existing same-key bounded waiters
  * continue without acquiring or stealing. Unknown or malformed guards refuse
@@ -33,6 +37,13 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * decisions when initialization rename fails. They perform no extra filesystem
  * query and do not classify an unknown layout as a successful peer.
  *
+ * @param lockDir The legacy path of the lock.
+ * @param prepare Makes the coordination directory exist. The collector may
+ *   remove an unused one right after that, which this call answers with
+ *   `null`.
+ * @param recreate Creates the folder of the lock again when it was removed, at
+ *   most three times. Without it that removal is an error. No ownership is
+ *   published before, so asking again takes no lock from anybody.
  * @evidence contracts/common.md#principled-implementation Publishing a complete nonempty candidate by directory rename gives one v3 contender ownership; another nonempty current cannot be replaced by that rename.
  * @evidence contracts/common.md#clear-and-simple-design Acquisition owns complete metadata publication and candidate cleanup; the caller owns building and finally release through the returned lease.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost publication race returns null; it never force-removes a holder or substitutes uncoordinated success for failed acquisition.
@@ -40,10 +51,12 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * @evidence contracts/portability.md#os-neutral-implementation Node paths and directory operations preserve native naming, reject symlink legacy lock paths and distinguish rename contention through the platform error adapter.
  * @evidence contracts/performance.md#efficient-algorithms Acquisition scans native guard metadata before a fixed set of lock operations; it neither scans sibling generations nor enumerates processes. Work includes native path construction/resolution, protocol marker bytes and host/PID/generation JSON construction and writes; initialization and attempt cleanup recursively remove their candidate contents.
  * @evidence contracts/performance.md#reuse-equivalent-work A cache-key lock selects one producer among v3 consumers; binary identity and under-lock publication rechecking remain the build caller's responsibility, not assumptions made by a matching lock path.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Candidates have finally-based removal, which can fail or override the result. Successful return transfers a winning generation to the caller; cleanup failure after publication can leave ownership without a returned lease. Persistent roots remain per historical key for fencing, with no constant historical-key bound here.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Candidates have finally-based removal, which can fail or override the result. Successful return transfers a winning generation to the caller, whose signs of life end with its retirement; cleanup failure after publication can leave ownership without a returned lease. A root remains for fencing until the collector finds its key unused.
  */
 export function acquirePluginBuildLock(
   lockDir: string,
+  prepare: (protocolDir: string) => void = ensurePluginBuildLockProtocol,
+  recreate?: () => void,
 ): PluginBuildLockLease | null {
   // A legacy holder owns the old path. Never publish v3 ownership into that
   // deletable namespace; wait until the legacy generation is released or
@@ -55,7 +68,21 @@ export function acquirePluginBuildLock(
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
   SourceNativeRetirement.assertAvailable(protocolDir);
   if (SourceNativeRetirement.isProtected(protocolDir)) return null;
-  ensurePluginBuildLockProtocol(protocolDir);
+  for (let removals = 0; ; ++removals) {
+    try {
+      prepare(protocolDir);
+      break;
+    } catch (error) {
+      // `ttsc clean` can remove the whole cache at any time (#2853).
+      if (
+        recreate === undefined ||
+        removals === 3 ||
+        !PluginBuildLockProtocol.isMissingPathError(error)
+      )
+        throw error;
+      recreate();
+    }
+  }
   // Close the initialization window as far as the legacy protocol permits. A
   // legacy holder that appeared while v3 was initialized still blocks this
   // acquisition. (A legacy executable cannot provide a true cross-path CAS.)
@@ -66,17 +93,24 @@ export function acquirePluginBuildLock(
   const generation = crypto.randomBytes(16).toString("hex");
   const completionNonce = crypto.randomBytes(16).toString("hex");
   const candidateDir = path.join(protocolDir, `candidate-${generation}`);
-  fs.mkdirSync(candidateDir);
   try {
-    fs.writeFileSync(
-      path.join(
-        candidateDir,
-        PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_GENERATION_FILE,
-      ),
-      `${generation}\n`,
-      { encoding: "utf8", flag: "wx" },
-    );
-    writePluginBuildLockOwner(candidateDir, generation, completionNonce);
+    try {
+      fs.mkdirSync(candidateDir);
+      fs.writeFileSync(
+        path.join(
+          candidateDir,
+          PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_GENERATION_FILE,
+        ),
+        `${generation}\n`,
+        { encoding: "utf8", flag: "wx" },
+      );
+      writePluginBuildLockOwner(candidateDir, generation, completionNonce);
+    } catch (error) {
+      // The collector just removed the unused root this candidate went into.
+      // The caller finds the key free and asks again.
+      if (PluginBuildLockProtocol.isMissingPathError(error)) return null;
+      throw error;
+    }
     try {
       fs.renameSync(
         candidateDir,
@@ -100,6 +134,7 @@ export function acquirePluginBuildLock(
       generation,
       completionNonce,
     });
+    LockHolder.hold(protocolDir, generation);
     return { protocol: "v3", generation, completionNonce };
   } finally {
     // The candidate name contains this process's random generation and can
@@ -197,8 +232,8 @@ function writePluginBuildLockOwner(
       {
         generation,
         completionNonce,
-        hostname: os.hostname(),
-        pid: process.pid,
+        ...ProcessIdentity.of(),
+        ...LockHolder.RECORD,
         startedAt: new Date().toISOString(),
       },
       null,

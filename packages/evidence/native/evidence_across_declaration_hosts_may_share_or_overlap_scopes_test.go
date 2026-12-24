@@ -17,7 +17,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule requires clean graphs for shared targets, parent/child positive scopes on one or different hosts, and copied citations across a merged interface/namespace.
  * @evidence contracts/testing.md#independent-expectations Positive evidence is many-to-many; overlap is legal across scopes and merged declarations unlike contradictory exclusion intent.
  * @evidence contracts/testing.md#distinguishing-cases The table and merged-identity subtest preserve distinct arrangements, but clean results alone do not certify that their claim populations stayed active.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceAcrossDeclarationHostsMayShareOrOverlapScopes is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceAcrossDeclarationHostsMayShareOrOverlapScopes is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestEvidenceAcrossDeclarationHostsMayShareOrOverlapScopes(t *testing.T) {
   cases := map[string]map[string]string{

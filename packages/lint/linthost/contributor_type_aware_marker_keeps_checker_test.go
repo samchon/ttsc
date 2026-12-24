@@ -19,6 +19,9 @@ import (
 // 1. Inspect a contributor whose marker returns true and wrap it.
 // 2. Ask the internal checker gate about the wrapped rule.
 // 3. Assert the rule is still treated as type-aware.
+// 4. Declare every cache scope with and without the checker, and require that a
+// type-aware rule never keeps the AST scope, whose findings would outlive a
+// change of another file.
 //
 // @evidence contracts/testing.md#behavioral-verification Actual inspection and adapter metadata preserve an explicit true NeedsTypeChecker marker; both adapter and checker gate continue requiring type-aware execution.
 // @evidence contracts/testing.md#independent-expectations The authored true marker independently requires both Boolean decisions, preventing explicit opt-in from being misread as an AST-only opt-out.
@@ -36,7 +39,40 @@ func TestContributorTypeAwareMarkerKeepsChecker(t *testing.T) {
   if !ruleNeedsTypeChecker(adapter) {
     t.Fatal("contributor with an explicit type-aware marker did not request a checker")
   }
+
+  const undeclared = publicrule.FileCacheScope(9)
+  for _, row := range []struct {
+    typed          bool
+    declared, want publicrule.FileCacheScope
+  }{
+    {typed: true, declared: publicrule.FileCacheAST, want: publicrule.FileCacheNone},
+    {typed: true, declared: publicrule.FileCacheTypes, want: publicrule.FileCacheTypes},
+    {typed: true, declared: publicrule.FileCacheNone, want: publicrule.FileCacheNone},
+    {typed: true, declared: undeclared, want: publicrule.FileCacheNone},
+    {typed: false, declared: publicrule.FileCacheAST, want: publicrule.FileCacheAST},
+    {typed: false, declared: publicrule.FileCacheTypes, want: publicrule.FileCacheTypes},
+    {typed: false, declared: publicrule.FileCacheNone, want: publicrule.FileCacheNone},
+    {typed: false, declared: undeclared, want: publicrule.FileCacheNone},
+  } {
+    metadata, err := inspectContributor(contributorScopedRule{typed: row.typed, scope: row.declared})
+    if err != nil {
+      t.Fatal(err)
+    }
+    if got := ruleFileCacheScope(metadata.name, newContributorAdapter(metadata)); got != row.want {
+      t.Errorf("type-aware %v with scope %d is cached as %d, want %d", row.typed, row.declared, got, row.want)
+    }
+  }
 }
+
+// contributorScopedRule declares its checker need and cache scope as given.
+type contributorScopedRule struct {
+  contributorTypeAwareMarkerRule
+  typed bool
+  scope publicrule.FileCacheScope
+}
+
+func (r contributorScopedRule) NeedsTypeChecker() bool                    { return r.typed }
+func (r contributorScopedRule) FileCacheScope() publicrule.FileCacheScope { return r.scope }
 
 // contributorTypeAwareMarkerRule implements the marker but returns true, which
 // must behave identically to omitting the marker.

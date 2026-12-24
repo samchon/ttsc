@@ -69,7 +69,8 @@ func (g *Graph) putLiterals(checker *shimchecker.Checker, path string, statement
     node.Literals = values
   }
   if kind == NodeEnum {
-    node.EnumMembers = enumMembers(checker, statement)
+    // Declarations of one enum share the node, and each adds its members.
+    node.EnumMembers = append(node.EnumMembers, enumMembers(checker, statement)...)
   }
 }
 

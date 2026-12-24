@@ -130,6 +130,8 @@ The typia pack itself is built by the site (typically with a `pack-typia-sources
 
 Calls with the same URL and fetch function share a single in-flight request and decoded pack. Different injected transports have independent caches. Any caller's `signal` cancels its shared attempt, and rejection evicts that attempt so the next compiler request retries mounting without starting another WASM runtime. There is no deadline over the fetch or JSON body read; the network decides how long it takes. Pass cancellation with `createTypiaSourcePackMount({ url, signal })`.
 
+The plugin's `transform` command prints `{ "typescript": { "<path>": "<text>" }, "diagnostics": [...] }`. The worker builds the rewritten files and shows `diagnostics` on the source in the editor, so list the findings of the text before the rewrite there, in the shape of a build diagnostic. Without `diagnostics`, the worker checks the original source itself, which loads the project once more. Exit with a nonzero code to reject the source; its diagnostics then replace the emit.
+
 Source and runtime packs must be JSON objects mapping virtual paths to source-text strings. Arrays and non-string entries reject the load before mounting or evaluation. Successful packs assume immutable content at a URL; use a new URL when the content changes.
 
 ## Runtime npm dependency installer
@@ -152,6 +154,8 @@ const installed = await installPlaygroundDependencies(names, {
 });
 // mount installed.compilerFiles into the wasm MemFS via service.installDependencies
 ```
+
+Versions are the ones `npm install` selects: the version tagged `latest` if every range accepts it, otherwise the highest that is not deprecated. Packages are solved in order, while the requests of the next eight run early. An install that ends cancels the requests it no longer needs.
 
 For an additive edit, pass the prior call's `resolvedDependencies` as `installedDependencies`; the installer validates every new range against the mounted registry identity and exact version, and it returns only newly downloaded tarballs in `packages` plus the complete updated exact state in `resolvedDependencies`.
 

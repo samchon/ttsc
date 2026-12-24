@@ -20,6 +20,7 @@ import (
   "strings"
   "sync"
   "time"
+  "unicode"
 
   "github.com/samchon/ttsc/packages/ttsc/driver/compileraliases"
   "github.com/samchon/ttsc/packages/ttsc/driver/configloaderscratch"
@@ -1051,7 +1052,7 @@ type ConfigEntry struct {
 // @evidence contracts/common.md#clear-and-simple-design A global-ignore phase precedes the ordered file-scope fold; ConfigEntry owns pattern predicates and the result distinguishes ignored from out-of-scope.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No options are borrowed from nonmatching entries and no consumer name bypasses selection.
 // @evidence contracts/common.md#meaningful-documentation Native prose documents global-ignore ordering, precedence and severity-only inheritance before a separate tag paragraph.
-// @evidence contracts/portability.md#os-neutral-implementation Selector helpers use native filepath identities and symlink/junction ancestor resolution, then slash-normalized glob spelling. Stored-case fallback requires the actual path to exist and a unique on-disk case-fold match; it does not infer case policy from the OS name. Relative paths escaping the resolved base are rejected; resolution failures preserve lexical spelling, and a failed relative-path calculation disables stored-case fallback.
+// @evidence contracts/portability.md#os-neutral-implementation Selector helpers use native filepath identities and symlink/junction ancestor resolution, then slash-normalized glob spelling. Stored-case fallback requires the actual path to exist and a unique on-disk case-fold match; it does not infer case policy from the OS name. Relative paths escaping the resolved base are rejected; resolution failures preserve lexical spelling, and a file no relative path reaches, such as one on another Windows drive, is outside the base.
 // @evidence contracts/performance.md#efficient-algorithms Up to two passes inspect e entries with per-call deduplication of native ancestor resolution for the target file and entry base directories, then fold or look up the pure result for the matched entry set and return a fresh caller-owned copy (O(u) rules plus final payload bytes). Global ignores return early.
 // @evidence contracts/performance.md#reuse-equivalent-work File/glob matching and native path resolution remain uncached across calls because native topology can change between invocations. Only the pure fold of immutable store entries for a matched entry index set is shared via a store-owned bounded fold cache before copying for external callers, while internal Engine execution reads the immutable folded maps directly.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned maps are new and owned by the caller and option bytes are copied. The store's pure fold cache is bounded to 1024 matched-entry combinations and released when the store is collected; no handle or task is acquired.
@@ -1356,10 +1357,6 @@ func (s *ConfigStore) Flatten() RuleConfig {
   return out
 }
 
-func (e ConfigEntry) matchesFile(fileName string) bool {
-  return e.matchesFileWith(fileName, nil)
-}
-
 func (e ConfigEntry) matchesFileWith(fileName string, matchCtx *configMatchContext) bool {
   if len(e.Files) > 0 && !matchAnyPatternWith(e.BaseDir, e.Files, fileName, matchCtx) {
     return false
@@ -1368,10 +1365,6 @@ func (e ConfigEntry) matchesFileWith(fileName string, matchCtx *configMatchConte
     return false
   }
   return true
-}
-
-func (e ConfigEntry) matchesIgnores(fileName string) bool {
-  return e.matchesIgnoresWith(fileName, nil)
 }
 
 func (e ConfigEntry) matchesIgnoresWith(fileName string, matchCtx *configMatchContext) bool {
@@ -1501,7 +1494,7 @@ func parseExternalConfigStore(raw any, configDir string) (*ConfigStore, error) {
 // guard so a config that `extends` itself (directly or transitively) is
 // rejected.
 func collectConfigStore(raw any, configDir, rootPath string) (*ConfigStore, error) {
-  return collectConfigStoreWithin(raw, configDir, rootPath, configDir)
+  return collectConfigStoreWithin(raw, configDir, rootPath, configDir, nil)
 }
 
 func collectConfigStoreWithin(
@@ -1509,6 +1502,7 @@ func collectConfigStoreWithin(
   configDir string,
   rootPath string,
   resolutionRoot string,
+  proofs *configProofs,
 ) (*ConfigStore, error) {
   store := &ConfigStore{
     patterns:       &userPatternCache{},
@@ -1521,7 +1515,7 @@ func collectConfigStoreWithin(
     chain = []string{rootPath}
     store.paths = append(store.paths, rootPath)
   }
-  if err := collectConfigObject(store, raw, configDir, "config", chain); err != nil {
+  if err := collectConfigObject(store, raw, configDir, "config", chain, proofs); err != nil {
     return nil, err
   }
   return store, nil
@@ -1574,7 +1568,7 @@ func appendExtendsLink(chain []string, next string) ([]string, error) {
 // `chain` carries the resolved absolute paths of the config files already on
 // the current `extends` lineage (root first); appendExtendsLink consults it to
 // reject cyclic or pathologically deep chains before another file is read.
-func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chain []string) error {
+func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chain []string, proofs *configProofs) error {
   if raw == nil {
     return nil
   }
@@ -1609,6 +1603,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     evaluated, err := loadConfigFileEvaluationWithin(
       location,
       store.resolutionRoot,
+      proofs,
     )
     if err != nil {
       return err
@@ -1616,7 +1611,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     appendConfigPaths(store, evaluated.dependencies)
     appendConfigDirectories(store, evaluated.dependencyDirectories, evaluated.dependencyEntries)
     appendResidentConfigEvaluation(store, location, evaluated)
-    if err := collectConfigObject(store, evaluated.value, filepath.Dir(location), path+".extends", extendedChain); err != nil {
+    if err := collectConfigObject(store, evaluated.value, filepath.Dir(location), path+".extends", extendedChain, proofs); err != nil {
       return err
     }
   }
@@ -1722,7 +1717,7 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
     }
     merged := mergeRuleMaps(formatRulesRaw, rulesMap)
     if len(merged) > 0 {
-      parsed, entryOptions, err := parseExternalRuleMapInto(merged, path+".rules")
+      parsed, entryOptions, err := parseExternalRuleMapInto(merged)
       if err != nil {
         return err
       }
@@ -1741,39 +1736,22 @@ func collectConfigObject(store *ConfigStore, raw any, baseDir, path string, chai
 
 // parseExternalRuleMapInto parses one entry's rules and option tuples. Options
 // stay on the ConfigEntry that owns their files/ignores scope; no project-wide
-// mirror is created.
-func parseExternalRuleMapInto(raw any, path string) (RuleConfig, RuleOptionsMap, error) {
-  out := RuleConfig{}
-  entryOptions := RuleOptionsMap{}
-  if err := collectExternalRuleMapWithOptions(out, entryOptions, raw, path); err != nil {
-    return nil, nil, err
-  }
-  return out, entryOptions, nil
-}
-
-// collectExternalRuleMapWithOptions also records the rule's option payload
-// when the entry is a `[severity, ...options]` tuple. `opts` may be nil when
-// the caller does not need option capture.
-func collectExternalRuleMapWithOptions(out RuleConfig, opts RuleOptionsMap, raw any, path string) error {
-  dict, ok := raw.(map[string]any)
-  if !ok {
-    return fmt.Errorf("@ttsc/lint: %s must be a rules object, got %T", path, raw)
-  }
-  if err := validateCanonicalRuleNames(dict); err != nil {
-    return fmt.Errorf("%s: %w", path, err)
-  }
-  for name, value := range dict {
-    sev, ruleOpts, err := parseExternalRuleEntry(value)
+// mirror is created. The caller has rejected two spellings of one rule.
+func parseExternalRuleMapInto(entries map[string]any) (RuleConfig, RuleOptionsMap, error) {
+  rules := make(RuleConfig, len(entries))
+  options := RuleOptionsMap{}
+  for name, value := range entries {
+    severity, ruleOptions, err := parseRuleEntry(value)
     if err != nil {
-      return fmt.Errorf("@ttsc/lint: rule %q: %w", name, err)
+      return nil, nil, fmt.Errorf("@ttsc/lint: rule %q: %w", name, err)
     }
     canonical := normalizeBuiltinRuleName(name)
-    out[canonical] = sev
-    if opts != nil && len(ruleOpts) > 0 {
-      opts[canonical] = ruleOpts
+    rules[canonical] = severity
+    if len(ruleOptions) > 0 {
+      options[canonical] = ruleOptions
     }
   }
-  return nil
+  return rules, options, nil
 }
 
 // rejectUnknownConfigKeys surfaces typos in top-level config-file keys at the
@@ -1878,10 +1856,10 @@ func LoadRuleConfig(entry *PluginEntry, cwd, tsconfigPath string) (RuleConfig, e
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain project anchoring, config ownership, cache premises and limits, with a blank comment line before tags.
 // @evidence contracts/portability.md#os-neutral-implementation LoadConfigResolver owns native config discovery/loading through its helpers. The launcher project-root channel wins over wrapper tsconfig origins; filepath preserves native path spelling and discovery probes actual candidates without assuming case policy from OS names. JSON uses native reads, JS uses explicit Node arguments/stdin, and TS uses loader-owned file URLs, argument vectors and platform temp/module-link boundaries rather than shell interpolation.
 // @evidence contracts/performance.md#efficient-algorithms Discovery probes fourteen names per visited ancestor directory across the selected origins. Loading includes config bytes, executable evaluator work when needed, dependency digest validation, recursive extends and parsed entries/rules/options; each extends lineage is capped at thirty-two files, not total branch population. Provenance helpers perform membership scans and sorting of stored paths/directories, so additional work can be quadratic in their population plus comparison/path bytes. Returned store and temporary evaluation space scale with these inputs; no fixed total time or unmeasured speedup is claimed.
-// @evidence contracts/performance.md#reuse-equivalent-work Executable evaluation delegates to a memory/disk cache keyed by version, absolute entry path/content and resolution-root namespace, with recorded dependency fingerprints revalidated on hits. Failed evaluations are not stored; dependency changes cause new work. JSON is read directly, and entry folding is performed for each load. Environment, network and arbitrary user filesystem effects are outside tracked equivalence and require the documented cache opt-out; no single-flight coordination is claimed.
+// @evidence contracts/performance.md#reuse-equivalent-work Executable evaluation delegates to a memory/disk cache keyed by version and absolute entry path/content, plus the resolution root for a script config, with recorded dependency fingerprints revalidated on hits. Failed evaluations are not stored; dependency changes cause new work. JSON is read directly, and entry folding is performed for each load. Environment, network and arbitrary user filesystem effects are outside tracked equivalence and require the documented cache opt-out; no single-flight coordination is claimed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The returned parsed store owns entries/options and public/resident dependency provenance until its consumer releases it. Loader helpers wait for each evaluator child and defer temporary-directory cleanup on success/error; their background contexts provide no caller deadline or external cancellation, and cleanup errors are not surfaced. Memory evaluation entries live for the process and disk entries have no eviction policy here, growing with distinct versioned content/dependency payloads. This loader imposes no total config-byte, branch-population or evaluator-runtime bound.
 func LoadConfigResolver(entry *PluginEntry, cwd, tsconfigPath string) (RuleResolver, error) {
-  return loadConfigResolverForEntry(entry, cwd, tsconfigPath, true, os.Stat)
+  return loadConfigResolverForEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
 }
 
 func loadConfigResolverForEntry(
@@ -1890,6 +1868,7 @@ func loadConfigResolverForEntry(
   tsconfigPath string,
   useExplicitConfigDir bool,
   stat func(string) (os.FileInfo, error),
+  proofs *configProofs,
 ) (RuleResolver, error) {
   if entry == nil {
     return RuleConfig{}, nil
@@ -1909,7 +1888,7 @@ func loadConfigResolverForEntry(
       return nil, fmt.Errorf("@ttsc/lint: \"configFile\" must not be empty")
     }
     location := resolveConfigFilePathForProject(configFile, cwd, tsconfigPath, useExplicitConfigDir)
-    return loadConfigResolver(location, resolutionRoot)
+    return loadConfigResolver(location, resolutionRoot, proofs)
   }
 
   discovered, err := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
@@ -1923,7 +1902,7 @@ func loadConfigResolverForEntry(
       strings.Join(discoveryConfigBaseDirsForProject(cwd, tsconfigPath, useExplicitConfigDir), ", then from "),
     )
   }
-  resolver, err := loadConfigResolver(discovered, resolutionRoot)
+  resolver, err := loadConfigResolver(discovered, resolutionRoot, proofs)
   if err != nil {
     return nil, err
   }
@@ -1966,8 +1945,9 @@ func appendConfigDiscovery(store *ConfigStore, origins []string, found string) {
 func loadConfigResolver(
   location string,
   resolutionRoot string,
+  proofs *configProofs,
 ) (RuleResolver, error) {
-  evaluated, err := loadConfigFileEvaluationWithin(location, resolutionRoot)
+  evaluated, err := loadConfigFileEvaluationWithin(location, resolutionRoot, proofs)
   if err != nil {
     return nil, err
   }
@@ -1976,6 +1956,7 @@ func loadConfigResolver(
     filepath.Dir(location),
     location,
     resolutionRoot,
+    proofs,
   )
   if err != nil {
     return nil, err
@@ -2300,12 +2281,15 @@ type cachedConfigEvaluation struct {
 }
 
 func loadConfigFileEvaluation(location string) (evaluatedConfigFile, error) {
-  return loadConfigFileEvaluationWithin(location, filepath.Dir(location))
+  return loadConfigFileEvaluationWithin(location, filepath.Dir(location), nil)
 }
 
+// loadConfigFileEvaluationWithin takes an evaluation kept for another package
+// of the check when its inputs stand by proofs.
 func loadConfigFileEvaluationWithin(
   location string,
   resolutionRoot string,
+  proofs *configProofs,
 ) (evaluatedConfigFile, error) {
   if strings.TrimSpace(resolutionRoot) == "" {
     resolutionRoot = filepath.Dir(location)
@@ -2320,18 +2304,22 @@ func loadConfigFileEvaluationWithin(
     return loadJSONConfigEvaluation(location)
   case ".js", ".cjs", ".mjs":
     return loadCachedConfigEvaluationForRoot(
+      proofs,
       location,
       resolutionRoot,
       func(location string) (evaluatedConfigFile, error) {
-        return loadScriptConfigEvaluationWithin(location, resolutionRoot)
+        return loadScriptConfigEvaluationWithin(location, resolutionRoot, (*exec.Cmd).Run)
       },
     )
   case ".ts", ".cts", ".mts":
-    return loadCachedConfigEvaluationForRoot(
+    // The root is no part of the answer, so the packages of a workspace share
+    // one evaluation of their config. A script config above keeps its root: its
+    // process starts in the directory of the check and receives the root.
+    return loadCachedConfigEvaluation(
+      proofs,
       location,
-      resolutionRoot,
       func(location string) (evaluatedConfigFile, error) {
-        return loadTypeScriptConfigEvaluationWithin(location, resolutionRoot)
+        return loadTypeScriptConfigEvaluationWithin(location, resolutionRoot, (*exec.Cmd).Run)
       },
     )
   default:
@@ -2350,7 +2338,9 @@ func loadConfigFileEvaluationWithin(
 // v11 preserves rule option object-entry order through evaluation and disk reuse.
 // v12 makes the JS contributor evaluator preserve typed-base project ownership.
 // v13 validates a resolution directory by the names probed there.
-const configCacheVersion = "v13"
+// v14 also reads the records the JS plugin factory stores for typed configs, so
+// it must equal CONFIG_CACHE_VERSION in packages/lint/src/createTtscPlugin.ts.
+const configCacheVersion = "v14"
 
 // configEvalCache memoizes evaluated .ts/.js lint config objects for the
 // lifetime of one process; the on-disk cache (configCacheDir) extends the
@@ -2445,6 +2435,7 @@ func configCacheKey(kind, absPath string, content []byte) string {
 // re-runs next time.
 func loadCachedConfigFile(location string, eval func(string) (any, error)) (any, error) {
   evaluated, err := loadCachedConfigEvaluationWithPolicy(
+    nil,
     location,
     func(location string) (evaluatedConfigFile, error) {
       value, err := eval(location)
@@ -2457,18 +2448,21 @@ func loadCachedConfigFile(location string, eval func(string) (any, error)) (any,
 }
 
 func loadCachedConfigEvaluation(
+  proofs *configProofs,
   location string,
   eval func(string) (evaluatedConfigFile, error),
 ) (evaluatedConfigFile, error) {
-  return loadCachedConfigEvaluationWithPolicy(location, eval, true, "")
+  return loadCachedConfigEvaluationWithPolicy(proofs, location, eval, true, "")
 }
 
 func loadCachedConfigEvaluationForRoot(
+  proofs *configProofs,
   location string,
   resolutionRoot string,
   eval func(string) (evaluatedConfigFile, error),
 ) (evaluatedConfigFile, error) {
   return loadCachedConfigEvaluationWithPolicy(
+    proofs,
     location,
     eval,
     true,
@@ -2477,6 +2471,7 @@ func loadCachedConfigEvaluationForRoot(
 }
 
 func loadCachedConfigEvaluationWithPolicy(
+  proofs *configProofs,
   location string,
   eval func(string) (evaluatedConfigFile, error),
   dependenciesRequired bool,
@@ -2511,7 +2506,7 @@ func loadCachedConfigEvaluationWithPolicy(
   configEvalCacheMu.Unlock()
   if ok &&
     cached.DependenciesTracked == dependenciesRequired &&
-    cachedConfigEvaluationIsCurrent(cached) {
+    proofs.current(cached.Dependencies) {
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
       "location": location, "key": key, "outcome": "memory-hit",
       "dependencies": cached.Dependencies, "dependenciesTracked": cached.DependenciesTracked,
@@ -2520,17 +2515,20 @@ func loadCachedConfigEvaluationWithPolicy(
   }
   if disk, hit := readConfigDiskCache(abs, key); hit &&
     disk.DependenciesTracked == dependenciesRequired &&
-    cachedConfigEvaluationIsCurrent(disk) {
+    proofs.current(disk.Dependencies) {
     configEvalCacheMu.Lock()
     configEvalCache[key] = disk
     configEvalCacheMu.Unlock()
     newLintTraceInvocation().record("config-cache-outcome", map[string]any{
-      "location": location, "key": key, "outcome": "disk-hit",
+      "location": location, "key": key, "outcome": "disk-hit", "value": disk.Value,
       "dependencies": disk.Dependencies, "dependenciesTracked": disk.DependenciesTracked,
     })
     return evaluatedConfigFileFromCache(disk), nil
   }
 
+  // An evaluation can write where the config resolves its modules, so nothing
+  // found before it answers for what it read.
+  defer proofs.forget()
   var evaluated evaluatedConfigFile
   for attempt := 0; attempt < 3; attempt++ {
     evaluated, err = eval(location)
@@ -2582,10 +2580,7 @@ func loadCachedConfigEvaluationWithPolicy(
   return evaluated, nil
 }
 
-// readConfigDiskCache returns the cached config object for `key`, or
-// (nil, false) on any miss — a missing file, an unreadable file, or
-// content that no longer parses as a config object. Every failure is a
-// soft miss: the caller re-evaluates rather than surfacing a cache fault.
+// evaluatedConfigFileFromCache is the evaluation a cache record stands for.
 func evaluatedConfigFileFromCache(cached cachedConfigEvaluation) evaluatedConfigFile {
   dependencies, directories, entries := configWatchInputs(cached.Dependencies)
   return evaluatedConfigFile{
@@ -2622,72 +2617,6 @@ func configWatchInputs(
   return files, directories, entries
 }
 
-func configDependencyDigestsAreCurrent(
-  dependencies []configDependencyFingerprint,
-) bool {
-  for _, dependency := range dependencies {
-    if !dependency.IdentityStable ||
-      !sameConfigDependencyRealpath(dependency.Realpath, configDependencyRealpath(dependency.Path)) {
-      return false
-    }
-    if dependency.Entries != nil {
-      // An empty digest means the evaluation could not hold the directory still.
-      if dependency.Digest == "" || !configDependencyEntriesAreCurrent(dependency) {
-        return false
-      }
-      continue
-    }
-    digest, err := configDependencyDigest(dependency)
-    if err != nil {
-      return false
-    }
-    if digest != dependency.Digest {
-      return false
-    }
-  }
-  return true
-}
-
-// configDependencyEntriesAreCurrent compares only the names that can change a
-// resolution in this directory, at one or two metadata reads each.
-func configDependencyEntriesAreCurrent(
-  dependency configDependencyFingerprint,
-) bool {
-  for name, recorded := range dependency.Entries {
-    if configEntryDigest(filepath.Join(dependency.Path, name)) != recorded {
-      return false
-    }
-  }
-  return true
-}
-
-// currentConfigDirectories returns the dependencies with the listing digest each
-// narrowed directory has now. The listing is read before its entries are
-// compared, so an unchanged comparison proves the evaluation also holds under
-// that listing. A directory that fails it keeps its recorded digest and loses
-// its identity proof.
-func currentConfigDirectories(
-  dependencies []configDependencyFingerprint,
-) []configDependencyFingerprint {
-  current := append([]configDependencyFingerprint(nil), dependencies...)
-  for index := range current {
-    dependency := &current[index]
-    if dependency.Entries == nil || !dependency.IdentityStable {
-      continue
-    }
-    digest, err := configDependencyDigest(*dependency)
-    if err == nil && digest == dependency.Digest {
-      continue
-    }
-    if err != nil || !configDependencyEntriesAreCurrent(*dependency) {
-      dependency.IdentityStable = false
-      continue
-    }
-    dependency.Digest = digest
-  }
-  return current
-}
-
 func configDependencyRealpath(location string) *string {
   absolute, err := filepath.Abs(location)
   if err != nil {
@@ -2711,37 +2640,9 @@ func configDependencyDigest(
     }
     h := sha256.New()
     for index, entry := range entries {
-      kind := "other"
-      info, err := entry.Info()
-      if err != nil {
-        return "", err
-      }
-      target := ""
-      entryPath := filepath.Join(dependency.Path, entry.Name())
-      if linked, linkErr := os.Readlink(entryPath); linkErr == nil {
-        // Node reports Windows junctions as symbolic links even though Go's
-        // FileMode does not carry ModeSymlink for the same reparse point. The
-        // loader writes Node's classification, so validation must ask the link
-        // itself before falling back to FileMode or an unchanged junction will
-        // make every cache lookup miss.
-        kind = "symlink"
-        target = linked
-      } else {
-        switch {
-        case info.Mode()&os.ModeSymlink != 0:
-          kind = "symlink"
-        case info.IsDir():
-          kind = "directory"
-        case info.Mode().IsRegular():
-          kind = "file"
-        }
-      }
-      if kind == "symlink" && target == "" {
-        target, err = os.Readlink(entryPath)
-        if err != nil {
-          target = "<unreadable>"
-        }
-      }
+      kind, target := configEntryKind(
+        filepath.Join(dependency.Path, entry.Name()), entry.Type(), os.Readlink,
+      )
       h.Write([]byte(entry.Name()))
       h.Write([]byte{0})
       h.Write([]byte(kind))
@@ -2793,31 +2694,44 @@ func configEntryDigest(location string) string {
   if err != nil {
     return hash("missing\x00")
   }
-  // Keep the entry form in the same Windows-junction vocabulary as the
-  // directory form and the Node loader that produced the digest.
-  if target, err := os.Readlink(location); err == nil {
-    return hash("symlink\x00" + target)
+  kind, target := configEntryKind(location, info.Mode(), os.Readlink)
+  return hash(kind + "\x00" + target)
+}
+
+// unreadableLinkTarget stands for the target of a link that cannot be read, in
+// the encoding the Node loader shares.
+const unreadableLinkTarget = "<unreadable>"
+
+// configEntryKind returns the kind the Node loader gives an entry of this mode,
+// and the target of a link. Node calls a Windows junction a symbolic link, for
+// which Go has only an irregular mode. Go never reports a link as a plain file
+// or directory, so those are not asked for a target.
+func configEntryKind(
+  location string,
+  mode os.FileMode,
+  readlink func(string) (string, error),
+) (kind, target string) {
+  switch mode.Type() {
+  case 0:
+    return "file", ""
+  case os.ModeDir:
+    return "directory", ""
+  }
+  if target, err := readlink(location); err == nil {
+    return "symlink", target
   }
   switch {
-  case info.Mode()&os.ModeSymlink != 0:
-    return hash("symlink\x00<unreadable>")
-  case info.IsDir():
-    return hash("directory\x00")
-  case info.Mode().IsRegular():
-    return hash("file\x00")
-  default:
-    return hash("other\x00")
+  case mode&os.ModeSymlink != 0:
+    return "symlink", unreadableLinkTarget
+  case mode.IsDir():
+    return "directory", ""
   }
+  return "other", ""
 }
 
-func cachedConfigEvaluationIsCurrent(cached cachedConfigEvaluation) bool {
-  if !cached.DependenciesTracked {
-    return len(cached.Dependencies) == 0
-  }
-  normalized, ok := normalizeConfigDependencyFingerprints(cached.Dependencies)
-  return ok && configDependencyDigestsAreCurrent(normalized)
-}
-
+// readConfigDiskCache returns the cached evaluation for `key`, or false on any
+// miss: a missing or unreadable file, or content that no longer parses as a
+// config object. The caller then evaluates again.
 func readConfigDiskCache(location, key string) (cachedConfigEvaluation, bool) {
   dir := configCacheDir(location)
   if dir == "" {
@@ -2910,27 +2824,11 @@ func loadJSONConfigFile(location string) (any, error) {
 // beside its native identity. The BOM affects the byte witness even though JSON
 // decoding strips it. Read failures never produce a complete config proof.
 func loadJSONConfigEvaluation(location string) (evaluatedConfigFile, error) {
-  beforePhysical := configDependencyRealpath(location)
-  file, err := os.Open(location)
+  body, physical, stable, err := readSettledFile(location, configDependencyRealpath)
   if err != nil {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: read config file %s: %w", location, err)
   }
-  before, beforeErr := file.Stat()
-  body, readErr := io.ReadAll(file)
-  after, afterErr := file.Stat()
-  closeErr := file.Close()
-  if readErr != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: read config file %s: %w", location, readErr)
-  }
-  if closeErr != nil {
-    return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: close config file %s: %w", location, closeErr)
-  }
   digest := sha256.Sum256(body)
-  selected, selectedErr := os.Stat(location)
-  physical := configDependencyRealpath(location)
-  stable := beforeErr == nil && afterErr == nil && selectedErr == nil && os.SameFile(before, after) && os.SameFile(after, selected) &&
-    before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime()) &&
-    sameConfigDependencyRealpath(beforePhysical, physical)
   body = bytes.TrimPrefix(body, []byte{0xEF, 0xBB, 0xBF})
   out, err := decodeConfigJSON(body)
   if err != nil {
@@ -2941,25 +2839,6 @@ func loadJSONConfigEvaluation(location string) (evaluatedConfigFile, error) {
   }
   return evaluatedConfigFile{value: out, dependencies: []string{location}, dependenciesTracked: true,
     dependencyDigests: []configDependencyFingerprint{{Path: filepath.Clean(location), Digest: hex.EncodeToString(digest[:]), IdentityStable: stable, Kind: configDependencyFile, Realpath: physical, Scope: configDependencyWatch}}}, nil
-}
-
-// serializableConfigKeys is the single source of truth for the ITtscLintConfig
-// keys that survive the JSON round trip from a config-loader subprocess back to
-// the Go sidecar. Both the .js/.cjs/.mjs loader (loadScriptConfigFile) and the
-// .ts/.cts/.mts loader (typeScriptConfigLoaderSource) splice this list into the
-// `toSerializableConfig` key whitelist of their generated scripts, so the set
-// of copied keys is defined here once rather than duplicated per loader.
-var serializableConfigKeys = []string{"files", "ignores", "extends", "plugins", "rules", "format"}
-
-// serializableConfigKeysLiteral renders serializableConfigKeys as a
-// JS/TS array literal (e.g. `"files", "ignores", ...`) for splicing into the
-// generated loader scripts' `toSerializableConfig` whitelist.
-func serializableConfigKeysLiteral() string {
-  quoted := make([]string, len(serializableConfigKeys))
-  for i, key := range serializableConfigKeys {
-    quoted[i] = fmt.Sprintf("%q", key)
-  }
-  return strings.Join(quoted, ", ")
 }
 
 // runConfigLoaderCommand runs a prepared config-loader subprocess (`cmd`),
@@ -2974,6 +2853,7 @@ func serializableConfigKeysLiteral() string {
 // dependencies under one invocation. It never supplies a replacement result.
 func runConfigLoaderCommand(
   cmd *exec.Cmd,
+  run func(*exec.Cmd) error,
   location string,
   label string,
   outputPath string,
@@ -3017,7 +2897,7 @@ func runConfigLoaderCommand(
       "startLowerBound": lower.Format(time.RFC3339Nano), "owner": "lint-config-loader",
     })
   }
-  err := cmd.Run()
+  err := run(cmd)
   if observation != nil {
     upper := time.Now().UTC()
     pid := 0
@@ -3112,8 +2992,7 @@ func normalizeConfigDependencyFingerprints(
   seen := make(map[string]configDependencyFingerprint, len(input))
   normalized := make([]configDependencyFingerprint, 0, len(input))
   for _, dependency := range input {
-    if strings.TrimSpace(dependency.Path) == "" ||
-      !filepath.IsAbs(dependency.Path) ||
+    if !filepath.IsAbs(dependency.Path) ||
       (dependency.Realpath != nil && !filepath.IsAbs(*dependency.Realpath)) ||
       (dependency.Digest != "" && len(dependency.Digest) != sha256.Size*2) ||
       strings.ToLower(dependency.Digest) != dependency.Digest ||
@@ -3125,10 +3004,8 @@ func normalizeConfigDependencyFingerprints(
         dependency.Scope != configDependencyWatch) {
       return nil, false
     }
-    if dependency.Digest != "" {
-      if _, err := hex.DecodeString(dependency.Digest); err != nil {
-        return nil, false
-      }
+    if _, err := hex.DecodeString(dependency.Digest); err != nil {
+      return nil, false
     }
     if !validConfigDependencyEntries(dependency) {
       return nil, false
@@ -3138,7 +3015,6 @@ func normalizeConfigDependencyFingerprints(
     if previous, exists := seen[key]; exists {
       if previous.Digest != dependency.Digest ||
         previous.IdentityStable != dependency.IdentityStable ||
-        previous.Kind != dependency.Kind ||
         !sameConfigDependencyRealpath(previous.Realpath, dependency.Realpath) ||
         !maps.Equal(previous.Entries, dependency.Entries) ||
         previous.Scope != dependency.Scope {
@@ -3197,19 +3073,6 @@ func sameConfigDependencyRealpath(left, right *string) bool {
   return filepath.Clean(*left) == filepath.Clean(*right)
 }
 
-// loadScriptConfigFile evaluates a .js/.cjs/.mjs config file by running a
-// Node subprocess that dynamic-imports the file, resolves the exported config
-// through the same 8-hop default/config normalization used by the TS loader,
-// and serializes the result into a private result file.
-func loadScriptConfigFile(location string) (any, error) {
-  evaluated, err := loadScriptConfigEvaluation(location)
-  return evaluated.value, err
-}
-
-func loadScriptConfigEvaluation(location string) (evaluatedConfigFile, error) {
-  return loadScriptConfigEvaluationWithin(location, filepath.Dir(location))
-}
-
 // scriptConfigTempBase selects the parent of a script config's private result
 // directory. A system temporary directory outside the config and resolution
 // roots comes first, then the platform's own. A project marker above every such
@@ -3233,21 +3096,25 @@ func scriptConfigTempBase(location, resolutionRoot, systemTemp string) string {
   return configloaderscratch.InstallationTemp(location)
 }
 
+// loadScriptConfigEvaluationWithin evaluates a .js/.cjs/.mjs config in plain
+// Node, which reads the loader program from stdin and answers through a private
+// result file, so user output cannot corrupt the protocol. run executes the
+// finished command.
 func loadScriptConfigEvaluationWithin(
   location string,
   resolutionRoot string,
+  run func(*exec.Cmd) error,
 ) (evaluatedConfigFile, error) {
   base := scriptConfigTempBase(location, resolutionRoot, os.TempDir())
   if base == "" {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: no private temporary directory for script config %s", location)
   }
-  tempDir, err := os.MkdirTemp(base, "ttsc-lint-script-config-")
+  tempDir, err := configloaderscratch.CreateOwnedTempDir(base, "ttsc-lint-script-config-")
   if err != nil {
     return evaluatedConfigFile{}, fmt.Errorf("@ttsc/lint: create script config result directory: %w", err)
   }
   defer os.RemoveAll(tempDir)
   outputPath := filepath.Join(tempDir, "result.json")
-  script := scriptConfigLoaderSource()
   node := os.Getenv("TTSC_NODE_BINARY")
   if node == "" {
     node = "node"
@@ -3268,1425 +3135,18 @@ func loadScriptConfigEvaluationWithin(
   // an explicit CommonJS stdin program and remove Node's stdin sentinel before
   // the loader runs. This preserves the historical process.argv layout seen by
   // both the loader and the imported user config without using string eval.
-  cmd.Stdin = strings.NewReader("process.argv.splice(1, 1);\n" + script)
-  return runConfigLoaderCommand(cmd, location, "config file", outputPath)
+  cmd.Stdin = strings.NewReader(scriptConfigLoaderSource())
+  return runConfigLoaderCommand(cmd, run, location, "config file", outputPath)
 }
 
-// scriptConfigLoaderSource returns the CommonJS source of the loader script
-// Node executes to evaluate a .js/.cjs/.mjs lint config file. It is a named
-// function for the same reason as typeScriptConfigLoaderSource: the source is
-// a fmt.Sprintf format string, so every literal percent sign inside it must be
-// doubled, and only a callable generator lets a regression prove the emitted
-// script carries no formatting artifact.
-func scriptConfigLoaderSource() string {
-  return fmt.Sprintf(`
-const { Buffer } = require("node:buffer");
-const fs = require("node:fs");
-const { createHash } = require("node:crypto");
-const { registerHooks } = require("node:module");
-const path = require("node:path");
-const { fileURLToPath, pathToFileURL } = require("node:url");
-
-const CONFIG_KEYS = new Set([%s]);
-// What Node appends to a CommonJS request, the request itself first.
-const NODE_MODULE_EXTENSIONS = ["", ".js", ".json", ".node"];
-// What ttsx and the TypeScript checker add to them outside node_modules.
-const SOURCE_MODULE_EXTENSIONS = [
-  ...NODE_MODULE_EXTENSIONS,
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".d.ts",
-  ".d.mts",
-  ".d.cts",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-];
-const configUrl = pathToFileURL(process.argv[1]).href;
-const outputPath = process.argv[2];
-const resolutionRoot = path.resolve(process.argv[3]);
-const dependencies = new Map();
-const graphNodes = new Map();
-const graphEdges = [];
-const configLocation = fileURLToPath(configUrl);
-// Every spelling of this config the module system might key an edge under.
-//
-// Which one it uses is not knowable from here, and guessing has failed in both
-// directions. A path handed in by another producer can be escaped by a rule
-// Node does not share. Node respells a resolved file module through its real
-// path unless "--preserve-symlinks" is set, so a config reached through a
-// symlinked directory is keyed by its target. And a Windows 8.3 short name is
-// not a symlink: fs.realpathSync expands it, the module resolver does not, so
-// asking the volume there produces a spelling no edge carries.
-//
-// A seed that names a URL no edge was keyed under sits on a node with no
-// outgoing edges, the walk ends immediately, and every dependency recorded
-// after the first import is demoted from watch to cache. That failure is
-// silent: the build still succeeds and simply stops reacting. Seeding every
-// spelling costs one extra queue entry and cannot be wrong.
-const configUrlSpellings = [
-  ...new Set([
-    configUrl,
-    pathToFileURL(configLocation).href,
-    pathToFileURL(realConfigLocation()).href,
-  ]),
-];
-for (const spelling of configUrlSpellings) {
-  graphNodes.set(spelling, configLocation);
-}
-recordDependency(
-  "file",
-  configLocation,
-  createHash("sha256").update(fs.readFileSync(configLocation)).digest("hex"),
-  configUrlSpellings,
-);
-recordPackageManifests(configLocation, configUrlSpellings);
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const resolved = nextResolve(specifier, context);
-    if (typeof resolved.url !== "string" || !resolved.url.startsWith("file:")) {
-      return resolved;
-    }
-    const url = new URL(resolved.url).href;
-    const parent = context.parentURL && new URL(context.parentURL).href;
-    const location = fileURLToPath(url);
-    // The entry is recognized by what was asked for, not only by what came
-    // back. A module URL is assigned by whoever loaded it: a compiling loader
-    // can serve the config from its emitted output, and a platform can hand
-    // back a different spelling of the same file. Either way the URL bears no
-    // resemblance to the one this process was given, so the config's own
-    // imports would be rejected here — their parent is a URL no node was
-    // recorded under — and the graph would collapse to the records made before
-    // the first import. The request itself is unambiguous, so it decides.
-    const entry =
-      specifier === configUrl ||
-      url === configUrl ||
-      samePhysicalPath(location, configLocation);
-    if (!entry && (parent === undefined || !graphNodes.has(parent))) {
-      return resolved;
-    }
-    graphNodes.set(url, location);
-    if (parent !== undefined) {
-      graphEdges.push({
-        child: url,
-        packageBoundary:
-          pathHasNodeModules(location) && !isLocalModuleSpecifier(specifier),
-        parent,
-      });
-      recordResolutionTopology(
-        specifier,
-        parent,
-        url,
-        location,
-        context.conditions,
-      );
-    }
-    try {
-      recordDependency(
-        "file",
-        location,
-        createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
-        [url],
-      );
-    } catch {
-      recordDependency("file", location, "", [url]);
-    }
-    return resolved;
-  },
-});
-
-(async () => {
-  try {
-    const mod = await import(configUrl);
-    const value = await resolveConfig(mod, true);
-    if (value === null || typeof value !== "object" || Array.isArray(value)) {
-      throw new Error("config file must export an ITtscLintConfig object");
-    }
-    fs.writeFileSync(outputPath, JSON.stringify({
-      dependencies: finalizeDependencies(),
-      value: toSerializableConfig(value),
-    }), "utf8");
-  } finally {
-    hooks.deregister();
-  }
-})().catch((error) => {
-  process.stderr.write(error && error.stack ? error.stack : String(error));
-  // The stack above is for the reader. This is for the caller: the parent reads
-  // the result file either way, so a failure reason travels as data rather than
-  // as text scraped back out of a captured stream.
-  try {
-    fs.writeFileSync(outputPath, JSON.stringify({ __ttscLoaderError: error && error.message ? String(error.message) : String(error) }), "utf8");
-  } catch {}
-  process.exit(1);
-});
-
-async function resolveConfig(value, allowNamedConfig) {
-  let current = value;
-  for (let i = 0; i < 8; i++) {
-    if (typeof current === "function") {
-      current = await current();
-      allowNamedConfig = false;
-      continue;
-    }
-    if (current !== null && typeof current === "object" && !Array.isArray(current)) {
-      if (Object.prototype.hasOwnProperty.call(current, "default")) {
-        const defaultValue = current.default;
-        if (isModuleNamespace(current) || !hasConfigKey(current)) {
-          current = defaultValue;
-          allowNamedConfig = false;
-          continue;
-        }
-        const normalizedDefault = await resolveConfig(defaultValue, false);
-        if (normalizedDefault !== null && typeof normalizedDefault === "object" && !Array.isArray(normalizedDefault)) {
-          current = mergeConfigObjects(normalizedDefault, current);
-          allowNamedConfig = false;
-          continue;
-        }
-      }
-      if (allowNamedConfig && Object.prototype.hasOwnProperty.call(current, "config")) {
-        current = current.config;
-        allowNamedConfig = false;
-        continue;
-      }
-    }
-    break;
-  }
-  return current;
-}
-
-function isModuleNamespace(value) {
-  return Object.prototype.toString.call(value) === "[object Module]";
-}
-
-function isObject(value) {
-  return value !== null && typeof value === "object";
-}
-
-function missingPathError(error) {
-  return error && (error.code === "ENOENT" || error.code === "ENOTDIR");
-}
-
-function dependencyMetadataSignature(location) {
-  const requested = path.resolve(location);
-  let current = requested;
-  for (;;) {
-    try {
-      const link = fs.lstatSync(current, { bigint: true });
-      let target = link;
-      if (link.isSymbolicLink()) {
-        try { target = fs.statSync(current, { bigint: true }); }
-        catch { return undefined; }
-      }
-      return [path.relative(current, requested), link.dev, link.ino, link.mode, link.size, link.mtimeNs, link.ctimeNs, target.dev, target.ino, target.mode, target.size, target.mtimeNs, target.ctimeNs].join(":");
-    } catch (error) {
-      if (!missingPathError(error)) return undefined;
-      const parent = path.dirname(current);
-      if (parent === current) return undefined;
-      current = parent;
-    }
-  }
-}
-
-function currentDependencyDigest(kind, location) {
-  try {
-    if (kind === "directory") return directoryDigest(location);
-    if (kind === "entry") return entryDigest(location);
-    if (kind === "optional-file") return optionalFileDigest(location);
-    return createHash("sha256").update(fs.readFileSync(location)).digest("hex");
-  } catch {
-    return "";
-  }
-}
-
-function recordDependency(kind, location, digest, owners) {
-  const key = kind + "\0" + location;
-  const previous = dependencies.get(key);
-  const mergedOwners = previous ? previous.owners : new Set();
-  for (const owner of owners) mergedOwners.add(owner);
-  const beforeSignature = dependencyMetadataSignature(location);
-  const observedDigest = currentDependencyDigest(kind, location);
-  const realpath = dependencyRealpath(location);
-  const afterSignature = dependencyMetadataSignature(location);
-  const identityStable =
-    (!previous || previous.identityStable) &&
-    beforeSignature !== undefined &&
-    afterSignature !== undefined &&
-    beforeSignature === afterSignature &&
-    digest === observedDigest &&
-    (!previous || previous.realpath === realpath) &&
-    (!previous || previous.signature === afterSignature);
-  dependencies.set(key, {
-    digest: !identityStable || (previous && previous.digest !== digest) ? "" : digest,
-    identityStable,
-    kind,
-    names: previous?.names,
-    owners: mergedOwners,
-    path: location,
-    realpath,
-    signature: afterSignature,
-  });
-}
-
-function dependencyRealpath(location) {
-  try {
-    return realPath(location);
-  } catch {
-    return null;
-  }
-}
-
-function isLocalModuleSpecifier(specifier) {
-  return specifier.startsWith(".") ||
-    specifier.startsWith("/") ||
-    specifier.startsWith("file:") ||
-    /^[A-Za-z]:[\\/]/.test(specifier);
-}
-
-function pathHasNodeModules(location) {
-  return location.replaceAll("\\", "/").split("/").includes("node_modules");
-}
-
-function recordResolutionTopology(
-  specifier,
-  parentUrl,
-  childUrl,
-  childLocation,
-  conditions,
-) {
-  const owners = [parentUrl, childUrl];
-  const parentLocation = graphNodes.get(parentUrl);
-  if (parentLocation !== undefined && isLocalModuleSpecifier(specifier)) {
-    recordLocalModuleTopology(specifier, parentUrl, parentLocation, owners);
-  }
-  recordDirectoryDependency(path.dirname(childLocation), owners, [
-    path.basename(childLocation),
-  ]);
-  recordPackageManifests(childLocation, owners);
-  if (
-    parentLocation !== undefined &&
-    !isLocalModuleSpecifier(specifier) &&
-    !recordPackageScopeResolution(
-      specifier,
-      parentLocation,
-      childLocation,
-      owners,
-      conditions,
-    )
-  ) {
-    recordNodeModulesSearchDirectories(
-      parentLocation,
-      specifier,
-      childLocation,
-      owners,
-      conditions,
-    );
-  }
-}
-
-// Node settles two kinds of bare request inside the importer's own package
-// scope instead of searching node_modules levels: a "#" subpath import through
-// the scope's imports field (PACKAGE_IMPORTS_RESOLVE), and the package's own
-// name through the scope's exports (PACKAGE_SELF_RESOLVE), which runs before
-// any node_modules level is consulted. Modeled as a node_modules search, either
-// recorded every ancestor of an importer outside the resolution root up to the
-// filesystem root, though no such directory takes part in the resolution. The
-// scope lookup does, so the manifest chain up to the scope is recorded with the
-// selected target, and an imports target naming a package continues as that
-// package's node_modules search from the scope. When the scope does not
-// reproduce the runtime's choice, false keeps the caller's broader search.
-function recordPackageScopeResolution(
-  specifier,
-  parentLocation,
-  childLocation,
-  owners,
-  conditions,
-) {
-  const imports = specifier.startsWith("#");
-  const packageName = imports ? undefined : modulePackageName(specifier);
-  if (!imports && packageName === undefined) return false;
-  const manifest = packageScopeManifest(parentLocation);
-  if (manifest === undefined) return false;
-  let metadata;
-  try {
-    metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-  } catch {
-    return false;
-  }
-  if (!isObject(metadata)) return false;
-  const selection = new Set(conditions);
-  let target;
-  if (imports) {
-    if (!isObject(metadata.imports)) return false;
-    target = selectPackageImportsTarget(metadata.imports, specifier, selection);
-  } else {
-    if (
-      metadata.name !== packageName ||
-      metadata.exports === undefined ||
-      metadata.exports === null
-    ) {
-      return false;
-    }
-    target = selectPackageExportsTarget(
-      metadata.exports,
-      "." + specifier.slice(packageName.length),
-      selection,
-    );
-  }
-  if (typeof target !== "string") return false;
-  if (!target.startsWith("./")) {
-    if (!imports) return false;
-    recordPackageManifests(parentLocation, owners);
-    recordNodeModulesSearchDirectories(
-      manifest,
-      target,
-      childLocation,
-      owners,
-      conditions,
-    );
-    return true;
-  }
-  const candidate = packageExportsTarget(path.dirname(manifest), target);
-  if (
-    candidate === undefined ||
-    !packagePathCandidateMatchesChild(candidate, childLocation, false)
-  ) {
-    return false;
-  }
-  recordPackageManifests(parentLocation, owners);
-  recordPackagePathCandidate(candidate, owners);
-  return true;
-}
-
-// LOOKUP_PACKAGE_SCOPE: the nearest package.json above a module, unless a
-// node_modules directory ends the walk first.
-function packageScopeManifest(location) {
-  let current = path.dirname(location);
-  while (path.basename(current) !== "node_modules") {
-    const manifest = path.join(current, "package.json");
-    try {
-      if (fs.statSync(manifest).isFile()) return manifest;
-    } catch {
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
-  }
-  return undefined;
-}
-
-function selectPackageImportsTarget(imports, specifier, conditions) {
-  if (
-    Object.prototype.hasOwnProperty.call(imports, specifier) &&
-    !specifier.includes("*")
-  ) {
-    return selectPackageTarget(imports[specifier], "", false, conditions, true);
-  }
-  let bestMatch = "";
-  let bestSubpath = "";
-  for (const key of Object.keys(imports)) {
-    const wildcard = key.indexOf("*");
-    if (
-      wildcard === -1 ||
-      key.lastIndexOf("*") !== wildcard ||
-      !specifier.startsWith(key.slice(0, wildcard))
-    ) {
-      continue;
-    }
-    const trailer = key.slice(wildcard + 1);
-    if (
-      specifier.length < key.length ||
-      !specifier.endsWith(trailer) ||
-      packagePatternKeyCompare(bestMatch, key) !== 1
-    ) {
-      continue;
-    }
-    bestMatch = key;
-    bestSubpath = specifier.slice(wildcard, specifier.length - trailer.length);
-  }
-  return bestMatch === ""
-    ? undefined
-    : selectPackageTarget(imports[bestMatch], bestSubpath, true, conditions, true);
-}
-
-// An imports target may name a package, which Node resolves from the scope as
-// a bare specifier; a relative escape, an absolute path or a URL is invalid.
-function isBarePackageImportsTarget(target) {
-  if (
-    target === "" ||
-    target.startsWith("./") ||
-    target.startsWith("../") ||
-    target.startsWith("/")
-  ) {
-    return false;
-  }
-  try {
-    new URL(target);
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-// A directory takes part in a resolution only through the names a resolver
-// probes there. With names, the record stays current while those entries hold
-// their existence, kind and link target, so a log file or a scratch module
-// beside the config changes nothing (samchon/ttsc#2146). Without names every
-// entry counts, and a directory recorded that way once stays so.
-function recordDirectoryDependency(location, owners, names) {
-  const key = "directory\0" + location;
-  const previous = dependencies.get(key);
-  const narrowed =
-    names !== undefined &&
-    (previous === undefined || previous.names !== undefined);
-  try {
-    recordDependency("directory", location, directoryDigest(location), owners);
-  } catch {
-    recordDependency("directory", location, "", owners);
-  }
-  dependencies.get(key).names = narrowed
-    ? new Set([...(previous === undefined ? [] : previous.names), ...names])
-    : undefined;
-}
-
-// Observe one path's own existence and link topology instead of enumerating the
-// directory that contains it. A resolution trace passes through ancestors it
-// does not own -- /var on macOS is a symlink whose parent is the filesystem
-// root -- and digesting that parent both reaches outside the project boundary
-// and reads the whole directory to learn one entry's state.
-// A path candidate is observed through the directory that would own a
-// competing resolution, by the names that could win there, so a sibling winning
-// extension resolution still invalidates.
-//
-// It does not reach the filesystem root. The root owns no candidate this trace
-// could pick, and a resolution path routinely passes through an ancestor
-// directly beneath it -- /var on macOS is a symlink whose parent is the root --
-// so digesting the parent there enumerates the entire filesystem root on every
-// config load, outside the project boundary. Record that one ancestor instead.
-function recordAncestorDependency(parent, entry, root, owners, names) {
-  if (parent !== root) {
-    recordDirectoryDependency(parent, owners, names);
-    return;
-  }
-  recordEntryDependency(entry, owners);
-  for (const name of names)
-    recordEntryDependency(path.join(parent, name), owners);
-}
-
-// The names that can settle a module request for a location, in its parent. An
-// installed module resolves as Node does: an existing file wins, and otherwise
-// Node probes its own extensions. Elsewhere TypeScript sources and declarations
-// take part too, before or instead of the JavaScript spelling that was asked.
-function moduleCandidateNames(location) {
-  const name = path.basename(location);
-  if (pathHasNodeModules(location)) {
-    try {
-      if (fs.statSync(location).isFile()) return [name];
-    } catch {
-    }
-    return NODE_MODULE_EXTENSIONS.map((extension) => name + extension);
-  }
-  const stem = name.replace(/\.[cm]?jsx?$/i, "");
-  return [...new Set([name, stem])].flatMap((base) =>
-    SOURCE_MODULE_EXTENSIONS.map((extension) => base + extension),
-  );
-}
-
-// The names that settle a request for a directory itself.
-function directoryModuleNames(location) {
-  return ["package.json", ...moduleCandidateNames(path.join(location, "index"))];
-}
-
-// A relative request probes the named path, then its extensions, then the
-// directory of that name. An import reads the specifier as a URL and a require
-// reads it as a path, so both spellings are recorded.
-function recordLocalModuleTopology(specifier, parentUrl, parentLocation, owners) {
-  const locations = new Set();
-  if (!specifier.startsWith("file:"))
-    locations.add(path.resolve(path.dirname(parentLocation), specifier));
-  try {
-    locations.add(fileURLToPath(new URL(specifier, parentUrl)));
-  } catch {
-  }
-  for (const location of locations) {
-    recordPackagePathCandidate(location, owners);
-    const parent = path.dirname(location);
-    let directory = false;
-    try {
-      directory = parent !== location && fs.statSync(location).isDirectory();
-    } catch {
-    }
-    if (!directory) continue;
-    // A file of the same name is probed before the directory.
-    recordAncestorDependency(
-      parent,
-      location,
-      path.parse(location).root,
-      owners,
-      moduleCandidateNames(location),
-    );
-    const manifest = path.join(location, "package.json");
-    if (!recordOptionalFileDependency(manifest, owners)) continue;
-    try {
-      const metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-      if (isObject(metadata) && typeof metadata.main === "string")
-        recordPackagePathCandidate(path.resolve(location, metadata.main), owners);
-    } catch {
-    }
-  }
-}
-
-function recordEntryDependency(location, owners) {
-  recordDependency("entry", location, entryDigest(location), owners);
-}
-
-function entryDigest(location) {
-  let entry;
-  try {
-    entry = fs.lstatSync(location);
-  } catch {
-    return createHash("sha256").update("missing\0").digest("hex");
-  }
-  if (entry.isSymbolicLink()) {
-    let target;
-    try {
-      target = fs.readlinkSync(location, { encoding: "buffer" });
-    } catch {
-      target = Buffer.from("<unreadable>");
-    }
-    return createHash("sha256")
-      .update(Buffer.concat([Buffer.from("symlink\0"), target]))
-      .digest("hex");
-  }
-  const kind = entry.isDirectory()
-    ? "directory"
-    : entry.isFile()
-      ? "file"
-      : "other";
-  return createHash("sha256").update(kind + "\0").digest("hex");
-}
-
-function directoryDigest(location) {
-  const entries = [];
-  if (process.platform === "win32") {
-    for (const entry of fs.readdirSync(location, { withFileTypes: true })) {
-      let target = Buffer.alloc(0);
-      if (entry.isSymbolicLink()) {
-        try {
-          target = Buffer.from(
-            fs.readlinkSync(path.join(location, entry.name)),
-            "utf8",
-          );
-        } catch {
-          target = Buffer.from("<unreadable>");
-        }
-      }
-      entries.push(directoryDigestRecord(Buffer.from(entry.name), entry, target));
-    }
-  } else {
-    for (const entry of fs.readdirSync(
-      location,
-      { encoding: "buffer", withFileTypes: true },
-    )) {
-      let target = Buffer.alloc(0);
-      if (entry.isSymbolicLink()) {
-        try {
-          target = fs.readlinkSync(
-            Buffer.concat([
-              Buffer.from(location),
-              Buffer.from(path.sep),
-              entry.name,
-            ]),
-            { encoding: "buffer" },
-          );
-        } catch {
-          target = Buffer.from("<unreadable>");
-        }
-      }
-      entries.push(directoryDigestRecord(entry.name, entry, target));
-    }
-  }
-  entries.sort(Buffer.compare);
-  const serialized = Buffer.concat(
-    entries.flatMap((entry, index) =>
-      index === 0 ? [entry] : [Buffer.from([0]), entry],
-    ),
-  );
-  return createHash("sha256").update(serialized).digest("hex");
-}
-
-function directoryDigestRecord(name, entry, target) {
-  const kind = entry.isDirectory()
-    ? "directory"
-    : entry.isFile()
-      ? "file"
-      : entry.isSymbolicLink()
-        ? "symlink"
-        : "other";
-  return Buffer.concat([name, Buffer.from("\0" + kind + "\0"), target]);
-}
-
-function optionalFileDigest(location) {
-  try {
-    if (fs.statSync(location).isFile()) {
-      return createHash("sha256")
-        .update(Buffer.concat([Buffer.from("file\0"), fs.readFileSync(location)]))
-        .digest("hex");
-    }
-  } catch {
-  }
-  return createHash("sha256").update("missing\0").digest("hex");
-}
-
-function recordOptionalFileDependency(location, owners) {
-  try {
-    if (fs.statSync(location).isFile()) {
-      recordDependency(
-        "file",
-        location,
-        createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
-        owners,
-      );
-      return true;
-    }
-  } catch {
-  }
-  recordDependency("optional-file", location, optionalFileDigest(location), owners);
-  return false;
-}
-
-function recordPackageManifests(location, owners) {
-  let current = path.dirname(location);
-  while (true) {
-    const manifest = path.join(current, "package.json");
-    if (recordOptionalFileDependency(manifest, owners)) return;
-    const parent = path.dirname(current);
-    if (parent === current || path.basename(current) === "node_modules") return;
-    current = parent;
-  }
-}
-
-function recordNodeModulesSearchDirectories(
-  parentLocation,
-  specifier,
-  childLocation,
-  owners,
-  conditions,
-) {
-  const packageName = modulePackageName(specifier);
-  const scope =
-    specifier.startsWith("@") && specifier.includes("/")
-      ? specifier.slice(0, specifier.indexOf("/"))
-      : undefined;
-  let current = path.dirname(parentLocation);
-  while (true) {
-    recordDirectoryDependency(current, owners, ["node_modules"]);
-    const modules = path.join(current, "node_modules");
-    try {
-      if (fs.statSync(modules).isDirectory()) {
-        // A request that names no package leaves unknown which entry settles it.
-        recordDirectoryDependency(
-          modules,
-          owners,
-          packageName === undefined
-            ? undefined
-            : scope !== undefined
-              ? [scope]
-              : moduleCandidateNames(path.join(modules, packageName)),
-        );
-        if (scope !== undefined) {
-          const scoped = path.join(modules, scope);
-          try {
-            if (fs.statSync(scoped).isDirectory()) {
-              recordDirectoryDependency(
-                scoped,
-                owners,
-                packageName === undefined
-                  ? undefined
-                  : moduleCandidateNames(path.join(modules, packageName)),
-              );
-            }
-          } catch {
-          }
-        }
-        if (packageName !== undefined) {
-          const selected = recordPackageCandidateTopology(
-            modules,
-            packageName,
-            specifier,
-            childLocation,
-            owners,
-            conditions,
-          );
-          if (
-            selected ||
-            resolvedPackageContains(modules, packageName, childLocation)
-          ) {
-            return;
-          }
-        }
-      }
-    } catch {
-    }
-    if (
-      packageName === undefined &&
-      samePhysicalPath(current, resolutionRoot)
-    ) {
-      return;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return;
-    current = parent;
-  }
-}
-
-function recordPackageCandidateTopology(
-  modules,
-  packageName,
-  specifier,
-  childLocation,
-  owners,
-  conditions,
-) {
-  const packageRoot = path.join(modules, packageName);
-  try {
-    if (!fs.statSync(packageRoot).isDirectory()) return false;
-  } catch {
-    return false;
-  }
-  const subpath = specifier
-    .slice(packageName.length)
-    .replace(/^[/\\]+/, "");
-  const rootTopology = recordPackageRootTopology(
-    packageRoot,
-    owners,
-    subpath === "",
-    subpath === "" ? "." : "./" + subpath.replaceAll("\\", "/"),
-    childLocation,
-    conditions,
-  );
-  if (subpath !== "" && !rootTopology.hasExports) {
-    return (
-      recordPackageSubpathTopology(
-        packageRoot,
-        subpath,
-        childLocation,
-        owners,
-      ) || rootTopology.selected
-    );
-  }
-  return rootTopology.selected;
-}
-
-function recordPackageRootTopology(
-  packageRoot,
-  owners,
-  useMain,
-  packageSubpath,
-  childLocation,
-  conditions,
-) {
-  const normalizedRoot = path.resolve(packageRoot);
-  const manifest = path.join(normalizedRoot, "package.json");
-  const legacySelected = () =>
-    useMain &&
-    packagePathCandidateMatchesChild(normalizedRoot, childLocation, true);
-  if (!recordOptionalFileDependency(manifest, owners)) {
-    const selected = legacySelected();
-    if (!selected) {
-      recordPackageIndexCandidates(normalizedRoot, useMain, owners);
-    }
-    return { hasExports: false, selected };
-  }
-  try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-    if (value !== null && typeof value === "object") {
-      const hasExports =
-        value.exports !== undefined && value.exports !== null;
-      if (hasExports) {
-        const target = selectPackageExportsTarget(
-          value.exports,
-          packageSubpath,
-          new Set(conditions),
-        );
-        const candidate =
-          typeof target === "string"
-            ? packageExportsTarget(normalizedRoot, target)
-            : undefined;
-        const selected =
-          candidate !== undefined &&
-          packagePathCandidateMatchesChild(
-            candidate,
-            childLocation,
-            false,
-          );
-        if (selected) {
-          recordPackagePathCandidate(candidate, owners);
-        } else if (candidate !== undefined) {
-          // A nearer package the search skipped starts winning the moment its
-          // own active target appears, and neither the parent node_modules
-          // listing nor the manifest changes when only that file is created.
-          recordOptionalFileDependency(candidate, owners);
-        }
-        return { hasExports: true, selected };
-      }
-      let selected = legacySelected();
-      if (useMain && typeof value.main === "string") {
-        const main = path.resolve(normalizedRoot, value.main);
-        recordPackagePathCandidate(main, owners);
-        selected =
-          packagePathCandidateMatchesChild(main, childLocation, true) ||
-          selected;
-      }
-      if (!selected) {
-        recordPackageIndexCandidates(normalizedRoot, useMain, owners);
-      }
-      return { hasExports: false, selected };
-    }
-  } catch {
-  }
-  const rootSelected = legacySelected();
-  if (!rootSelected) {
-    recordPackageIndexCandidates(normalizedRoot, useMain, owners);
-  }
-  return { hasExports: false, selected: rootSelected };
-}
-
-// recordPackageIndexCandidates pins the LOAD_INDEX fallbacks of a package root
-// this resolution walked past without selecting. An empty package directory, or
-// one whose manifest declares no usable entry, becomes resolvable as soon as one
-// of these files exists, and that creation changes neither the parent directory
-// listing nor the manifest digest already recorded for the candidate.
-function recordPackageIndexCandidates(packageRoot, useMain, owners) {
-  if (!useMain) return;
-  for (const name of ["index.js", "index.json", "index.node"]) {
-    recordOptionalFileDependency(path.join(packageRoot, name), owners);
-  }
-}
-
-function selectPackageExportsTarget(
-  exportsValue,
-  packageSubpath,
-  conditions,
-) {
-  let mappings = exportsValue;
-  if (
-    typeof mappings === "string" ||
-    Array.isArray(mappings) ||
-    (isObject(mappings) &&
-      Object.keys(mappings).every((key) => !key.startsWith(".")))
-  ) {
-    if (packageSubpath !== ".") return undefined;
-    return selectPackageTarget(mappings, "", false, conditions);
-  }
-  if (!isObject(mappings)) return undefined;
-  if (
-    Object.prototype.hasOwnProperty.call(mappings, packageSubpath) &&
-    !packageSubpath.includes("*") &&
-    !packageSubpath.endsWith("/")
-  ) {
-    return selectPackageTarget(
-      mappings[packageSubpath],
-      "",
-      false,
-      conditions,
-    );
-  }
-  let bestMatch = "";
-  let bestSubpath = "";
-  for (const key of Object.keys(mappings)) {
-    const wildcard = key.indexOf("*");
-    if (
-      wildcard === -1 ||
-      key.lastIndexOf("*") !== wildcard ||
-      !packageSubpath.startsWith(key.slice(0, wildcard))
-    ) {
-      continue;
-    }
-    const trailer = key.slice(wildcard + 1);
-    if (
-      packageSubpath.length < key.length ||
-      !packageSubpath.endsWith(trailer) ||
-      packagePatternKeyCompare(bestMatch, key) !== 1
-    ) {
-      continue;
-    }
-    bestMatch = key;
-    bestSubpath = packageSubpath.slice(
-      wildcard,
-      packageSubpath.length - trailer.length,
-    );
-  }
-  return bestMatch === ""
-    ? undefined
-    : selectPackageTarget(
-        mappings[bestMatch],
-        bestSubpath,
-        true,
-        conditions,
-      );
-}
-
-function selectPackageTarget(target, subpath, pattern, conditions, imports = false) {
-  if (typeof target === "string") {
-    const selected = pattern ? target.replaceAll("*", subpath) : target;
-    return validPackageExportsTarget(selected) ||
-      (imports && isBarePackageImportsTarget(selected))
-      ? selected
-      : undefined;
-  }
-  if (Array.isArray(target)) {
-    for (const item of target) {
-      const selected = selectPackageTarget(
-        item,
-        subpath,
-        pattern,
-        conditions,
-        imports,
-      );
-      if (selected !== undefined && selected !== null) return selected;
-    }
-    return null;
-  }
-  if (isObject(target)) {
-    for (const [condition, value] of Object.entries(target)) {
-      if (condition !== "default" && !conditions.has(condition)) continue;
-      const selected = selectPackageTarget(
-        value,
-        subpath,
-        pattern,
-        conditions,
-        imports,
-      );
-      if (selected !== undefined) return selected;
-    }
-    return undefined;
-  }
-  return target === null ? null : undefined;
-}
-
-function packagePatternKeyCompare(left, right) {
-  const leftWildcard = left.indexOf("*");
-  const rightWildcard = right.indexOf("*");
-  const leftBase =
-    leftWildcard === -1 ? left.length : leftWildcard + 1;
-  const rightBase =
-    rightWildcard === -1 ? right.length : rightWildcard + 1;
-  if (leftBase > rightBase) return -1;
-  if (rightBase > leftBase) return 1;
-  if (leftWildcard === -1) return 1;
-  if (rightWildcard === -1) return -1;
-  if (left.length > right.length) return -1;
-  if (right.length > left.length) return 1;
-  return 0;
-}
-
-function packageExportsTarget(packageRoot, target) {
-  if (!validPackageExportsTarget(target)) return undefined;
-  try {
-    // Node resolves an exports target as a URL against the package manifest,
-    // so percent escapes, query strings, and fragments all take part in the
-    // path it finally loads. Joining the raw target by hand diverges from that
-    // whenever the target is anything but a plain relative path, and a target
-    // Node resolves while this model rejects loses the selected file's
-    // fingerprint, leaving a retargeted symlink cached as fresh.
-    const packageUrl = pathToFileURL(path.join(packageRoot, "package.json"));
-    const resolved = new URL(target, packageUrl);
-    const packagePath = new URL(".", packageUrl).pathname;
-    if (!resolved.pathname.startsWith(packagePath)) return undefined;
-    return fileURLToPath(resolved);
-  } catch {
-    return undefined;
-  }
-}
-
-function validPackageExportsTarget(target) {
-  if (!target.startsWith("./") || /%%2f|%%5c/i.test(target)) return false;
-  const components = target
-    .slice(2)
-    .replaceAll("\\", "/")
-    .split("/");
-  if (
-    components.some(
-      (component) => {
-        try {
-          const decoded = decodeURIComponent(component);
-          return (
-            decoded === "." ||
-            decoded === ".." ||
-            decoded.includes("/") ||
-            decoded.includes("\\") ||
-            decoded.toLowerCase() === "node_modules"
-          );
-        } catch {
-          return true;
-        }
-      },
-    )
-  ) {
-    return false;
-  }
-  return true;
-}
-
-function packagePathCandidateMatchesChild(
-  candidate,
-  childLocation,
-  legacy,
-) {
-  let child;
-  try {
-    child = fs.realpathSync.native(childLocation);
-  } catch {
-    child = path.resolve(childLocation);
-  }
-  const candidates = legacy
-    ? [
-        candidate,
-        candidate + ".js",
-        candidate + ".json",
-        candidate + ".node",
-        path.join(candidate, "index.js"),
-        path.join(candidate, "index.json"),
-        path.join(candidate, "index.node"),
-      ]
-    : [candidate];
-  return candidates.some((location) => {
-    try {
-      return sameResolutionPath(fs.realpathSync.native(location), child);
-    } catch {
-      return false;
-    }
-  });
-}
-
-function recordPackageSubpathTopology(
-  packageRoot,
-  subpath,
-  childLocation,
-  owners,
-) {
-  const candidate = boundedPackageTarget(packageRoot, subpath);
-  if (candidate === undefined) return false;
-  recordPackagePathCandidate(candidate, owners);
-  let selected = packagePathCandidateMatchesChild(
-    candidate,
-    childLocation,
-    true,
-  );
-  try {
-    if (!fs.statSync(candidate).isDirectory()) return selected;
-  } catch {
-    return selected;
-  }
-  const manifest = path.join(candidate, "package.json");
-  if (!recordOptionalFileDependency(manifest, owners)) return selected;
-  try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-    if (value !== null && typeof value === "object") {
-      if (typeof value.main === "string") {
-        const main = path.resolve(candidate, value.main);
-        recordPackagePathCandidate(main, owners);
-        selected =
-          packagePathCandidateMatchesChild(main, childLocation, true) ||
-          selected;
-      }
-    }
-  } catch {
-  }
-  return selected;
-}
-
-function boundedPackageTarget(
-  packageRoot,
-  target,
-) {
-  const candidate = path.resolve(packageRoot, target);
-  const relative = path.relative(packageRoot, candidate);
-  if (
-    relative === ".." ||
-    relative.startsWith(".." + path.sep) ||
-    path.isAbsolute(relative)
-  ) {
-    return undefined;
-  }
-  return candidate;
-}
-
-function recordPackagePathCandidate(
-  candidate,
-  owners,
-  visited = new Set(),
-  depth = 0,
-) {
-  const normalized = path.resolve(candidate);
-  // The depth bound owns termination. A platform-wide case fold would merge
-  // paths that differ only by case, which a per-directory case-sensitive
-  // Windows tree keeps distinct, and would truncate a valid symlink chain.
-  if (depth >= 64 || visited.has(normalized)) return;
-  visited.add(normalized);
-  const parsed = path.parse(normalized);
-  const components = normalized
-    .slice(parsed.root.length)
-    .split(path.sep)
-    .filter(Boolean);
-  let current = parsed.root;
-  for (let index = 0; index < components.length; index++) {
-    const component = components[index];
-    const next = path.join(current, component);
-    // Only the last component is extended by a resolver.
-    const names =
-      index === components.length - 1
-        ? moduleCandidateNames(next)
-        : [component];
-    let entry;
-    try {
-      entry = fs.lstatSync(next);
-    } catch {
-      recordAncestorDependency(current, next, parsed.root, owners, names);
-      return;
-    }
-    if (entry.isSymbolicLink()) {
-      recordAncestorDependency(current, next, parsed.root, owners, names);
-      try {
-        const target = fs.readlinkSync(next);
-        const remainder = components.slice(index + 1);
-        recordPackagePathCandidate(
-          path.join(path.resolve(current, target), ...remainder),
-          owners,
-          visited,
-          depth + 1,
-        );
-      } catch {
-      }
-    }
-    let isDirectory = entry.isDirectory();
-    if (entry.isSymbolicLink()) {
-      try {
-        isDirectory = fs.statSync(next).isDirectory();
-      } catch {
-        return;
-      }
-    }
-    if (index === components.length - 1) {
-      if (isDirectory)
-        recordDirectoryDependency(next, owners, directoryModuleNames(next));
-      else
-        recordAncestorDependency(current, next, parsed.root, owners, names);
-      return;
-    }
-    if (!isDirectory) {
-      recordAncestorDependency(current, next, parsed.root, owners, names);
-      return;
-    }
-    current = next;
-  }
-  // Reached only when the candidate resolved to the filesystem root itself,
-  // which names no package. Record its existence, not its listing.
-  if (current === parsed.root) recordEntryDependency(current, owners);
-  else recordDirectoryDependency(current, owners, directoryModuleNames(current));
-}
-
-function modulePackageName(specifier) {
-  if (specifier.startsWith("@")) {
-    const components = specifier.split("/");
-    return components.length >= 2
-      ? components[0] + "/" + components[1]
-      : undefined;
-  }
-  const [name] = specifier.split("/");
-  return name && !name.startsWith("#") ? name : undefined;
-}
-
-function resolvedPackageContains(modules, packageName, childLocation) {
-  try {
-    const packageRoot = fs.realpathSync(path.join(modules, packageName));
-    const child = fs.realpathSync(childLocation);
-    const relative = path.relative(packageRoot, child);
-    if (relative === "") return sameResolutionPath(packageRoot, child);
-    if (
-      relative === ".." ||
-      relative.startsWith(".." + path.sep) ||
-      path.isAbsolute(relative)
-    ) return false;
-    let ancestor = child;
-    for (let remaining = relative.split(path.sep).length; remaining !== 0; --remaining)
-      ancestor = path.dirname(ancestor);
-    return sameResolutionPath(packageRoot, ancestor);
-  } catch {
-    return false;
-  }
-}
-
-function sameResolutionPath(left, right) {
-  const resolvedLeft = path.resolve(left);
-  const resolvedRight = path.resolve(right);
-  if (resolvedLeft === resolvedRight) return true;
-  if (path.relative(resolvedLeft, resolvedRight) !== "") return false;
-  try {
-    const leftIdentity = fs.statSync(resolvedLeft, { bigint: true });
-    const rightIdentity = fs.statSync(resolvedRight, { bigint: true });
-    return leftIdentity.ino !== 0n &&
-      leftIdentity.dev === rightIdentity.dev &&
-      leftIdentity.ino === rightIdentity.ino;
-  } catch {
-    return false;
-  }
-}
-
-function samePhysicalPath(left, right) {
-  try {
-    return sameResolutionPath(realPath(left), realPath(right));
-  } catch {
-    return sameResolutionPath(left, right);
-  }
-}
-
-/**
- * The config's real path, or its declared one when the volume will not say.
- *
- * A config can disappear between the host reading it and this loader starting,
- * and a throw here would replace a precise report from the import below with a
- * crash in bookkeeping. Seeding lexically instead only risks the demotion this
- * value exists to prevent, on a file that is already gone.
- */
-function realConfigLocation() {
-  try {
-    return realPath(configLocation);
-  } catch {
-    return configLocation;
-  }
-}
-
-function realPath(location) {
-  return fs.realpathSync.native
-    ? fs.realpathSync.native(location)
-    : fs.realpathSync(location);
-}
-
-function finalizeDependencies() {
-  // Read before the closing observation of each directory, whose signature then
-  // covers these entries back to the first record.
-  const entries = new Map(
-    [...dependencies.values()].map((dependency) => [
-      dependency.kind + "\0" + dependency.path,
-      dependency.names === undefined
-        ? undefined
-        : Object.fromEntries(
-            [...dependency.names]
-              .sort()
-              .map((name) => [name, entryDigest(path.join(dependency.path, name))]),
-          ),
-    ]),
-  );
-  for (const dependency of [...dependencies.values()]) {
-    recordDependency(
-      dependency.kind,
-      dependency.path,
-      currentDependencyDigest(dependency.kind, dependency.path),
-      [...dependency.owners],
-    );
-  }
-  const watched = graphWatchReachability();
-  return [...dependencies.values()].map((dependency) => ({
-    digest: dependency.digest,
-    entries: entries.get(dependency.kind + "\0" + dependency.path),
-    identityStable: dependency.identityStable,
-    kind: dependency.kind,
-    path: dependency.path,
-    realpath: dependency.realpath,
-    scope: [...dependency.owners].some((owner) => watched.has(owner))
-      ? "watch"
-      : "cache",
-  }));
-}
-
-function graphWatchReachability() {
-  const adjacency = new Map();
-  for (const edge of graphEdges) {
-    const outgoing = adjacency.get(edge.parent) || [];
-    outgoing.push(edge);
-    adjacency.set(edge.parent, outgoing);
-  }
-  const queue = configUrlSpellings.map((url) => ({
-    url,
-    watched: true,
-  }));
-  const visited = new Set();
-  const watched = new Set();
-  while (queue.length !== 0) {
-    const state = queue.shift();
-    const key = state.url + "\0" + (state.watched ? "1" : "0");
-    if (visited.has(key)) continue;
-    visited.add(key);
-    if (state.watched) watched.add(state.url);
-    for (const edge of adjacency.get(state.url) || []) {
-      const childLocation = graphNodes.get(edge.child);
-      const childWatched = edge.packageBoundary
-        ? false
-        : childLocation !== undefined && !pathHasNodeModules(childLocation)
-          ? true
-          : state.watched;
-      queue.push({ url: edge.child, watched: childWatched });
-    }
-  }
-  return watched;
-}
-
-function hasConfigKey(value) {
-  for (const key of CONFIG_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(value, key)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function mergeConfigObjects(base, override) {
-  const out = toSerializableConfig(base);
-  for (const key of CONFIG_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(override, key)) {
-      out[key] = override[key];
-    }
-  }
-  return out;
-}
-
-// toSerializableConfig copies every ITtscLintConfig key onto a plain object so
-// it survives the JSON round trip to the Go sidecar. Every key is copied
-// verbatim — files, ignores, extends, plugins, rules, AND format — so a config
-// whose only key is `+"`"+`format`+"`"+` is not silently dropped.
-function toSerializableConfig(value) {
-  const out = {};
-  for (const key of CONFIG_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(value, key)) {
-      out[key] = value[key];
-    }
-  }
-  return out;
-}
-`, serializableConfigKeysLiteral())
-}
-
-// loadTypeScriptConfigFile evaluates a .ts/.cts/.mts config file by writing
-// an ephemeral loader script and tsconfig into a temp directory, symlinking the
-// nearest node_modules, then running `ttsx`.
-// The loader script imports the config file, resolves it through the same
-// normalization chain used by loadScriptConfigFile, and writes a private JSON
-// result file so user stdout cannot corrupt the protocol.
-func loadTypeScriptConfigFile(location string) (any, error) {
-  evaluated, err := loadTypeScriptConfigEvaluation(location)
-  return evaluated.value, err
-}
-
-func loadTypeScriptConfigEvaluation(location string) (evaluatedConfigFile, error) {
-  return loadTypeScriptConfigEvaluationWithin(location, filepath.Dir(location))
-}
-
+// loadTypeScriptConfigEvaluationWithin evaluates a .ts/.cts/.mts config through
+// ttsx, from an ephemeral loader and tsconfig beside a link to the nearest
+// node_modules. run executes the finished command; everything the evaluation
+// depends on is in that command and the files it names.
 func loadTypeScriptConfigEvaluationWithin(
   location string,
   resolutionRoot string,
+  run func(*exec.Cmd) error,
 ) (evaluatedConfigFile, error) {
   tempDir, err := configloaderscratch.CreateLoaderTempDir(location, os.TempDir(), os.Getenv("TTSC_NATIVE_PLUGIN_RECORD_ROOT"), "ttsc-lint-config-")
   if err != nil {
@@ -4757,7 +3217,7 @@ func loadTypeScriptConfigEvaluationWithin(
   defer cancel()
   cmd := ttsxCommandContext(ctx, anchors, args...)
   cmd.Env = nodeConfigLoaderEnv(location)
-  return runConfigLoaderCommand(cmd, location, "TypeScript config file", outputPath)
+  return runConfigLoaderCommand(cmd, run, location, "TypeScript config file", outputPath)
 }
 
 // isConfigObject reports whether `value` is a top-level config object. A lint
@@ -4811,1544 +3271,6 @@ func uncFileURL(pathname string) string {
     urlPath += "/" + tail
   }
   return (&url.URL{Scheme: "file", Host: server, Path: urlPath}).String()
-}
-
-// typeScriptConfigLoaderSource returns the TypeScript source of the ephemeral
-// loader script that ttsx executes to evaluate a TypeScript lint config file.
-// `importLiteral` is a JSON-encoded file URL (produced by json.Marshal). It is
-// assigned to a variable before `import(configUrl)` so tsgo does not try to
-// statically resolve the file URL during the loader build.
-func typeScriptConfigLoaderSource(
-  importLiteral string,
-  outputLiteral string,
-  resolutionRootLiteral string,
-) string {
-  return fmt.Sprintf(`// @ts-ignore -- internal loader must not require user-installed Node typings.
-import * as fs from "node:fs";
-// @ts-ignore -- internal loader must not require user-installed Node typings.
-import { Buffer } from "node:buffer";
-// @ts-ignore -- internal loader must not require user-installed Node typings.
-import { createHash } from "node:crypto";
-// @ts-ignore -- internal loader must not require user-installed Node typings.
-import { registerHooks } from "node:module";
-// @ts-ignore -- internal loader must not require user-installed Node typings.
-import * as path from "node:path";
-// @ts-ignore -- internal loader must not require user-installed Node typings.
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-const configUrl = %s;
-const outputPath = %s;
-const resolutionRoot = path.resolve(%s);
-const CONFIG_KEYS = new Set<string>([%s]);
-// What Node appends to a CommonJS request, the request itself first.
-const NODE_MODULE_EXTENSIONS = ["", ".js", ".json", ".node"];
-// What ttsx and the TypeScript checker add to them outside node_modules.
-const SOURCE_MODULE_EXTENSIONS = [
-  ...NODE_MODULE_EXTENSIONS,
-  ".ts",
-  ".tsx",
-  ".mts",
-  ".cts",
-  ".d.ts",
-  ".d.mts",
-  ".d.cts",
-  ".jsx",
-  ".mjs",
-  ".cjs",
-];
-const dependencies = new Map<string, {
-  digest: string;
-  identityStable: boolean;
-  kind: "directory" | "entry" | "file" | "optional-file";
-  names?: ReadonlySet<string>;
-  path: string;
-  owners: Set<string>;
-  realpath: string | null;
-  signature: string | undefined;
-}>();
-const graphNodes = new Map<string, string>();
-const graphEdges: Array<{
-  child: string;
-  packageBoundary: boolean;
-  parent: string;
-}> = [];
-const configLocation = fileURLToPath(configUrl);
-// Every spelling of this config the module system might key an edge under.
-//
-// Which one it uses is not knowable from here, and guessing has failed in both
-// directions. A path handed in by another producer can be escaped by a rule
-// Node does not share. Node respells a resolved file module through its real
-// path unless "--preserve-symlinks" is set, so a config reached through a
-// symlinked directory is keyed by its target. And a Windows 8.3 short name is
-// not a symlink: fs.realpathSync expands it, the module resolver does not, so
-// asking the volume there produces a spelling no edge carries.
-//
-// A seed that names a URL no edge was keyed under sits on a node with no
-// outgoing edges, the walk ends immediately, and every dependency recorded
-// after the first import is demoted from watch to cache. That failure is
-// silent: the build still succeeds and simply stops reacting. Seeding every
-// spelling costs one extra queue entry and cannot be wrong.
-const configUrlSpellings = [
-  ...new Set([
-    configUrl,
-    pathToFileURL(configLocation).href,
-    pathToFileURL(realConfigLocation()).href,
-  ]),
-];
-for (const spelling of configUrlSpellings) {
-  graphNodes.set(spelling, configLocation);
-}
-recordDependency(
-  "file",
-  configLocation,
-  createHash("sha256").update(fs.readFileSync(configLocation)).digest("hex"),
-  configUrlSpellings,
-);
-recordPackageManifests(configLocation, configUrlSpellings);
-
-declare const process: {
-  env: Record<string, string | undefined>;
-  platform: string;
-  stdout: { write(value: string): void };
-  stderr: { write(value: string): void };
-  exit(code?: number): never;
-};
-
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    const resolved = nextResolve(specifier, context);
-    if (typeof resolved.url !== "string" || !resolved.url.startsWith("file:")) {
-      return resolved;
-    }
-    const url = new URL(resolved.url).href;
-    const parent = context.parentURL && new URL(context.parentURL).href;
-    const location = fileURLToPath(url);
-    // The entry is recognized by what was asked for, not only by what came
-    // back. A module URL is assigned by whoever loaded it: a compiling loader
-    // can serve the config from its emitted output, and a platform can hand
-    // back a different spelling of the same file. Either way the URL bears no
-    // resemblance to the one this process was given, so the config's own
-    // imports would be rejected here — their parent is a URL no node was
-    // recorded under — and the graph would collapse to the records made before
-    // the first import. The request itself is unambiguous, so it decides.
-    const entry =
-      specifier === configUrl ||
-      url === new URL(configUrl).href ||
-      samePhysicalPath(location, configLocation);
-    if (!entry && (parent === undefined || !graphNodes.has(parent))) {
-      return resolved;
-    }
-    graphNodes.set(url, location);
-    if (parent !== undefined) {
-      graphEdges.push({
-        child: url,
-        packageBoundary:
-          pathHasNodeModules(location) && !isLocalModuleSpecifier(specifier),
-        parent,
-      });
-      recordResolutionTopology(
-        specifier,
-        parent,
-        url,
-        location,
-        context.conditions,
-      );
-    }
-    try {
-      recordDependency(
-        "file",
-        location,
-        createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
-        [url],
-      );
-    } catch {
-      recordDependency("file", location, "", [url]);
-    }
-    return resolved;
-  },
-});
-
-// Wrapped rather than written as a top-level await: the loader tsconfig's
-// "module" follows the config's own package, and TS1378 rejects top-level await
-// under a CommonJS module option however this .mts file emits. The body's own
-// catch is the only failure path — it ends the process — so there is nothing
-// left for a trailing handler to settle.
-(async () => {
-  try {
-    const importedConfig = await import(configUrl);
-    const value = await resolveConfig(importedConfig, true);
-    if (!isObject(value) || Array.isArray(value)) {
-      throw new Error("config file must export an ITtscLintConfig object");
-    }
-    fs.writeFileSync(outputPath, JSON.stringify({
-      dependencies: finalizeDependencies(),
-      value: toSerializableConfig(value),
-    }), "utf8");
-  } catch (error) {
-    process.stderr.write(error instanceof Error && error.stack ? error.stack : String(error));
-    // The stack above is for the reader. This is for the caller: the parent
-    // reads the result file either way, so a failure reason travels as data
-    // rather than as text scraped back out of a captured stream. A write that
-    // itself fails leaves the process status to speak.
-    try {
-      fs.writeFileSync(outputPath, JSON.stringify({ __ttscLoaderError: error instanceof Error ? error.message : String(error) }), "utf8");
-    } catch {}
-    process.exit(1);
-  } finally {
-    hooks.deregister();
-  }
-})();
-
-async function resolveConfig(value: unknown, allowNamedConfig: boolean): Promise<unknown> {
-  let current = value;
-  for (let i = 0; i < 8; i++) {
-    if (typeof current === "function") {
-      current = await (current as () => unknown | Promise<unknown>)();
-      allowNamedConfig = false;
-      continue;
-    }
-    if (isObject(current) && !Array.isArray(current)) {
-      if (hasOwn(current, "default")) {
-        const defaultValue = current.default;
-        if (isModuleNamespace(current) || !hasConfigKey(current)) {
-          current = defaultValue;
-          allowNamedConfig = false;
-          continue;
-        }
-        const normalizedDefault = await resolveConfig(defaultValue, false);
-        if (isObject(normalizedDefault) && !Array.isArray(normalizedDefault)) {
-          current = mergeConfigObjects(normalizedDefault, current);
-          allowNamedConfig = false;
-          continue;
-        }
-      }
-      if (allowNamedConfig && hasOwn(current, "config")) {
-        current = current.config;
-        allowNamedConfig = false;
-        continue;
-      }
-    }
-    break;
-  }
-  return current;
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object";
-}
-
-function missingPathError(error: unknown): boolean {
-  const code = (error as { code?: unknown } | undefined)?.code;
-  return code === "ENOENT" || code === "ENOTDIR";
-}
-
-function dependencyMetadataSignature(
-  location: string,
-): string | undefined {
-  const requested = path.resolve(location);
-  let current = requested;
-  for (;;) {
-    try {
-      const link = fs.lstatSync(current, { bigint: true });
-      let target = link;
-      if (link.isSymbolicLink()) {
-        try { target = fs.statSync(current, { bigint: true }); }
-        catch { return undefined; }
-      }
-      return [path.relative(current, requested), link.dev, link.ino, link.mode, link.size, link.mtimeNs, link.ctimeNs, target.dev, target.ino, target.mode, target.size, target.mtimeNs, target.ctimeNs].join(":");
-    } catch (error) {
-      if (!missingPathError(error)) return undefined;
-      const parent = path.dirname(current);
-      if (parent === current) return undefined;
-      current = parent;
-    }
-  }
-}
-
-function currentDependencyDigest(
-  kind: "directory" | "entry" | "file" | "optional-file",
-  location: string,
-): string {
-  try {
-    if (kind === "directory") return directoryDigest(location);
-    if (kind === "entry") return entryDigest(location);
-    if (kind === "optional-file") return optionalFileDigest(location);
-    return createHash("sha256").update(fs.readFileSync(location)).digest("hex");
-  } catch {
-    return "";
-  }
-}
-
-function recordDependency(
-  kind: "directory" | "entry" | "file" | "optional-file",
-  location: string,
-  digest: string,
-  owners: readonly string[],
-): void {
-  const key = kind + "\0" + location;
-  const previous = dependencies.get(key);
-  const mergedOwners = previous?.owners ?? new Set<string>();
-  for (const owner of owners) mergedOwners.add(owner);
-  const beforeSignature = dependencyMetadataSignature(location);
-  const observedDigest = currentDependencyDigest(kind, location);
-  const realpath = dependencyRealpath(location);
-  const afterSignature = dependencyMetadataSignature(location);
-  const identityStable =
-    previous?.identityStable !== false &&
-    beforeSignature !== undefined &&
-    afterSignature !== undefined &&
-    beforeSignature === afterSignature &&
-    digest === observedDigest &&
-    (previous === undefined || previous.realpath === realpath) &&
-    (previous === undefined || previous.signature === afterSignature);
-  dependencies.set(key, {
-    digest:
-      !identityStable ||
-      (previous !== undefined && previous.digest !== digest)
-        ? ""
-        : digest,
-    identityStable,
-    kind,
-    names: previous?.names,
-    owners: mergedOwners,
-    path: location,
-    realpath,
-    signature: afterSignature,
-  });
-}
-
-function dependencyRealpath(location: string): string | null {
-  try {
-    return realPath(location);
-  } catch {
-    return null;
-  }
-}
-
-function isLocalModuleSpecifier(specifier: string): boolean {
-  return specifier.startsWith(".") ||
-    specifier.startsWith("/") ||
-    specifier.startsWith("file:") ||
-    /^[A-Za-z]:[\\/]/.test(specifier);
-}
-
-function pathHasNodeModules(location: string): boolean {
-  return location.replaceAll("\\", "/").split("/").includes("node_modules");
-}
-
-function recordResolutionTopology(
-  specifier: string,
-  parentUrl: string,
-  childUrl: string,
-  childLocation: string,
-  conditions: readonly string[],
-): void {
-  const owners = [parentUrl, childUrl];
-  const parentLocation = graphNodes.get(parentUrl);
-  if (parentLocation !== undefined && isLocalModuleSpecifier(specifier)) {
-    recordLocalModuleTopology(specifier, parentUrl, parentLocation, owners);
-  }
-  recordDirectoryDependency(path.dirname(childLocation), owners, [
-    path.basename(childLocation),
-  ]);
-  recordPackageManifests(childLocation, owners);
-  if (
-    parentLocation !== undefined &&
-    !isLocalModuleSpecifier(specifier) &&
-    !recordPackageScopeResolution(
-      specifier,
-      parentLocation,
-      childLocation,
-      owners,
-      conditions,
-    )
-  ) {
-    recordNodeModulesSearchDirectories(
-      parentLocation,
-      specifier,
-      childLocation,
-      owners,
-      conditions,
-    );
-  }
-}
-
-// Node settles two kinds of bare request inside the importer's own package
-// scope instead of searching node_modules levels: a "#" subpath import through
-// the scope's imports field (PACKAGE_IMPORTS_RESOLVE), and the package's own
-// name through the scope's exports (PACKAGE_SELF_RESOLVE), which runs before
-// any node_modules level is consulted. Modeled as a node_modules search, either
-// recorded every ancestor of an importer outside the resolution root up to the
-// filesystem root, though no such directory takes part in the resolution. The
-// scope lookup does, so the manifest chain up to the scope is recorded with the
-// selected target, and an imports target naming a package continues as that
-// package's node_modules search from the scope. When the scope does not
-// reproduce the runtime's choice, false keeps the caller's broader search.
-function recordPackageScopeResolution(
-  specifier: string,
-  parentLocation: string,
-  childLocation: string,
-  owners: readonly string[],
-  conditions: readonly string[],
-): boolean {
-  const imports = specifier.startsWith("#");
-  const packageName = imports ? undefined : modulePackageName(specifier);
-  if (!imports && packageName === undefined) return false;
-  const manifest = packageScopeManifest(parentLocation);
-  if (manifest === undefined) return false;
-  let metadata: unknown;
-  try {
-    metadata = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-  } catch {
-    return false;
-  }
-  if (!isObject(metadata)) return false;
-  const selection = new Set(conditions);
-  let target: string | null | undefined;
-  if (imports) {
-    if (!isObject(metadata.imports)) return false;
-    target = selectPackageImportsTarget(metadata.imports, specifier, selection);
-  } else {
-    if (
-      packageName === undefined ||
-      metadata.name !== packageName ||
-      metadata.exports === undefined ||
-      metadata.exports === null
-    ) {
-      return false;
-    }
-    target = selectPackageExportsTarget(
-      metadata.exports,
-      "." + specifier.slice(packageName.length),
-      selection,
-    );
-  }
-  if (typeof target !== "string") return false;
-  if (!target.startsWith("./")) {
-    if (!imports) return false;
-    recordPackageManifests(parentLocation, owners);
-    recordNodeModulesSearchDirectories(
-      manifest,
-      target,
-      childLocation,
-      owners,
-      conditions,
-    );
-    return true;
-  }
-  const candidate = packageExportsTarget(path.dirname(manifest), target);
-  if (
-    candidate === undefined ||
-    !packagePathCandidateMatchesChild(candidate, childLocation, false)
-  ) {
-    return false;
-  }
-  recordPackageManifests(parentLocation, owners);
-  recordPackagePathCandidate(candidate, owners);
-  return true;
-}
-
-// LOOKUP_PACKAGE_SCOPE: the nearest package.json above a module, unless a
-// node_modules directory ends the walk first.
-function packageScopeManifest(location: string): string | undefined {
-  let current = path.dirname(location);
-  while (path.basename(current) !== "node_modules") {
-    const manifest = path.join(current, "package.json");
-    try {
-      if (fs.statSync(manifest).isFile()) return manifest;
-    } catch {
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return undefined;
-    current = parent;
-  }
-  return undefined;
-}
-
-function selectPackageImportsTarget(
-  imports: Record<string, unknown>,
-  specifier: string,
-  conditions: ReadonlySet<string>,
-): string | null | undefined {
-  if (
-    Object.prototype.hasOwnProperty.call(imports, specifier) &&
-    !specifier.includes("*")
-  ) {
-    return selectPackageTarget(imports[specifier], "", false, conditions, true);
-  }
-  let bestMatch = "";
-  let bestSubpath = "";
-  for (const key of Object.keys(imports)) {
-    const wildcard = key.indexOf("*");
-    if (
-      wildcard === -1 ||
-      key.lastIndexOf("*") !== wildcard ||
-      !specifier.startsWith(key.slice(0, wildcard))
-    ) {
-      continue;
-    }
-    const trailer = key.slice(wildcard + 1);
-    if (
-      specifier.length < key.length ||
-      !specifier.endsWith(trailer) ||
-      packagePatternKeyCompare(bestMatch, key) !== 1
-    ) {
-      continue;
-    }
-    bestMatch = key;
-    bestSubpath = specifier.slice(wildcard, specifier.length - trailer.length);
-  }
-  return bestMatch === ""
-    ? undefined
-    : selectPackageTarget(imports[bestMatch], bestSubpath, true, conditions, true);
-}
-
-// An imports target may name a package, which Node resolves from the scope as
-// a bare specifier; a relative escape, an absolute path or a URL is invalid.
-function isBarePackageImportsTarget(target: string): boolean {
-  if (
-    target === "" ||
-    target.startsWith("./") ||
-    target.startsWith("../") ||
-    target.startsWith("/")
-  ) {
-    return false;
-  }
-  try {
-    new URL(target);
-    return false;
-  } catch {
-    return true;
-  }
-}
-
-// A directory takes part in a resolution only through the names a resolver
-// probes there. With names, the record stays current while those entries hold
-// their existence, kind and link target, so a log file or a scratch module
-// beside the config changes nothing (samchon/ttsc#2146). Without names every
-// entry counts, and a directory recorded that way once stays so.
-function recordDirectoryDependency(
-  location: string,
-  owners: readonly string[],
-  names: readonly string[] | undefined,
-): void {
-  const key = "directory\0" + location;
-  const previous = dependencies.get(key);
-  const narrowed =
-    names !== undefined &&
-    (previous === undefined || previous.names !== undefined);
-  try {
-    recordDependency("directory", location, directoryDigest(location), owners);
-  } catch {
-    recordDependency("directory", location, "", owners);
-  }
-  dependencies.get(key)!.names = narrowed
-    ? new Set([...(previous?.names ?? []), ...names])
-    : undefined;
-}
-
-// Observe one path's own existence and link topology instead of enumerating the
-// directory that contains it. A resolution trace passes through ancestors it
-// does not own -- /var on macOS is a symlink whose parent is the filesystem
-// root -- and digesting that parent both reaches outside the project boundary
-// and reads the whole directory to learn one entry's state.
-// A path candidate is observed through the directory that would own a
-// competing resolution, by the names that could win there, so a sibling winning
-// extension resolution still invalidates.
-//
-// It does not reach the filesystem root. The root owns no candidate this trace
-// could pick, and a resolution path routinely passes through an ancestor
-// directly beneath it -- /var on macOS is a symlink whose parent is the root --
-// so digesting the parent there enumerates the entire filesystem root on every
-// config load, outside the project boundary. Record that one ancestor instead.
-function recordAncestorDependency(
-  parent: string,
-  entry: string,
-  root: string,
-  owners: readonly string[],
-  names: readonly string[],
-): void {
-  if (parent !== root) {
-    recordDirectoryDependency(parent, owners, names);
-    return;
-  }
-  recordEntryDependency(entry, owners);
-  for (const name of names)
-    recordEntryDependency(path.join(parent, name), owners);
-}
-
-// The names that can settle a module request for a location, in its parent. An
-// installed module resolves as Node does: an existing file wins, and otherwise
-// Node probes its own extensions. Elsewhere TypeScript sources and declarations
-// take part too, before or instead of the JavaScript spelling that was asked.
-function moduleCandidateNames(location: string): string[] {
-  const name = path.basename(location);
-  if (pathHasNodeModules(location)) {
-    try {
-      if (fs.statSync(location).isFile()) return [name];
-    } catch {
-    }
-    return NODE_MODULE_EXTENSIONS.map((extension) => name + extension);
-  }
-  const stem = name.replace(/\.[cm]?jsx?$/i, "");
-  return [...new Set([name, stem])].flatMap((base) =>
-    SOURCE_MODULE_EXTENSIONS.map((extension) => base + extension),
-  );
-}
-
-// The names that settle a request for a directory itself.
-function directoryModuleNames(location: string): string[] {
-  return ["package.json", ...moduleCandidateNames(path.join(location, "index"))];
-}
-
-// A relative request probes the named path, then its extensions, then the
-// directory of that name. An import reads the specifier as a URL and a require
-// reads it as a path, so both spellings are recorded.
-function recordLocalModuleTopology(
-  specifier: string,
-  parentUrl: string,
-  parentLocation: string,
-  owners: readonly string[],
-): void {
-  const locations = new Set<string>();
-  if (!specifier.startsWith("file:"))
-    locations.add(path.resolve(path.dirname(parentLocation), specifier));
-  try {
-    locations.add(fileURLToPath(new URL(specifier, parentUrl)));
-  } catch {
-  }
-  for (const location of locations) {
-    recordPackagePathCandidate(location, owners);
-    const parent = path.dirname(location);
-    let directory = false;
-    try {
-      directory = parent !== location && fs.statSync(location).isDirectory();
-    } catch {
-    }
-    if (!directory) continue;
-    // A file of the same name is probed before the directory.
-    recordAncestorDependency(
-      parent,
-      location,
-      path.parse(location).root,
-      owners,
-      moduleCandidateNames(location),
-    );
-    const manifest = path.join(location, "package.json");
-    if (!recordOptionalFileDependency(manifest, owners)) continue;
-    try {
-      const metadata: unknown = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-      if (isObject(metadata) && typeof metadata.main === "string")
-        recordPackagePathCandidate(path.resolve(location, metadata.main), owners);
-    } catch {
-    }
-  }
-}
-
-function recordEntryDependency(
-  location: string,
-  owners: readonly string[],
-): void {
-  recordDependency("entry", location, entryDigest(location), owners);
-}
-
-function entryDigest(location: string): string {
-  let entry: ReturnType<typeof fs.lstatSync>;
-  try {
-    entry = fs.lstatSync(location);
-  } catch {
-    return createHash("sha256").update("missing\0").digest("hex");
-  }
-  if (entry.isSymbolicLink()) {
-    let target: Buffer;
-    try {
-      target = fs.readlinkSync(location, { encoding: "buffer" });
-    } catch {
-      target = Buffer.from("<unreadable>");
-    }
-    return createHash("sha256")
-      .update(Buffer.concat([Buffer.from("symlink\0"), target]))
-      .digest("hex");
-  }
-  const kind = entry.isDirectory()
-    ? "directory"
-    : entry.isFile()
-      ? "file"
-      : "other";
-  return createHash("sha256").update(kind + "\0").digest("hex");
-}
-
-function directoryDigest(location: string): string {
-  const entries: Buffer[] = [];
-  if (process.platform === "win32") {
-    for (const entry of fs.readdirSync(location, { withFileTypes: true })) {
-      let target = Buffer.alloc(0);
-      if (entry.isSymbolicLink()) {
-        try {
-          target = Buffer.from(
-            fs.readlinkSync(path.join(location, entry.name)),
-            "utf8",
-          );
-        } catch {
-          target = Buffer.from("<unreadable>");
-        }
-      }
-      entries.push(directoryDigestRecord(Buffer.from(entry.name), entry, target));
-    }
-  } else {
-    for (const entry of fs.readdirSync(location, {
-      encoding: "buffer",
-      withFileTypes: true,
-    })) {
-      let target = Buffer.alloc(0);
-      if (entry.isSymbolicLink()) {
-        try {
-          target = fs.readlinkSync(
-            Buffer.concat([
-              Buffer.from(location),
-              Buffer.from(path.sep),
-              entry.name,
-            ]),
-            { encoding: "buffer" },
-          );
-        } catch {
-          target = Buffer.from("<unreadable>");
-        }
-      }
-      entries.push(directoryDigestRecord(entry.name, entry, target));
-    }
-  }
-  entries.sort(Buffer.compare);
-  const serialized = Buffer.concat(
-    entries.flatMap((entry, index) =>
-      index === 0 ? [entry] : [Buffer.from([0]), entry],
-    ),
-  );
-  return createHash("sha256").update(serialized).digest("hex");
-}
-
-function directoryDigestRecord(
-  name: Buffer,
-  entry: {
-    isDirectory(): boolean;
-    isFile(): boolean;
-    isSymbolicLink(): boolean;
-  },
-  target: Buffer,
-): Buffer {
-  const kind = entry.isDirectory()
-    ? "directory"
-    : entry.isFile()
-      ? "file"
-      : entry.isSymbolicLink()
-        ? "symlink"
-        : "other";
-  return Buffer.concat([name, Buffer.from("\0" + kind + "\0"), target]);
-}
-
-function optionalFileDigest(location: string): string {
-  try {
-    if (fs.statSync(location).isFile()) {
-      return createHash("sha256")
-        .update(Buffer.concat([Buffer.from("file\0"), fs.readFileSync(location)]))
-        .digest("hex");
-    }
-  } catch {
-  }
-  return createHash("sha256").update("missing\0").digest("hex");
-}
-
-function recordOptionalFileDependency(
-  location: string,
-  owners: readonly string[],
-): boolean {
-  try {
-    if (fs.statSync(location).isFile()) {
-      recordDependency(
-        "file",
-        location,
-        createHash("sha256").update(fs.readFileSync(location)).digest("hex"),
-        owners,
-      );
-      return true;
-    }
-  } catch {
-  }
-  recordDependency("optional-file", location, optionalFileDigest(location), owners);
-  return false;
-}
-
-function recordPackageManifests(
-  location: string,
-  owners: readonly string[],
-): void {
-  let current = path.dirname(location);
-  while (true) {
-    const manifest = path.join(current, "package.json");
-    if (recordOptionalFileDependency(manifest, owners)) return;
-    const parent = path.dirname(current);
-    if (parent === current || path.basename(current) === "node_modules") return;
-    current = parent;
-  }
-}
-
-function recordNodeModulesSearchDirectories(
-  parentLocation: string,
-  specifier: string,
-  childLocation: string,
-  owners: readonly string[],
-  conditions: readonly string[],
-): void {
-  const packageName = modulePackageName(specifier);
-  const scope =
-    specifier.startsWith("@") && specifier.includes("/")
-      ? specifier.slice(0, specifier.indexOf("/"))
-      : undefined;
-  let current = path.dirname(parentLocation);
-  while (true) {
-    recordDirectoryDependency(current, owners, ["node_modules"]);
-    const modules = path.join(current, "node_modules");
-    try {
-      if (fs.statSync(modules).isDirectory()) {
-        // A request that names no package leaves unknown which entry settles it.
-        recordDirectoryDependency(
-          modules,
-          owners,
-          packageName === undefined
-            ? undefined
-            : scope !== undefined
-              ? [scope]
-              : moduleCandidateNames(path.join(modules, packageName)),
-        );
-        if (scope !== undefined) {
-          const scoped = path.join(modules, scope);
-          try {
-            if (fs.statSync(scoped).isDirectory()) {
-              recordDirectoryDependency(
-                scoped,
-                owners,
-                packageName === undefined
-                  ? undefined
-                  : moduleCandidateNames(path.join(modules, packageName)),
-              );
-            }
-          } catch {
-          }
-        }
-        if (packageName !== undefined) {
-          const selected = recordPackageCandidateTopology(
-            modules,
-            packageName,
-            specifier,
-            childLocation,
-            owners,
-            conditions,
-          );
-          if (
-            selected ||
-            resolvedPackageContains(modules, packageName, childLocation)
-          ) {
-            return;
-          }
-        }
-      }
-    } catch {
-    }
-    if (
-      packageName === undefined &&
-      samePhysicalPath(current, resolutionRoot)
-    ) {
-      return;
-    }
-    const parent = path.dirname(current);
-    if (parent === current) return;
-    current = parent;
-  }
-}
-
-function recordPackageCandidateTopology(
-  modules: string,
-  packageName: string,
-  specifier: string,
-  childLocation: string,
-  owners: readonly string[],
-  conditions: readonly string[],
-): boolean {
-  const packageRoot = path.join(modules, packageName);
-  try {
-    if (!fs.statSync(packageRoot).isDirectory()) return false;
-  } catch {
-    return false;
-  }
-  const subpath = specifier
-    .slice(packageName.length)
-    .replace(/^[/\\]+/, "");
-  const rootTopology = recordPackageRootTopology(
-    packageRoot,
-    owners,
-    subpath === "",
-    subpath === "" ? "." : "./" + subpath.replaceAll("\\", "/"),
-    childLocation,
-    conditions,
-  );
-  if (subpath !== "" && !rootTopology.hasExports) {
-    return (
-      recordPackageSubpathTopology(
-        packageRoot,
-        subpath,
-        childLocation,
-        owners,
-      ) || rootTopology.selected
-    );
-  }
-  return rootTopology.selected;
-}
-
-function recordPackageRootTopology(
-  packageRoot: string,
-  owners: readonly string[],
-  useMain: boolean,
-  packageSubpath: string,
-  childLocation: string,
-  conditions: readonly string[],
-): { hasExports: boolean; selected: boolean } {
-  const normalizedRoot = path.resolve(packageRoot);
-  const manifest = path.join(normalizedRoot, "package.json");
-  const legacySelected = (): boolean =>
-    useMain &&
-    packagePathCandidateMatchesChild(normalizedRoot, childLocation, true);
-  if (!recordOptionalFileDependency(manifest, owners)) {
-    const selected = legacySelected();
-    if (!selected) {
-      recordPackageIndexCandidates(normalizedRoot, useMain, owners);
-    }
-    return { hasExports: false, selected };
-  }
-  try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-    if (value !== null && typeof value === "object") {
-      const metadata = value as Record<string, unknown>;
-      const hasExports =
-        metadata.exports !== undefined && metadata.exports !== null;
-      if (hasExports) {
-        const target = selectPackageExportsTarget(
-          metadata.exports,
-          packageSubpath,
-          new Set(conditions),
-        );
-        const candidate =
-          typeof target === "string"
-            ? packageExportsTarget(normalizedRoot, target)
-            : undefined;
-        const selected =
-          candidate !== undefined &&
-          packagePathCandidateMatchesChild(
-            candidate,
-            childLocation,
-            false,
-          );
-        if (selected) {
-          recordPackagePathCandidate(candidate, owners);
-        } else if (candidate !== undefined) {
-          // A nearer package the search skipped starts winning the moment its
-          // own active target appears, and neither the parent node_modules
-          // listing nor the manifest changes when only that file is created.
-          recordOptionalFileDependency(candidate, owners);
-        }
-        return { hasExports: true, selected };
-      }
-      let selected = legacySelected();
-      if (useMain && typeof metadata.main === "string") {
-        const main = path.resolve(normalizedRoot, metadata.main);
-        recordPackagePathCandidate(main, owners);
-        selected =
-          packagePathCandidateMatchesChild(main, childLocation, true) ||
-          selected;
-      }
-      if (!selected) {
-        recordPackageIndexCandidates(normalizedRoot, useMain, owners);
-      }
-      return { hasExports: false, selected };
-    }
-  } catch {
-  }
-  const rootSelected = legacySelected();
-  if (!rootSelected) {
-    recordPackageIndexCandidates(normalizedRoot, useMain, owners);
-  }
-  return { hasExports: false, selected: rootSelected };
-}
-
-// recordPackageIndexCandidates pins the LOAD_INDEX fallbacks of a package root
-// this resolution walked past without selecting. An empty package directory, or
-// one whose manifest declares no usable entry, becomes resolvable as soon as one
-// of these files exists, and that creation changes neither the parent directory
-// listing nor the manifest digest already recorded for the candidate.
-function recordPackageIndexCandidates(
-  packageRoot: string,
-  useMain: boolean,
-  owners: readonly string[],
-): void {
-  if (!useMain) return;
-  for (const name of ["index.js", "index.json", "index.node"]) {
-    recordOptionalFileDependency(path.join(packageRoot, name), owners);
-  }
-}
-
-function selectPackageExportsTarget(
-  exportsValue: unknown,
-  packageSubpath: string,
-  conditions: ReadonlySet<string>,
-): string | null | undefined {
-  let mappings: unknown = exportsValue;
-  if (
-    typeof mappings === "string" ||
-    Array.isArray(mappings) ||
-    (isObject(mappings) &&
-      Object.keys(mappings).every((key) => !key.startsWith(".")))
-  ) {
-    if (packageSubpath !== ".") return undefined;
-    return selectPackageTarget(mappings, "", false, conditions);
-  }
-  if (!isObject(mappings)) return undefined;
-  if (
-    Object.prototype.hasOwnProperty.call(mappings, packageSubpath) &&
-    !packageSubpath.includes("*") &&
-    !packageSubpath.endsWith("/")
-  ) {
-    return selectPackageTarget(
-      mappings[packageSubpath],
-      "",
-      false,
-      conditions,
-    );
-  }
-  let bestMatch = "";
-  let bestSubpath = "";
-  for (const key of Object.keys(mappings)) {
-    const wildcard = key.indexOf("*");
-    if (
-      wildcard === -1 ||
-      key.lastIndexOf("*") !== wildcard ||
-      !packageSubpath.startsWith(key.slice(0, wildcard))
-    ) {
-      continue;
-    }
-    const trailer = key.slice(wildcard + 1);
-    if (
-      packageSubpath.length < key.length ||
-      !packageSubpath.endsWith(trailer) ||
-      packagePatternKeyCompare(bestMatch, key) !== 1
-    ) {
-      continue;
-    }
-    bestMatch = key;
-    bestSubpath = packageSubpath.slice(
-      wildcard,
-      packageSubpath.length - trailer.length,
-    );
-  }
-  return bestMatch === ""
-    ? undefined
-    : selectPackageTarget(
-        mappings[bestMatch],
-        bestSubpath,
-        true,
-        conditions,
-      );
-}
-
-function selectPackageTarget(
-  target: unknown,
-  subpath: string,
-  pattern: boolean,
-  conditions: ReadonlySet<string>,
-  imports = false,
-): string | null | undefined {
-  if (typeof target === "string") {
-    const selected = pattern ? target.replaceAll("*", subpath) : target;
-    return validPackageExportsTarget(selected) ||
-      (imports && isBarePackageImportsTarget(selected))
-      ? selected
-      : undefined;
-  }
-  if (Array.isArray(target)) {
-    for (const item of target) {
-      const selected = selectPackageTarget(
-        item,
-        subpath,
-        pattern,
-        conditions,
-        imports,
-      );
-      if (selected !== undefined && selected !== null) return selected;
-    }
-    return null;
-  }
-  if (isObject(target)) {
-    for (const [condition, value] of Object.entries(target)) {
-      if (condition !== "default" && !conditions.has(condition)) continue;
-      const selected = selectPackageTarget(
-        value,
-        subpath,
-        pattern,
-        conditions,
-        imports,
-      );
-      if (selected !== undefined) return selected;
-    }
-    return undefined;
-  }
-  return target === null ? null : undefined;
-}
-
-function packagePatternKeyCompare(left: string, right: string): number {
-  const leftWildcard = left.indexOf("*");
-  const rightWildcard = right.indexOf("*");
-  const leftBase =
-    leftWildcard === -1 ? left.length : leftWildcard + 1;
-  const rightBase =
-    rightWildcard === -1 ? right.length : rightWildcard + 1;
-  if (leftBase > rightBase) return -1;
-  if (rightBase > leftBase) return 1;
-  if (leftWildcard === -1) return 1;
-  if (rightWildcard === -1) return -1;
-  if (left.length > right.length) return -1;
-  if (right.length > left.length) return 1;
-  return 0;
-}
-
-function packageExportsTarget(
-  packageRoot: string,
-  target: string,
-): string | undefined {
-  if (!validPackageExportsTarget(target)) return undefined;
-  try {
-    // Node resolves an exports target as a URL against the package manifest,
-    // so percent escapes, query strings, and fragments all take part in the
-    // path it finally loads. Joining the raw target by hand diverges from that
-    // whenever the target is anything but a plain relative path, and a target
-    // Node resolves while this model rejects loses the selected file's
-    // fingerprint, leaving a retargeted symlink cached as fresh.
-    const packageUrl = pathToFileURL(path.join(packageRoot, "package.json"));
-    const resolved = new URL(target, packageUrl);
-    const packagePath = new URL(".", packageUrl).pathname;
-    if (!resolved.pathname.startsWith(packagePath)) return undefined;
-    return fileURLToPath(resolved);
-  } catch {
-    return undefined;
-  }
-}
-
-function validPackageExportsTarget(target: string): boolean {
-  if (!target.startsWith("./") || /%%2f|%%5c/i.test(target)) return false;
-  const components = target
-    .slice(2)
-    .replaceAll("\\", "/")
-    .split("/");
-  if (
-    components.some(
-      (component) => {
-        try {
-          const decoded = decodeURIComponent(component);
-          return (
-            decoded === "." ||
-            decoded === ".." ||
-            decoded.includes("/") ||
-            decoded.includes("\\") ||
-            decoded.toLowerCase() === "node_modules"
-          );
-        } catch {
-          return true;
-        }
-      },
-    )
-  ) {
-    return false;
-  }
-  return true;
-}
-
-function packagePathCandidateMatchesChild(
-  candidate: string,
-  childLocation: string,
-  legacy: boolean,
-): boolean {
-  let child: string;
-  try {
-    child = fs.realpathSync.native(childLocation);
-  } catch {
-    child = path.resolve(childLocation);
-  }
-  const candidates = legacy
-    ? [
-        candidate,
-        candidate + ".js",
-        candidate + ".json",
-        candidate + ".node",
-        path.join(candidate, "index.js"),
-        path.join(candidate, "index.json"),
-        path.join(candidate, "index.node"),
-      ]
-    : [candidate];
-  return candidates.some((location) => {
-    try {
-      return sameResolutionPath(fs.realpathSync.native(location), child);
-    } catch {
-      return false;
-    }
-  });
-}
-
-function recordPackageSubpathTopology(
-  packageRoot: string,
-  subpath: string,
-  childLocation: string,
-  owners: readonly string[],
-): boolean {
-  const candidate = boundedPackageTarget(packageRoot, subpath);
-  if (candidate === undefined) return false;
-  recordPackagePathCandidate(candidate, owners);
-  let selected = packagePathCandidateMatchesChild(
-    candidate,
-    childLocation,
-    true,
-  );
-  try {
-    if (!fs.statSync(candidate).isDirectory()) return selected;
-  } catch {
-    return selected;
-  }
-  const manifest = path.join(candidate, "package.json");
-  if (!recordOptionalFileDependency(manifest, owners)) return selected;
-  try {
-    const value = JSON.parse(fs.readFileSync(manifest, "utf8").replace(/^\uFEFF/, ""));
-    if (value !== null && typeof value === "object") {
-      const metadata = value as Record<string, unknown>;
-      if (typeof metadata.main === "string") {
-        const main = path.resolve(candidate, metadata.main);
-        recordPackagePathCandidate(main, owners);
-        selected =
-          packagePathCandidateMatchesChild(main, childLocation, true) ||
-          selected;
-      }
-    }
-  } catch {
-  }
-  return selected;
-}
-
-function boundedPackageTarget(
-  packageRoot: string,
-  target: string,
-): string | undefined {
-  const candidate = path.resolve(packageRoot, target);
-  const relative = path.relative(packageRoot, candidate);
-  if (
-    relative === ".." ||
-    relative.startsWith(".." + path.sep) ||
-    path.isAbsolute(relative)
-  ) {
-    return undefined;
-  }
-  return candidate;
-}
-
-function recordPackagePathCandidate(
-  candidate: string,
-  owners: readonly string[],
-  visited: Set<string> = new Set(),
-  depth = 0,
-): void {
-  const normalized = path.resolve(candidate);
-  // The depth bound owns termination. A platform-wide case fold would merge
-  // paths that differ only by case, which a per-directory case-sensitive
-  // Windows tree keeps distinct, and would truncate a valid symlink chain.
-  if (depth >= 64 || visited.has(normalized)) return;
-  visited.add(normalized);
-  const parsed = path.parse(normalized);
-  const components = normalized
-    .slice(parsed.root.length)
-    .split(path.sep)
-    .filter(Boolean);
-  let current = parsed.root;
-  for (let index = 0; index < components.length; index++) {
-    const component = components[index];
-    const next = path.join(current, component);
-    // Only the last component is extended by a resolver.
-    const names =
-      index === components.length - 1
-        ? moduleCandidateNames(next)
-        : [component];
-    let entry: ReturnType<typeof fs.lstatSync>;
-    try {
-      entry = fs.lstatSync(next);
-    } catch {
-      recordAncestorDependency(current, next, parsed.root, owners, names);
-      return;
-    }
-    if (entry.isSymbolicLink()) {
-      recordAncestorDependency(current, next, parsed.root, owners, names);
-      try {
-        const target = fs.readlinkSync(next);
-        const remainder = components.slice(index + 1);
-        recordPackagePathCandidate(
-          path.join(path.resolve(current, target), ...remainder),
-          owners,
-          visited,
-          depth + 1,
-        );
-      } catch {
-      }
-    }
-    let isDirectory = entry.isDirectory();
-    if (entry.isSymbolicLink()) {
-      try {
-        isDirectory = fs.statSync(next).isDirectory();
-      } catch {
-        return;
-      }
-    }
-    if (index === components.length - 1) {
-      if (isDirectory)
-        recordDirectoryDependency(next, owners, directoryModuleNames(next));
-      else
-        recordAncestorDependency(current, next, parsed.root, owners, names);
-      return;
-    }
-    if (!isDirectory) {
-      recordAncestorDependency(current, next, parsed.root, owners, names);
-      return;
-    }
-    current = next;
-  }
-  // Reached only when the candidate resolved to the filesystem root itself,
-  // which names no package. Record its existence, not its listing.
-  if (current === parsed.root) recordEntryDependency(current, owners);
-  else recordDirectoryDependency(current, owners, directoryModuleNames(current));
-}
-
-function modulePackageName(specifier: string): string | undefined {
-  if (specifier.startsWith("@")) {
-    const components = specifier.split("/");
-    return components.length >= 2
-      ? components[0] + "/" + components[1]
-      : undefined;
-  }
-  const [name] = specifier.split("/");
-  return name && !name.startsWith("#") ? name : undefined;
-}
-
-function resolvedPackageContains(
-  modules: string,
-  packageName: string,
-  childLocation: string,
-): boolean {
-  try {
-    const packageRoot = fs.realpathSync(path.join(modules, packageName));
-    const child = fs.realpathSync(childLocation);
-    const relative = path.relative(packageRoot, child);
-    if (relative === "") return sameResolutionPath(packageRoot, child);
-    if (
-      relative === ".." ||
-      relative.startsWith(".." + path.sep) ||
-      path.isAbsolute(relative)
-    ) return false;
-    let ancestor = child;
-    for (let remaining = relative.split(path.sep).length; remaining !== 0; --remaining)
-      ancestor = path.dirname(ancestor);
-    return sameResolutionPath(packageRoot, ancestor);
-  } catch {
-    return false;
-  }
-}
-
-function sameResolutionPath(left: string, right: string): boolean {
-  const resolvedLeft = path.resolve(left);
-  const resolvedRight = path.resolve(right);
-  if (resolvedLeft === resolvedRight) return true;
-  if (path.relative(resolvedLeft, resolvedRight) !== "") return false;
-  try {
-    const leftIdentity = fs.statSync(resolvedLeft, { bigint: true });
-    const rightIdentity = fs.statSync(resolvedRight, { bigint: true });
-    return leftIdentity.ino !== 0n &&
-      leftIdentity.dev === rightIdentity.dev &&
-      leftIdentity.ino === rightIdentity.ino;
-  } catch {
-    return false;
-  }
-}
-
-function samePhysicalPath(left: string, right: string): boolean {
-  try {
-    return sameResolutionPath(realPath(left), realPath(right));
-  } catch {
-    return sameResolutionPath(left, right);
-  }
-}
-
-/**
- * The config's real path, or its declared one when the volume will not say.
- *
- * A config can disappear between the host reading it and this loader starting,
- * and a throw here would replace a precise report from the import below with a
- * crash in bookkeeping. Seeding lexically instead only risks the demotion this
- * value exists to prevent, on a file that is already gone.
- */
-function realConfigLocation(): string {
-  try {
-    return realPath(configLocation);
-  } catch {
-    return configLocation;
-  }
-}
-
-function realPath(location: string): string {
-  return fs.realpathSync.native
-    ? fs.realpathSync.native(location)
-    : fs.realpathSync(location);
-}
-
-function finalizeDependencies(): Array<{
-  digest: string;
-  entries?: Record<string, string>;
-  identityStable: boolean;
-  kind: "directory" | "entry" | "file" | "optional-file";
-  path: string;
-  realpath: string | null;
-  scope: "cache" | "watch";
-}> {
-  // Read before the closing observation of each directory, whose signature then
-  // covers these entries back to the first record.
-  const entries = new Map(
-    [...dependencies.values()].map((dependency) => [
-      dependency.kind + "\0" + dependency.path,
-      dependency.names === undefined
-        ? undefined
-        : Object.fromEntries(
-            [...dependency.names]
-              .sort()
-              .map((name) => [name, entryDigest(path.join(dependency.path, name))]),
-          ),
-    ]),
-  );
-  for (const dependency of [...dependencies.values()]) {
-    recordDependency(
-      dependency.kind,
-      dependency.path,
-      currentDependencyDigest(dependency.kind, dependency.path),
-      [...dependency.owners],
-    );
-  }
-  const watched = graphWatchReachability();
-  // Opt-in diagnostics for a graph that comes back empty. The only channel this
-  // loader may use is stderr, because the result travels through a private file
-  // that user output must not corrupt; it stays silent unless a caller asks.
-  if (process.env.TTSC_LINT_DEBUG_CONFIG_GRAPH) {
-    process.stderr.write(
-      "@ttsc/lint: config graph " +
-        JSON.stringify({
-          configUrl,
-          seeds: configUrlSpellings,
-          nodes: [...graphNodes.keys()],
-          edges: graphEdges.map((edge) => edge.parent + " -> " + edge.child),
-          watched: [...watched],
-        }) +
-        "\n",
-    );
-  }
-  return [...dependencies.values()].map((dependency) => ({
-    digest: dependency.digest,
-    entries: entries.get(dependency.kind + "\0" + dependency.path),
-    identityStable: dependency.identityStable,
-    kind: dependency.kind,
-    path: dependency.path,
-    realpath: dependency.realpath,
-    scope: [...dependency.owners].some((owner) => watched.has(owner))
-      ? "watch"
-      : "cache",
-  }));
-}
-
-function graphWatchReachability(): Set<string> {
-  const adjacency = new Map<string, typeof graphEdges>();
-  for (const edge of graphEdges) {
-    const outgoing = adjacency.get(edge.parent) ?? [];
-    outgoing.push(edge);
-    adjacency.set(edge.parent, outgoing);
-  }
-  const queue: Array<{ url: string; watched: boolean }> =
-    configUrlSpellings.map((url) => ({ url, watched: true }));
-  const visited = new Set<string>();
-  const watched = new Set<string>();
-  while (queue.length !== 0) {
-    const state = queue.shift()!;
-    const key = state.url + "\0" + (state.watched ? "1" : "0");
-    if (visited.has(key)) continue;
-    visited.add(key);
-    if (state.watched) watched.add(state.url);
-    for (const edge of adjacency.get(state.url) ?? []) {
-      const childLocation = graphNodes.get(edge.child);
-      const childWatched = edge.packageBoundary
-        ? false
-        : childLocation !== undefined && !pathHasNodeModules(childLocation)
-          ? true
-          : state.watched;
-      queue.push({ url: edge.child, watched: childWatched });
-    }
-  }
-  return watched;
-}
-
-function hasOwn(value: Record<string, unknown>, key: string): boolean {
-  return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-function isModuleNamespace(value: Record<string, unknown>): boolean {
-  return Object.prototype.toString.call(value) === "[object Module]";
-}
-
-function hasConfigKey(value: Record<string, unknown>): boolean {
-  for (const key of CONFIG_KEYS) {
-    if (hasOwn(value, key)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-function mergeConfigObjects(
-  base: Record<string, unknown>,
-  override: Record<string, unknown>,
-): Record<string, unknown> {
-  const out = toSerializableConfig(base);
-  for (const key of CONFIG_KEYS) {
-    if (hasOwn(override, key)) {
-      out[key] = override[key];
-    }
-  }
-  return out;
-}
-
-// toSerializableConfig copies every ITtscLintConfig key onto a plain object so
-// it survives the JSON round trip to the Go sidecar. Every key is copied
-// verbatim — files, ignores, extends, plugins, rules, AND format — so a config
-// whose only key is "format" is not silently dropped.
-function toSerializableConfig(value: Record<string, unknown>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const key of CONFIG_KEYS) {
-    if (hasOwn(value, key)) {
-      out[key] = value[key];
-    }
-  }
-  return out;
-}
-`,
-    importLiteral,
-    outputLiteral,
-    resolutionRootLiteral,
-    serializableConfigKeysLiteral(),
-  )
 }
 
 // typeScriptConfigLoaderTsconfig generates the JSON content of the ephemeral
@@ -6599,6 +3521,13 @@ func tsgoBinaryFrom(anchor string) string {
   }
   packageDir := realpathIfPossible(resolveDirLink(filepath.Dir(manifest)))
   platform, arch := nodePlatformPair()
+  return platformCompilerFrom(packageDir, platform, arch)
+}
+
+// platformCompilerFrom returns the compiler executable in the platform package that
+// the TypeScript install at packageDir resolves for one npm platform pair, or ""
+// when the package or its executable is missing.
+func platformCompilerFrom(packageDir, platform, arch string) string {
   platformManifest := nodePackageManifestFrom(
     filepath.Join(packageDir, "package.json"),
     "@typescript/typescript-"+platform+"-"+arch,
@@ -6607,7 +3536,7 @@ func tsgoBinaryFrom(anchor string) string {
     return ""
   }
   name := "tsc"
-  if runtime.GOOS == "windows" {
+  if platform == "win32" {
     name = "tsc.exe"
   }
   binary := filepath.Join(filepath.Dir(platformManifest), "lib", name)
@@ -6788,8 +3717,14 @@ func linkNearestNodeModules(tempDir, sourceDir string) error {
   if nodeModules == "" {
     return nil
   }
-  link := filepath.Join(tempDir, "node_modules")
-  err := os.Symlink(nodeModules, link)
+  return linkNodeModules(runtime.GOOS, nodeModules, filepath.Join(tempDir, "node_modules"), os.Symlink, createWindowsJunction)
+}
+
+// linkNodeModules makes link name the directory nodeModules. A Windows account may
+// lack the privilege for a symbolic link, so there a junction replaces a refused
+// one. Both ways to link are parameters, because no machine refuses one on demand.
+func linkNodeModules(goos, nodeModules, link string, symlink, junction func(string, string) error) error {
+  err := symlink(nodeModules, link)
   if err == nil {
     return nil
   }
@@ -6798,8 +3733,8 @@ func linkNearestNodeModules(tempDir, sourceDir string) error {
   // `"junction"` type to dodge that restriction; here we shell out to
   // `mklink /J` to create an equivalent directory junction. Junctions
   // only work for absolute directory targets, which matches the input.
-  if runtime.GOOS == "windows" {
-    jerr := createWindowsJunction(link, nodeModules)
+  if goos == "windows" {
+    jerr := junction(link, nodeModules)
     if jerr == nil {
       return nil
     }
@@ -6848,12 +3783,6 @@ func setEnv(env []string, key, value string) []string {
 }
 
 // ttsc:config-loader-shared end
-
-// parseExternalRuleEntry delegates to parseRuleEntry. It is kept under this
-// name because test files in the same package call it directly.
-func parseExternalRuleEntry(v any) (Severity, json.RawMessage, error) {
-  return parseRuleEntry(v)
-}
 
 // parseSeverity converts a raw config value to a Severity. Accepts the string
 // literals "off", "warn"/"warning", "error" and the numeric equivalents 0, 1,
@@ -6996,14 +3925,12 @@ func matchAnyPatternWith(baseDir string, patterns []string, fileName string, mat
   if baseDir != "" {
     base = matchCtx.resolveBase(baseDir)
     file := matchCtx.resolveFile(fileName)
-    if candidate, err := filepath.Rel(base, file); err == nil {
-      if candidate == ".." || strings.HasPrefix(candidate, ".."+string(filepath.Separator)) {
-        return false
-      }
-      rel = filepath.ToSlash(candidate)
-    } else {
-      base = ""
+    // No relative path leads to another Windows drive.
+    candidate, err := filepath.Rel(base, file)
+    if err != nil || candidate == ".." || strings.HasPrefix(candidate, ".."+string(filepath.Separator)) {
+      return false
     }
+    rel = filepath.ToSlash(candidate)
   }
   rel = strings.TrimPrefix(rel, "./")
   if matchAnyGlob(patterns, rel) {
@@ -7014,8 +3941,6 @@ func matchAnyPatternWith(baseDir string, patterns []string, fileName string, mat
   }
   // Most glob misses cannot become matches by changing only case. Rule
   // overrides test every file, so avoid a directory walk for those misses.
-  // Character classes, escapes, and Unicode use the full on-disk decision:
-  // lowercasing a class range can change which punctuation it admits.
   if !mayMatchStoredCase(patterns, rel) {
     return false
   }
@@ -7032,24 +3957,55 @@ func matchAnyGlob(patterns []string, rel string) bool {
   return false
 }
 
-// mayMatchStoredCase is only a negative filter. A simple ASCII glob that
-// cannot match rel even without case has no stored-case match to discover.
-// Anything whose case folding or glob grammar needs more than ASCII is read
-// from the tree instead of risking a false negative.
+// mayMatchStoredCase is only a negative filter. A glob that cannot match rel
+// even without case has no stored-case match to discover.
 func mayMatchStoredCase(patterns []string, rel string) bool {
-  if !isASCII(rel) {
-    return true
-  }
-  folded := strings.ToLower(rel)
+  folded := equalFoldKey(rel)
   for _, pattern := range patterns {
-    if !isASCII(pattern) || strings.ContainsAny(pattern, "[]\\") {
-      return true
-    }
-    if matchGlob(strings.ToLower(normalizeGlobPattern(pattern)), folded) {
+    widened, ok := widenClasses(normalizeGlobPattern(pattern))
+    if !ok || matchGlob(equalFoldKey(widened), folded) {
       return true
     }
   }
   return false
+}
+
+// widenClasses replaces each character class by the `?` that admits everything
+// the class admits, because folding a range would change what it admits. It
+// refuses an escape and a class that braces, a further bracket or a slash cut.
+func widenClasses(pattern string) (string, bool) {
+  if strings.Contains(pattern, `\`) {
+    return "", false
+  }
+  var widened strings.Builder
+  for {
+    before, class, found := strings.Cut(pattern, "[")
+    widened.WriteString(before)
+    if !found {
+      return widened.String(), true
+    }
+    members, after, closed := strings.Cut(class, "]")
+    if !closed || members == "" || strings.ContainsAny(members, "{,}[/") {
+      return "", false
+    }
+    widened.WriteByte('?')
+    pattern = after
+  }
+}
+
+// equalFoldKey gives two strings one spelling exactly when strings.EqualFold
+// holds for them, which is how storedEntryName compares two names.
+func equalFoldKey(value string) string {
+  if isASCII(value) {
+    return strings.ToUpper(value)
+  }
+  return strings.Map(func(r rune) rune {
+    first := r
+    for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+      first = min(first, next)
+    }
+    return first
+  }, value)
 }
 
 func isASCII(value string) bool {

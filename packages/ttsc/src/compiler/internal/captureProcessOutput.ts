@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { OwnedSynchronousProcess } from "../../internal/OwnedSynchronousProcess";
-import { createCanonicalTempDirectory } from "../../internal/createCanonicalTempDirectory";
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../internal/createProjectTempDirectory";
 import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../plugin/internal/source/SourceBuildCacheLayout";
@@ -31,7 +31,9 @@ import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
  * acquisition failures attempt rollback; cleanup failures are suppressed, and
  * the temp creator can leave an unclaimed postflight allocation. The caller
  * owns the returned capture and must dispose it after reading; read failures
- * propagate, while disposal is idempotent and cleanup is best effort.
+ * propagate, while disposal is idempotent and cleanup is best effort. A killed
+ * process disposes nothing; a later one collects its directory, except one the
+ * caller supplied (`OwnedTempDirectory`).
  *
  * @evidence contracts/common.md#principled-implementation Precreated files receive exact child stream bytes through inherited descriptors. An explicit directory is exclusively created within the calling build's held cache lock and has no fallback. A refusal at the descriptor's automatic identities directory can fall back to qualified system temp. Decoding happens on read, and I/O errors cannot masquerade as empty successful output.
  * @evidence contracts/common.md#clear-and-simple-design One capture owns two descriptors and their private directory. The shared record-parent selector checks the descriptor's existing cache before allocation; acquisition rollback and disposal share cleanup helpers.
@@ -71,7 +73,7 @@ export function captureProcessOutput(
   const prefix = "ttsc-spawn-";
   if (recordParent !== undefined) {
     try {
-      return openCapture(createCanonicalTempDirectory(prefix, recordParent));
+      return openCapture(OwnedTempDirectory.create(prefix, recordParent));
     } catch (error) {
       if (!SourceBuildCacheLayout.refusesDefaultPath(error)) throw error;
     }

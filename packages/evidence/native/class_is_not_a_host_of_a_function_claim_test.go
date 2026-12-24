@@ -18,7 +18,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates a citation on Sale while charge keeps the function claim active; host refusal and missing Charge are required.
  * @evidence contracts/testing.md#independent-expectations A class is a type host, so a function selector cannot accept its citation even when methods are selected.
  * @evidence contracts/testing.md#distinguishing-cases The live method distinguishes selector refusal from claim deactivation; assertions require both consequences without an exact total count.
- * @evidence contracts/testing.md#execution-ownership TestClassIsNotAHostOfAFunctionClaim is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClassIsNotAHostOfAFunctionClaim is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClassIsNotAHostOfAFunctionClaim(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

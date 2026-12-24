@@ -12,22 +12,43 @@
  * from this one file: ttsc reads it in, and a Go plugin embeds it
  * (`resolutioninputs.Recorder`).
  *
- * A resolution's candidates are fingerprinted before the resolver runs, so a
- * higher-priority candidate that appears while the program evaluates cannot
- * bless the earlier result, and committed once it settles. A bare specifier's
- * search stops at the first search root whose package it selects
- * (`moduleResolutionBaseSelects`): the roots after it were never read, so their
- * candidates are not inputs. A missing candidate is proven absent by the
- * metadata of its nearest existing ancestor, and for a root past the selected
- * one that ancestor can be a directory as busy as a home directory, which would
- * withdraw the proof for a path that cannot have steered the resolution. A
- * resolution that fails read every root, and commits them all. A `#` specifier
- * its package's `imports` maps to a bare package reads that package's roots the
- * same way. Every declared target is observed before resolution; the actual
- * selection narrows which prior package observations are committed, without
- * refreshing them to the later state (`visitImportMappedCandidates`). Search
- * root witnesses additionally protect candidates discovered only afterwards.
- * A failed `#` resolution retains every declared target's observations.
+ * An input is a path whose change can change the answer: what the resolver
+ * could have preferred over the file it selected, the manifests it decided by,
+ * and that file. A search is therefore observed in the resolver's own order,
+ * before the resolver runs, and ends at the first file, because nothing after
+ * that file was read. A search that finds no file ends nowhere, and all of it
+ * is an input. What an observed path already implies is not repeated: nothing
+ * is below a directory that does not exist, and a package whose manifest has
+ * `exports` selects by that manifest alone. Recording every spelling any
+ * resolver might try instead made one descriptor thousands of inputs, almost
+ * all of them absent, that every later load proved again.
+ *
+ * A recorded answer is proven when the recorded state gives it and nothing else
+ * could have been there while it was made. Three rules decide that, for every
+ * request alike:
+ *
+ * 1. What exists is read once, before its first use, and has to keep its content,
+ *    its name and its place from that reading until the evaluation ends. This
+ *    holds for every directory and link above it too. Equal content at both ends
+ *    is no evidence, because another folder can take a name for a moment. The
+ *    stamps are: a rename moves the change time of what it moves and the entries
+ *    of the directory around it. An entry a directory gains moves the times of
+ *    that directory alone, so another program's files cost nothing. A directory
+ *    and its parent that both gained an entry look like a rename, and prove
+ *    nothing, as in a stored build (samchon/ttsc#2818).
+ * 2. What is absent leaves no stamp of its own, and a search passes through
+ *    directories other programs write to, so a new entry there must not withdraw
+ *    the proof. The answer is the evidence: when the recorded state explains it,
+ *    a file that was there for a moment would have changed it.
+ * 3. An answer the recorded state does not explain was made from another state, or
+ *    by a resolver of the program's own: a failure although a file was found, or
+ *    a file no search contains. Every spelling is an input then. What is absent
+ *    proves something only below a directory whose entries have not moved since
+ *    that one request began, and so does what is first read after it.
+ *
+ * A stamp is evidence only when it is older than the reading it is compared from
+ * by more than a tick of the clock that wrote it, because two changes in one
+ * tick leave one stamp. A file system that keeps no change time gives none.
  */
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -49,13 +70,38 @@ const TYPESCRIPT_SUBSTITUTIONS = new Map([
   [".cjs", [".cts"]],
 ]);
 
-/** Whether `file` is a regular file, following links. */
-function existingFile(file) {
-  try {
-    return fs.statSync(file).isFile();
-  } catch {
-    return false;
-  }
+/** Every extension a supported evaluator serves beside the ones it probes. */
+const SERVED_EXTENSIONS = [
+  ".ts",
+  ".tsx",
+  ".mts",
+  ".cts",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".json",
+  ".node",
+];
+
+/** The registry CommonJS probes in key order, read while a program can extend it. */
+const NATIVE_EXTENSIONS = Module.createRequire(process.execPath).extensions;
+
+/** The order Bun's resolver probes, which its extension registry does not state. */
+const BUN_EXTENSIONS = [
+  ".tsx",
+  ".jsx",
+  ".ts",
+  ".mjs",
+  ".js",
+  ".cjs",
+  ".json",
+];
+
+/** The extensions this runtime probes now, in order. */
+function hostExtensions() {
+  return process.versions.bun === undefined
+    ? Object.keys(NATIVE_EXTENSIONS)
+    : BUN_EXTENSIONS;
 }
 
 /** Read an observed regular file without waiting on a substituted POSIX FIFO. */
@@ -74,74 +120,8 @@ function readObservedRegularFile(file) {
   }
 }
 
-/** Parse a regular package manifest, preserving the resolver's BOM handling. */
-function readPackageManifest(file) {
-  if (!existingFile(file)) return undefined;
-  const bytes = readObservedRegularFile(file);
-  return bytes === undefined
-    ? undefined
-    : JSON.parse(bytes.toString("utf8").replace(/^\uFEFF/, ""));
-}
-
 function missingPathError(error) {
   return !!error && (error.code === "ENOENT" || error.code === "ENOTDIR");
-}
-
-/**
- * The metadata identity of a path together with whether `lstat` on the path
- * itself failed with ENOENT or ENOTDIR.
- */
-function inspectMetadata(file) {
-  const requested = path.resolve(file);
-  let current = requested;
-  let missing = false;
-  for (;;) {
-    try {
-      const link = fs.lstatSync(current, { bigint: true });
-      let target = link;
-      if (link.isSymbolicLink()) {
-        try {
-          target = fs.statSync(current, { bigint: true });
-        } catch {
-          return { missing, signature: undefined };
-        }
-      }
-      return {
-        missing,
-        signature: [
-          path.relative(current, requested),
-          link.dev,
-          link.ino,
-          link.mode,
-          link.size,
-          link.mtimeNs,
-          link.ctimeNs,
-          target.dev,
-          target.ino,
-          target.mode,
-          target.size,
-          target.mtimeNs,
-          target.ctimeNs,
-        ].join(":"),
-      };
-    } catch (error) {
-      if (!missingPathError(error)) return { missing, signature: undefined };
-      if (current === requested) missing = true;
-      const parent = path.dirname(current);
-      if (parent === current) return { missing, signature: undefined };
-      current = parent;
-    }
-  }
-}
-
-/**
- * The metadata identity of a path, which exposes a content-preserving A-B-A
- * replacement: the path's own, and its link target's. A missing path is tied to
- * its nearest existing ancestor, whose metadata moves when the missing branch
- * appears or disappears. `undefined` when it cannot be taken.
- */
-function metadataSignature(file) {
-  return inspectMetadata(file).signature;
 }
 
 /**
@@ -285,541 +265,441 @@ function moduleResolutionBaseSelects(base, resolvedFile, extensions) {
   return false;
 }
 
+/** Whether a specifier names a path rather than a package. */
+function isLocal(specifier) {
+  return (
+    specifier.startsWith(".") ||
+    specifier.startsWith("file:") ||
+    path.isAbsolute(specifier)
+  );
+}
+
+/**
+ * The paths one text names: the text itself, which is what `require` reads, and
+ * the path it has as a URL, which is what `import` and every package map read.
+ * A URL ends before its query, and one with an encoded separator or a broken
+ * escape names no file.
+ */
+function readings(text) {
+  const pathname = text.replace(/[?#].*$/s, "");
+  if (pathname === "" || /%2f|%5c/i.test(pathname)) return [text];
+  try {
+    return [...new Set([text, decodeURIComponent(pathname)])];
+  } catch {
+    return [text];
+  }
+}
+
 /** The bases a relative, absolute, or file URL specifier names. */
 function localBases(specifier, parentFile) {
   if (specifier.startsWith("file:")) return [fileURLToPath(specifier)];
   const directory = path.dirname(parentFile);
-  const raw = path.resolve(directory, specifier);
-  const suffixStart = specifier.search(/[?#]/);
-  if (suffixStart === -1) return [raw];
-  const pathname = specifier.slice(0, suffixStart);
-  return pathname === ""
-    ? [raw]
-    : [...new Set([raw, path.resolve(directory, pathname)])];
+  return readings(specifier).map((reading) => path.resolve(directory, reading));
 }
 
-/** Every `package.json` from `file`'s directory up to the first that exists. */
-function visitPackageManifests(file, visit) {
-  for (let directory = path.dirname(path.resolve(file)); ; ) {
-    const manifest = path.join(directory, "package.json");
-    visit(manifest);
-    if (existingFile(manifest)) return;
-    const parent = path.dirname(directory);
-    if (parent === directory) return;
-    directory = parent;
-  }
-}
-
-function visitManifestTargets(
-  value,
-  directory,
-  allowBare,
-  extensions,
-  visit,
-  bases,
-) {
-  if (typeof value === "string") {
-    if (
-      value !== "" &&
-      (allowBare || value.startsWith("./") || value.startsWith("../"))
-    ) {
-      visitModuleCandidates(
-        path.resolve(directory, value),
-        extensions,
-        visit,
-        bases,
-      );
-    }
-    return;
-  }
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      visitManifestTargets(
-        item,
-        directory,
-        allowBare,
-        extensions,
-        visit,
-        bases,
-      );
-    }
-    return;
-  }
-  if (value && typeof value === "object") {
-    for (const item of Object.values(value)) {
-      visitManifestTargets(
-        item,
-        directory,
-        allowBare,
-        extensions,
-        visit,
-        bases,
-      );
-    }
-  }
-}
-
-/** The candidates of one base, and of the targets its manifest names. */
-function visitModuleCandidates(base, extensions, visit, bases) {
-  const resolvedBase = path.resolve(base);
-  if (bases.has(resolvedBase)) return;
-  bases.add(resolvedBase);
-  for (const candidate of moduleCandidates(resolvedBase, extensions)) {
-    visit(candidate);
-  }
-  try {
-    const manifest = readPackageManifest(
-      path.join(resolvedBase, "package.json"),
-    );
-    if (manifest === undefined) return;
-    visitManifestTargets(
-      manifest.exports,
-      resolvedBase,
-      false,
-      extensions,
-      visit,
-      bases,
-    );
-    visitManifestTargets(
-      manifest.module,
-      resolvedBase,
-      true,
-      extensions,
-      visit,
-      bases,
-    );
-    visitManifestTargets(
-      manifest.main,
-      resolvedBase,
-      true,
-      extensions,
-      visit,
-      bases,
-    );
-  } catch {
-    // The resolver owns malformed package diagnostics.
-  }
-}
-
-/**
- * The candidates one resolution can read, in search order. `visit` receives
- * each with the package directory of the search root it belongs to, or
- * `undefined` for a relative or absolute specifier. The search stops at the
- * first root accepted by the selected-file/candidate identity comparison;
- * unavailable realpaths can leave a lexical selected-file fallback. Without a
- * selected root it visits all supplied search roots. Local expansion and
- * manifest expansion catch failures, including visitor failures inside those
- * guarded operations; this is not a transcript of every native resolver read.
- *
- * @param {string} specifier The specifier as the importer wrote it.
- * @param {string} parent The importer, a path or a file URL.
- * @param {string | undefined} resolved The selected file, when known.
- * @param {readonly string[]} extensions The extensions the resolution probes.
- * @param {(file: string, root: string | undefined) => void} visit
- * @param {Set<string>} bases The bases already visited, shared by the calls
- *   whose candidates one caller has recorded.
- *
- * @evidence contracts/common.md#principled-implementation Candidate observations use the importer's supplied native search roots and stop at the first accepted selected-file comparison; absent selection retains candidate expansion for all those roots, not proof of every resolver read.
- * @evidence contracts/common.md#clear-and-simple-design Local and package specifiers share candidate expansion while the visitor owns observation storage.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Public createRequire search paths supply package roots; no private resolver mutation or fixture-specific selection is used.
- * @evidence contracts/common.md#meaningful-documentation Parameters explain optional roots, failed selection, and shared deduplication ownership with a blank line before acknowledgments.
- * @evidence contracts/portability.md#os-neutral-implementation Native path operations and file-URL conversion preserve importer representation without inferring case policy from the OS.
- * @evidence contracts/performance.md#efficient-algorithms Costs include native search/realpath/stat operations, eager extension candidate arrays, ancestor manifests and their bytes, recursive target expansion, path text and supplied visitor work; accepted selection truncates later roots, with no fixed payload or recursion bound.
- * @evidence contracts/performance.md#reuse-equivalent-work The caller-owned bases set shares candidate expansion across resolutions in one evaluation; a new evaluation receives fresh mutable-file observations.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the shared deduplication set and visitor retention; call-local candidate arrays, parsed manifests and recursive expansion are uncapped, while synchronous reads retain no open file handle after return.
- */
-function visitResolutionCandidates(
-  specifier,
-  parent,
-  resolved,
-  extensions,
-  visit,
-  bases,
-) {
-  const parentFile = asFile(parent);
-  if (typeof specifier !== "string" || parentFile === undefined) return;
-  const selected = selectedFile(resolved);
-  if (
-    specifier.startsWith(".") ||
-    path.isAbsolute(specifier) ||
-    specifier.startsWith("file:")
-  ) {
-    const local = (file) => visit(file, undefined);
-    try {
-      for (const base of localBases(specifier, parentFile)) {
-        visitPackageManifests(base, local);
-        let exact = false;
-        try {
-          exact =
-            selected === undefined
-              ? fs.statSync(base).isFile()
-              : realpathCandidate(base) === selected;
-        } catch {
-          // A missing base is probed through its candidates.
-        }
-        if (exact) local(base);
-        else visitModuleCandidates(base, extensions, local, bases);
-      }
-    } catch {
-      // The resolver owns invalid URL spellings.
-    }
-    return;
-  }
-  if (Module.isBuiltin(specifier) || specifier.startsWith("#")) return;
-  const parts = specifier.split("/");
-  const packageParts = parts[0].startsWith("@")
-    ? parts.slice(0, 2)
-    : parts.slice(0, 1);
-  if (packageParts.some((part) => part === undefined || part === "")) return;
-  const packageName = packageParts.join("/");
-  const subpath = parts.slice(packageParts.length);
-  for (const searchPath of Module.createRequire(parentFile).resolve.paths(
-    specifier,
-  ) ?? []) {
-    const packageDirectory = path.join(searchPath, packageName);
-    const rooted = (file) => visit(file, packageDirectory);
-    visitModuleCandidates(packageDirectory, extensions, rooted, bases);
-    if (subpath.length !== 0) {
-      visitModuleCandidates(
-        path.join(packageDirectory, ...subpath),
-        extensions,
-        rooted,
-        bases,
-      );
-    }
-    if (moduleResolutionBaseSelects(packageDirectory, selected, extensions)) {
-      break;
-    }
-  }
-}
-
-/** The `node_modules` directories a bare lookup from `parentFile` searches. */
-function searchRoots(parentFile) {
-  return Module.createRequire(parentFile).resolve.paths("x") ?? [];
-}
-
-/**
- * Fingerprint the search roots a `#` import of `parent` can resolve a bare
- * package through, before the resolution runs. Which package that is can be
- * named precisely only once the resolution selected it. Declared targets have
- * their own earlier candidate observations; these additional root witnesses
- * protect selected candidates discovered only after resolution.
- *
- * @param {string | undefined} parent The importer, a path or a file URL.
- *
- * @returns {Map<string, string | undefined> | undefined}
- *
- * @evidence contracts/common.md#principled-implementation Taking native root metadata before mapped resolution witnesses changes that a later candidate read alone cannot establish.
- * @evidence contracts/common.md#clear-and-simple-design The function returns only root witnesses; selected-package discovery and committing candidates belong to the later phase.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual importer search paths and metadata provide evidence; missing or inaccessible metadata remains undefined rather than manufactured stable state.
- * @evidence contracts/common.md#meaningful-documentation Native documentation explains the pre-resolution timing and why the selected package is not yet known; paragraph and tag spacing follow documentation guidance.
- * @evidence contracts/portability.md#os-neutral-implementation File URLs become native absolute paths and public createRequire obtains platform search paths; bigint stat witnesses retain actual native identity.
- * @evidence contracts/performance.md#efficient-algorithms Native importer/file-URL normalization and public require search-root discovery precede one metadataSignature per root. Missing paths can walk ancestors and symbolic entries add target stats; work and temporary signatures include root/path/metadata text and delegated native operations, with no root-list cap here.
- * @evidence contracts/performance.md#reuse-equivalent-work The returned map is reused by the corresponding completion phase only; another resolution observes a new window.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The returned map transfers to the caller's resolution token; reclamation requires that owner to release it. Native synchronous metadata calls leave no retained descriptor or watcher, and this operation keeps no historical root map.
- */
-function observeImportSearchRoots(parent) {
-  const parentFile = asFile(parent);
-  if (parentFile === undefined) return undefined;
-  return new Map(
-    searchRoots(parentFile).map((root) => [root, metadataSignature(root)]),
+/** The TypeScript spellings a JavaScript file can be served from. */
+function typescriptSources(file) {
+  const extension = path.extname(file);
+  const stem = file.slice(0, file.length - extension.length);
+  return (TYPESCRIPT_SUBSTITUTIONS.get(extension.toLowerCase()) ?? []).map(
+    (candidate) => stem + candidate,
   );
 }
 
-/** The package name a path below a `node_modules` directory begins with. */
-function packageNameBelow(relative) {
-  const parts = relative.split(path.sep);
-  const name = parts.slice(0, parts[0].startsWith("@") ? 2 : 1);
-  return name.every(
-    (part) =>
-      part !== undefined && part !== "" && part !== "." && part !== "..",
-  ) && parts.length > name.length
-    ? name.join("/")
-    : undefined;
+/**
+ * What tells one entry from another, as `HostInputMetadataSignatures.identity`
+ * does it. A directory is told by what it is, not by the times and size its
+ * entries move.
+ */
+function entryIdentity(stats) {
+  const identity = [stats.dev, stats.ino, stats.mode];
+  if (!stats.isDirectory())
+    identity.push(stats.size, stats.mtimeNs, stats.ctimeNs);
+  return identity.join(":");
 }
 
 /**
- * Whether `selected` belongs to the importer's own package: below the directory
- * of its nearest manifest, and below no `node_modules` there. An `imports`
- * target of that kind is a path, not a package lookup.
+ * What a path names now, with the metadata of its entry and of its link target.
+ * The metadata exposes a content-preserving replacement, and is `undefined`
+ * where it cannot be taken: a broken link's own metadata would not move when
+ * its target appears. `changed` moves when the entry is renamed or replaced and
+ * when the content of a file moves, and `entries` with the entries of a
+ * directory.
  */
-function withinImporterPackage(parentFile, selected) {
-  for (let directory = path.dirname(parentFile); ; ) {
-    if (existingFile(path.join(directory, "package.json"))) {
-      let owner;
-      try {
-        owner = fs.realpathSync.native(directory);
-      } catch {
-        owner = directory;
-      }
-      const relative = physicallyRelative(owner, selected);
-      return (
-        relative !== undefined &&
-        relative !== ".." &&
-        !relative.startsWith(".." + path.sep) &&
-        !path.isAbsolute(relative) &&
-        !relative.split(path.sep).includes("node_modules")
-      );
-    }
-    const parent = path.dirname(directory);
-    if (parent === directory) return false;
-    directory = parent;
-  }
-}
-
-/**
- * The names `selected` can have been looked up by: the directory after the last
- * `node_modules` of its lexical and of its physical spelling, which covers an
- * installed, an aliased, and a linked-store package.
- */
-function namesFromPath(files) {
-  const names = [];
-  for (const file of files) {
-    const parts = file.split(path.sep);
-    const index = parts.lastIndexOf("node_modules");
-    if (index === -1) continue;
-    const name = packageNameBelow(parts.slice(index + 1).join(path.sep));
-    if (name !== undefined && !names.includes(name)) names.push(name);
-  }
-  return names;
-}
-
-/**
- * The name under which one search root links to a package directory holding
- * `selected`, such as a workspace package, whose physical path carries no
- * `node_modules`.
- */
-function linkedNameIn(root, selected, extensions) {
-  let entries;
-  try {
-    entries = fs.readdirSync(root, { withFileTypes: true });
-  } catch {
-    return undefined;
-  }
-  for (const entry of entries) {
-    if (entry.name.startsWith("@") && entry.isDirectory()) {
-      let scoped;
-      try {
-        scoped = fs.readdirSync(path.join(root, entry.name), {
-          withFileTypes: true,
-        });
-      } catch {
-        continue;
-      }
-      for (const inner of scoped) {
-        const name = `${entry.name}/${inner.name}`;
-        if (
-          inner.isSymbolicLink() &&
-          linkSelects(root, name, selected, extensions)
-        )
-          return name;
-      }
-      continue;
-    }
-    if (
-      entry.isSymbolicLink() &&
-      linkSelects(root, entry.name, selected, extensions)
-    )
-      return entry.name;
-  }
-  return undefined;
-}
-
-function linkSelects(root, name, selected, extensions) {
-  const directory = path.join(root, name);
+function inspect(file) {
+  let link;
   let target;
   try {
-    target = fs.realpathSync.native(directory);
-  } catch {
-    return false;
+    link = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    if (link === undefined) return { kind: "missing" };
+    target = link.isSymbolicLink() ? fs.statSync(file, { bigint: true }) : link;
+  } catch (error) {
+    return link === undefined && missingPathError(error)
+      ? { kind: "missing" }
+      : { kind: "other", link: link !== undefined };
   }
-  const relative = physicallyRelative(target, selected);
-  return (
-    relative !== undefined &&
-    relative !== "" &&
-    relative !== ".." &&
-    !relative.startsWith(".." + path.sep) &&
-    !path.isAbsolute(relative) &&
-    moduleResolutionBaseSelects(directory, selected, extensions)
+  return {
+    kind: target.isFile()
+      ? "file"
+      : target.isDirectory()
+        ? "directory"
+        : "other",
+    link: target !== link,
+    metadata: `${entryIdentity(link)}:${entryIdentity(target)}`,
+    changed:
+      target.isDirectory() || link.ctimeNs > target.ctimeNs
+        ? link.ctimeNs
+        : target.ctimeNs,
+    entries: target.mtimeNs,
+  };
+}
+
+/**
+ * Whether a stamp shows that nothing changed between it and `at`, both in
+ * nanoseconds. Clocks stamp in steps of up to some sixteen milliseconds, and a
+ * file system that keeps whole seconds rounds by up to two of them.
+ */
+function shows(stamp, at) {
+  const tick = stamp % 1_000_000_000n === 0n ? 2_000_000_000n : 20_000_000n;
+  return stamp > 0n && stamp + tick < at;
+}
+
+/** Milliseconds of the system clock in the unit of a stamp. */
+function nanoseconds(milliseconds) {
+  return BigInt(Math.floor(milliseconds)) * 1_000_000n;
+}
+
+/** The path a link names, below the physical directory the link lies in. */
+function linkTarget(file) {
+  return path.resolve(
+    fs.realpathSync.native(path.dirname(file)),
+    fs.readlinkSync(file),
   );
 }
 
 /**
- * The package directories a `#` import of `parent` that resolved to `resolved`
- * looked its target package up in, in search order up to the one that selected
- * it, each with its search root. Empty for a target inside the importer's own
- * package or one no search root selects.
+ * One pass over the filesystem after the first readings, which takes the state
+ * it meets as one moment. It inspects each path once, and the next pass starts
+ * afresh.
  */
-function importMappedPackageDirectories(parent, resolved, extensions) {
-  const parentFile = asFile(parent);
-  const lexical = asFile(resolved);
-  const selected = selectedFile(resolved);
-  if (
-    parentFile === undefined ||
-    lexical === undefined ||
-    selected === undefined
-  )
-    return [];
-  if (withinImporterPackage(parentFile, selected)) return [];
-  const roots = searchRoots(parentFile);
-  const names = namesFromPath([lexical, selected]);
-  const through = (index, name) =>
-    roots
-      .slice(0, index + 1)
-      .map((root) => ({ directory: path.join(root, name), root }));
-  for (let index = 0; index < roots.length; index += 1) {
-    for (const name of names) {
-      if (
-        moduleResolutionBaseSelects(
-          path.join(roots[index], name),
-          selected,
-          extensions,
-        )
-      )
-        return through(index, name);
-    }
-  }
-  for (let index = 0; index < roots.length; index += 1) {
-    const name = linkedNameIn(roots[index], selected, extensions);
-    if (name !== undefined) return through(index, name);
-  }
-  return [];
+function createPass(settings) {
+  return { inspected: new Map(), kept: new Map(), ...settings };
 }
 
 /**
- * Visit the candidates of the package a `#` import resolved into, in every
- * search root from the importer up to the one that selected it.
- * A package's `imports` may map a `#` specifier to a bare
- * package, which Node looks up through the ordinary `node_modules` search from
- * the importer; a nearer copy would be selected instead. The package is named
- * by the resolved module itself, so Node's `imports` algorithm is not copied.
- *
- * @param {string | undefined} parent The importer, a path or a file URL.
- * @param {string | undefined} resolved The selected module, or `undefined`.
- * @param {readonly string[]} extensions The extensions the resolution probes.
- * @param {Map<string, string | undefined> | undefined} witnesses What
- *   `observeImportSearchRoots` took before the resolution.
- * @param {(file: string, moved: boolean, directory: string) => void} visit Receives each
- *   candidate, and whether the supplied root witness is missing or differs from
- *   its current signature. Omitted witnesses disable this comparison; two
- *   unavailable signatures compare equal and do not prove unchanged identity.
- *
- * @evidence contracts/common.md#principled-implementation Selected path/name candidates and native containment discover mapped package directories; supplied prior root signatures are compared before candidate callbacks. The moved flag reports that comparison, not atomic root stability or completeness when observations are unavailable.
- * @evidence contracts/common.md#clear-and-simple-design Root discovery is separate from visiting candidates and the caller decides how an observed movement affects proof storage.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The actual selected module supplies package identity; this operation neither substitutes an imports resolver nor repairs missing witnesses with current state.
- * @evidence contracts/common.md#meaningful-documentation JSDoc states phase ordering, failed-result behavior and the moved flag; acknowledgment tags are separate from parameter prose.
- * @evidence contracts/portability.md#os-neutral-implementation Native links, realpaths and actual root identity distinguish workspace aliases from case-sensitive sibling paths without an OS case assumption.
- * @evidence contracts/performance.md#efficient-algorithms Discovery tries names from lexical/selected paths, then scans root/scoped link entries if those names select no root. Importer manifest/ancestor discovery, native path/identity work, complete extension-candidate arrays, recursive manifest target reads/expansion and caller callbacks add costs beyond selected-or-nearer root visitation. Bases deduplicate expansion but do not cap payload, recursion or filesystem work.
- * @evidence contracts/performance.md#reuse-equivalent-work One local bases set shares duplicate expansions and supplied witnesses reuse the earlier root observation rather than substituting a later read.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Root maps are borrowed, deduplication is local and synchronous directory reads leave no retained watcher or descriptor.
+ * What a path names in one pass. Nothing is below a path the pass saw missing
+ * or saw as a file, so such a path costs no inspection.
  */
-function visitImportMappedCandidates(
-  parent,
-  resolved,
-  extensions,
-  witnesses,
-  visit,
-) {
-  const bases = new Set();
-  for (const { directory, root } of importMappedPackageDirectories(
-    parent,
-    resolved,
-    extensions,
-  )) {
-    const moved =
-      witnesses !== undefined &&
-      (!witnesses.has(root) || witnesses.get(root) !== metadataSignature(root));
-    visitModuleCandidates(
-      directory,
-      extensions,
-      (file) => visit(file, moved, directory),
-      bases,
-    );
+function inspectWithin(pass, file) {
+  let seen = pass.inspected.get(file);
+  if (seen === undefined) {
+    const parent = pass.inspected.get(path.dirname(file));
+    seen =
+      parent !== undefined && holdsNothing(parent)
+        ? { kind: "missing" }
+        : inspect(file);
+    pass.inspected.set(file, seen);
   }
+  return seen;
+}
+
+/** Whether no path can lie below what was seen. */
+function holdsNothing(seen) {
+  return seen.kind === "missing" || seen.kind === "file";
 }
 
 /**
- * Visit the candidates every target of the importer's `imports` entry for a `#`
- * specifier can name, before the resolution runs.
- *
- * A resolution that fails names no module, so nothing afterwards shows which
- * target it tried, yet a program may catch the failure and produce a value that
- * changes once that target appears. Every string target of the matching entry
- * is taken, under every condition, as `exports` targets are
- * (`visitManifestTargets`): an over-approximation costs a spurious
- * invalidation, an omission a stale result. A relative target is a path in the
- * importer's package; a bare one is looked up through every search root.
- *
- * @param {string} specifier The `#` specifier as the importer wrote it.
- * @param {string | undefined} parent The importer, a path or a file URL.
- * @param {readonly string[]} extensions The extensions the resolution probes.
- * @param {(file: string, root: string | undefined) => void} visit Receives each
- *   candidate and its package search directory, or undefined for a local target.
+ * The content of an existing path: its hash and physical path, read under the
+ * metadata it was inspected with. `signature` is `undefined` when that metadata
+ * moved or could not be taken, and the reading then proves nothing. A package
+ * manifest keeps its text for the search that reads it.
  */
-function visitImportTargetCandidates(specifier, parent, extensions, visit) {
-  const parentFile = asFile(parent);
-  if (parentFile === undefined) return;
-  let manifestPath;
-  visitPackageManifests(parentFile, (manifest) => {
-    manifestPath = manifest;
-  });
-  if (manifestPath === undefined) return;
-  let imports;
+function contentOf(file, before) {
+  let realpath = null;
   try {
-    imports = readPackageManifest(manifestPath)?.imports;
+    realpath = realpathWitness(file);
   } catch {
-    return;
+    // A path without a physical identity is recorded without one.
   }
-  if (!imports || typeof imports !== "object" || Array.isArray(imports)) return;
-  const directory = path.dirname(manifestPath);
-  const bases = new Set();
-  const visitTarget = (value, capture) => {
-    if (typeof value === "string") {
-      const target =
-        capture === undefined ? value : value.split("*").join(capture);
-      if (target.startsWith("./") || target.startsWith("../")) {
-        visitModuleCandidates(
-          path.resolve(directory, target),
-          extensions,
-          visit,
-          bases,
-        );
-      } else if (target !== "" && !target.startsWith("#")) {
-        visitResolutionCandidates(
-          target,
-          parentFile,
-          undefined,
-          extensions,
-          visit,
-          bases,
-        );
+  let hash = null;
+  let text;
+  if (before.kind === "directory") hash = DIRECTORY_STATE;
+  else if (before.kind === "file")
+    try {
+      const bytes = readObservedRegularFile(file);
+      if (bytes !== undefined) {
+        hash = crypto.createHash("sha256").update(bytes).digest("hex");
+        if (path.basename(file) === "package.json")
+          text = bytes.toString("utf8");
       }
-    } else if (Array.isArray(value)) {
-      for (const item of value) visitTarget(item, capture);
-    } else if (value && typeof value === "object") {
-      for (const item of Object.values(value)) visitTarget(item, capture);
+    } catch {
+      // An unreadable file is recorded without content.
     }
+  return {
+    hash,
+    realpath,
+    signature:
+      before.metadata !== undefined &&
+      before.metadata === inspect(file).metadata
+        ? `:${before.metadata}`
+        : undefined,
+    text,
   };
-  for (const [key, value] of Object.entries(imports)) {
-    if (key === specifier) {
-      visitTarget(value, undefined);
+}
+
+/**
+ * Every string a manifest value declares under any condition, in order, with
+ * what its pattern captured in place of each star.
+ */
+function declaredTargets(value, captured = "*") {
+  if (typeof value === "string")
+    return readings(value.split("*").join(captured));
+  return value && typeof value === "object"
+    ? Object.values(value).flatMap((item) => declaredTargets(item, captured))
+    : [];
+}
+
+/**
+ * The targets an `imports` or subpath `exports` map declares for one request.
+ * Node's choice among the conditions and the matching patterns is not copied:
+ * these are the only paths it can choose from.
+ */
+function mappedTargets(map, request) {
+  const targets = new Set();
+  if (!map || typeof map !== "object" || Array.isArray(map)) return targets;
+  for (const [key, value] of Object.entries(map)) {
+    if (key === request) {
+      for (const target of declaredTargets(value)) targets.add(target);
       continue;
     }
     const star = key.indexOf("*");
-    if (star === -1 || key.indexOf("*", star + 1) !== -1) continue;
-    const prefix = key.slice(0, star);
+    if (star === -1 || star !== key.lastIndexOf("*")) continue;
     const suffix = key.slice(star + 1);
     if (
-      specifier.length >= key.length &&
-      specifier.startsWith(prefix) &&
-      specifier.endsWith(suffix)
-    ) {
-      visitTarget(
-        value,
-        specifier.slice(prefix.length, specifier.length - suffix.length),
-      );
-    }
+      request.length < key.length ||
+      !request.startsWith(key.slice(0, star)) ||
+      !request.endsWith(suffix)
+    )
+      continue;
+    const captured = request.slice(star, request.length - suffix.length);
+    for (const target of declaredTargets(value, captured)) targets.add(target);
   }
+  return targets;
+}
+
+/**
+ * The targets a package's `exports` declares for one request, `.` or a path
+ * below it. A value without subpath keys is the target of `.` itself.
+ */
+function exportTargets(exports, request) {
+  return exports &&
+    typeof exports === "object" &&
+    Object.keys(exports).some((key) => key.startsWith("."))
+    ? mappedTargets(exports, request)
+    : new Set(declaredTargets(exports));
+}
+
+/**
+ * Accept a path as the end of a search. An `exhaustive` search ends at none.
+ * Beside a JavaScript file, a search whose importer is compiled from TypeScript
+ * also observes the sources the importer can be served instead.
+ */
+function accepts(search, entry) {
+  if (search.exhaustive || entry.kind !== "file") return false;
+  search.found = true;
+  if (search.sources)
+    for (const source of typescriptSources(entry.file)) search.look(source);
+  return true;
+}
+
+/** Look for `base` with each extension, until one is a file. */
+function searchExtensions(search, base) {
+  return search.extensions.some((extension) =>
+    accepts(search, search.look(base + extension)),
+  );
+}
+
+/**
+ * Look for one base as the resolver does: the path itself, its TypeScript
+ * sources, each extension, then the entry its manifest names and the index of
+ * the directory it is.
+ */
+function searchBase(search, base) {
+  const found = search.look(base);
+  if (
+    accepts(search, found) ||
+    typescriptSources(base).some((source) =>
+      accepts(search, search.look(source)),
+    ) ||
+    searchExtensions(search, base)
+  )
+    return true;
+  if (found.kind !== "directory") return false;
+  const manifest = search.manifest(
+    search.look(path.join(base, "package.json")),
+  );
+  for (const field of search.exhaustive ? ["module", "main"] : ["main"]) {
+    const entry = manifest?.[field];
+    if (typeof entry !== "string" || entry === "") continue;
+    const target = path.resolve(base, entry);
+    const named = search.look(target);
+    if (
+      accepts(search, named) ||
+      searchExtensions(search, target) ||
+      (named.kind === "directory" &&
+        searchExtensions(search, path.join(target, "index")))
+    )
+      return true;
+  }
+  return searchExtensions(search, path.join(base, "index"));
+}
+
+/** Observe each `package.json` from `file` up to the first that exists. */
+function searchScope(search, file) {
+  for (let directory = path.dirname(file); ; ) {
+    const manifest = search.look(path.join(directory, "package.json"));
+    if (manifest.kind === "file") return manifest;
+    const parent = path.dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
+  }
+}
+
+/** Look for a relative, absolute or file URL specifier. */
+function searchLocal(search, specifier, parentFile) {
+  let bases;
+  try {
+    bases = localBases(specifier, parentFile);
+  } catch {
+    // The resolver owns invalid URL spellings.
+    return false;
+  }
+  return bases.some((base) => {
+    searchScope(search, base);
+    return searchBase(search, base);
+  });
+}
+
+/**
+ * Look for a package in the importer's own scope, which can name itself, and
+ * then in each search root. A manifest with `exports` ends the search where it
+ * is: the resolver answers from that map or fails, and never tries another
+ * spelling or root. Each file the map declares for the request is a search of
+ * its own. An exhaustive search ends at the root that holds the selected file.
+ *
+ * The importer's manifest is an input of this search only when it names the
+ * package. Otherwise it is an input of the importer, recorded with that file.
+ */
+function searchPackage(search, specifier, parentFile, resolved) {
+  const parts = specifier.split("/");
+  const scoped = parts[0].startsWith("@") ? 2 : 1;
+  if (parts.length < scoped || parts.slice(0, scoped).includes(""))
+    return false;
+  const name = parts.slice(0, scoped).join("/");
+  const subpath = parts.slice(scoped);
+  const exported = (directory, manifest) => {
+    if (manifest?.exports === undefined || manifest.exports === null)
+      return false;
+    const targets = exportTargets(
+      manifest.exports,
+      [".", ...subpath].join("/"),
+    );
+    search.declared = targets.size;
+    for (const target of targets)
+      if (target.startsWith("./"))
+        search.open().look(path.resolve(directory, target));
+    return !search.exhaustive;
+  };
+  const scope = searchScope({ look: search.peek }, parentFile);
+  const own = scope === undefined ? undefined : search.manifest(scope);
+  if (own?.name === name) {
+    search.look(scope.file);
+    if (exported(path.dirname(scope.file), own)) return true;
+  }
+  const roots = Module.createRequire(parentFile).resolve.paths(specifier) ?? [];
+  for (const root of roots) {
+    const directory = path.join(root, name);
+    const found = search.look(directory);
+    if (
+      exported(
+        directory,
+        search.manifest(search.look(path.join(directory, "package.json"))),
+      )
+    )
+      return true;
+    if (
+      (search.exhaustive || subpath.length === 0) &&
+      searchBase(search, directory)
+    )
+      return true;
+    if (
+      subpath.length !== 0 &&
+      found.kind === "directory" &&
+      readings(subpath.join("/")).some((reading) =>
+        searchBase(search, path.join(directory, reading)),
+      )
+    )
+      return true;
+    if (
+      search.exhaustive &&
+      moduleResolutionBaseSelects(directory, resolved, search.extensions)
+    )
+      return true;
+  }
+  return false;
+}
+
+/** Whether a search looked at the file a resolution selected. */
+function reaches(search, selected) {
+  for (const { file, kind } of search.observed.values())
+    if (
+      kind !== "missing" &&
+      kind !== "directory" &&
+      selectedFile(file, realpathWitness) === selected
+    )
+      return true;
+  return false;
+}
+
+/**
+ * Whether the searches of a failed resolution lead to that failure. They found
+ * no file, and the resolver says so: a name is not found, or the map of a
+ * package has no target for it. A map that declares targets can refuse them by
+ * its conditions as well, which are not copied here.
+ */
+function explainsFailure(searches, error) {
+  for (const { found, observed } of searches) {
+    if (found) return false;
+    for (const { file, kind } of observed.values())
+      if (kind === "file" && path.basename(file) !== "package.json")
+        return false;
+  }
+  const maps = searches.filter(({ declared }) => declared !== undefined);
+  switch (error?.code) {
+    case "MODULE_NOT_FOUND":
+    case "ERR_MODULE_NOT_FOUND":
+      return maps.every(({ declared }) => declared !== 0);
+    case "ERR_PACKAGE_PATH_NOT_EXPORTED":
+    case "ERR_PACKAGE_IMPORT_NOT_DEFINED":
+      return maps.length !== 0;
+    default:
+      return false;
+  }
+}
+
+/** Whether two readings of one path agree and both prove their state. */
+function agrees(left, right) {
+  return (
+    left.signature !== undefined &&
+    left.signature === right.signature &&
+    left.realpath === right.realpath &&
+    left.hash === right.hash
+  );
+}
+
+/** The name of a builtin module without its scheme. */
+function builtinName(specifier) {
+  return specifier.replace(/^node:/, "");
 }
 
 /**
@@ -830,270 +710,431 @@ function visitImportTargetCandidates(specifier, parent, extensions, visit) {
  * evaluation loaded outside a resolution, such as its entry; `finish` re-reads
  * every input once the evaluation ended and returns the record.
  *
- * @param {{ extensions: readonly string[] }} options The extensions the host's
- *   resolution probes.
+ * Each path is read twice in an evaluation however many resolutions name it:
+ * when a search first reaches it, and in `finish`. The first reading stays
+ * authoritative, and a second one that differs in content, physical path,
+ * metadata or the stamps of the rules above withdraws the proof instead of
+ * refreshing it. What nothing on disk can show stays outside: a change on a
+ * file system whose clock runs behind this one's, a rename one records no time
+ * of, and a manifest without influence on the selected path that lies between a
+ * file and its package only while Node reads that file.
  *
- *   The caller must observe every resolution through supported hooks, and call
- *   `invalidateObservation` when its observation capability is incomplete.
- *   Completeness is separate from per-input stability: a moved input remains in
- *   the input set without a hash, even when resolution observation is
- *   complete.
+ * The caller must observe every resolution through supported hooks, and call
+ * `invalidateObservation` when its observation capability is incomplete.
+ * Completeness is separate from per-input stability: a moved input remains in
+ * the input set without a hash, even when resolution observation is complete.
  *
- * @evidence contracts/common.md#principled-implementation Before/after metadata plus repeated content and physical observations withdraw contradictory per-input proofs; absent candidates whose pre-read lstat reports ENOENT or ENOTDIR record null realpath and hash directly while keeping before/after metadata bracketing to expose races, a selected file must have positive content and physical proof, and the separate complete flag reports known observation capability gaps.
- * @evidence contracts/common.md#clear-and-simple-design One evaluation owns its input ledger, resolution tokens and final envelope; callers explicitly invalidate capability rather than manipulating proof maps.
+ * @param {{ extensions?: readonly string[]; now?: () => bigint }} [options]
+ *   The extensions the host's resolution probes, in order. Omitted, they are the
+ *   ones the running JavaScript runtime probes when the resolution begins. `now`
+ *   is the clock the stamps are compared with, in nanoseconds, by default the
+ *   system's.
+ *
+ * @evidence contracts/common.md#principled-implementation Searches follow the resolver's documented order from importer scope, search roots and manifests, and end where the resolver ends. One rule decides every proof: what exists keeps its stamps from its first reading, and what is absent is proven by an answer the readings explain or by a directory that stood still while the request ran. An absent selected file proves nothing.
+ * @evidence contracts/common.md#clear-and-simple-design One ledger of first readings by path backs every resolution; a search only decides which paths to read, settling which of them to keep, and one walk over the stamps which of them held.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown observations retain missing proofs and incomplete capability remains false; no expected digest or resolver monkeypatch makes reuse appear valid.
- * @evidence contracts/common.md#meaningful-documentation JSDoc describes hook ownership, entry recording, selected-file proof, final reread and capability versus stability; returned operations have native descriptions and tags are separated.
+ * @evidence contracts/common.md#meaningful-documentation JSDoc describes hook ownership, entry recording, the two readings, selected-file proof and capability versus stability; returned operations have native descriptions and tags are separated.
  * @evidence contracts/portability.md#os-neutral-implementation Native lstat/stat and URL conversion preserve lexical paths. Physical proofs preserve non-UTF-8 POSIX targets as opaque byte witnesses. Module selection keeps its native string paths.
- * @evidence contracts/performance.md#efficient-algorithms Sets/maps index paths and observe reuses its pre-read lstat so absent candidates skip realpathSync.native and statSync; candidate expansion, present-entry realpaths, full file hashing, ancestor-link checks and before/after metadata walks still pay native work, and finish visits its captured input list and sorts output paths with uncapped byte, path and manifest-expansion costs.
- * @evidence contracts/performance.md#reuse-equivalent-work Distinct candidates share the evaluation ledger and expanded bases; the first witness stays authoritative and contradictory later reads revoke its proof instead of refreshing it.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Returned closures retain uncapped input/proof/unstable/base collections and borrow extensions; caller-owned resolution tokens and result arrays add retention. This constructor neither starts an isolated subprocess nor installs/releases hooks; callers own those lifetimes, and synchronous observations leave no open file handles.
+ * @evidence contracts/performance.md#efficient-algorithms A resolution costs one Map lookup per path its search already reached and one inspection per new path; content is read only of manifests and inputs, a pass inspects each directory once and nothing below an absent one, and of the files a map declares only those of the request are inspected.
+ * @evidence contracts/performance.md#reuse-equivalent-work The evaluation ledger shares each path's first reading, its parsed manifest and its visited ancestors across resolutions; only `verify` and `finish` read again, because the state may have moved.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The ledger holds one entry per path met, with the content hash of each input, and drops manifest text once parsed; tokens belong to their caller, and synchronous reads leave no open file handle.
  */
-function createResolutionInputRecorder(options) {
+function createResolutionInputRecorder(options = {}) {
   let complete = true;
-  const extensions = options.extensions;
-  const inputs = new Set();
-  const hashes = new Map();
-  const realpaths = new Map();
-  const signatures = new Map();
-  const unstable = new Set();
-  const recordedBases = new Set();
+  const inputs = new Map();
+  /** Inputs recorded or withdrawn since the caller last took them. */
+  const changed = new Set();
+  /** Ancestor directories whose own symbolic links are already inputs. */
+  const walked = new Set();
+  /** Every path the evaluation met, as it stood then. */
+  const met = new Map();
+  const clock = options.now ?? (() => nanoseconds(Date.now()));
 
-  /** Observe one path now; `commitOne` decides later whether it is an input. */
-  const observe = (file) => {
-    file = path.resolve(file);
-    const { missing, signature: before } = inspectMetadata(file);
-    let realpath;
-    let hash;
-    if (missing) {
-      realpath = null;
-      hash = null;
-    } else {
+  /**
+   * The first reading of a path, taken at `at` with that of everything above it
+   * and of what a link names. Another request can have met the path later than
+   * this one began. Its reading then has to hold since the earlier moment.
+   */
+  const meet = (at, file) => {
+    const known = met.get(file);
+    if (known !== undefined && known.at <= at) return known;
+    const directory = path.dirname(file);
+    const above = directory === file ? undefined : meet(at, directory);
+    const entry =
+      known ??
+      (above !== undefined && holdsNothing(above)
+        ? { file, kind: "missing" }
+        : { file, ...inspect(file) });
+    entry.at = at;
+    met.set(file, entry);
+    if (entry.link && entry.metadata !== undefined)
       try {
-        realpath = realpathWitness(file);
+        entry.target ??= linkTarget(file);
+        // The stamps of a target whose name is no text stand in the metadata of
+        // the link. Those of a directory with such a name do not.
+        if (
+          meet(at, entry.target).kind === "missing" &&
+          met.get(path.dirname(entry.target)).kind === "missing"
+        )
+          entry.metadata = undefined;
       } catch {
-        realpath = null;
+        entry.metadata = undefined;
       }
-      try {
-        const target = fs.statSync(file);
-        const bytes = target.isFile()
-          ? readObservedRegularFile(file)
-          : undefined;
-        hash = target.isDirectory()
-          ? DIRECTORY_STATE
-          : bytes === undefined
-            ? null
-            : crypto.createHash("sha256").update(bytes).digest("hex");
-      } catch {
-        hash = null;
-      }
-    }
-    return { after: metadataSignature(file), before, file, hash, realpath };
+    return entry;
   };
 
-  /** Merge one observation; any disagreement leaves the input unproven. */
-  const commitOne = (observation) => {
-    const { after, before, file, hash, realpath } = observation;
-    inputs.add(file);
-    if (unstable.has(file)) return;
-    if (
-      before === undefined ||
-      after === undefined ||
-      before !== after ||
-      (signatures.has(file) && signatures.get(file) !== after) ||
-      (realpaths.has(file) && realpaths.get(file) !== realpath) ||
-      (hashes.has(file) && hashes.get(file) !== hash)
-    ) {
-      hashes.delete(file);
-      realpaths.delete(file);
-      signatures.delete(file);
-      unstable.add(file);
-      return;
+  /** The identity of a missing path's nearest existing ancestor, as its proof. */
+  const absenceSignature = (file) => {
+    for (let directory = path.dirname(file); ; ) {
+      const above = met.get(directory);
+      if (above.kind !== "missing")
+        return above.metadata === undefined
+          ? undefined
+          : `${path.relative(directory, file)}:${above.metadata}`;
+      const parent = path.dirname(directory);
+      if (parent === directory) return undefined;
+      directory = parent;
     }
-    signatures.set(file, after);
-    realpaths.set(file, realpath);
-    hashes.set(file, hash);
+  };
+
+  /** Read what an entry holds, once. */
+  const read = (entry) => {
+    if (entry.hash !== undefined) return;
+    Object.assign(
+      entry,
+      entry.kind === "missing"
+        ? {
+            hash: null,
+            realpath: null,
+            signature: absenceSignature(entry.file),
+          }
+        : contentOf(entry.file, entry),
+    );
+  };
+
+  /** The package manifest an entry holds, parsed once. */
+  const manifestOf = (entry) => {
+    if (entry.kind !== "file") return undefined;
+    read(entry);
+    if (entry.text !== undefined) {
+      try {
+        // Node's resolver accepts a byte order mark here.
+        entry.manifest = JSON.parse(entry.text.replace(/^\uFEFF/, ""));
+      } catch {
+        // The resolver owns malformed package diagnostics.
+      }
+      entry.text = undefined;
+    }
+    const manifest = entry.manifest;
+    return manifest && typeof manifest === "object" ? manifest : undefined;
   };
 
   /**
-   * Merge one observation and observe every symbolic link among its lexical
-   * ancestors, so retargeting one is a change.
+   * Whether a stamp of the first reading still stands. A `final` pass also asks
+   * that it was old enough to show a change.
    */
-  const commit = (observation) => {
-    commitOne(observation);
-    const parsed = path.parse(observation.file);
-    let current = parsed.root;
-    const relative = path.relative(parsed.root, observation.file);
-    for (const segment of relative.split(path.sep).slice(0, -1)) {
-      if (segment === "") continue;
-      current = path.join(current, segment);
-      try {
-        if (!fs.lstatSync(current).isSymbolicLink()) continue;
-      } catch {
-        break;
+  const stands = (now, first, second, at) =>
+    first === second && (!now.final || shows(first, at));
+
+  /** Whether a path kept its content, its name and its place until now. */
+  const kept = (now, file) => {
+    let answer = now.kept.get(file);
+    if (answer === undefined) {
+      answer = keeps(now, met.get(file));
+      now.kept.set(file, answer);
+    }
+    return answer;
+  };
+  const keeps = (now, first) => {
+    const seen = inspectWithin(now, first.file);
+    if (first.kind !== seen.kind) return false;
+    const directory = path.dirname(first.file);
+    const root = directory === first.file;
+    if (first.kind !== "missing") {
+      if (first.metadata === undefined || first.metadata !== seen.metadata)
+        return false;
+      if (!root && !stands(now, first.changed, seen.changed, first.at)) {
+        // Its own entries move the change time of a directory too, and then the
+        // directory around it tells whether the name moved.
+        const above = met.get(directory);
+        if (
+          first.kind !== "directory" ||
+          first.link ||
+          !stands(
+            now,
+            above.entries,
+            inspectWithin(now, directory).entries,
+            above.at,
+          )
+        )
+          return false;
       }
-      const link = path.resolve(current);
-      if (unstable.has(link)) inputs.add(link);
-      else commitOne(observe(link));
+      if (first.target !== undefined && !kept(now, first.target)) return false;
+    }
+    return root || kept(now, directory);
+  };
+
+  /**
+   * Whether no entry came or went at a missing path since `now.since`: those of
+   * the nearest existing directory above it have not moved.
+   */
+  const quiet = (now, file) => {
+    for (let directory = path.dirname(file); ; ) {
+      const seen = inspectWithin(now, directory);
+      if (seen.kind === "file") return true;
+      if (seen.kind !== "missing")
+        return seen.kind === "directory" && shows(seen.entries, now.since);
+      const parent = path.dirname(directory);
+      if (parent === directory) return false;
+      directory = parent;
     }
   };
 
-  const record = (file) => commit(observe(file));
+  /** Leave an input without proof, whatever is read of it later. */
+  const withdraw = (input) => {
+    if (input.signature === undefined) return;
+    input.signature = undefined;
+    changed.add(input);
+  };
 
-  /** Record a module and every package scope manifest up to the first. */
-  const recordFile = (resolved) => {
-    const file = asFile(resolved);
-    if (file === undefined) return;
-    record(file);
-    visitPackageManifests(file, record);
+  /** Withdraw every input that did not keep its state. */
+  const withdrawMoved = (now) => {
+    for (const input of inputs.values()) {
+      if (input.signature === undefined) continue;
+      if (
+        !kept(now, input.file) ||
+        (now.final &&
+          input.kind !== "missing" &&
+          !agrees(
+            input,
+            contentOf(input.file, inspectWithin(now, input.file)),
+          ))
+      )
+        withdraw(input);
+    }
+  };
+
+  /**
+   * Keep one entry as an input, with every symbolic link among its lexical
+   * ancestors, so retargeting one is a change.
+   */
+  const commit = (at, entry) => {
+    if (inputs.has(entry.file)) return;
+    read(entry);
+    inputs.set(entry.file, entry);
+    changed.add(entry);
+    for (let current = path.dirname(entry.file); ; ) {
+      if (walked.has(current)) return;
+      const above = meet(at, current);
+      if (above.kind !== "missing") walked.add(current);
+      // The ancestors of a link are walked where it becomes an input.
+      if (above.link) return commit(at, above);
+      const parent = path.dirname(current);
+      if (parent === current) return;
+      current = parent;
+    }
+  };
+
+  /**
+   * Record a module and every package scope manifest up to the first. When the
+   * module was read from `since` on, an absent manifest that nobody had looked
+   * for by then proves nothing below a directory that moved.
+   */
+  const recordFile = (file, at, since) => {
+    const now = createPass({ since });
+    const look = (target) => {
+      const early = met.get(target)?.at <= at;
+      const entry = meet(at, target);
+      commit(at, entry);
+      if (
+        since !== undefined &&
+        !early &&
+        entry.kind === "missing" &&
+        !quiet(now, target)
+      )
+        withdraw(entry);
+      return entry;
+    };
+    look(file);
+    searchScope({ look }, file);
+  };
+
+  /**
+   * Begin one search of a resolution, over what the evaluation already met.
+   * `look` makes a path an input of the search, and `peek` only meets it. Node
+   * reads the package scope of a file it selects, so a file is met with it.
+   */
+  const openSearch = (searches, at, settings) => {
+    const observed = new Map();
+    const peek = (file) => meet(at, file);
+    const search = {
+      exhaustive: false,
+      extensions: options.extensions ?? hostExtensions(),
+      found: false,
+      observed,
+      sources: false,
+      ...settings,
+      manifest: manifestOf,
+      open: (own) => openSearch(searches, at, { ...own, from: search }),
+      peek,
+      look(file) {
+        const entry = peek(file);
+        if (!observed.has(file)) {
+          observed.set(file, entry);
+          if (entry.kind === "file")
+            searchScope({ look: peek }, selectedFile(file));
+        }
+        return entry;
+      },
+    };
+    searches.push(search);
+    return search;
+  };
+
+  /** The extensions of an exhaustive search: the probed ones, then the rest. */
+  const everyExtension = () => [
+    ...new Set([
+      ...(options.extensions ?? hostExtensions()),
+      ...SERVED_EXTENSIONS,
+    ]),
+  ];
+
+  /**
+   * Record a request whose answer its searches do not explain. The spellings
+   * they left out are inputs too, and what is absent now has to have been absent
+   * since the request began.
+   */
+  const recordUnexplained = ({ at, parentFile, searches, specifier }, file) => {
+    const every = [...searches];
+    const search = openSearch(every, at, {
+      exhaustive: true,
+      extensions: everyExtension(),
+    });
+    if (isLocal(specifier)) searchLocal(search, specifier, parentFile);
+    else if (file !== undefined && !specifier.startsWith("#"))
+      searchPackage(search, specifier, parentFile, file);
+    const now = createPass({ since: at });
+    for (const { observed } of every)
+      for (const entry of observed.values()) {
+        commit(at, entry);
+        if (entry.kind === "missing" && !quiet(now, entry.file))
+          withdraw(entry);
+      }
   };
 
   return {
     /**
-     * Fingerprint every candidate one resolution can read, before it runs.
+     * Observe what one resolution will read, before it runs.
      *
      * @param {string} specifier
      * @param {string | undefined} parent The importer, a path or a file URL.
+     *   Without one, only an absolute specifier can be looked up.
      */
     beginResolution(specifier, parent) {
-      const pending = [];
-      const roots = [];
-      const seenRoots = new Set();
-      const seen = new Set();
-      visitResolutionCandidates(
-        specifier,
-        parent,
-        undefined,
-        extensions,
-        (file, root) => {
-          // A root is in the search order even when every candidate of it is
-          // already an input, or the root that selects a repeated resolution
-          // would be missing from it and every root past it committed.
-          if (root !== undefined && !seenRoots.has(root)) {
-            seenRoots.add(root);
-            roots.push(root);
-          }
-          file = path.resolve(file);
-          if (seen.has(file) || inputs.has(file)) return;
-          seen.add(file);
-          pending.push({ observation: observe(file), root });
-        },
-        new Set(),
-      );
-      const isImport =
-        typeof specifier === "string" && specifier.startsWith("#");
-      // Success narrows these prior observations to the selected package's
-      // reached roots. It must not replace them with post-resolution readings.
-      const importPending = [];
-      if (isImport) {
-        visitImportTargetCandidates(specifier, parent, extensions, (file, root) => {
-          file = path.resolve(file);
-          if (seen.has(file) || inputs.has(file)) return;
-          seen.add(file);
-          importPending.push({ ...observe(file), root });
+      const at = clock();
+      const parentFile = asFile(parent) ?? asFile(specifier);
+      const searches = [];
+      const token = { at, parentFile, searches, specifier };
+      // A builtin or a `data:` URL is on no disk, and a name without an importer
+      // is looked up from no known place.
+      if (
+        typeof specifier !== "string" ||
+        parentFile === undefined ||
+        Module.isBuiltin(specifier) ||
+        (!isLocal(specifier) && /^[a-z][a-z0-9+.-]*:/i.test(specifier))
+      )
+        return token;
+      if (isLocal(specifier)) {
+        const search = openSearch(searches, at, {
+          sources: /\.[cm]?tsx?$/i.test(parentFile),
         });
-      }
-      return {
-        imports: isImport ? observeImportSearchRoots(parent) : undefined,
-        importPending,
-        parent,
-        pending,
-        roots,
-        specifier,
-      };
+        if (!searchLocal(search, specifier, parentFile)) {
+          // The ttsx hooks serve more spellings once Node rejects them all.
+          search.exhaustive = true;
+          search.extensions = everyExtension();
+          searchLocal(search, specifier, parentFile);
+        }
+      } else if (specifier.startsWith("#")) {
+        // Each declared target is a search of its own. The one that reached the
+        // selected file is kept, and a failed resolution keeps them all. A bare
+        // target is looked up from the manifest that declares it.
+        const owner = openSearch(searches, at);
+        const scope = searchScope(owner, parentFile);
+        const targets = mappedTargets(
+          scope && manifestOf(scope)?.imports,
+          specifier,
+        );
+        owner.declared = targets.size;
+        owner.builtins = new Set();
+        for (const target of targets) {
+          if (target.startsWith("#")) continue;
+          if (Module.isBuiltin(target)) {
+            owner.builtins.add(builtinName(target));
+            continue;
+          }
+          const search = owner.open({ sources: true });
+          if (target.startsWith("./") || target.startsWith("../"))
+            searchBase(search, path.resolve(path.dirname(scope.file), target));
+          else searchPackage(search, target, scope.file);
+        }
+      } else searchPackage(openSearch(searches, at), specifier, parentFile);
+      return token;
     },
     /**
-     * Settle a resolution: commit the fingerprints of the candidates it could
-     * have read, record them again as they are now, and require positive proof
-     * for the file selected by a successful resolution.
+     * Settle a resolution: keep the observations of the searches that reached
+     * the selected file, each with the searches that led to it, and require
+     * positive proof for that file. A resolution that reached none keeps them
+     * all.
      *
-     * @param {{
-     *   importPending: object[];
-     *   parent: string | undefined;
-     *   pending: { observation: object; root: string | undefined }[];
-     *   roots: string[];
-     *   specifier: string;
-     * }} token
+     * @param {object} token What `beginResolution` returned.
      * @param {string | undefined} resolved The selected module, a path or a
      *   file URL, or `undefined` when the resolution failed.
+     * @param {unknown} [error] What a failed resolution threw. Its `code` tells
+     *   whether the searches explain the failure.
      */
-    endResolution(token, resolved) {
-      const roots = token.roots;
-      const reached = roots.findIndex((root) =>
-        moduleResolutionBaseSelects(root, resolved, extensions),
-      );
-      const read = new Set(
-        reached === -1 ? roots : roots.slice(0, reached + 1),
-      );
-      for (const { observation, root } of token.pending) {
-        if (root === undefined || read.has(root)) commit(observation);
-      }
-      if (resolved === undefined) {
-        for (const observation of token.importPending ?? [])
-          commit(observation);
-        return;
-      }
-      if (token.imports !== undefined) {
-        const pendingByRoot = new Map();
-        const pendingByFile = new Map();
-        for (const observation of token.importPending ?? []) {
-          pendingByFile.set(observation.file, observation);
-          if (observation.root === undefined) continue;
-          let group = pendingByRoot.get(observation.root);
-          if (group === undefined) {
-            group = [];
-            pendingByRoot.set(observation.root, group);
-          }
-          group.push(observation);
-        }
-        visitImportMappedCandidates(
-          token.parent,
-          resolved,
-          extensions,
-          token.imports,
-          (file, moved, directory) => {
-            const prior = pendingByRoot.get(directory);
-            if (prior !== undefined) {
-              pendingByRoot.delete(directory);
-              for (const observation of prior) commit(observation);
-            }
-            const earlier = pendingByFile.get(path.resolve(file));
-            if (earlier !== undefined && earlier.root === undefined)
-              commit(earlier);
-            const observation = observe(file);
-            commit(moved ? { ...observation, before: undefined } : observation);
-          },
-        );
-        // A local target, or a link retargeted after Node selected it, need not
-        // have a currently discoverable package root. Its available earlier
-        // file witness still belongs to the selected result and cannot be lost.
-        const selected = selectedFile(resolved, realpathWitness);
-        for (const observation of token.importPending ?? [])
-          if (selected !== undefined && observation.realpath === selected)
-            commit(observation);
-      }
-      visitResolutionCandidates(
-        token.specifier,
-        token.parent,
-        resolved,
-        extensions,
-        record,
-        recordedBases,
-      );
-      recordFile(resolved);
-      const selected = asFile(resolved);
-      if (
-        selected !== undefined &&
-        (typeof hashes.get(selected) !== "string" ||
-          typeof realpaths.get(selected) !== "string")
-      ) {
-        inputs.add(selected);
-        hashes.delete(selected);
-        realpaths.delete(selected);
-        signatures.delete(selected);
-        unstable.add(selected);
-      }
+    endResolution(token, resolved, error) {
+      const { at, searches } = token;
+      const file = asFile(resolved);
+      const selected = selectedFile(resolved, realpathWitness);
+      const reached =
+        selected === undefined
+          ? []
+          : searches.filter((search) => reaches(search, selected));
+      const settled = new Set();
+      for (const end of reached.length === 0 ? searches : reached)
+        for (let search = end; search !== undefined; search = search.from)
+          settled.add(search);
+      for (const search of settled)
+        for (const entry of search.observed.values()) commit(at, entry);
+      const explained =
+        reached.length !== 0 ||
+        (typeof resolved === "string"
+          ? file === undefined &&
+            searches.some(({ builtins }) =>
+              builtins?.has(builtinName(resolved)),
+            )
+          : explainsFailure(searches, error));
+      if (!explained && searches.length !== 0) recordUnexplained(token, file);
+      if (file === undefined) return;
+      recordFile(file, at, at);
+      const proof = inputs.get(file);
+      if (typeof proof.hash !== "string" || typeof proof.realpath !== "string")
+        withdraw(proof);
     },
-    recordFile,
+    /**
+     * Record a module the evaluation loaded outside a resolution, with its
+     * package scope.
+     *
+     * @param {string} resolved A path or a file URL.
+     * @param {number} [since] When the module can have been read first, in
+     *   milliseconds of the system clock. Omitted, it is read after this call.
+     */
+    recordFile(resolved, since) {
+      const file = asFile(resolved);
+      if (file === undefined) return;
+      const read = since === undefined ? undefined : nanoseconds(since);
+      recordFile(file, read ?? clock(), read);
+    },
 
     /** Withdraw completeness when the evaluator cannot observe an input source. */
     invalidateObservation() {
@@ -1101,27 +1142,47 @@ function createResolutionInputRecorder(options) {
     },
 
     /**
+     * Withdraw the inputs that moved since they were first read, for a caller
+     * that takes them and reads their content again itself.
+     */
+    verify() {
+      withdrawMoved(createPass());
+    },
+
+    /**
      * Revalidate known inputs; completeness describes resolution capability
      * separately.
      */
     finish() {
-      for (const input of [...inputs]) record(input);
+      withdrawMoved(createPass({ final: true }));
+      const proven = [...inputs.values()].filter(
+        ({ signature }) => signature !== undefined,
+      );
       return {
         complete,
-        hashes: Object.fromEntries(hashes),
-        inputs: [...inputs].sort(),
-        realpaths: Object.fromEntries(realpaths),
+        hashes: Object.fromEntries(proven.map(({ file, hash }) => [file, hash])),
+        inputs: [...inputs.keys()].sort(),
+        realpaths: Object.fromEntries(
+          proven.map(({ file, realpath }) => [file, realpath]),
+        ),
       };
     },
 
     /**
-     * Copy the metadata witnesses retained with the current content proofs.
-     * Call after `finish` to transfer its revalidated identities to an owned
-     * runtime reporter without taking a later observation or changing the
-     * persisted evaluation envelope. Missing keys remain unavailable proof.
+     * Take the inputs recorded or withdrawn since the last call, each as it was
+     * first read, for a caller that verifies them itself or must not lose them
+     * when the process ends early. `signature` is the metadata the reading was
+     * taken under, which a later observer compares with its own. An input
+     * without proof is marked `unstable`, and stays so.
      */
-    metadataSignatures() {
-      return Object.fromEntries(signatures);
+    takeInputs() {
+      const taken = [...changed];
+      changed.clear();
+      return taken.map(({ file, hash, realpath, signature }) =>
+        signature === undefined
+          ? { resolved: file, unstable: true }
+          : { resolved: file, hash, realpath, signature },
+      );
     },
   };
 }
@@ -1140,21 +1201,23 @@ function createResolutionInputRecorder(options) {
  * additional callbacks and their recorders.
  *
  * @param {ReturnType<typeof createResolutionInputRecorder>} recorder
+ * @param {Pick<typeof Module, "registerHooks">} [host] Where the hook is
+ *   registered, this runtime by default.
  *
  * @evidence contracts/common.md#principled-implementation Public synchronous resolve hooks bracket actual resolution; an unsuccessful capability probe or registration withdraws completeness while preserving ordinary evaluation.
  * @evidence contracts/common.md#clear-and-simple-design This adapter installs one resolution callback and leaves storage and capability state with the supplied recorder.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only documented module.registerHooks is used; unsupported require.resolve observation is explicit and no foreign resolver or internal method is replaced.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains isolated ownership, unsupported-runtime effects and incomplete reuse; tags follow a blank comment line.
  * @evidence contracts/portability.md#os-neutral-implementation Runtime capability is probed directly, independent of OS or guessed Node version; resolved file URLs are interpreted by the recorder's native boundary.
- * @evidence contracts/performance.md#efficient-algorithms A callback delegates once to Node's resolver but recorder begin/end may expand many roots/manifests and repeat native metadata/content observations; the capability probe performs separate native resolution work, and delegated byte/path/callback costs have no fixed bound.
+ * @evidence contracts/performance.md#efficient-algorithms A callback delegates once to Node's resolver, and the recorder reads each path a search newly reaches once before it; the capability probe performs one separate native resolution.
  * @evidence contracts/performance.md#reuse-equivalent-work All callbacks share the supplied evaluation ledger; probe observations are a capability question, not cached module-resolution answers.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The temporary probe attempts deregistration in finally; successfully installed observation hooks retain the recorder without a returned cleanup handle. Repeated installations are not deduplicated or bounded here, so the caller owns process isolation and eventual hook/ledger lifetime.
  */
-function observeResolutions(recorder) {
-  if (!requireResolveConsultsHooks()) recorder.invalidateObservation();
-  if (typeof Module.registerHooks !== "function") return;
+function observeResolutions(recorder, host = Module) {
+  if (!requireResolveConsultsHooks(host)) recorder.invalidateObservation();
+  if (typeof host.registerHooks !== "function") return;
   try {
-    Module.registerHooks({
+    host.registerHooks({
       resolve(specifier, context, nextResolve) {
         const resolution = recorder.beginResolution(
           specifier,
@@ -1164,7 +1227,7 @@ function observeResolutions(recorder) {
         try {
           resolved = nextResolve(specifier, context);
         } catch (error) {
-          recorder.endResolution(resolution, undefined);
+          recorder.endResolution(resolution, undefined, error);
           throw error;
         }
         recorder.endResolution(
@@ -1188,6 +1251,10 @@ function observeResolutions(recorder) {
  * that the hook was consulted, not independent successful resolution; cleanup
  * remains the registered hook's supported deregistration operation.
  *
+ * @param {Pick<typeof Module, "registerHooks">} [host] Where the probe hook is
+ *   registered, this runtime by default.
+ * @returns {boolean} Whether the runtime asked the hook.
+ *
  * @evidence contracts/common.md#principled-implementation A sentinel short-circuited exclusively by a temporary public hook tests whether createRequire.resolve actually invokes that hook on this runtime.
  * @evidence contracts/common.md#clear-and-simple-design A boolean capability result separates installation policy from the probe's registration and cleanup.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No Node version list or private resolver replacement substitutes for observing the supported hook; inability to register returns false.
@@ -1197,13 +1264,13 @@ function observeResolutions(recorder) {
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each query observes current hook behavior and retains no answer or equivalent-request coordinator; the caller owns its installation decision.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Finally invokes deregistration on the locally acquired hook after success or refusal; it creates no temporary file and retains no own registry. Supported cleanup errors are not caught or converted into false, and Node owns delegated hook state.
  */
-function requireResolveConsultsHooks() {
-  if (typeof Module.registerHooks !== "function") return false;
+function requireResolveConsultsHooks(host = Module) {
+  if (typeof host.registerHooks !== "function") return false;
   const sentinel = `./.ttsc-require-resolve-probe-${process.pid}`;
   let consulted = false;
   let probe;
   try {
-    probe = Module.registerHooks({
+    probe = host.registerHooks({
       resolve(specifier, context, nextResolve) {
         if (specifier !== sentinel) return nextResolve(specifier, context);
         consulted = true;
@@ -1227,7 +1294,4 @@ module.exports = {
   observeResolutions,
   requireResolveConsultsHooks,
   moduleResolutionBaseSelects,
-  observeImportSearchRoots,
-  visitImportMappedCandidates,
-  visitResolutionCandidates,
 };

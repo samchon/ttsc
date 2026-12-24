@@ -2,9 +2,8 @@ import fs from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 
-import { load, resolve } from "./typescript-loader.mjs";
+import { load, resolve, store } from "./typescript-loader.mjs";
 
 // Workspace unit tests execute the authored TypeScript export, before a build.
 // Dependencies keep their normal runtime exports and package integration stays
@@ -27,18 +26,11 @@ const RE_EXPORT_STAR =
   /__exportStar\(require\(("[^"]+"|'[^']+')\)\s*,\s*exports\)/g;
 const exportNameCache = new Map();
 
-function transpileCommonjs(filename, inlineSourceMap) {
-  return ts.transpileModule(fs.readFileSync(filename, "utf8"), {
-    compilerOptions: {
-      esModuleInterop: true,
-      ...(inlineSourceMap
-        ? { inlineSourceMap: true, inlineSources: true }
-        : {}),
-      module: ts.ModuleKind.CommonJS,
-      target: ts.ScriptTarget.ESNext,
-    },
-    fileName: filename,
-  }).outputText;
+function transpileCommonjs(filename) {
+  return store.transpile(filename, {
+    module: "CommonJS",
+    esModuleInterop: true,
+  });
 }
 
 function typescriptReExportTarget(filename, specifier) {
@@ -79,7 +71,7 @@ function collectExportNames(filename, visiting = new Set()) {
   if (cached !== undefined) return cached;
   if (visiting.has(filename)) return [];
   visiting.add(filename);
-  const output = transpileCommonjs(filename, false);
+  const output = transpileCommonjs(filename);
   const names = directExportNames(output);
   for (const match of output.matchAll(RE_EXPORT_STAR)) {
     const target = typescriptReExportTarget(filename, match[1].slice(1, -1));
@@ -98,12 +90,14 @@ function collectExportNames(filename, visiting = new Set()) {
 // into explicit live getters here; runtime requires still resolve through the
 // registered `.ts` extension below.
 function rewriteCommonJsReExports(filename, source) {
-  const used = directExportNames(source);
+  // Few modules have an `export *`, so the others are not searched for names.
+  let used;
   let ordinal = 0;
   return source.replace(RE_EXPORT_STAR, (match, literal) => {
     const specifier = literal.slice(1, -1);
     const target = typescriptReExportTarget(filename, specifier);
     if (target === undefined) return match;
+    used ??= directExportNames(source);
     const binding = `__ttscReexport${ordinal++}`;
     const lines = [`var ${binding} = require(${literal});`];
     for (const name of collectExportNames(target)) {
@@ -120,9 +114,44 @@ function rewriteCommonJsReExports(filename, source) {
   });
 }
 
+/** The URL that begins every module of this checkout. */
+const CHECKOUT = new URL("../", import.meta.url).href;
+
+const UNTRANSFORMED_TYPIA = new URL(
+  "./untransformed-typia.cjs",
+  import.meta.url,
+);
+const REQUIRE_UNTRANSFORMED_TYPIA = `require(${JSON.stringify(
+  fileURLToPath(UNTRANSFORMED_TYPIA),
+)})`;
+
+// The graph client judges every wire value by guards the transform generates.
+// Its units run an authored guard instead, which a unit of its own holds to the
+// same declarations.
+const GENERATED_GUARD = fileURLToPath(
+  new URL("../packages/graph/src/internal/GraphWireGuard.ts", import.meta.url),
+);
+const AUTHORED_GUARD = fileURLToPath(
+  new URL(
+    "../tests/test-graph/src/internal/authoredWireGuard.ts",
+    import.meta.url,
+  ),
+);
+
 function compileCommonjs(filename) {
-  const output = transpileCommonjs(filename, true);
-  return rewriteCommonJsReExports(filename, output);
+  return rewriteCommonJsReExports(
+    filename,
+    transpileCommonjs(filename === GENERATED_GUARD ? AUTHORED_GUARD : filename),
+  ).replaceAll('require("typia")', () => REQUIRE_UNTRANSFORMED_TYPIA);
+}
+
+/** Whether an authored ES module imports typia, which no unit transforms. */
+function importsTypia(specifier, { conditions, parentURL }) {
+  return (
+    specifier === "typia" &&
+    [...(conditions ?? [])].includes("import") &&
+    !parentURL?.includes("/node_modules/")
+  );
 }
 
 // A `require()` inside a CommonJS module does not pass through registerHooks,
@@ -136,7 +165,8 @@ createRequire(import.meta.url).extensions[".ts"] = (module, filename) => {
   module._compile(compileCommonjs(filename), filename);
 };
 
-registerHooks({
+/** The hooks of this loader; a unit that hands its thread over ends them. */
+export const hooks = registerHooks({
   load(url, context, nextLoad) {
     // These owners emit CommonJS. Preserve their dependency export conditions,
     // __dirname and require cache while compiling the authored source in units.
@@ -154,6 +184,8 @@ registerHooks({
     return load(url, context, nextLoad);
   },
   resolve(specifier, context, nextResolve) {
+    if (importsTypia(specifier, context))
+      return nextResolve(UNTRANSFORMED_TYPIA.href, context);
     if (specifier === "@ttsc/unplugin/api")
       return resolve(
         fileURLToPath(
@@ -170,7 +202,12 @@ registerHooks({
         context,
         nextResolve,
       );
-    if (specifier === "ttsc" || specifier.startsWith("ttsc/"))
+    // A module outside the checkout is a fixture of a case, which gets what the
+    // fixture installed, or nothing.
+    if (
+      (specifier === "ttsc" || specifier.startsWith("ttsc/")) &&
+      context.parentURL?.startsWith(CHECKOUT)
+    )
       return resolve(
         specifier,
         {
@@ -188,14 +225,3 @@ registerHooks({
   },
 });
 process.setSourceMapsEnabled(true);
-
-// A unit program's run allocates under its own temporary root, which the next
-// run sweeps if this one dies before removing it.
-if (process.argv[1]) {
-  const tests = fileURLToPath(new URL("../tests/", import.meta.url));
-  const relative = path.relative(tests, path.resolve(process.argv[1]));
-  if (/^test-[^\\/]+[\\/]src[\\/]index\.ts$/.test(relative)) {
-    const { TestRunRoot } = await import("../tests/utils/src/TestRunRoot.ts");
-    TestRunRoot.bind();
-  }
-}

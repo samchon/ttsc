@@ -28,6 +28,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Replay an unchanged cycle with zero session runs.
  * 3. Emit a compiler source change on A and require A's session to receive the
  *    exact `changed` path and pass its `programFiles` to topology refresh.
+ *    After a watcher's error, the same change is no longer told as complete.
  * 4. Emit a topology change on A, drop B from A's delegations, and require `{
  *    reload: true }` on A plus closure of both B's topology and session; then
  *    close the watch and verify aggregated shutdown rejection.
@@ -51,14 +52,13 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
   const sessions: RecordingSession[] = [];
   const sessionsByConfig = new Map<string, RecordingSession>();
   const changes: number[] = [];
+  const errors: string[] = [];
 
   const watch = new WorkspaceProjectWatch(
     {},
     {
       onChange: () => changes.push(changes.length + 1),
-      onError: (location, error) => {
-        throw new Error(`unexpected error on ${location}`, { cause: error });
-      },
+      onError: (location) => errors.push(location),
       onFailure: (error) => {
         throw new Error("unexpected failure", { cause: error });
       },
@@ -142,11 +142,23 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
     revision: 4,
   });
 
+  // A watcher that failed may have lost changes, so the next ones are not all.
+  assert.deepEqual(errors, []);
+  topologies.get(a)!.callbacks.onError(aSource, new Error("too many files"));
+  assert.deepEqual(errors, [aSource]);
+  topologies.get(a)!.callbacks.onInputChange({
+    kind: "compiler",
+    path: aSource,
+  });
+  assert.equal((await cycle()).stdout, expected);
+  assert.deepEqual(sessionsByConfig.get(a)!.changes[2], { changed: [aSource] });
+  await watch.settle();
+
   // Topology change delivers reload: true; dropping B closes B's topology and session.
   delegations[a] = [];
   topologies.get(a)!.callbacks.onTopologyChange();
   assert.equal((await cycle()).stdout, `ttsc: ${a}\na checked\n`);
-  assert.deepEqual(sessionsByConfig.get(a)!.changes[2], { reload: true });
+  assert.deepEqual(sessionsByConfig.get(a)!.changes[3], { reload: true });
   await watch.settle();
   assert.equal(topologies.get(b)!.closed, true);
   assert.equal(sessionsByConfig.get(b)!.closed, true);
@@ -227,6 +239,14 @@ class RecordingTopology implements ReturnType<
   public get membershipRevision(): number {
     return this.revision;
   }
+
+  public beginBuild(): number {
+    return this.revision;
+  }
+
+  public endBuild(): void {}
+
+  public async followUnresolvedImports(): Promise<void> {}
 
   public async refresh(
     notify: boolean,

@@ -24,7 +24,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule reports an unreviewed exclusion and exclusion-specific repair, accepts its extracted token under evidenceExcludeReview, and rejects an ordinary evidenceReview answer.
  * @evidence contracts/testing.md#independent-expectations Exclusions owe their own review kind under requireReview; a citation review cannot discharge that opposite question. The extracted token is setup, not an exact digest oracle.
  * @evidence contracts/testing.md#distinguishing-cases Unreviewed, correctly reviewed and wrong-kind reviewed source variants keep the same target and host.
- * @evidence contracts/testing.md#execution-ownership TestRequireReviewJudgesAnExclusion is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestRequireReviewJudgesAnExclusion is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestRequireReviewJudgesAnExclusion(t *testing.T) {
   document := "## Pricing\n\nThe rate is capped at 30%.\n"

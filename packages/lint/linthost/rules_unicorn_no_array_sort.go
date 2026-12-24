@@ -8,7 +8,8 @@
 // property access whose method identifier is `sort`, and accept either
 // zero arguments or exactly one (the optional comparator). Calls with
 // two or more arguments are almost certainly a different `sort` on a
-// user-defined type and are excluded by design.
+// user-defined type and are excluded by design. A statement `xs.sort();`
+// asks for the mutation, and `xs.toSorted();` in its place would do nothing.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-array-sort.md
 package linthost
 
@@ -32,7 +33,7 @@ func (unicornNoArraySort) Check(ctx *Context, node *shimast.Node) {
   if identifierText(access.Name()) != "sort" {
     return
   }
-  if call.Arguments != nil && len(call.Arguments.Nodes) > 1 {
+  if call.Arguments != nil && len(call.Arguments.Nodes) > 1 || isStatementExpression(node) {
     return
   }
   ctx.Report(node, "Prefer `Array#toSorted()` over the mutating `Array#sort()`.")

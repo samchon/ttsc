@@ -29,7 +29,7 @@ func TestContributorPanicsPreserveOtherRulesInProcess(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), "{\"compilerOptions\":{\"target\":\"ES2022\",\"module\":\"commonjs\",\"strict\":true,\"noEmit\":true},\"files\":[\"src/main.ts\"]}")
   writeFile(t, filepath.Join(root, "src", "main.ts"), "var legacy = 1;\nvoid legacy;\n")
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{needsRuleChecker: true})
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{needsRuleChecker: true})
   if err != nil || len(diags) != 0 {
     t.Fatalf("original contributor source Program: diagnostics=%v error=%v", diags, err)
   }

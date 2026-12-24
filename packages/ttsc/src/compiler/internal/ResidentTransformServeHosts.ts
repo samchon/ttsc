@@ -7,11 +7,15 @@ import {
 } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
-import os, { availableParallelism } from "node:os";
+import { availableParallelism } from "node:os";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../internal/OwnedTempDirectory";
 import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
+import { systemTempOutsideProject } from "../../internal/systemTempOutsideProject";
+import { HostProcessStart } from "./HostProcessStart";
 import { ResidentTransformServeHost } from "./ResidentTransformServeHost";
+import type { StartHostProcess } from "./StartHostProcess";
 import { BATCH_ENV } from "./sharedHost/BATCH_ENV";
 import { SidecarEnvironment } from "./sharedHost/SidecarEnvironment";
 
@@ -123,6 +127,9 @@ export namespace ResidentTransformServeHosts {
    * Split one command into the reusable process identity and the request's
    * environment. Generated utility hosts install their manifest from argv.
    *
+   * @param call The generation.
+   * @param platform The system whose spawn rules apply.
+   * @param spawner Environment of the process that would spawn the command.
    * @evidence contracts/common.md#principled-implementation Every process input except the explicit request fields participates in the invocation key.
    * @evidence contracts/common.md#clear-and-simple-design The same preparation returns the key and both environment layers to the dispatcher.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only generated utility commands omit the duplicated manifest. An unidentifiable executable falls back to one-shot dispatch.
@@ -132,19 +139,23 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/performance.md#reuse-equivalent-work Request-local fields can vary without forcing another equivalent compiler process.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the returned strings and copied environment. No process starts during preparation.
    */
-  export function prepare(call: ICall) {
+  export function prepare(
+    call: ICall,
+    platform: NodeJS.Platform = process.platform,
+    spawner: NodeJS.ProcessEnv = process.env,
+  ) {
     const identity =
       call.binaryIdentity ?? runtimeExecutableIdentity(call.binary);
     if (identity === undefined) return undefined;
     const env: NodeJS.ProcessEnv = { ...call.env };
     SidecarEnvironment.write(env, POOL, undefined);
-    if (process.platform === "win32")
+    if (platform === "win32")
       // The one-shot spawn would receive these from this process when its
       // environment omits them; name them so the host and each request see
       // the same values. This thread's environment is the process's own.
       for (const name of WINDOWS_SPAWN_INHERITED)
         if (SidecarEnvironment.read(env, name) === undefined)
-          SidecarEnvironment.write(env, name, process.env[name]);
+          SidecarEnvironment.write(env, name, spawner[name]);
     const environment: Record<string, string | null> = {};
     if (call.linkedProjects)
       SidecarEnvironment.write(env, "TTSC_LINKED_PLUGINS_JSON", undefined);
@@ -157,7 +168,7 @@ export namespace ResidentTransformServeHosts {
     SidecarEnvironment.write(env, BATCH_ENV, undefined);
     try {
       return {
-        key: invocationKey(call.binary, identity, call.cwd, env),
+        key: invocationKey(call.binary, identity, call.cwd, env, platform),
         env,
         environment,
       };
@@ -169,6 +180,10 @@ export namespace ResidentTransformServeHosts {
    * Answer one generation from a resident host, or resolve `undefined` for the
    * caller to run the one-shot command.
    *
+   * @param call The generation.
+   * @param start Starts a host this process owns.
+   * @param pool Address of the session that owns the hosts, when it is another
+   *   process. One that cannot answer leaves the generation to this process.
    * @evidence contracts/common.md#principled-implementation A host is selected only by the invocation key; a busy, dead or unstartable host yields to the one-shot command.
    * @evidence contracts/common.md#clear-and-simple-design Selection, the run and retirement scheduling follow in one function.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure to start or to answer never fabricates an answer.
@@ -180,20 +195,28 @@ export namespace ResidentTransformServeHosts {
    */
   export async function run(
     call: ICall,
+    start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
+    pool: string | undefined = foreignPool(),
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
-    const channel = process.env[POOL];
-    if (channel !== undefined && channel !== owner?.channel) {
+    if (pool !== undefined) {
       try {
-        return await requestOwner(channel, call);
+        return await requestOwner(pool, call);
       } catch {
         // An unavailable session owner leaves the normal local path intact.
       }
     }
-    return runLocal(call);
+    return runLocal(call, start);
+  }
+
+  /** The pool this process was given, unless it is the one it opened. */
+  function foreignPool(): string | undefined {
+    const channel = process.env[POOL];
+    return channel === owner?.channel ? undefined : channel;
   }
 
   async function runLocal(
     call: ICall,
+    start: StartHostProcess,
   ): Promise<ResidentTransformServeHost.IAnswer | undefined> {
     const prepared = prepare(call);
     if (!prepared) return undefined;
@@ -208,11 +231,10 @@ export namespace ResidentTransformServeHosts {
       if (!admit()) return undefined;
       let host: ResidentTransformServeHost;
       try {
-        host = new ResidentTransformServeHost({
-          binary: call.binary,
-          cwd: call.cwd,
-          env,
-        });
+        host = new ResidentTransformServeHost(
+          { binary: call.binary, cwd: call.cwd, env },
+          start,
+        );
       } catch {
         return undefined;
       }
@@ -392,6 +414,7 @@ export namespace ResidentTransformServeHosts {
     identity: string,
     cwd: string,
     env: NodeJS.ProcessEnv,
+    platform: NodeJS.Platform,
   ): string {
     return JSON.stringify([
       path.resolve(binary),
@@ -400,7 +423,7 @@ export namespace ResidentTransformServeHosts {
       Object.entries(env)
         .filter((entry): entry is [string, string] => entry[1] !== undefined)
         .map(([name, value]): [string, string] => [
-          process.platform === "win32" ? name.toUpperCase() : name,
+          platform === "win32" ? name.toUpperCase() : name,
           value,
         ])
         .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
@@ -472,9 +495,11 @@ export namespace ResidentTransformServeHosts {
   /**
    * Where the Unix socket goes: below `directory`, or, when that path is longer
    * than a socket path may be, as below a deep macOS temporary directory, in a
-   * private directory this process makes below the system temporary directory
-   * or `/tmp`. `mkdtemp` creates that directory for this user alone, as the
-   * supplied directory is.
+   * private directory this process makes below a system temporary directory
+   * outside every project (`systemTempOutsideProject`). `mkdtemp` creates that
+   * directory for this user alone, as the supplied directory is. It names this
+   * process, so a later one collects what a killed session owner left
+   * (`OwnedTempDirectory`).
    */
   function socketAddress(
     directory: string,
@@ -483,16 +508,26 @@ export namespace ResidentTransformServeHosts {
     const preferred = path.join(directory, id);
     if (Buffer.byteLength(preferred) <= SOCKET_PATH_LIMIT)
       return { address: preferred, scratch: undefined };
-    for (const base of new Set([os.tmpdir(), "/tmp"])) {
-      const prefix = path.join(base, "ttsc-pool-");
-      // mkdtemp appends six characters.
+    const cwd = process.cwd();
+    // The session serves several projects and names none of them.
+    for (const { directory: base } of systemTempOutsideProject.systemCandidates(
+      path.parse(cwd).root,
+      systemTempOutsideProject.invocationRoot(cwd),
+    )) {
+      const prefix = "ttsc-pool-";
+      // The shortest name the directory can get rules out a base for nothing.
       if (
-        Buffer.byteLength(path.join(prefix + "XXXXXX", id)) > SOCKET_PATH_LIMIT
+        Buffer.byteLength(path.join(base, `${prefix}XXXXXX`, id)) >
+        SOCKET_PATH_LIMIT
       )
         continue;
       try {
-        const scratch = fs.mkdtempSync(prefix);
-        return { address: path.join(scratch, id), scratch };
+        // The name also holds the owner.
+        const scratch = OwnedTempDirectory.create(prefix, base);
+        const address = path.join(scratch, id);
+        if (Buffer.byteLength(address) <= SOCKET_PATH_LIMIT)
+          return { address, scratch };
+        removeScratch(scratch);
       } catch {
         // Try the next base.
       }
@@ -508,12 +543,15 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/common.md#clear-and-simple-design One connection carries one request and one answer. Busy hosts decline through the existing registry.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The session shares live hosts only. Each request retains its compiler identity, generation certificate and environment.
    * @evidence contracts/common.md#meaningful-documentation The caller opens the session before starting its pool of workers.
-   * @evidence contracts/portability.md#os-neutral-implementation Windows uses a named pipe. Unix uses a short socket name below the caller's private directory, or below a private directory made under the system temporary directory or /tmp when that path exceeds the socket path limit, as below a deep macOS temporary directory; disposal and exit remove that directory.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows uses a named pipe. Unix uses a short socket name below the caller's private directory, or, when that path exceeds the socket path limit, below a private directory made under a system temporary directory outside every project; without one no session opens. Disposal and exit remove that directory.
    * @evidence contracts/performance.md#efficient-algorithms One framed request and answer cost linear work in their encoded bytes. The host registry still bounds admission.
    * @evidence contracts/performance.md#reuse-equivalent-work Repeated initialization keeps the inherited session and each worker reaches the same compiler registry.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The listener and accepted sockets are unreferenced. Exit and disposal close the listener and each connection ends after one exchange.
    */
-  export function openPool(directory: string): void {
+  export function openPool(
+    directory: string,
+    start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
+  ): void {
     if (process.env[POOL] !== undefined || owner !== undefined) return;
     const id = randomBytes(9).toString("base64url");
     const placed =
@@ -530,7 +568,7 @@ export namespace ResidentTransformServeHosts {
     const server = net.createServer((socket) => {
       socket.unref();
       socket.on("error", () => socket.destroy());
-      void serve(socket, key).catch(() => socket.destroy());
+      void serve(socket, key, start).catch(() => socket.destroy());
     });
     server.on("error", () => {
       if (owner?.server === server) clearOwner();
@@ -636,11 +674,15 @@ export namespace ResidentTransformServeHosts {
     return JSON.parse(Buffer.concat([data, cipher.final()]).toString("utf8"));
   }
 
-  async function serve(socket: net.Socket, key: Buffer): Promise<void> {
+  async function serve(
+    socket: net.Socket,
+    key: Buffer,
+    start: StartHostProcess,
+  ): Promise<void> {
     const challenge = randomBytes(32);
     socket.write(challenge);
     const call = (await decode(socket, key, challenge)) as ICall;
-    const result = await runLocal(call);
+    const result = await runLocal(call, start);
     socket.end(
       encode(
         key,

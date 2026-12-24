@@ -128,14 +128,14 @@ export function assertRuntimeCleanupEligibility(
         observation.owner.hostname.toLowerCase(),
         expected.hostname.toLowerCase(),
       );
-      // ESRCH, a Linux /proc read the collection raced (ENOENT), or a last-thread zombie (/proc state Z or X).
+      // ESRCH, a Linux /proc read the collection raced (ENOENT), a last-thread zombie (/proc state Z or X), or a later process with the same pid.
       if (observation.result === "absent")
         assert.ok(
           observation.errorCode === "ESRCH" ||
             (observation.errorCode === "ENOENT" &&
               process.platform === "linux") ||
             (observation.errorCode === undefined &&
-              (observation.state === "Z" || observation.state === "X")),
+              ["Z", "X", "reused"].includes(observation.state)),
           JSON.stringify(observation),
         );
       else {

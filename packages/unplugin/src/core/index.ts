@@ -26,9 +26,11 @@ export { collectProjectInputHashes } from "./transform/project/collectProjectInp
 export { collectProjectInputHashSnapshot } from "./transform/project/collectProjectInputHashSnapshot";
 export { isProjectWalkPath } from "./transform/project/isProjectWalkPath";
 export type { TtscProjectInputHashSnapshot } from "./transform/project/TtscProjectInputHashSnapshot";
+export { walkProjectInputs } from "./transform/project/walkProjectInputs";
 export { transformTtsc } from "./transform/transformTtsc";
 export { compilerEnvironmentIdentity } from "./transform/tsconfig/compilerEnvironmentIdentity";
 export { resolveCompilerEnvironment } from "./transform/tsconfig/resolveCompilerEnvironment";
+export { ProcessOwner } from "./transform/utils/ProcessOwner";
 export { createWatchInputObservation } from "./transform/watch/captureWatchInputBaselines";
 export { captureWatchInputBaseline } from "./transform/watch/captureWatchInputBaseline";
 export { captureWatchInputFileBaseline } from "./transform/watch/captureWatchInputFileBaseline";
@@ -45,11 +47,15 @@ export { openTtscTransformSession } from "./transform/session/openTtscTransformS
 export { readTtscTransformSession } from "./transform/session/readTtscTransformSession";
 export { shareTtscTransformCache } from "./transform/session/shareTtscTransformCache";
 export { watchInputEvidenceMatchesBaseline } from "./transform/watch/watchInputEvidenceMatchesBaseline";
+export { WatchInputWitnesses } from "./transform/watch/WatchInputWitnesses";
 export type { ITsconfigSourceSnapshotEntry } from "./tsconfig/ITsconfigSourceSnapshotEntry";
 export type { ITtscProjectMembershipPolicy } from "./tsconfig/ITtscProjectMembershipPolicy";
 export { mergeMembershipPolicyOverlay } from "./tsconfig/mergeMembershipPolicyOverlay";
 export { readProjectMembershipPolicy } from "./tsconfig/readProjectMembershipPolicy";
+export { readProjectSelectionEntry } from "./tsconfig/readProjectSelectionEntry";
+export { readTsconfigReferences } from "./tsconfig/readTsconfigReferences";
 export { readTsconfigSourceSnapshot } from "./tsconfig/readTsconfigSourceSnapshot";
 export { searchedReferencedProjects } from "./tsconfig/searchedReferencedProjects";
 export { selectReferencedProject } from "./tsconfig/selectReferencedProject";
+export { TsconfigReadTransaction } from "./tsconfig/TsconfigReadTransaction";
 export { unplugin, unplugin as default } from "./unplugin";

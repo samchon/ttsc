@@ -12,7 +12,7 @@ import (
 // A live missing-file query contrasts with a nil receiver and location-less Diagnostic.
 //
 // 1. Load a real Program and request a missing SourceFile.
-// 2. Call Diagnostics on a nil Program.
+// 2. Call Diagnostics and ApplyLinkedPlugins on a nil Program.
 // 3. Assert Diagnostic.String keeps the file-only fallback form.
 //
 // @evidence contracts/testing.md#behavioral-verification Program facade returns nil for a missing file, one nil-program diagnostic, and the file-only string form.
@@ -22,7 +22,7 @@ import (
 func TestDriverProgramFacadeReturnsSafeEmptyValues(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "module": "commonjs", "target": "es2020" },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020" },
   "files": ["index.ts"]
 }
 `)
@@ -44,6 +44,9 @@ func TestDriverProgramFacadeReturnsSafeEmptyValues(t *testing.T) {
   nilDiags := nilProgram.Diagnostics()
   if len(nilDiags) != 1 || !strings.Contains(nilDiags[0].Message, "nil program") {
     t.Fatalf("nil diagnostics mismatch: %#v", nilDiags)
+  }
+  if err := nilProgram.ApplyLinkedPlugins(); err != nil {
+    t.Fatalf("a nil Program has no plugin to apply: %v", err)
   }
   plain := driver.Diagnostic{File: "index.ts", Message: "plain"}.String()
   if plain != "index.ts: plain" {

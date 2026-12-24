@@ -21,9 +21,10 @@ import (
 // The rule fires when:
 //   - the class member is a `get` accessor,
 //   - its body is a block containing a single `return <literal>;`,
-//   - the literal is a string, number, boolean, `null`, a template
+//   - the literal is a string, number, bigint, boolean, `null`, a template
 //     literal with no substitutions, or a unary-minus prefix on a
 //     numeric literal,
+//   - the member has no `override`, because a field cannot override an accessor,
 //   - the class has no `set` accessor for the same member name.
 type classLiteralPropertyStyle struct{}
 
@@ -40,7 +41,8 @@ func (classLiteralPropertyStyle) Check(ctx *Context, node *shimast.Node) {
     return
   }
   accessor := node.AsGetAccessorDeclaration()
-  if accessor == nil || accessor.Body == nil || accessor.Body.Kind != shimast.KindBlock {
+  if accessor == nil || accessor.Body == nil || accessor.Body.Kind != shimast.KindBlock ||
+    hasModifier(node, shimast.KindOverrideKeyword) {
     return
   }
   statements := accessor.Body.Statements()
@@ -58,27 +60,34 @@ func (classLiteralPropertyStyle) Check(ctx *Context, node *shimast.Node) {
   if !isClassLiteralPropertyValue(retStmt.Expression) {
     return
   }
-  name := classMemberName(node)
-  if name == "" {
+  if classHasSetterFor(ctx.File, parent, classLiteralMemberKey(ctx.File, node)) {
     return
   }
-  if classHasSetterFor(parent, name) {
-    return
+  ctx.Report(node, "Literal-returning getter `"+nodeText(ctx.File, node.Name())+"` should be a `readonly` field instead.")
+}
+
+// classLiteralMemberKey names a member for the comparison with the setters of
+// its class. A computed name without a static key stands as its source text.
+func classLiteralMemberKey(file *shimast.SourceFile, member *shimast.Node) string {
+  if key, known := staticPropertyName(member.Name()); known {
+    return key
   }
-  ctx.Report(node, "Literal-returning getter `"+name+"` should be a `readonly` field instead.")
+  return nodeText(file, member.Name())
 }
 
 // isClassLiteralPropertyValue reports whether the expression is one of
 // the literal shapes the rule accepts: a plain literal, a template
 // literal without substitutions, or a unary-minus prefix on a numeric
-// literal.
+// literal. Parentheses around it do not change the value.
 func isClassLiteralPropertyValue(expr *shimast.Node) bool {
+  expr = stripParens(expr)
   if expr == nil {
     return false
   }
   switch expr.Kind {
   case shimast.KindStringLiteral,
     shimast.KindNumericLiteral,
+    shimast.KindBigIntLiteral,
     shimast.KindTrueKeyword,
     shimast.KindFalseKeyword,
     shimast.KindNullKeyword,
@@ -89,21 +98,21 @@ func isClassLiteralPropertyValue(expr *shimast.Node) bool {
     if prefix == nil || prefix.Operator != shimast.KindMinusToken || prefix.Operand == nil {
       return false
     }
-    return prefix.Operand.Kind == shimast.KindNumericLiteral
+    return stripParens(prefix.Operand).Kind == shimast.KindNumericLiteral
   }
   return false
 }
 
 // classHasSetterFor reports whether the class contains a `set`
-// accessor whose name matches `name`. A getter paired with a setter
+// accessor whose key is `name`. A getter paired with a setter
 // is left alone because the field form cannot reproduce the setter's
 // side effects.
-func classHasSetterFor(class *shimast.Node, name string) bool {
+func classHasSetterFor(file *shimast.SourceFile, class *shimast.Node, name string) bool {
   for _, member := range classMembers(class) {
     if member == nil || member.Kind != shimast.KindSetAccessor {
       continue
     }
-    if classMemberName(member) == name {
+    if classLiteralMemberKey(file, member) == name {
       return true
     }
   }

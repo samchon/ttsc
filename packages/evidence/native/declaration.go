@@ -37,12 +37,10 @@ func commentHidingTag(comment string) string {
     if region.fence {
       continue
     }
-    line := region.text
     for _, tag := range hiddenDeclarationTags {
-      if line != tag && !strings.HasPrefix(line, tag+" ") {
-        continue
+      if _, opened := afterTag(region.text, tag); opened {
+        return tag
       }
-      return tag
     }
   }
   return ""
@@ -232,6 +230,16 @@ func (pending *pendingAnnotation) split() (string, string) {
   return target, strings.TrimSpace(strings.Join(append([]string{remainder}, pending.lines...), "\n"))
 }
 
+// afterTag returns what follows a tag that opens a line. The tag ends at the
+// end of the line, at a space or at a tab, so a longer name is another tag.
+func afterTag(line string, tag string) (string, bool) {
+  remainder, opened := strings.CutPrefix(line, tag)
+  if !opened || remainder != "" && remainder[0] != ' ' && remainder[0] != '\t' {
+    return "", false
+  }
+  return strings.TrimSpace(remainder), true
+}
+
 func declarationLine(line string) (tagKind, string, bool) {
   for _, candidate := range []struct {
     marker string
@@ -241,14 +249,10 @@ func declarationLine(line string) (tagKind, string, bool) {
     {marker: "@evidence", tag: tagEvidence},
     {marker: "@link", tag: tagEvidence},
   } {
-    if !strings.HasPrefix(line, candidate.marker) {
+    body, opened := afterTag(line, candidate.marker)
+    if !opened {
       continue
     }
-    remainder := line[len(candidate.marker):]
-    if remainder != "" && remainder[0] != ' ' && remainder[0] != '\t' {
-      continue
-    }
-    body := strings.TrimSpace(remainder)
     if candidate.marker == "@link" {
       body = fileLinkPrefix + body
     }
@@ -487,14 +491,9 @@ func parseRegionReviews(regions []documentationRegionLine, leadingLines int) []p
 // neither parser can claim the other's tag.
 func reviewLine(line string) (tagKind, string, bool) {
   for _, candidate := range reviewMarkers {
-    if !strings.HasPrefix(line, candidate.marker) {
-      continue
+    if remainder, opened := afterTag(line, candidate.marker); opened {
+      return candidate.tag, remainder, true
     }
-    remainder := line[len(candidate.marker):]
-    if remainder != "" && remainder[0] != ' ' && remainder[0] != '\t' {
-      continue
-    }
-    return candidate.tag, strings.TrimSpace(remainder), true
   }
   return "", "", false
 }

@@ -1,6 +1,6 @@
-// promiseFunctionAsync requires a function whose return type is
-// `Promise<T>` (or a Promise-like thenable) to be declared with the
-// `async` keyword. typescript-eslint:
+// promiseFunctionAsync requires a function whose return type is the
+// global `Promise<T>` to be declared with the `async` keyword.
+// typescript-eslint:
 // https://typescript-eslint.io/rules/promise-function-async/
 //
 // Type-aware. An `async` function wraps a synchronous `throw` into a
@@ -13,14 +13,17 @@
 //   - functions already declared `async` (the contract holds);
 //   - abstract methods and overload signatures (no body to wrap — the
 //     `async` keyword can only be applied to the implementation);
-//   - functions whose declared / inferred return type is not a
-//     Promise (`any` / `unknown` / `never` pass through, matching the
-//     conservative `isPromiseTypedExpression` baseline used by the
-//     surrounding async family).
+//   - functions that declare another return type, such as
+//     `PromiseLike<T>`, `Promise<T> | T` or `Promise<T> | Promise<U>`,
+//     which the compiler rejects on an `async` function;
+//   - functions without a declared type that return no Promise.
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 type promiseFunctionAsync struct{}
@@ -61,7 +64,7 @@ func (promiseFunctionAsync) Check(ctx *Context, node *shimast.Node) {
   if returnType == nil {
     return
   }
-  if !isPromiseTypedExpression(ctx.Checker, returnType) {
+  if !promiseFunctionAsyncApplies(ctx, returnType, node.Type() != nil) {
     return
   }
   startPos := keywordStart(ctx.File, node, "function")
@@ -70,6 +73,27 @@ func (promiseFunctionAsync) Check(ctx *Context, node *shimast.Node) {
     return
   }
   ctx.Report(node, "Function returning a Promise should be declared `async` so synchronous throws surface as a rejected Promise.")
+}
+
+// promiseFunctionAsyncApplies reports whether a function that returns t may
+// become `async`. The compiler accepts no declared return type but the global
+// `Promise` itself there, not even a union of two Promises. Without a
+// declaration one Promise among the results is enough, because `async` wraps
+// the others.
+func promiseFunctionAsyncApplies(ctx *Context, t *shimchecker.Type, declared bool) bool {
+  global := ctx.Checker.GetGlobalSymbol("Promise", shimast.SymbolFlagsType, nil)
+  if global == nil {
+    return false
+  }
+  global = ctx.Checker.GetMergedSymbol(global)
+  isPromise := func(t *shimchecker.Type) bool {
+    symbol := t.Symbol()
+    return symbol != nil && ctx.Checker.GetMergedSymbol(symbol) == global
+  }
+  if declared {
+    return isPromise(t)
+  }
+  return slices.ContainsFunc(promiseUnionParts(t), isPromise)
 }
 
 func init() {

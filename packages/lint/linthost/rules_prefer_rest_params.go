@@ -8,11 +8,15 @@
 //
 // AST-only: each visited function-like that owns its own `arguments`
 // binding (function declaration, function expression, method, accessor,
-// constructor — i.e. NOT an arrow function) is scanned for an
-// `Identifier(arguments)` use inside its body. The walk stops at nested
-// function-like boundaries via the shared `walkFunctionBody` helper.
-// Property names like `obj.arguments` are skipped because they
-// reference an unrelated member; only bare identifier reads count.
+// constructor — i.e. NOT an arrow function) is scanned for every
+// `Identifier(arguments)` use inside its parameters and body that no
+// declaration of the file binds, such as a parameter `arguments`. The walk
+// enters arrow functions, which share the binding, and stops at every
+// function that owns one, after the computed name and the decorators that the
+// code around that function evaluates. Names like `obj.arguments` or `{ arguments: 1 }`
+// are skipped because they reference an unrelated member. So are named
+// members such as `arguments.length`, which a rest parameter does not
+// always replace.
 package linthost
 
 import (
@@ -33,60 +37,43 @@ func (preferRestParams) Visits() []shimast.Kind {
   }
 }
 func (preferRestParams) Check(ctx *Context, node *shimast.Node) {
-  body := preferRestParamsBody(node)
-  if body == nil {
+  if node.Body() == nil {
     return
   }
-  reported := false
-  walkFunctionBody(body, func(child *shimast.Node) {
-    if reported || child == nil {
-      return
+  var find func(*shimast.Node) bool
+  find = func(child *shimast.Node) bool {
+    if child.Kind != shimast.KindArrowFunction && isFunctionLikeKind(child) {
+      forEachOuterPart(child, find)
+      return false
     }
-    if child.Kind != shimast.KindIdentifier {
-      return
+    if identifierText(child) == "arguments" && !preferRestParamsAllows(child) &&
+      lexicalScopesOf(ctx, child).bindingOf(child) == nil {
+      ctx.Report(child, "Use rest parameters (`...args`) instead of `arguments`.")
     }
-    if identifierText(child) != "arguments" {
-      return
-    }
-    // Skip `obj.arguments` — that's an unrelated member access.
-    if parent := child.Parent; parent != nil && parent.Kind == shimast.KindPropertyAccessExpression {
-      if access := parent.AsPropertyAccessExpression(); access != nil && access.Name() == child {
-        return
-      }
-    }
-    reported = true
-    ctx.Report(child, "Use rest parameters (`...args`) instead of `arguments`.")
-  })
+    child.ForEachChild(find)
+    return false
+  }
+  for _, parameter := range node.Parameters() {
+    find(parameter)
+  }
+  find(node.Body())
 }
 
-func preferRestParamsBody(node *shimast.Node) *shimast.Node {
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration:
-    if fn := node.AsFunctionDeclaration(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindFunctionExpression:
-    if fn := node.AsFunctionExpression(); fn != nil {
-      return fn.Body
-    }
-  case shimast.KindMethodDeclaration:
-    if m := node.AsMethodDeclaration(); m != nil {
-      return m.Body
-    }
-  case shimast.KindGetAccessor:
-    if a := node.AsGetAccessorDeclaration(); a != nil {
-      return a.Body
-    }
-  case shimast.KindSetAccessor:
-    if a := node.AsSetAccessorDeclaration(); a != nil {
-      return a.Body
-    }
-  case shimast.KindConstructor:
-    if c := node.AsConstructorDeclaration(); c != nil {
-      return c.Body
+// preferRestParamsAllows reports whether an identifier `arguments` names a
+// member or a declaration, or reads a named member of the arguments object.
+func preferRestParamsAllows(identifier *shimast.Node) bool {
+  parent := identifier.Parent
+  switch parent.Kind {
+  case shimast.KindPropertyAccessExpression:
+    return true
+  case shimast.KindShorthandPropertyAssignment:
+    return false
+  case shimast.KindBindingElement:
+    if parent.AsBindingElement().PropertyName == identifier {
+      return true
     }
   }
-  return nil
+  return parent.Name() == identifier
 }
 
 func init() {

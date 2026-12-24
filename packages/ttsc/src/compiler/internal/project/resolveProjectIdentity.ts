@@ -55,8 +55,7 @@ export function resolveProjectIdentity(
     // directory that contains a `tsconfig.json`. Mirror that: without
     // this branch a forwarded `--tsconfig=sub` would feed the directory
     // path into `readResolvedCompilerOptions`, which calls
-    // `fs.readFileSync` and throws `EISDIR`
-    // (`test_ttsc_dash_p_directory_path_is_accepted` pins it).
+    // `fs.readFileSync` and throws `EISDIR`.
     if (isDirectory(resolved)) {
       const tsconfigInDir = path.join(resolved, "tsconfig.json");
       onInput?.(tsconfigInDir);

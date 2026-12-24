@@ -21,6 +21,14 @@ import (
 // expression, not a bare `??`, so the next pass leaves it alone.
 type formatTernaryNullishParens struct{ optionsRule }
 
+// formatTernaryNullishParensOptions holds the effective `semi` setting, which
+// decides how a statement may begin with a parenthesis.
+type formatTernaryNullishParensOptions struct {
+  Semi *bool `json:"semi"`
+}
+
+var formatTernaryNullishParensOptionsCache = newJSONOptionsCache[formatTernaryNullishParensOptions](nil)
+
 func (formatTernaryNullishParens) Name() string   { return "format/ternary-nullish-parens" }
 func (formatTernaryNullishParens) IsFormat() bool { return true }
 
@@ -36,6 +44,7 @@ func (formatTernaryNullishParens) Check(ctx *Context, node *shimast.Node) {
   if cond == nil {
     return
   }
+  opts, _ := formatTernaryNullishParensOptionsCache.getForContext(ctx)
   src := ctx.File.Text()
   var edits []TextEdit
   for _, operand := range []*shimast.Node{cond.Condition, cond.WhenTrue, cond.WhenFalse} {
@@ -47,7 +56,13 @@ func (formatTernaryNullishParens) Check(ctx *Context, node *shimast.Node) {
     if start < 0 || end < start || end > len(src) {
       continue
     }
-    edits = append(edits, TextEdit{Pos: start, End: end, Text: "(" + src[start:end] + ")"})
+    open := "("
+    if operand == cond.Condition {
+      open = leadingParenthesis(src, node, start, opts.Semi == nil || *opts.Semi)
+    }
+    if open != "" {
+      edits = append(edits, TextEdit{Pos: start, End: end, Text: open + src[start:end] + ")"})
+    }
   }
   if len(edits) == 0 {
     return

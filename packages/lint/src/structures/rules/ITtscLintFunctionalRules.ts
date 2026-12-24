@@ -43,7 +43,11 @@ export interface ITtscLintFunctionalRules {
 
   /**
    * Reject property assignment (`obj.x = ...`), element assignment (`arr[0] =
-   * ...`), and collection mutation methods. Configurable ignore patterns and
+   * ...`), collection mutation methods, and `Object.assign`,
+   * `Object.defineProperty`, `Object.defineProperties` and
+   * `Object.setPrototypeOf` of an existing object. A method called on an array,
+   * map or set created in the same expression, such as `[...a].sort()`, changes
+   * no existing value and is allowed. Configurable ignore patterns and
    * `ignoreMapsAndSets` allow selected code or collection-style method names
    * without resolving their receivers to Map/Set bindings; constructor
    * initialization has no dedicated allowance.
@@ -77,8 +81,8 @@ export interface ITtscLintFunctionalRules {
   "functional/no-conditional-statements"?: TtscLintRuleOptionsSetting<ITtscLintFunctionalNoConditionalStatementsRuleOptions>;
 
   /**
-   * Reject expression statements except source text beginning with a quoted
-   * `use ` directive. The native check does not classify expression purity.
+   * Reject expression statements except `yield` and directives such as `"use
+   * strict"`. The native check does not classify expression purity.
    *
    * @reference https://github.com/eslint-functional/eslint-plugin-functional/blob/main/docs/rules/no-expression-statements.md
    */
@@ -102,8 +106,10 @@ export interface ITtscLintFunctionalRules {
   "functional/no-loop-statements"?: TtscLintRuleOptionsSetting<ITtscLintFunctionalEmptyRuleOptions>;
 
   /**
-   * Reject interfaces and type literals that mix property, method, call, and
-   * index member kinds; mixed shapes make composition harder.
+   * Reject interfaces and type literals that mix functions with other members;
+   * mixed shapes make composition harder. Methods, call and construct
+   * signatures, and properties written with a function type are functions. A
+   * property whose type is a name is not, even if the name stands for one.
    *
    * @reference https://github.com/eslint-functional/eslint-plugin-functional/blob/main/docs/rules/no-mixed-types.md
    */
@@ -118,8 +124,8 @@ export interface ITtscLintFunctionalRules {
   "functional/no-promise-reject"?: TtscLintRuleOptionsSetting<ITtscLintFunctionalEmptyRuleOptions>;
 
   /**
-   * Reject void returns and functions whose declared return type is `void`;
-   * functions should always return a value.
+   * Reject void returns, and functions, signatures and function types whose
+   * declared return type is `void`; functions should always return a value.
    *
    * @reference https://github.com/eslint-functional/eslint-plugin-functional/blob/main/docs/rules/no-return-void.md
    */
@@ -171,8 +177,9 @@ export interface ITtscLintFunctionalRules {
   "functional/prefer-property-signatures"?: TtscLintRuleOptionsSetting<ITtscLintFunctionalEmptyRuleOptions>;
 
   /**
-   * Prefer `readonly` array, tuple, collection, and property types over their
-   * mutable counterparts.
+   * Prefer `readonly` array, tuple, and collection types over their mutable
+   * counterparts, and require `readonly` on properties, class fields, parameter
+   * properties, index signatures and mapped types.
    *
    * @reference https://github.com/eslint-functional/eslint-plugin-functional/blob/main/docs/rules/prefer-readonly-type.md
    */
@@ -180,7 +187,9 @@ export interface ITtscLintFunctionalRules {
 
   /**
    * Reject trivial wrappers such as `x => f(x)` in favor of the tacit form `f`;
-   * reduces noise in functional pipelines.
+   * reduces noise in functional pipelines. Only arrow functions with one
+   * parameter are read. The rule does not see how many parameters `f` takes, so
+   * check that a caller which passes more arguments may pass them to `f`.
    *
    * @reference https://github.com/eslint-functional/eslint-plugin-functional/blob/main/docs/rules/prefer-tacit.md
    */

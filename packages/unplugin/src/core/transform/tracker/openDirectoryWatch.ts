@@ -1,14 +1,14 @@
-import fs from "node:fs";
-
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { openLinuxDirectoryObserver } from "./linux/openLinuxDirectoryObserver";
 import { subscribeLinuxDirectoryWatch } from "./linux/subscribeLinuxDirectoryWatch";
 
 /**
  * Open one directory's change notification through the cache-owned watch seam,
- * falling back to the host's own `fs.watch`. Throws exactly where the
- * underlying watch does, so callers classify a registration failure
- * themselves.
+ * falling back to the Linux watch helper. Throws exactly where the underlying
+ * watch does, so callers classify a registration failure themselves.
+ *
+ * Trackers over the host filesystem of Windows and macOS never come here: they
+ * register with the isolated broker (`usesWatchBroker`).
  *
  * A foreign filesystem platform must supply its own watch capability; native
  * handles cannot prove observations made through another filesystem view.
@@ -27,8 +27,8 @@ import { subscribeLinuxDirectoryWatch } from "./linux/subscribeLinuxDirectoryWat
  * heard.
  *
  * @evidence contracts/common.md#principled-implementation
- *   Injected watch authority takes precedence; native routing selects helper
- *   directory watches or supported host fs.watch without changing caller scope.
+ *   Injected watch authority takes precedence; otherwise the helper watches the
+ *   caller's scope, recursive or not, without changing it.
  * @evidence contracts/common.md#clear-and-simple-design
  *   One opening seam delegates recursive discovery to its owner and returns
  *   only closure and optional readiness, leaving verdicts with callers.
@@ -45,8 +45,7 @@ import { subscribeLinuxDirectoryWatch } from "./linux/subscribeLinuxDirectoryWat
  *   Opening delegates to the supplied backend; helper recursion visits admitted
  *   directories rather than opening per-file watches in excluded trees.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Non-recursive Linux watches share directory subscriptions through their
- *   owning helper; independent native fs.watch handles retain caller ownership.
+ *   Helper watches share directory subscriptions through their owner.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   The returned handle transfers watch ownership to the caller, which must
  *   close it on retirement. Recursive population is bounded by admitted scope.
@@ -70,22 +69,12 @@ export function openDirectoryWatch(
       "A foreign filesystem view requires its own watch capability",
     );
   }
-  if (process.platform !== "darwin" && process.platform !== "win32") {
-    return recursive
-      ? openLinuxDirectoryObserver(
-          directory,
-          admit ?? (() => true),
-          listener,
-          onError,
-        )
-      : subscribeLinuxDirectoryWatch(directory, listener, onError);
-  }
-  const watcher = fs.watch(
-    directory,
-    { persistent: false, recursive },
-    (eventType, filename) =>
-      listener(eventType, filename === null ? null : String(filename)),
-  );
-  watcher.on("error", onError);
-  return { close: () => watcher.close() };
+  return recursive
+    ? openLinuxDirectoryObserver(
+        directory,
+        admit ?? (() => true),
+        listener,
+        onError,
+      )
+    : subscribeLinuxDirectoryWatch(directory, listener, onError);
 }

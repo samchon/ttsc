@@ -7,6 +7,8 @@ import (
   "strings"
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // dumpPathMapper owns the dump path vocabulary for one dump. Every
@@ -49,102 +51,99 @@ func newDumpPathMapper(project string, caseSensitive ...bool) *dumpPathMapper {
   return mapper
 }
 
-// WireProject returns the best-effort canonical base used for every relative
-// wire path emitted by this package.
-// The optional policy is the producing Program's UseCaseSensitiveFileNames;
-// without a producer, paths retain exact spelling rather than guessing from
-// drive, UNC or POSIX syntax. Supply at most one policy value.
+// WirePaths maps the compiler paths of one projection into the portable
+// vocabulary of dumps and graph shards. A resident producer names one file in
+// its provenance, its shards and its node ids, and each resolves the links of
+// that file, so one projection shares one value and resolves it once
+// (samchon/ttsc#2668). The answers hold for that projection: a later one starts
+// anew, since links can move.
 //
-// @evidence contracts/common.md#principled-implementation The shared mapper checks absolute root syntax and policy arity before publishing a best-effort base; missing or unresolved native paths can retain lexical spelling, without physical identity authentication.
-// @evidence contracts/common.md#clear-and-simple-design A narrow adapter delegates all path policy to one mapper constructor.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid roots remain errors rather than receiving a fixture-specific fallback base.
-// @evidence contracts/common.md#meaningful-documentation Native prose identifies the canonical base shared by relative wire paths, with documentation-skill tag spacing.
-// @evidence contracts/portability.md#os-neutral-implementation Host-compatible paths use best-effort EvalSymlinks and ancestor fallback. Supplied compiler case policy controls comparison, not authentication of physical spelling or per-directory filesystem behavior.
-// @evidence contracts/performance.md#efficient-algorithms Work includes project normalization and native EvalSymlinks attempts up the ancestor chain, plus suffix reconstruction and fixed map setup. Path bytes, depth and native resolution work contribute; it is not one native query.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work This single-base adapter owns no repeated mapping consumers; callers projecting many paths retain one mapper.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The call-local mapper owns no historical cache or handle; its temporary native/path storage becomes unreachable while the returned coordinate transfers to the caller.
-func WireProject(project string, caseSensitive ...bool) (string, error) {
-  mapper := newDumpPathMapper(project, caseSensitive...)
-  return mapper.project, mapper.err()
+// @evidence contracts/common.md#principled-implementation All coordinates of a projection pass one mapper, so its alias resolution, cross-root and collision checks span them.
+// @evidence contracts/common.md#clear-and-simple-design The value wraps the dump's own mapper and adds no path rule.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No answer outlives the projection it was made for, so a moved link is never masked by an older answer.
+// @evidence contracts/common.md#meaningful-documentation Native prose states why the value is shared and how long its answers hold.
+// @evidence contracts/portability.md#os-neutral-implementation The mapper resolves native aliases and compares names under the producing Program's case policy.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The type holds state; its operations own the mapping work.
+// @evidence contracts/performance.md#reuse-equivalent-work Each native spelling is resolved once per projection, whoever asks for it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The maps grow with the distinct paths of one projection and are released with it; no native handle is held.
+type WirePaths struct {
+  mapper *dumpPathMapper
 }
 
-// WirePath maps one compiler path into the portable dump vocabulary used
-// by dumps and resident graph shards. Callers that project a complete graph
-// keep one dumpPathMapper so collision detection spans every path; callers
-// shaping a single source/config coordinate use this helper and receive the
-// same filesystem-alias and cross-root behavior.
-// The optional case policy follows WireProject's producer-owned convention.
+// NewWirePaths starts the path vocabulary of one projection of project.
+// The optional policy is the producing Program's UseCaseSensitiveFileNames;
+// without a producer, paths retain exact spelling rather than guessing from
+// drive, UNC or POSIX syntax. Supply at most one policy value. A project root
+// that is not absolute is reported by every operation.
+//
+// @evidence contracts/common.md#principled-implementation The root and the case policy are fixed before any path is mapped.
+// @evidence contracts/common.md#clear-and-simple-design The constructor delegates to the dump's mapper.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts An invalid root stays an error of the value instead of a guessed base.
+// @evidence contracts/common.md#meaningful-documentation Native prose states the policy's source and where an invalid root is reported.
+// @evidence contracts/portability.md#os-neutral-implementation The root's native aliases are resolved, and no case policy is guessed from its spelling.
+// @evidence contracts/performance.md#efficient-algorithms One resolution of the root, with its ancestors when it does not exist.
+// @evidence contracts/performance.md#reuse-equivalent-work The resolved root serves every path of the projection.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the returned value; nothing else is retained.
+func NewWirePaths(project string, caseSensitive ...bool) *WirePaths {
+  return &WirePaths{mapper: newDumpPathMapper(project, caseSensitive...)}
+}
+
+// Project returns the best-effort canonical base used for every relative wire
+// path emitted by this package.
+//
+// @evidence contracts/common.md#principled-implementation The shared mapper checks absolute root syntax and policy arity before publishing a best-effort base; missing or unresolved native paths can retain lexical spelling, without physical identity authentication.
+// @evidence contracts/common.md#clear-and-simple-design A narrow adapter reads the base the constructor resolved.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid roots remain errors rather than receiving a fixture-specific fallback base.
+// @evidence contracts/common.md#meaningful-documentation Native prose identifies the canonical base shared by relative wire paths, with documentation-skill tag spacing.
+// @evidence contracts/portability.md#os-neutral-implementation Host-compatible paths are resolved through symlinks and Windows junctions, with ancestor fallback. Supplied compiler case policy controls comparison, not authentication of physical spelling or per-directory filesystem behavior.
+// @evidenceExclude contracts/performance.md#efficient-algorithms The base is a field; the constructor resolved it.
+// @evidence contracts/performance.md#reuse-equivalent-work Every reader receives the one resolution of the constructor.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources It acquires nothing and returns a string.
+func (p *WirePaths) Project() (string, error) {
+  return p.mapper.project, p.mapper.err()
+}
+
+// File maps one compiler path into the portable dump vocabulary used by dumps
+// and resident graph shards. An error of an earlier path of this projection is
+// returned too: a projection with one invalid path has no valid rest.
 //
 // @evidence contracts/common.md#principled-implementation One source/config coordinate uses the complete dump's alias resolution and cross-root checks.
 // @evidence contracts/common.md#clear-and-simple-design The mapper owns all identity policy; this adapter returns one coordinate and its accumulated error.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Paths on another native root fail rather than collapsing to a misleading package tail or guessed relative identity.
-// @evidence contracts/common.md#meaningful-documentation Native prose distinguishes single-coordinate callers from whole-graph collision ownership, following the documentation skill.
+// @evidence contracts/common.md#meaningful-documentation Native prose states why an earlier error is returned again.
 // @evidence contracts/portability.md#os-neutral-implementation Host-compatible paths attempt native alias resolution, falling back to existing ancestors or lexical spelling. Supplied compiler case policy, or exact spelling without it, is not a per-directory case or snapshot proof.
-// @evidence contracts/performance.md#efficient-algorithms Project and selected-path normalization, native ancestor resolution, relative projection and string-key hashing/comparison contribute. Depth and symlink/native work are not bounded by two string lengths alone.
-// @evidence contracts/performance.md#reuse-equivalent-work Within this projection, mapper keys reuse successful normalized/policy-folded raw projections and physical claims. Separate aliases can require new native resolution; wider collision detection requires a shared mapper and stable caller inputs.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The call-local mapper/path maps become unreachable; returned path strings transfer to the caller. No historical cache or native handle is retained by this adapter.
-func WirePath(project, file string, caseSensitive ...bool) (string, error) {
-  mapper := newDumpPathMapper(project, caseSensitive...)
-  wire := mapper.mapPath(file)
-  return wire, mapper.err()
+// @evidence contracts/performance.md#efficient-algorithms Selected-path normalization, native ancestor resolution, relative projection and string-key hashing/comparison contribute. Depth and symlink/native work are not bounded by two string lengths alone.
+// @evidence contracts/performance.md#reuse-equivalent-work Within this projection, mapper keys reuse successful normalized/policy-folded raw projections and physical claims. Separate aliases can require new native resolution.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The value owns the maps this fills; the returned string transfers to the caller.
+func (p *WirePaths) File(file string) (string, error) {
+  wire := p.mapper.mapPath(file)
+  return wire, p.mapper.err()
 }
 
-// WireNodeID maps the filesystem-bearing portions of one internal node ID into
-// the same portable vocabulary as NewDumpFacts. Resident stores use it when a
-// wire-level external reference count must be reconciled with the immutable
-// graph.Node cache, whose keys retain compiler-physical paths.
-// The optional case policy follows WireProject's producer-owned convention.
+// NodeID maps the filesystem-bearing portions of one internal node ID into the
+// same portable vocabulary as NewDumpFacts. Resident stores use it when the
+// wire identity of an endpoint must be reconciled with the immutable graph.Node
+// cache, whose keys retain compiler-physical paths.
 //
 // @evidence contracts/common.md#principled-implementation The parser maps the declaration path and module-name path component, preserving other decoded symbol names and kind strings. It checks grammar separators, not vocabulary or producer authenticity.
-// @evidence contracts/common.md#clear-and-simple-design The single-ID adapter delegates to the batch mapper, sharing its grammar and error semantics.
+// @evidence contracts/common.md#clear-and-simple-design One operation composes the node grammar with the shared path boundary.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Missing separators or empty name/kind suffixes return codec errors, while arbitrary nonempty kind strings are not validated here. No fixture-specific endpoint is substituted.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains native-cache versus wire-store identity reconciliation, with documentation-skill spacing.
 // @evidence contracts/portability.md#os-neutral-implementation The shared best-effort mapper retains native ancestor/lexical fallback limits and supplied case policy; protocol parsing does not authenticate filesystem aliases or freeze a snapshot.
-// @evidence contracts/performance.md#efficient-algorithms ID decoding/re-encoding and map string keys add byte costs to project/path normalization and native ancestor-resolution attempts. Work is independent of graph population, not native depth or symlink traversal.
-// @evidence contracts/performance.md#reuse-equivalent-work It shares the same batch implementation and mapper-local alias cache; no output is reused across unrelated snapshots.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The local batch/mapper storage becomes unreachable and one returned ID string transfers to the caller. No historical cache or native handle is owned; temporary bytes follow ID/path inputs.
-func WireNodeID(project, id string, caseSensitive ...bool) (string, error) {
-  ids, err := WireNodeIDs(project, []string{id}, caseSensitive...)
-  return ids[id], err
-}
-
-// WireNodeIDs maps a set of internal node IDs through one path mapper. Sharing
-// the mapper preserves policy-relative collision detection and reuses each repeated
-// successful raw-path projection within this call, without freezing native aliases.
-// The optional case policy follows WireProject's producer-owned convention.
-//
-// @evidence contracts/common.md#principled-implementation All IDs share detected path-collision checks under supplied case policy and best-effort canonical spelling. Policy-folded or unresolved paths are not independent physical identities, and input stability remains the caller's responsibility.
-// @evidence contracts/common.md#clear-and-simple-design One loop composes the node grammar with the reusable path boundary.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed grammar returns nil/error immediately; cross-root or collision errors are latched and returned after the loop, potentially with an output map. Callers must reject errored projections rather than use partial coordinates.
-// @evidence contracts/common.md#meaningful-documentation Native prose states shared collision detection and generation-local alias resolution, following the documentation skill.
-// @evidence contracts/portability.md#os-neutral-implementation Filesystem-bearing components use protocol slashes and host-compatible best-effort native resolution; supplied compiler case policy is not proof of each directory's physical identity.
-// @evidence contracts/performance.md#efficient-algorithms Aggregate ID decoding/re-encoding, string-key hashing/comparison and project/path projection costs include native ancestor attempts and symlink work. Repeated successful raw keys reuse mapping; distinct aliases can still require separate native queries.
-// @evidence contracts/performance.md#reuse-equivalent-work Repeated successful raw keys reuse results within this call; physical aliases still require their own canonicalization before a shared claim is found. Each invocation creates a new mapper, not a stable filesystem snapshot.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Uncapped raw/physical/wire caches and output strings grow with batch path populations and byte lengths. Local maps become unreachable on return; successful output transfers to the caller, and detected mapping error can accompany an output map. No historical eviction policy or native handle is owned.
-func WireNodeIDs(project string, ids []string, caseSensitive ...bool) (map[string]string, error) {
-  mapper := newDumpPathMapper(project, caseSensitive...)
-  wireIDs := make(map[string]string, len(ids))
-  for _, id := range ids {
-    wire, err := wireNodeID(mapper, id)
-    if err != nil {
-      return nil, err
-    }
-    wireIDs[id] = wire
-  }
-  return wireIDs, mapper.err()
-}
-
-func wireNodeID(mapper *dumpPathMapper, id string) (string, error) {
+// @evidence contracts/performance.md#efficient-algorithms ID decoding/re-encoding and map string keys add byte costs to path normalization and native ancestor-resolution attempts. Work is independent of graph population, not native depth or symlink traversal.
+// @evidence contracts/performance.md#reuse-equivalent-work Ids of one file, and every other coordinate of the projection naming it, share one resolution.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The value owns the maps this fills; the returned string transfers to the caller.
+func (p *WirePaths) NodeID(id string) (string, error) {
   parts, ok := parseNodeID(id)
   if !ok {
     return "", fmt.Errorf("ttscgraph: invalid internal graph node id %q", id)
   }
   name := parts.name
   if parts.kind == NodeModule {
-    name = mapper.mapPath(name)
+    name = p.mapper.mapPath(name)
   }
-  wire := nodeID(mapper.mapPath(parts.path), name, parts.kind)
-  return wire, nil
+  wire := nodeID(p.mapper.mapPath(parts.path), name, parts.kind)
+  return wire, p.mapper.err()
 }
 
 // mapPath returns one portable, slash-normalized coordinate:
@@ -256,8 +255,8 @@ func (m *dumpPathMapper) err() error { return m.mappingErr }
 
 // canonicalDumpPath collapses filesystem aliases for an existing path before
 // it enters the wire-coordinate mapper. TypeScript reports physical source
-// names, while a caller may select the same project through a symlink or a
-// Windows 8.3 spelling; comparing those raw strings would leak a producer-local
+// names, while a caller may select the same project through a symlink, a Windows
+// junction (samchon/ttsc#2719) or a Windows 8.3 spelling; comparing those raw strings would leak a producer-local
 // absolute path into an otherwise portable snapshot.
 //
 // Synthetic paths in mapper unit tests and missing paths retain their lexical
@@ -275,8 +274,8 @@ func canonicalDumpPath(location string) string {
   candidate := filepath.Clean(filepath.FromSlash(normalized))
   suffix := []string{}
   for {
-    physical, err := filepath.EvalSymlinks(candidate)
-    if err == nil {
+    if existing := configevaluations.PhysicalPath(candidate); existing != nil {
+      physical := *existing
       for index := len(suffix) - 1; index >= 0; index-- {
         physical = filepath.Join(physical, suffix[index])
       }

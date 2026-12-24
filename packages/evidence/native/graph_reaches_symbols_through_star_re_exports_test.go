@@ -18,7 +18,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with the shared entry claim over an index `export * from "./questions.js"` (the declaring module is outside the entry glob) and a view citing `{@link api.get}`; assertNoProblems requires an empty list.
  * @evidence contracts/testing.md#independent-expectations The expectation is authored from the population contract: a glob selects modules and the population is what they publish, so `get` belongs to the obligation through the barrel and is nameable by its barrel-relative address.
  * @evidence contracts/testing.md#distinguishing-cases A single star re-export cited by the flat address; a population that held only the barrel's own declarations would find the citation unresolved, and the nested namespace forms are owned by sibling entries.
- * @evidence contracts/testing.md#execution-ownership TestGraphReachesSymbolsThroughStarReExports is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphReachesSymbolsThroughStarReExports is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphReachesSymbolsThroughStarReExports(t *testing.T) {
   assertNoProblems(t, runIndexRule(t, map[string]string{

@@ -23,8 +23,7 @@ import { readPaths } from "../alias/readPaths";
  *
  * @param spell Translation of recognized absolute path fields to the selected
  *   compiler spelling, which can be best-effort lexical fallback. Arbitrary
- *   payload fields are not translated. Identity by default
- *   (samchon/ttsc#1456).
+ *   payload fields are not translated (samchon/ttsc#1456).
  * @evidence contracts/common.md#principled-implementation Known compiler path options, paths targets and plugin descriptor/config-file addresses are anchored to the original config directory before the compiler reads a scratch wrapper; unrecognized payload fields are preserved.
  * @evidence contracts/common.md#clear-and-simple-design A shallow overlay copy separates scalar, list, alias and plugin path boundaries, with existing template and path-specifier helpers owning their grammars.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No unsupported baseUrl or arbitrary plugin-field rewriting compensates for a moved wrapper; only documented path-typed keys are reanchored.
@@ -45,7 +44,7 @@ import { readPaths } from "../alias/readPaths";
 export function normalizeCompilerOptionsForGeneratedTsconfig(
   compilerOptions: Record<string, unknown>,
   tsconfigDir: string,
-  spell: (file: string) => string = (file) => file,
+  spell: (file: string) => string,
 ): Record<string, unknown> {
   const output = { ...compilerOptions };
   // Scalar path fields: resolve each against the original tsconfig directory.

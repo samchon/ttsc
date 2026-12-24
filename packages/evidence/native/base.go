@@ -528,15 +528,11 @@ func describeBaseDirectoryProblem(
 // because `baseDirectoryProblem` returns on it without stat'ing anything, so a
 // walker reaches this refusal for the project root on every platform.
 //
-// A base that is not a link costs one `os.Lstat` per path component plus one
-// for this answer, where resolving the leaf alone cost two. It is paid per call
-// rather than per file, and the call count is the graph's own shape rather than
-// this function's. Markdown captures the first resolution for each base within
-// one Check. Prisma resolves each load, at most twice for a claim base and once
-// for a reference base. TypeScript asks twice those numbers: its gate asks beside the
-// pass that builds its match table and whose governance pass builds one more
-// from the configuration as declared. All of it stays off the loop this feeds,
-// which is every source file of the project.
+// A base that is not a link asks one `os.Lstat` per path component plus one for
+// this answer, per call rather than per file. The populations of a graph call
+// several times for one base and share the ancestors of every base, but the
+// reader of a Check answers a repeated question itself (`checkInputs`), so each
+// component costs the host one `os.Lstat` per Check.
 func resolvedBaseDirectory(base populationBase) (string, bool) {
   from, resolved := resolveLinkedPath(base.Absolute, base.inputs)
   if !resolved {

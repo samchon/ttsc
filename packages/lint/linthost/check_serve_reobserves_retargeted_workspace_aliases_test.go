@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Both targets contain a package manifest. Only the first supplies the imported source. The retargeted reply must neither delegate to the unrelated package nor stop observing the alias.
 // @evidence contracts/testing.md#execution-ownership The Go lint test owns its fixtures and removes the link before the runner removes its temporary directories. It drives the resident state in process without starting a watch daemon.
 func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := realProjectPath(t.TempDir())
   app := filepath.Join(root, "app")
   members := realProjectPath(t.TempDir())
@@ -30,7 +30,7 @@ func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
   alias := filepath.Join(root, "packages", "dep")
   aliasConfig := filepath.Join(alias, "tsconfig.json")
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, packages/*]\n")
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"]},"files":["src/main.ts"]}`)
   for _, directory := range []string{first, other} {
     writeFile(t, filepath.Join(directory, "package.json"), `{"name":"dep"}`)
     writeFile(t, filepath.Join(directory, "tsconfig.json"), `{"files":["src/index.ts"]}`)
@@ -54,7 +54,7 @@ func TestCheckServeReobservesRetargetedWorkspaceAliases(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  state := &residentCheckState{}
+  state := workspaceCheckState()
   defer state.close()
   delegated := state.run(base, false)
   if delegated.Status != 0 || len(delegated.WorkspaceConfigs) != 0 ||

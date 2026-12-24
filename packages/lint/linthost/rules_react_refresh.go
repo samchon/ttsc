@@ -105,20 +105,19 @@ func newReactRefreshScan(ctx *Context, options onlyExportComponentsOptions, requ
 }
 
 func shouldScanReactRefreshFile(fileName string, checkJS bool) bool {
-  lower := strings.ToLower(fileName)
-  if strings.Contains(lower, ".test.") ||
-    strings.Contains(lower, ".spec.") ||
-    strings.Contains(lower, ".cy.") ||
-    strings.Contains(lower, ".stories.") {
+  if strings.Contains(fileName, ".test.") ||
+    strings.Contains(fileName, ".spec.") ||
+    strings.Contains(fileName, ".cy.") ||
+    strings.Contains(fileName, ".stories.") {
     return false
   }
-  return strings.HasSuffix(lower, ".tsx") ||
-    strings.HasSuffix(lower, ".jsx") ||
-    (checkJS && strings.HasSuffix(lower, ".js"))
+  return strings.HasSuffix(fileName, ".tsx") ||
+    strings.HasSuffix(fileName, ".jsx") ||
+    (checkJS && strings.HasSuffix(fileName, ".js"))
 }
 
 func reactRefreshRequiresReactImport(fileName string, checkJS bool) bool {
-  return checkJS && strings.HasSuffix(strings.ToLower(fileName), ".js")
+  return checkJS && strings.HasSuffix(fileName, ".js")
 }
 
 func (s *reactRefreshScan) handleStatement(stmt *shimast.Node) {
@@ -164,6 +163,13 @@ func (s *reactRefreshScan) handleStatement(stmt *shimast.Node) {
     if hasModifier(stmt, shimast.KindExportKeyword) {
       s.hasExports = true
       s.handleClassDeclaration(stmt)
+    }
+
+  case shimast.KindEnumDeclaration:
+    // An enum is a value at runtime, and never a component.
+    if hasModifier(stmt, shimast.KindExportKeyword) && !hasModifier(stmt, shimast.KindDeclareKeyword) {
+      s.hasExports = true
+      s.nonComponentExports = append(s.nonComponentExports, stmt.Name())
     }
   }
 }
@@ -557,11 +563,11 @@ func isCreateContextCall(node *shimast.Node) bool {
   if call == nil {
     return false
   }
-  if identifierText(call.Expression) == "createContext" {
-    return true
+  callee := skipReactRefreshTSWrapper(call.Expression)
+  if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
+    callee = callee.Name()
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  return access != nil && identifierText(access.Name()) == "createContext"
+  return identifierText(callee) == "createContext"
 }
 
 func classHasRenderMethod(node *shimast.Node) bool {

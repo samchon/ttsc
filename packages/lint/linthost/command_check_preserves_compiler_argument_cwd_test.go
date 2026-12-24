@@ -19,10 +19,11 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Inherited paired response, explicit argv and explicit [] suppression, absent payload and same-cwd default distinguish compiler cwd transport from program/rule root. Direct parser assertions supplement actual command delivery rather than claiming to intercept command state.
 // @evidence contracts/testing.md#execution-ownership This maintained Go unit invokes command and in-process upstream parser/Program boundaries against t.TempDir/t.Setenv inputs; no external compiler, native host build, installed consumer or watcher runs.
 func TestCommandCheckPreservesCompilerArgumentCwd(t *testing.T) {
+  runAlone(t)
   root := t.TempDir()
   a, b := filepath.Join(root, "A"), filepath.Join(root, "B")
   for _, dir := range []string{a, b} {
-    writeFile(t, filepath.Join(dir, "base.json"), `{"compilerOptions":{"module":"commonjs","target":"ES2022","rootDir":".","outDir":"configured"}}`)
+    writeFile(t, filepath.Join(dir, "base.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"module":"commonjs","target":"ES2022","rootDir":".","outDir":"configured"}}`)
     writeFile(t, filepath.Join(dir, "tsconfig.json"), `{"extends":"./base.json","files":["main.ts"]}`)
   }
   writeFile(t, filepath.Join(a, "main.ts"), "export const value = 1;\n")

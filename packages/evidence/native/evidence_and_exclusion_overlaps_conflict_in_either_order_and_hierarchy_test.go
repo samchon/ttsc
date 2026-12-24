@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates six source-order and parent/child intent permutations; each must report one conflict, both marker-location fragments, and no missing coverage.
  * @evidence contracts/testing.md#independent-expectations An evidence and exclusion scope sharing selected units contradict one another independently of order or which intent owns the parent.
  * @evidence contracts/testing.md#distinguishing-cases Exact overlap plus both hierarchy directions reject one-sided detection; missing-count zero verifies conflicting acknowledgements still contribute coverage.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceAndExclusionOverlapsConflictInEitherOrderAndHierarchy is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceAndExclusionOverlapsConflictInEitherOrderAndHierarchy is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestEvidenceAndExclusionOverlapsConflictInEitherOrderAndHierarchy(t *testing.T) {
   cases := map[string]string{

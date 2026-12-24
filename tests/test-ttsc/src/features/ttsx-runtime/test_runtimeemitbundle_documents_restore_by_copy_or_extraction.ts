@@ -14,14 +14,15 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  * same bytes back out (samchon/ttsc#1852).
  *
  * 1. Archive outputs with an owner annex and inspect the document.
- * 2. Restore it by copy and read through the run bundle; extract it as files.
- * 3. Refuse what cannot be trusted: a bare artifact, a damaged body, an occupied
- *    destination, and a map reference needing file lookup.
+ * 2. Restore it by copy and read through the run bundle, whose index is read again
+ *    only for another file; extract it as files.
+ * 3. Refuse what cannot be trusted: an absent document, a damaged body, an
+ *    occupied destination, and a map reference needing file lookup.
  * 4. Replace a verified document before restoration and reject both forms.
  *
  * @evidence contracts/testing.md#behavioral-verification The production archive, inspection, copy restore and extraction run over real files; restored bytes are read back through the run bundle and from disk, and a released descriptor lets the run directory be removed.
  * @evidence contracts/testing.md#independent-expectations Authored output texts, a non-UTF-8 byte sequence and the authored annex are the expected bytes; document size is compared with their summed lengths, which a text encoding would exceed.
- * @evidence contracts/testing.md#distinguishing-cases A bundleable document, one whose JavaScript names a map that is not its recorded sibling, a bare run artifact without an annex, a flipped body byte, a replacement with a different record, a missing seed prerequisite and an existing destination file separate both restore forms and each refusal.
+ * @evidence contracts/testing.md#distinguishing-cases A bundleable document, one whose JavaScript names a map that is not its recorded sibling, an absent document, a flipped body byte, a replacement with a different record, a missing seed prerequisite and an existing destination file separate both restore forms and each refusal.
  * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export and calls the maintained owner over an owned temporary tree without a compiler or product host; finally removes the tree.
  */
 export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction(): void {
@@ -40,6 +41,7 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     RuntimeEmitBundle.archive(document, outputs, annex);
     assert.throws(
       () => RuntimeEmitBundle.archive(document, outputs, annex),
+      { code: "EEXIST" },
       "an existing document is never replaced",
     );
 
@@ -60,19 +62,39 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     // Copy: the run owns its bytes after the document is collected.
     const bundled = path.join(root, "bundled");
     fs.mkdirSync(bundled);
-    assert.equal(
-      RuntimeEmitBundle.restore(document, bundled, inspected.names),
-      true,
-    );
-    const run = RuntimeEmitBundle.open(bundled, inspected.annex)!;
+    assert.equal(RuntimeEmitBundle.restore(document, bundled, inspected), true);
+    const run = RuntimeEmitBundle.open(bundled)!;
     assert.equal(run.read(path.join(bundled, "lib", "main.js")), script);
     assert.equal(run.read(path.join(bundled, "lib", "main.js.map")), map);
     assert.equal(run.read(path.join(bundled, "lib", "absent.js")), null);
     assert.equal(fs.existsSync(path.join(bundled, "lib", "main.js")), false);
     assert.throws(
-      () => RuntimeEmitBundle.restore(document, bundled, inspected.names),
+      () => RuntimeEmitBundle.restore(document, bundled, inspected),
+      { code: "EEXIST" },
       "an existing run artifact is never replaced",
     );
+    // A restore verifies its link by the index it was given and reads no other
+    // one (samchon/ttsc#2837). A shorter index shows which of the two serves.
+    const shorter = {
+      ...inspected.index,
+      rows: inspected.index.rows.filter(([name]) => name === "data.bin"),
+    };
+    const own = ["lib/main.js"];
+    for (const [label, index, expected] of [
+      ["same file", shorter, []],
+      ["another file", { ...shorter, ino: shorter.ino + 1n }, own],
+      ["another device", { ...shorter, dev: shorter.dev + 1n }, own],
+      ["another size", { ...shorter, size: shorter.size + 1n }, own],
+    ] as const) {
+      const directory = path.join(root, label);
+      fs.mkdirSync(directory);
+      RuntimeEmitBundle.restore(document, directory, { ...inspected, index });
+      assert.deepEqual(
+        RuntimeEmitBundle.shared(directory)!.outputs(),
+        expected,
+        label,
+      );
+    }
     // A descriptor serves the reads; releasing it frees the directory.
     RuntimeEmitBundle.release();
     fs.rmSync(bundled, { recursive: true });
@@ -106,24 +128,14 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     const occupied: string[] = [];
     assert.throws(
       () => RuntimeEmitBundle.extract(document, extracted, occupied),
+      { code: "EEXIST" },
       "an existing output is never replaced",
     );
     assert.deepEqual(occupied, []);
 
-    // A run artifact carries no annex, so it is not a document.
-    assert.throws(() =>
-      RuntimeEmitBundle.inspect(path.join(extracted, "..", "missing.emit")),
-    );
-    const bare = path.join(root, "bare");
-    fs.mkdirSync(bare);
-    assert.equal(
-      RuntimeEmitBundle.write(bare, [
-        ["main.js", Buffer.from("exports.value = 7;").toString("base64")],
-      ]),
-      true,
-    );
-    assert.throws(() =>
-      RuntimeEmitBundle.inspect(path.join(bare, RuntimeEmitBundle.filename)),
+    assert.throws(
+      () => RuntimeEmitBundle.inspect(path.join(root, "missing.emit")),
+      { code: "ENOENT" },
     );
 
     // A damaged body is never restored as an output.
@@ -133,18 +145,18 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     fs.writeFileSync(damaged, bytes);
     const partial = path.join(root, "partial");
     fs.mkdirSync(partial);
-    assert.throws(() => RuntimeEmitBundle.extract(damaged, partial, []));
+    assert.throws(
+      () => RuntimeEmitBundle.extract(damaged, partial, []),
+      /invalid runtime output bundle body/,
+    );
     assert.equal(fs.existsSync(path.join(partial, "data.bin")), false);
     const copied = path.join(root, "copied");
     fs.mkdirSync(copied);
-    assert.equal(
-      RuntimeEmitBundle.restore(damaged, copied, inspected.names),
-      true,
-    );
     assert.throws(
-      () => RuntimeEmitBundle.open(copied),
-      "opening a copied artifact verifies every body",
+      () => RuntimeEmitBundle.restore(damaged, copied, inspected),
+      /invalid runtime output bundle body/,
     );
+    assert.equal(RuntimeEmitBundle.open(copied), undefined);
 
     // A concurrent publisher can swap in a fully valid bundle after inspection.
     const replacement = path.join(root, "replacement.emit");
@@ -156,14 +168,11 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     fs.renameSync(replacement, document);
     const swapped = path.join(root, "swapped");
     fs.mkdirSync(swapped);
-    assert.equal(
-      RuntimeEmitBundle.restore(document, swapped, inspected.names),
-      true,
-    );
     assert.throws(
-      () => RuntimeEmitBundle.open(swapped, inspected.annex),
+      () => RuntimeEmitBundle.restore(document, swapped, inspected),
       /another record/,
     );
+    assert.equal(RuntimeEmitBundle.open(swapped), undefined);
     const rejected: string[] = [];
     assert.throws(
       () =>

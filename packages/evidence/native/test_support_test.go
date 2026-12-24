@@ -3,9 +3,7 @@ package evidence
 import (
   "encoding/json"
   "errors"
-  "fmt"
   "os"
-  "os/exec"
   "path/filepath"
   "runtime"
   "sort"
@@ -19,6 +17,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 type capturedProjectReporter struct {
@@ -63,50 +62,13 @@ func runGraphHints(
   config string,
 ) ([]rule.Hint, []string) {
   t.Helper()
-  root := t.TempDir()
-  paths := make([]string, 0, len(files))
-  for path := range files {
-    paths = append(paths, path)
-  }
-  sort.Strings(paths)
-  sources := []*shimast.SourceFile{}
-  for _, relative := range paths {
-    content := files[relative]
-    absolute := filepath.Join(root, filepath.FromSlash(relative))
-    if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(absolute, []byte(content), 0o644); err != nil {
-      t.Fatal(err)
-    }
-    if !isTypeScriptTestPath(relative) {
-      continue
-    }
-    kind := shimcore.ScriptKindTS
-    if strings.HasSuffix(strings.ToLower(relative), ".tsx") {
-      kind = shimcore.ScriptKindTSX
-    }
-    sources = append(sources, shimparser.ParseSourceFile(
-      shimast.SourceFileParseOptions{FileName: shimtspath.RootedFilePathFromAbsolute(absolute)},
-      content,
-      kind,
-    ))
-  }
-  reporter := &capturedProjectReporter{}
-  context := rule.NewProjectContext(
-    rule.ProjectIdentity{PhysicalProjectRoot: root},
-    sources,
-    nil,
-    rule.SeverityError,
-    json.RawMessage(config),
-    reporter,
-  )
-  graphRule{}.Check(context)
+  project := newMemoryProject("", files)
+  reporter := project.check(config, rule.SeverityError)
   if reporter.failed || reporter.state == nil {
     return nil, reporter.messages
   }
   hints := graphRule{}.Hints(&rule.HintContext{
-    Identity: rule.ProjectIdentity{PhysicalProjectRoot: root},
+    Identity: project.identity(),
     State:    reporter.state,
     Severity: rule.SeverityError,
     Options:  json.RawMessage(config),
@@ -134,19 +96,26 @@ func targetInserts(hints []rule.Hint) []string {
   return inserts
 }
 
+// runIndexRule drives the graph rule over files that exist in memory only.
 func runIndexRule(
   t *testing.T,
   files map[string]string,
   config string,
 ) []string {
   t.Helper()
-  return runIndexRuleAtRoot(t, t.TempDir(), files, config)
+  return runIndexRuleInMemory(t, files, config, rule.SeverityError).messages
+}
+
+// runIndexRuleInMemory is runIndexRule for a case that judges the severities.
+func runIndexRuleInMemory(t *testing.T, files map[string]string, config string, severity rule.Severity) *capturedProjectReporter {
+  t.Helper()
+  reporter := newMemoryProject("", files).check(config, severity)
+  sort.Strings(reporter.messages)
+  return reporter
 }
 
 // runIndexRuleAtRoot drives the same project-rule path from a caller-owned
-// root. Loader tests use a workspace-local root so the real Node bridge can
-// resolve this package exactly as a consumer does; ordinary cases keep the
-// isolated system temp root above.
+// folder, for a case that links, caches or edits files before the rule runs.
 func runIndexRuleAtRoot(
   t *testing.T,
   root string,
@@ -246,13 +215,21 @@ func (reporter *capturedFileReporter) ReportRangeFix(
 var _ rule.Reporter = &capturedFileReporter{}
 var _ rule.FixReporter = &capturedFileReporter{}
 
+// testSourcePath names a source that exists in memory only. No folder is made
+// for it: every cache tells such sources apart by their parsed tree.
+func testSourcePath(path string) shimtspath.RootedFilePath {
+  return shimtspath.RootedFilePathFromAbsolute(
+    filepath.Join(os.TempDir(), "ttsc-evidence-memory", filepath.FromSlash(path)),
+  )
+}
+
 func parseTestSourceFile(
   t *testing.T,
   path string,
   content string,
 ) *shimast.SourceFile {
   t.Helper()
-  absolute := shimtspath.RootedFilePathFromAbsolute(filepath.Join(t.TempDir(), filepath.FromSlash(path)))
+  absolute := testSourcePath(path)
   kind := shimcore.ScriptKindTS
   if strings.HasSuffix(strings.ToLower(path), ".tsx") {
     kind = shimcore.ScriptKindTSX
@@ -394,7 +371,7 @@ func parseTypeScriptInventory(
   content string,
 ) *artifactInventory {
   t.Helper()
-  absolute := shimtspath.RootedFilePathFromAbsolute(filepath.Join(t.TempDir(), filepath.FromSlash(path)))
+  absolute := testSourcePath(path)
   file := shimparser.ParseSourceFile(
     shimast.SourceFileParseOptions{FileName: absolute},
     content,
@@ -442,18 +419,9 @@ func countProblemsContaining[T string | graphDiagnostic](problems []T, expected 
 const windowsPrivilegeNotHeld = syscall.Errno(1314)
 
 // linkWindowsPopulationDirectory creates a Windows directory junction, which
-// needs no privilege. mklink is a cmd.exe builtin, so a fixed command is fed
-// over stdin and the paths travel as environment values that delayed expansion
-// substitutes after cmd has classified its metacharacters; no path is ever
-// quoted into a command string.
+// needs no privilege.
 func linkWindowsPopulationDirectory(target, link string) error {
-  command := exec.Command("cmd.exe", "/d", "/q", "/v:on")
-  command.Stdin = strings.NewReader("mklink /J \"!TTSC_EVIDENCE_JUNCTION_LINK!\" \"!TTSC_EVIDENCE_JUNCTION_TARGET!\"\r\nexit /b !errorlevel!\r\n")
-  command.Env = append(os.Environ(), "TTSC_EVIDENCE_JUNCTION_LINK="+link, "TTSC_EVIDENCE_JUNCTION_TARGET="+target)
-  if output, err := command.CombinedOutput(); err != nil {
-    return fmt.Errorf("junction fixture failed: %v: %s", err, string(output))
-  }
-  return nil
+  return windowsjunction.Create(link, target)
 }
 
 // linkDirectory creates a directory link fixture: a symbolic link on POSIX and

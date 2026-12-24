@@ -1,15 +1,14 @@
 /**
- * Ask Farm to update the modules that depend on a project record each time the
- * watch bridge moves it (samchon/ttsc#1942).
+ * Ask Farm to update the modules that depend on a file each time the watch
+ * bridge moves it (samchon/ttsc#1942).
  *
- * The record lives where every host keeps it, below the root's
- * `node_modules/.cache/ttsc/unplugin`, and Farm holds it as a watch file of
- * each module that named it. Farm's own watcher cannot report its moves: it
+ * The signals live where every host keeps them, below the root's
+ * `node_modules/.cache/ttsc/unplugin`, and Farm holds each as a watch file of
+ * the modules that named it. Farm's own watcher cannot report their moves: it
  * ignores every path below `node_modules`, and `farm watch` on Farm 2 observes
  * no watch file outside its root either (measured on Farm 1.7.11 and 2.0.1).
- * Farm's public update relates the record to its dependents all the same, so
- * the adapter makes the request Farm's watcher would have made for a changed
- * path:
+ * Farm's public update relates a file to its dependents all the same, so the
+ * adapter makes the request Farm's watcher would have made for a changed path:
  *
  * - A dev server (`configureServer` on Farm 2, `configureDevServer` on Farm 1)
  *   updates through its HMR engine, which also sends the result to the page;
@@ -36,19 +35,23 @@
  * module graph while it waits for that hook; a graph query made from it would
  * wait on the compile in turn. A request therefore leaves the hook first and
  * waits until the compiler is idle (`compiling`, with Farm 2's
- * `waitForCompileFinish`). Moves of one record while it waits are one request,
- * which reads the record as the last move left it.
+ * `waitForCompileFinish`). Moves heard while it waits are one update of all
+ * their files. A file whose modules ran in the compile it waited for is left
+ * out, since updating it again would run them twice (samchon/ttsc#2669).
  *
  * @evidence contracts/common.md#principled-implementation Each request is the one Farm's own watcher makes for a changed path, through the API that mode uses, so Farm's HMR, queueing and resource writing apply unchanged; it is made only once no hook of the compile is on the stack and the compiler is idle.
- * @evidence contracts/common.md#clear-and-simple-design One owner holds the current compiler and server and turns a record move into one request; the bridge only announces moves.
+ * @evidence contracts/common.md#clear-and-simple-design One owner holds the current compiler and server and turns the moves of one wait into one request; the bridge only announces moves.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No Farm watcher, event or private member is touched; only the plugin hooks and update methods Farm publishes are used, and each major receives only the hooks its plugin API defines.
- * @evidence contracts/common.md#meaningful-documentation The comment states why Farm cannot observe the record, which API each mode uses, how the two majors are told apart, how Farm 1's server hook joins the plugin and how failures surface.
- * @evidence contracts/portability.md#os-neutral-implementation The record is handed back in the absolute native spelling the adapter registered it under.
- * @evidence contracts/performance.md#efficient-algorithms One feature check and one asynchronous Farm call per record once the compiler is idle; moves made while it compiles are one request, and Farm 1, which has no readiness promise, is rechecked every 10 ms only while it compiles.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every move is a new change Farm has to apply.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the latest compiler and server are retained, replaced when Farm creates new ones, and the records awaiting an idle compiler, each released as its request is made.
+ * @evidence contracts/common.md#meaningful-documentation The comment states why Farm cannot observe the files, which API each mode uses, how the two majors are told apart, how Farm 1's server hook joins the plugin and how failures surface.
+ * @evidence contracts/portability.md#os-neutral-implementation Each file is handed back in the absolute native spelling the adapter registered it under.
+ * @evidence contracts/performance.md#efficient-algorithms One asynchronous Farm call for all files moved until the compiler is idle; Farm 1, which has no readiness promise, is rechecked every 10 ms only while it compiles.
+ * @evidence contracts/performance.md#reuse-equivalent-work A run the awaited compile already made is not requested again.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the latest compiler and server are retained, replaced when Farm creates new ones, and the files awaiting an idle compiler, released as their request is made.
  */
-export function createFarmRecordUpdates(): {
+export function createFarmRecordUpdates(
+  /** Runs a recheck after a delay; a Node timer if omitted. */
+  timer: (callback: () => void, delay: number) => unknown = setTimeout,
+): {
   /**
    * The Farm plugin hooks that hand over the compiler and the dev server. The
    * compiler hook adds Farm 1's `configureDevServer` to the plugin it is called
@@ -59,28 +62,42 @@ export function createFarmRecordUpdates(): {
     configureServer(server: unknown): void;
   };
 
-  /** Ask Farm to update the modules that watch a moved record. */
-  request(record: string): void;
+  /**
+   * Ask Farm to update the modules that watch a moved file, unless `owed`
+   * answers false once Farm is idle.
+   */
+  request(file: string, owed?: () => boolean): void;
 } {
   let compiler: FarmUpdateCompiler | undefined;
   let server: FarmUpdateServer | undefined;
-  // The records whose request waits for an idle compiler.
-  const waiting = new Set<string>();
+  // The files whose request waits for an idle compiler, with what still owes it.
+  let waiting: Map<string, () => boolean> | undefined;
   const keepServer = (value: unknown): void => {
     server = value as FarmUpdateServer;
   };
-  const dispatch = (record: string, current: FarmUpdateCompiler): void => {
+  const dispatch = (
+    files: readonly string[],
+    current: FarmUpdateCompiler,
+  ): void => {
     const itemShaped = typeof current.waitForCompileFinish === "function";
-    const item = itemShaped ? { path: record, type: "updated" } : record;
+    const itemsOf = (paths: readonly string[]): unknown[] =>
+      itemShaped
+        ? paths.map((path) => ({ path, type: "updated" }))
+        : [...paths];
     let work: Promise<unknown> | undefined;
     try {
-      if (server !== undefined) work = server.hmrEngine?.hmrUpdate(item);
-      else if (current.hasModule(record))
-        work = (
-          itemShaped
-            ? current.update([item], true, false, false)
-            : current.update([item], true)
-        ).then(() => current.writeResourcesToDisk());
+      if (server !== undefined) {
+        if (files.length !== 0)
+          work = server.hmrEngine?.hmrUpdate(itemsOf(files));
+      } else {
+        const held = itemsOf(files.filter((file) => current.hasModule(file)));
+        if (held.length !== 0)
+          work = (
+            itemShaped
+              ? current.update(held, true, false, false)
+              : current.update(held, true)
+          ).then(() => current.writeResourcesToDisk());
+      }
     } catch (error) {
       work = Promise.reject(error);
     }
@@ -95,17 +112,25 @@ export function createFarmRecordUpdates(): {
       },
       configureServer: keepServer,
     },
-    request: (record) => {
+    request: (file, owed = () => true) => {
       const current = compiler;
-      if (current === undefined || waiting.has(record)) return;
-      waiting.add(record);
-      untilIdle(current).then(
-        () => {
-          waiting.delete(record);
-          dispatch(record, compiler ?? current);
-        },
+      if (current === undefined) return;
+      if (waiting !== undefined) {
+        waiting.set(file, owed);
+        return;
+      }
+      waiting = new Map([[file, owed]]);
+      const take = (): string[] => {
+        const files = [...(waiting ?? [])]
+          .filter(([, needed]) => needed())
+          .map(([path]) => path);
+        waiting = undefined;
+        return files;
+      };
+      untilIdle(current, timer).then(
+        () => dispatch(take(), compiler ?? current),
         (error: unknown) => {
-          waiting.delete(record);
+          take();
           report(current, error);
         },
       );
@@ -118,13 +143,16 @@ export function createFarmRecordUpdates(): {
  * compiler is idle: Farm 2 through its readiness promise, Farm 1, which has
  * none, by rechecking its `compiling` flag.
  */
-async function untilIdle(compiler: FarmUpdateCompiler): Promise<void> {
+async function untilIdle(
+  compiler: FarmUpdateCompiler,
+  later: (callback: () => void, delay: number) => unknown,
+): Promise<void> {
   await new Promise((resolve) => setImmediate(resolve));
   while (compiler.compiling === true) {
     if (typeof compiler.waitForCompileFinish === "function")
       await (compiler.waitForCompileFinish as () => Promise<void>)();
     if (compiler.compiling === true)
-      await new Promise((resolve) => setTimeout(resolve, IDLE_RECHECK_MS));
+      await new Promise<void>((resolve) => later(resolve, IDLE_RECHECK_MS));
   }
 }
 

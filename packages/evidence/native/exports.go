@@ -277,10 +277,32 @@ type reachedSymbol struct {
 // Units are the selected obligation set, Reached is everything the traversal
 // saw — which keeps an unselected ancestor addressable as the aggregate scope
 // of the units below it — and Published records where each address is legal.
+//
+// The selector only filters, so references that select the same entries share
+// one traversal and its units.
 func materializeEntryUnits(
   loader *typeScriptLoader,
   entries []string,
   symbols symbolSet,
+) traversedPopulation {
+  key := strings.Join(entries, "\x00")
+  population, known := loader.traversals[key]
+  if !known {
+    population = traverseEntryUnits(loader, entries)
+    loader.traversals[key] = population
+  }
+  for _, unit := range population.Reached {
+    if symbols.contains(unit.Symbol) {
+      population.Units = append(population.Units, unit)
+    }
+  }
+  return population
+}
+
+// traverseEntryUnits is materializeEntryUnits before any unit is selected.
+func traverseEntryUnits(
+  loader *typeScriptLoader,
+  entries []string,
 ) traversedPopulation {
   byID := map[string]*evidenceUnit{}
   order := []string{}
@@ -352,9 +374,6 @@ func materializeEntryUnits(
     // when its own kind is unselected. The selector is the obligation
     // denominator, not the list of targets an author may write.
     population.Reached = append(population.Reached, unit)
-    if symbols.contains(unit.Symbol) {
-      population.Units = append(population.Units, unit)
-    }
   }
   return population
 }

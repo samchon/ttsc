@@ -1,9 +1,11 @@
 package main
 
 import (
+  "bytes"
   "flag"
   "io"
   "slices"
+  "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -16,7 +18,8 @@ import (
 //
 // 1. Parse omitted, enabled, disabled and repeated graph permission flags.
 // 2. Require unchanged inherited tokens followed by the explicit assignment.
-// 3. Reject malformed inherited transport without losing other compiler flags.
+// 3. Reject malformed inherited transport without losing other compiler flags,
+// and end both commands with it.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Go flag parsing and graphCompilerOptions preserve omission, inherited argv/cwd and explicit assignment precedence; malformed inherited JSON returns an error.
 // @evidence contracts/testing.md#independent-expectations Authored token arrays and cwd strings prescribe the exact forwarded values without compiler execution or implementation-derived snapshots.
@@ -64,5 +67,19 @@ func TestCompilerOptionsPreserveInheritedArgumentsAndPermission(t *testing.T) {
   }
   if _, err := graphCompilerOptions(flags, *permission); err == nil {
     t.Fatal("malformed inherited compiler arguments were discarded")
+  }
+
+  priorErr := stderr
+  defer func() { stderr = priorErr }()
+  args := []string{"--cwd", t.TempDir(), "--runExternalCode"}
+  for name, command := range map[string]func() int{
+    "dump":  func() int { return runDump(args, noGit) },
+    "serve": func() int { return runServe(args, strings.NewReader(""), sourceServeHost()) },
+  } {
+    var diagnostics bytes.Buffer
+    stderr = &diagnostics
+    if code := command(); code != 2 || !strings.HasPrefix(diagnostics.String(), "ttscgraph: ") {
+      t.Errorf("%s with malformed inherited arguments exited %d: %s", name, code, diagnostics.String())
+    }
   }
 }

@@ -24,13 +24,13 @@ func TestResidentHeritageUpdateRebuildsChecker(t *testing.T) {
   root := t.TempDir()
   main := filepath.Join(root, "main.ts")
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-    "compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},
+    "compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},
     "files":["main.ts"]
   }`)
   writeFile(t, filepath.Join(root, "string-default.ts"), "export interface Box<T = string> {}\n")
   writeFile(t, filepath.Join(root, "number-default.ts"), "export interface Box<T = number> {}\n")
   writeFile(t, main, "import { Box } from './string-default';\ninterface Result extends Box<string> {}\n")
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
   if err != nil || len(diags) != 0 {
     t.Fatalf("load: err=%v diagnostics=%v", err, diags)
   }
@@ -50,7 +50,7 @@ func TestResidentHeritageUpdateRebuildsChecker(t *testing.T) {
   if !prog.applyChange(main) {
     t.Fatal("same-import edit did not reuse the Program")
   }
-  if prog.checker == nil || prog.checker == before {
+  if prog.checker != nil || prog.ruleChecker() == before {
     t.Fatal("incremental update retained the old checker")
   }
   if findings := prog.runLintCycle(engine); len(findings) != 0 {
@@ -61,7 +61,7 @@ func TestResidentHeritageUpdateRebuildsChecker(t *testing.T) {
   if prog.applyChange(main) {
     t.Fatal("changed import incorrectly reported incremental reuse")
   }
-  if prog.checker == nil || prog.checker == before {
+  if prog.checker != nil || prog.ruleChecker() == before {
     t.Fatal("full reconstruction retained the old checker")
   }
   if findings := prog.runLintCycle(engine); len(findings) != 1 {

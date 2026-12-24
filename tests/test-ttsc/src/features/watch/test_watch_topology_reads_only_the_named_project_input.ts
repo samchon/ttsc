@@ -9,7 +9,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -100,7 +99,7 @@ export async function test_watch_topology_reads_only_the_named_project_input(): 
       reloadFiles: [],
       root,
     });
-    await settleWatchEvents();
+    await topology.whenIdle();
     const reset = (): void => {
       changes.length = 0;
       reads.length = 0;
@@ -110,14 +109,14 @@ export async function test_watch_topology_reads_only_the_named_project_input(): 
     reset();
     fs.writeFileSync(edited, "after, longer\n");
     deliverWatchEvent(recorder.watchers, edited, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual([...new Set(reads)], ["edited.md"], "one file is read");
     assert.deepEqual(reported(), ["edited.md"], "and reported");
 
     // 2. The named, unchanged document.
     reset();
     deliverWatchEvent(recorder.watchers, rewritten, "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       [...new Set(reads)],
       ["rewritten.md"],
@@ -138,7 +137,6 @@ export async function test_watch_topology_reads_only_the_named_project_input(): 
       assert.notEqual(observers.length, 0, "a watcher observes the documents");
       for (const observer of observers)
         observer.listener("change", null as unknown as string);
-      await settleWatchEvents();
       await topology.whenIdle();
     };
     reset();

@@ -2,7 +2,6 @@ package linthost
 
 import (
   "os"
-  "sort"
   "sync"
 )
 
@@ -54,14 +53,9 @@ func lintEnvironmentInputs() map[string]*string {
   if len(lintEnvironment.reads) == 0 {
     return nil
   }
-  names := make([]string, 0, len(lintEnvironment.reads))
-  for name := range lintEnvironment.reads {
-    names = append(names, name)
-  }
-  sort.Strings(names)
-  inputs := make(map[string]*string, len(names))
-  for _, name := range names {
-    if value := lintEnvironment.reads[name]; value != nil {
+  inputs := make(map[string]*string, len(lintEnvironment.reads))
+  for name, value := range lintEnvironment.reads {
+    if value != nil {
       copied := *value
       inputs[name] = &copied
     } else {

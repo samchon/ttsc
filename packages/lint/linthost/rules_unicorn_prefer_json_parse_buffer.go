@@ -5,7 +5,7 @@
 // and reads at least as clearly.
 //
 // AST-only: visit `CallExpression`. Match the outer call where the
-// callee is `JSON.parse` (`PropertyAccess(Identifier("JSON"), parse)`)
+// callee is `JSON.parse` of the built-in `JSON`
 // AND the single argument is itself a `CallExpression` whose callee is
 // `PropertyAccess(_, toString)` taking no arguments — i.e. the
 // syntactic shape `JSON.parse(x.toString())`. The receiver type of
@@ -27,15 +27,7 @@ func (unicornPreferJsonParseBuffer) Check(ctx *Context, node *shimast.Node) {
   if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
     return
   }
-  // Callee must be `JSON.parse`.
-  if call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return
-  }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
-  }
-  if identifierText(access.Expression) != "JSON" || identifierText(access.Name()) != "parse" {
+  if !readsGlobalMember(ctx, call.Expression, "JSON", "parse") {
     return
   }
   // Argument must be `_.toString()` with no arguments.

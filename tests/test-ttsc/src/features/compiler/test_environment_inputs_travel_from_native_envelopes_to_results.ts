@@ -6,6 +6,7 @@ import { parseNativeTransformOutput } from "../../../../../packages/ttsc/src/com
 import { runNativeCheckWithObservations } from "../../../../../packages/ttsc/src/compiler/internal/runNativeCheckWithObservations";
 import { toCompilerTransformation } from "../../../../../packages/ttsc/src/internal/CompilerResultAdapter";
 import type { TtscBuildResult } from "../../../../../packages/ttsc/src/structures/internal/TtscBuildResult";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies recorded plugin environment reads travel from both native wire
@@ -116,18 +117,21 @@ export function test_environment_inputs_travel_from_native_envelopes_to_results(
     "",
   );
   assert.equal(Object.hasOwn(absent, "environmentInputs"), false);
+  const ledger = new TestFailureLedger();
   for (const malformed of [
     ["TTSC_TEST_TRACKED_ENV_MODE"],
     { TTSC_TEST_TRACKED_ENV_MODE: 1 },
     { "": "test" },
   ])
-    assert.throws(
-      () =>
-        parseNativeTransformOutput(
-          JSON.stringify({ ...envelope, environmentInputs: malformed }),
-          "",
-        ),
-      /invalid native environment input/,
-      JSON.stringify(malformed),
+    ledger.row(JSON.stringify(malformed), () =>
+      assert.throws(
+        () =>
+          parseNativeTransformOutput(
+            JSON.stringify({ ...envelope, environmentInputs: malformed }),
+            "",
+          ),
+        /invalid native environment input/,
+      ),
     );
+  ledger.throwIfFailed("malformed environment records");
 }

@@ -10,8 +10,8 @@ import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOpti
 
 /**
  * Format the CLI version banner from the wrapper package and resolved tsc. A
- * failed native version request throws; unreadable wrapper metadata uses
- * 0.0.0.
+ * failed native version request throws with the compiler's own text, or else
+ * with how it ended; unreadable wrapper metadata uses 0.0.0.
  *
  * @evidence contracts/common.md#principled-implementation The selected compiler's version command supplies reported banner text, not a content or ABI identity certificate, while package-local metadata supplies wrapper identity with a documented fallback.
  * @evidence contracts/common.md#clear-and-simple-design Native invocation and wrapper metadata reading have separate failure policies; the private reader owns only the package-relative lookup.
@@ -33,7 +33,10 @@ export function getCompilerVersionText(
   });
   if (res.error || res.status !== 0) {
     throw new Error(
-      "ttsc.version: failed: " + (outputText(res.stderr) || res.error?.message),
+      "ttsc.version: failed: " +
+        (outputText(res.stderr) ||
+          res.error?.message ||
+          `${tsgo.binary} ended with ${res.signal ?? `status ${res.status}`}`),
     );
   }
   return `ttsc ${readOwnPackageVersion()} (${outputText(res.stdout).trim()})`;

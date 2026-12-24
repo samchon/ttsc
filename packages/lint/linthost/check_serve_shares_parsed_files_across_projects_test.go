@@ -43,6 +43,7 @@ import (
 func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   t.Setenv(pluginConfigDirEnv, "")
+  parseOwnLibraries(t)
   root := t.TempDir()
   t.Chdir(root)
   alpha := filepath.Join(root, "alpha")
@@ -58,7 +59,7 @@ func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
     {beta, `"strict":true`, "import { alpha } from \"../../alpha/src/index\";\nexport const beta: number = alpha;\n"},
     {gamma, `"strict":true,"jsx":"react-jsx"`, "import { alpha } from \"../../alpha/src/index\";\nexport const gamma: string = alpha;\n"},
   } {
-    writeFile(t, filepath.Join(project.directory, "tsconfig.json"), `{"compilerOptions":{`+project.options+`,"noEmit":true},"files":["src/index.ts"]}`+"\n")
+    writeFile(t, filepath.Join(project.directory, "tsconfig.json"), `{"compilerOptions":{`+project.options+`,"noEmit":true,"skipDefaultLibCheck":true,"lib":["ES2022"]},"files":["src/index.ts"]}`+"\n")
     writeFile(t, filepath.Join(project.directory, "src", "index.ts"), project.source)
     seedLintRules(t, project.directory, map[string]string{"no-var": "error"})
   }

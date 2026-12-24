@@ -11,6 +11,7 @@ import type { PluginContentIdentities } from "./PluginContentIdentities";
 import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { WitnessedLoadAnswers } from "./WitnessedLoadAnswers";
 import { goToolVariables } from "./goToolVariables";
+import { goToolchainCandidates } from "./goToolchainCandidates";
 import { spawnGoTool } from "./spawnGoTool";
 
 /**
@@ -164,27 +165,28 @@ export namespace GoEnvironmentReading {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work No result is retained.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No resource is acquired.
    */
-  export function hasRelativeFile(env: NodeJS.ProcessEnv): boolean {
-    const file = SidecarEnvironment.read(env, "GOENV");
-    if (file) return file !== "off" && cwdRelative(file);
-    if (process.platform === "win32")
-      return cwdRelative(SidecarEnvironment.read(env, "APPDATA"));
-    if (process.platform === "darwin")
-      return cwdRelative(SidecarEnvironment.read(env, "HOME"));
+  export function hasRelativeFile(
+    env: NodeJS.ProcessEnv,
+    platform: NodeJS.Platform = process.platform,
+  ): boolean {
+    const read = (name: string) =>
+      SidecarEnvironment.read(env, name, platform) || undefined;
+    const relative = (file: string | undefined): boolean => {
+      if (file === undefined) return false;
+      if (platform !== "win32") return !path.posix.isAbsolute(file);
+      // A rooted name without a drive takes the drive of the child's cwd.
+      return (
+        !path.win32.isAbsolute(file) || path.win32.parse(file).root.length === 1
+      );
+    };
+    const file = read("GOENV");
+    if (file !== undefined) return file !== "off" && relative(file);
+    if (platform === "win32") return relative(read("APPDATA"));
     // Go rejects a relative XDG_CONFIG_HOME. A nonempty setting suppresses
     // the HOME fallback regardless of whether the XDG value was valid.
-    return (
-      !SidecarEnvironment.read(env, "XDG_CONFIG_HOME") &&
-      cwdRelative(SidecarEnvironment.read(env, "HOME"))
-    );
-  }
-
-  function cwdRelative(file: string | undefined): boolean {
-    return (
-      !!file &&
-      (!path.isAbsolute(file) ||
-        (process.platform === "win32" && path.parse(file).root.length === 1))
-    );
+    if (platform !== "darwin" && read("XDG_CONFIG_HOME") !== undefined)
+      return false;
+    return relative(read("HOME"));
   }
 
   /**
@@ -419,7 +421,7 @@ export namespace GoEnvironmentReading {
           // A delegated reread can qualify a stable launcher only. Preserve
           // the first witness so its owner can reject a changed toolchain
           // without starting an extra process for this attempt.
-          if (!PluginBuildEnvironmentWitness.holds(witness)) return reading;
+          if (PluginBuildEnvironmentWitness.hasChanged(witness)) return reading;
           delegated = [activeRoot, activeVersion];
           witnessDelegatedToolchain(
             cwd,
@@ -527,7 +529,10 @@ export namespace GoEnvironmentReading {
     projectRoot: string | undefined,
     additionalProjectRoots: readonly string[] | undefined,
   ): boolean {
-    if (witness !== undefined && !PluginBuildEnvironmentWitness.holds(witness))
+    if (
+      witness !== undefined &&
+      PluginBuildEnvironmentWitness.hasChanged(witness)
+    )
       return false;
     let bytes: Buffer | undefined;
     const result = spawnGoTool(goBinary, ["env", "GOROOT"], {
@@ -568,6 +573,12 @@ export namespace GoEnvironmentReading {
    * @param witness Receives the paths the answer depends on.
    * @param identities Optional record store; without it every call runs Go.
    * @param projectRoot Consumer boundary for child output and scratch.
+   * @param additionalProjectRoots Other consumer roots excluded from scratch.
+   * @param currentReadings Receives the native observations a served answer was
+   *   checked with, for the caller's check of the same synchronous step; left
+   *   empty when Go ran.
+   * @param beforeGo Runs right before Go is started, and not at all when the
+   *   record answers; a caller refuses a moved toolchain here.
    * @returns The parsed object, or `undefined` when Go could not answer.
    * @evidence contracts/common.md#principled-implementation A recorded answer is served only under every variable the tool receives and the metadata of every file that selects its toolchain or environment; Go answers whenever either moved.
    * @evidence contracts/common.md#clear-and-simple-design The shared witnessed-answer owner carries the proof; this member only names what Go reads.
@@ -575,7 +586,7 @@ export namespace GoEnvironmentReading {
    * @evidence contracts/common.md#meaningful-documentation Native prose lists each witnessed dependency and why it can change the answer.
    * @evidence contracts/portability.md#os-neutral-implementation The key preserves Go's original cwd spelling and the caller's base for a relative cwd. Native directory identity qualifies the selected ancestry, and Go reports its own GOROOT and GOENV.
    * @evidence contracts/performance.md#efficient-algorithms A hit hashes the variables and observes the physical and possible PWD ancestry, SDK and delegated PATH evidence recorded at the miss. A miss runs up to three JSON settings queries, each with a plain POSIX byte confirmation if the reported root contains the replacement character. It can also add one cold launcher-version query when the root matches the launcher.
-   * @evidence contracts/performance.md#reuse-equivalent-work Equal tool, directory, keys and variables share one Go run across processes while the witness holds.
+   * @evidence contracts/performance.md#reuse-equivalent-work Equal tool, directory, keys and variables share one Go run across processes while the witness holds. A caller's map shares the observations of a served answer within one synchronous step.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Records belong to the answer store's collector; nothing is retained in memory.
    */
   export function recorded(
@@ -587,6 +598,8 @@ export namespace GoEnvironmentReading {
     identities: PluginContentIdentities.Store | undefined,
     projectRoot?: string,
     additionalProjectRoots?: readonly string[],
+    currentReadings?: Map<string, string>,
+    beforeGo?: () => void,
   ): Record<string, unknown> | undefined {
     const identity = [
       2,
@@ -602,12 +615,16 @@ export namespace GoEnvironmentReading {
       identity,
       (value): value is Record<string, unknown> =>
         typeof value === "object" && value !== null && !Array.isArray(value),
+      currentReadings,
     );
     if (kept !== undefined) {
       PluginBuildEnvironmentWitness.join(witness, kept.witness);
       reportRecovery(kept.witness, cwd);
       return kept.value;
     }
+    // Go runs below, so nothing observed before it may answer a later check.
+    currentReadings?.clear();
+    beforeGo?.();
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
     witnessToolchain(goBinary, cwd, env, observed);
     const reading = read(
@@ -688,7 +705,10 @@ export namespace GoEnvironmentReading {
       PluginBuildEnvironmentWitness.join(witness, kept.witness);
       return kept.value;
     }
-    if (witness !== undefined && !PluginBuildEnvironmentWitness.holds(witness))
+    if (
+      witness !== undefined &&
+      PluginBuildEnvironmentWitness.hasChanged(witness)
+    )
       return undefined;
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
     PluginBuildEnvironmentWitness.add(observed, goBinary);
@@ -708,7 +728,7 @@ export namespace GoEnvironmentReading {
     try {
       const value: unknown = JSON.parse(result.stdout)?.GOVERSION;
       if (typeof value !== "string" || value === "") return undefined;
-      if (!PluginBuildEnvironmentWitness.holds(observed)) return undefined;
+      if (PluginBuildEnvironmentWitness.hasChanged(observed)) return undefined;
       localVersions.set(goBinary, { identity, value, witness: observed });
       PluginBuildEnvironmentWitness.join(witness, observed);
       return value;
@@ -822,31 +842,12 @@ export namespace GoEnvironmentReading {
     witness: PluginBuildEnvironmentWitness.Record,
   ): void {
     PluginBuildEnvironmentWitness.add(witness, path.join(root, "go.env"));
+    const windows = process.platform === "win32";
     PluginBuildEnvironmentWitness.add(
       witness,
-      path.join(root, "bin", process.platform === "win32" ? "go.exe" : "go"),
+      path.join(root, "bin", windows ? "go.exe" : "go"),
     );
-    const search = SidecarEnvironment.read(env, "PATH") ?? "";
-    const windows = process.platform === "win32";
-    const directories = windows
-      ? windowsGoSearchDirectories(search)
-      : search.split(path.delimiter);
-    if (
-      windows &&
-      SidecarEnvironment.read(env, "NoDefaultCurrentDirectoryInExePath") ===
-        undefined
-    )
-      directories.unshift(cwd);
-    const extensions = windows
-      ? (SidecarEnvironment.read(env, "PATHEXT") || ".com;.exe;.bat;.cmd")
-          .toLowerCase()
-          .split(";")
-          .filter(Boolean)
-          .map((extension) =>
-            extension.startsWith(".") ? extension : "." + extension,
-          )
-      : [];
-    let searchRoot = cwd;
+    let searchRoot = path.resolve(cwd);
     if (!windows) {
       try {
         searchRoot = fs.realpathSync.native(cwd);
@@ -854,32 +855,11 @@ export namespace GoEnvironmentReading {
         // The actual Go invocation reports an unusable working directory.
       }
     }
-    const observe = (file: string): void => {
+    for (const file of goToolchainCandidates(searchRoot, env, version)) {
       PluginBuildEnvironmentWitness.add(witness, file);
       // Windows compares the link entries themselves for ErrDot.
       if (windows) PluginBuildEnvironmentWitness.addLink(witness, file);
-    };
-    for (const directory of directories) {
-      const candidate = path.resolve(searchRoot, directory, version);
-      observe(candidate);
-      for (const extension of extensions) observe(candidate + extension);
     }
-  }
-
-  /** Go's Windows filepath.SplitList honors and removes double quotes. */
-  function windowsGoSearchDirectories(search: string): string[] {
-    const directories: string[] = [];
-    let directory = "";
-    let quoted = false;
-    for (const character of search) {
-      if (character === '"') quoted = !quoted;
-      else if (character === ";" && !quoted) {
-        if (directory !== "") directories.push(directory);
-        directory = "";
-      } else directory += character;
-    }
-    if (directory !== "") directories.push(directory);
-    return directories;
   }
 
   /** Answer family of {@link recorded} (`WitnessedLoadAnswers`). */

@@ -21,10 +21,10 @@ import (
  * @evidence contracts/testing.md#behavioral-verification swaggerSourcePath resolves the sibling file and preserves absolute spelling.
  * @evidence contracts/testing.md#independent-expectations Independently constructed native contracts/swagger.json path is the expected output.
  * @evidence contracts/testing.md#distinguishing-cases Ascending and absolute sources retain different resolution behavior.
- * @evidence contracts/testing.md#execution-ownership TestSwaggerSourcePathsResolveOutsideTheProject is a selectable native Go unit entry. It calls swaggerSourcePath with path strings under a temp directory; no file is created or read in-process; no consumer, Node process, native build or product host is started.
+ * @evidence contracts/testing.md#execution-ownership TestSwaggerSourcePathsResolveOutsideTheProject is a selectable native Go unit entry. It calls swaggerSourcePath with path strings; no file is created or read; no consumer, Node process, native build or product host is started.
  */
 func TestSwaggerSourcePathsResolveOutsideTheProject(t *testing.T) {
-  workspace := t.TempDir()
+  workspace := newMemoryProject("", nil).root
   root := filepath.Join(workspace, "packages", "backend")
   ascending := swaggerSourcePath(root, "../contracts/swagger.json")
   if want := filepath.Join(workspace, "packages", "contracts", "swagger.json"); ascending != want {

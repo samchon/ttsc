@@ -16,8 +16,9 @@ import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { SourcePluginAdmission } from "./SourcePluginAdmission";
 import { SourcePluginWorkspace } from "./SourcePluginWorkspace";
 import { ensureExecutableGoToolchain } from "./ensureExecutableGoToolchain";
+import { goCommandFailure } from "./goCommandFailure";
 import { goToolchainVariables } from "./goToolchainVariables";
-import { pluginSourceDigest } from "./pluginSourceDigest";
+import { isPathWithin } from "./isPathWithin";
 import { readPluginBuildEnvironment } from "./readPluginBuildEnvironment";
 import { resolveGoCompiler } from "./resolveGoCompiler";
 import { resolvePluginGoModule } from "./resolvePluginGoModule";
@@ -27,7 +28,8 @@ import { spawnGoTool } from "./spawnGoTool";
  * Observe Go-selected packages under the native builder's workspace policy.
  *
  * Metadata does not compile dependencies or certify a later build. A cold build
- * repeats ownership admission in its proven, materialized workspace.
+ * admits its packages from a selection of the same content in its own load, and
+ * otherwise observes them in its proven, materialized workspace.
  *
  * @evidence contracts/common.md#principled-implementation The selected Go tool, effective environment, shared workspace writer and actual copied package inputs determine package names and errors; Go remains the build-constraint and package-validity authority.
  * @evidence contracts/common.md#clear-and-simple-design One namespace separates contextual observation, metadata framing and ownership admission; source-only contributions are observed inside their selected host module.
@@ -35,7 +37,7 @@ import { spawnGoTool } from "./spawnGoTool";
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes metadata selection from compilation and later materialized admission.
  * @evidence contracts/portability.md#os-neutral-implementation Native path/fs operations and the shared Go tool selector preserve environment-name and path identity without blanket case folding; Go itself applies target platform and cgo selection.
  * @evidence contracts/performance.md#efficient-algorithms One list command observes all distinct package entries in each prepared context. Context materialization traverses and copies admitted host/contributor files; workspace setup delegates manifest commands and list skips dependency loading. Framing and JSON parsing process complete output bytes, and retained results scale with selected packages/files.
- * @evidence contracts/performance.md#reuse-equivalent-work Entries are deduplicated within a contextual observation; callers group equivalent module contexts for one load. With a record store, a successful selection is answered across loads and processes under an identity built from the content of everything Go reads, so any source, overlay, contributor, manifest, Go variable or toolchain change observes Go again (#1721); erroneous selections are never recorded. Cold admission uses the already prepared real build workspace.
+ * @evidence contracts/performance.md#reuse-equivalent-work Entries are deduplicated within a contextual observation; callers group equivalent module contexts for one load. With a record store, a successful selection is answered across loads and processes under an identity built from the content of everything Go reads, so any source, overlay, contributor, manifest, Go variable or toolchain change observes Go again (#1721); erroneous selections are never recorded. Within a load a build takes the proven selection of equal content (#2779).
  * @evidence contracts/performance.md#bound-retention-and-release-resources Each metadata scratch has finally-based retirement-aware cleanup, and capture resources belong to spawnGoTool. Unknown native retirement retains scratch under the existing scope; results and complete output remain caller-owned with no independent byte ceiling.
  */
 export namespace NativeSourcePackages {
@@ -66,6 +68,29 @@ export namespace NativeSourcePackages {
 
     /** Go-owned package diagnostic. */
     Error?: { Err: string };
+  }
+
+  /**
+   * One plugin source to observe.
+   *
+   * @evidence contracts/common.md#principled-implementation The source names the package; a module given beside it is the caller's own resolution of the same source.
+   * @evidence contracts/common.md#clear-and-simple-design Both batch selections take one input type.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Without a resolved module the source is resolved here, never assumed to be a root.
+   * @evidence contracts/common.md#meaningful-documentation Each member states its origin.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The resolver keeps native path semantics.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A record type runs no algorithm.
+   * @evidence contracts/performance.md#reuse-equivalent-work A load that resolved its sources lends the result.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the record.
+   */
+  export interface SelectionInput {
+    /** Absolute package directory or `go.mod`. */
+    source: string;
+
+    /** The plugin's name in an error. */
+    label: string;
+
+    /** What `resolvePluginGoModule` found for `source` in this load. */
+    module?: { entry: string; moduleRoot: string };
   }
 
   /**
@@ -103,12 +128,56 @@ export namespace NativeSourcePackages {
     overlays?: readonly string[];
 
     /**
+     * Packages this load selected from proven inputs, by {@link selectionKey}. A
+     * build of the same inputs admits its packages from here instead of running
+     * the same `go list` again (samchon/ttsc#2779).
+     */
+    selections?: Map<string, Package>;
+
+    /**
      * Current native witness observations shared only across one synchronous
      * batch of package selections; never reused across yields or builds. They
      * serve the checks that decide whether a recorded reading or answer
      * replaces a new one; a check that follows a new reading observes again.
+     * `propose` and `ownPackages` open their own batch when it is absent; a
+     * load that runs several selections in one step lends them one.
      */
     currentWitnessReadings?: Map<string, string>;
+  }
+
+  /**
+   * Name one selected package by the content it was selected from.
+   *
+   * One load has one set of Go variables, so what Go reads for a package is its
+   * module, the linked source copied to the entry, if any, and the toolchain
+   * and settings of the workspace. Names, not paths, make the copy a selection
+   * read and the copy a build compiles the same input.
+   *
+   * @param props.module Digest of the owning module.
+   * @param props.entry Package path below the module.
+   * @param props.linked Digest of the source copied to that path.
+   * @param props.environment Environment digest of the generated workspace.
+   * @evidence contracts/common.md#principled-implementation Equal digests of every contributing input give equal selections; a moved input changes the name.
+   * @evidence contracts/common.md#clear-and-simple-design The selection that publishes and the build that looks up share one name.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a path nor a plugin's name stands for content.
+   * @evidence contracts/common.md#meaningful-documentation The comment lists what decides a selection and why paths stay out.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Entries carry Go's own separators.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms One serialization of four short strings.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The load owns the map the name is used in.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function selectionKey(props: {
+    module: string;
+    entry: string;
+    linked: string | null;
+    environment: string;
+  }): string {
+    return JSON.stringify([
+      props.module,
+      props.entry,
+      props.linked,
+      props.environment,
+    ]);
   }
 
   /**
@@ -120,7 +189,7 @@ export namespace NativeSourcePackages {
    * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
    * @evidence contracts/portability.md#os-neutral-implementation Native copy/path and selected tool/environment owners preserve platform identity; contribution target containment is checked.
    * @evidence contracts/performance.md#efficient-algorithms Copies admitted host/contributor bytes and enumerates entries; workspace setup reads manifests and one list command skips dependencies.
-   * @evidence contracts/performance.md#reuse-equivalent-work All entries share one prepared context; optional readers are scoped to one load and the same selected tool/effective environment. A supplied record store answers an equal selection without copying or running Go, under the content identity of the module, contributors, overlays, proposal manifests, toolchain/environment digest, Go variables, entries and command; an answer is recorded only when the copies matched their keyed digests, no package reported an error and the overlays still held their digests after Go ran.
+   * @evidence contracts/performance.md#reuse-equivalent-work All entries share one prepared context; optional readers are scoped to one load and the same selected tool/effective environment. A supplied record store answers an equal selection without copying or running Go, under the content identity of the module, contributors, overlays, proposal manifests, toolchain/environment digest, Go variables, entries and command; an answer is recorded only when the copies matched their keyed digests, no package reported an error and the overlays and proposal manifests still held their digests after Go ran.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally releases owned scratch through retirement authority; unknown native closure defers removal and capture cleanup remains delegated.
    */
   export function inspect(opts: {
@@ -131,6 +200,15 @@ export namespace NativeSourcePackages {
     packages: readonly { entry: string; source?: string; name?: string }[];
     readers?: Map<string, SourcePluginWorkspace.GoModReader>;
     proposal?: boolean;
+
+    /** Module root of `source`, when the caller resolved it already. */
+    moduleRoot?: string;
+
+    /**
+     * Source of the generic host whose root manifests a proposal takes; the
+     * installed utility host by default.
+     */
+    proposalHost?: string;
 
     /**
      * Record store under which an equal selection is answered without Go
@@ -145,7 +223,9 @@ export namespace NativeSourcePackages {
     readings?: SelectionReadings;
   }): Package[] {
     const env = SidecarEnvironment.merge(opts.env ?? process.env);
-    const { moduleRoot } = resolvePluginGoModule(opts.source, opts.pluginName);
+    const moduleRoot =
+      opts.moduleRoot ??
+      resolvePluginGoModule(opts.source, opts.pluginName).moduleRoot;
     const compiler = resolveGoCompiler(env);
     const launcherWitness: PluginBuildEnvironmentWitness.Record = new Map();
     const goBinary = GoToolResolution.resolveGoToolForBuild(
@@ -158,6 +238,13 @@ export namespace NativeSourcePackages {
     if (path.isAbsolute(goBinary))
       PluginBuildEnvironmentWitness.add(launcherWitness, goBinary);
     GoEnvironmentReading.reportRecovery(launcherWitness, moduleRoot);
+    const hostModule =
+      opts.proposal === true
+        ? resolvePluginGoModule(
+            opts.proposalHost ?? genericHostSource(),
+            opts.pluginName,
+          ).moduleRoot
+        : undefined;
     // WARNING (#1721): never drop this lookup or narrow its identity. Without
     // it every warm launch and every unplugin generation copied the module
     // twice and ran `go list` twice (6 s+ on Windows) to rediscover an answer
@@ -168,6 +255,7 @@ export namespace NativeSourcePackages {
         : selectionIdentity(
             opts,
             moduleRoot,
+            hostModule,
             goBinary,
             env,
             opts.identities,
@@ -195,6 +283,23 @@ export namespace NativeSourcePackages {
             workspaceIdentity,
             opts.readings?.currentWitnessReadings,
           );
+    // A proposal reads its module under other manifests than its build does.
+    const share = (observations: readonly Package[]): void => {
+      if (selection === undefined || opts.proposal === true) return;
+      for (const [
+        index,
+        [entry, , linked],
+      ] of selection.identity.entries.entries())
+        opts.readings?.selections?.set(
+          selectionKey({
+            module: selection.identity.module,
+            entry,
+            linked,
+            environment: workspace?.value ?? selection.identity.environment,
+          }),
+          observations[index]!,
+        );
+    };
     if (selection !== undefined && (useOrigin || workspace !== undefined)) {
       const recalled = recallSelection(
         PluginLoadAnswers.read(opts.identities, SELECTION_ANSWER, [
@@ -210,8 +315,10 @@ export namespace NativeSourcePackages {
           selection.witness,
           opts.readings?.currentWitnessReadings,
         )
-      )
+      ) {
+        share(recalled);
         return recalled;
+      }
     }
     const overlays = opts.readings?.overlays ?? selectionOverlayDirs(env);
     const sourceRoots = [
@@ -232,21 +339,15 @@ export namespace NativeSourcePackages {
         fenceRoot: scratch,
         retainedPaths: [scratch],
       });
-      SourcePluginWorkspace.materialize(moduleRoot, scratch);
+      const copied = SourcePluginWorkspace.materialize(moduleRoot, scratch);
       // An answer is recorded only for the copy its identity describes: a
       // module edited between the identity reading and the copy observed
       // other bytes than the key names.
-      let copiesKeyed =
-        identity === undefined ||
-        pluginSourceDigest(scratch) === identity.module;
-      if (opts.proposal === true) {
+      let copiesKeyed = copied === identity?.module;
+      if (hostModule !== undefined) {
         // Only root manifests change. Relative Go inputs retain the source
         // module layout, while its irrelevant graph/toolchain stays inactive.
-        const hostModule = resolvePluginGoModule(
-          genericHostSource(),
-          opts.pluginName,
-        ).moduleRoot;
-        for (const name of ["go.mod", "go.sum"]) {
+        for (const name of HOST_MANIFESTS) {
           const manifest = path.join(hostModule, name);
           const target = path.join(scratch, name);
           if (fs.existsSync(manifest)) fs.copyFileSync(manifest, target);
@@ -261,20 +362,16 @@ export namespace NativeSourcePackages {
           contributor,
         );
         const target = path.resolve(scratch, input.entry);
-        if (
-          path.relative(scratch, target).startsWith("..") ||
-          target === scratch
-        )
+        if (!isPathWithin(target, scratch) || target === scratch)
           throw new Error("ttsc: invalid package selection target");
         if (fs.existsSync(target))
           throw new Error(
             `ttsc: package selection target already exists: ${target}`,
           );
-        SourcePluginWorkspace.materialize(input.source, target);
-        if (identity !== undefined)
-          copiesKeyed &&=
-            pluginSourceDigest(target) ===
-            identity.entries.find((entry) => entry[0] === input.entry)?.[2];
+        const digest = SourcePluginWorkspace.materialize(input.source, target);
+        copiesKeyed &&=
+          digest ===
+          identity?.entries.find((entry) => entry[0] === input.entry)?.[2];
       }
       const reader = SourcePluginWorkspace.createGoModReader(
         goBinary,
@@ -325,12 +422,16 @@ export namespace NativeSourcePackages {
         projectRoot: opts.projectRoot,
         additionalProjectRoots: sourceRoots,
       });
+      // Go read the overlays in place, unlike the copied module, so they are
+      // observed once more. Copying them would cost more than this comparison.
       if (
         selection !== undefined &&
         copiesKeyed &&
         observed.every((input) => input.Error === undefined) &&
         JSON.stringify(overlayDigests(overlays, opts.identities)) ===
           JSON.stringify(selection.identity.overlays) &&
+        JSON.stringify(manifestDigests(hostModule)) ===
+          JSON.stringify(selection.identity.manifests) &&
         PluginBuildEnvironmentWitness.reusable(selection.witness) &&
         (useOrigin ||
           (workspace !== undefined &&
@@ -355,6 +456,7 @@ export namespace NativeSourcePackages {
                 : path.relative(scratch, input.Dir),
           })),
         );
+        share(observed);
       }
       return observed;
     } catch (error) {
@@ -384,7 +486,7 @@ export namespace NativeSourcePackages {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Grouping/maps/results live for this call/load; scratch and native captures remain with inspect/read.
    */
   export function ownPackages(
-    inputs: readonly { source: string; label: string }[],
+    inputs: readonly SelectionInput[],
     env: NodeJS.ProcessEnv,
     readers = new Map<string, SourcePluginWorkspace.GoModReader>(),
     identities?: PluginContentIdentities.Store,
@@ -393,7 +495,8 @@ export namespace NativeSourcePackages {
   ): Package[] {
     const groups = new Map<string, Array<{ index: number; entry: string }>>();
     inputs.forEach((input, index) => {
-      const target = resolvePluginGoModule(input.source, input.label);
+      const target =
+        input.module ?? resolvePluginGoModule(input.source, input.label);
       const group = groups.get(target.moduleRoot) ?? [];
       group.push({ index, entry: target.entry });
       groups.set(target.moduleRoot, group);
@@ -402,10 +505,15 @@ export namespace NativeSourcePackages {
     const batchReadings: SelectionReadings | undefined =
       readings === undefined
         ? undefined
-        : { ...readings, currentWitnessReadings: new Map() };
-    for (const group of groups.values()) {
+        : {
+            ...readings,
+            currentWitnessReadings:
+              readings.currentWitnessReadings ?? new Map(),
+          };
+    for (const [moduleRoot, group] of groups) {
       const first = inputs[group[0]!.index]!;
       const observations = inspect({
+        moduleRoot,
         source: first.source,
         pluginName: first.label,
         projectRoot,
@@ -441,7 +549,7 @@ export namespace NativeSourcePackages {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Group records live for this call; scratch/process cleanup remains with inspect and no independent output byte cap is imposed.
    */
   export function propose(
-    inputs: readonly { source: string; label: string; ownModule?: boolean }[],
+    inputs: readonly (SelectionInput & { ownModule?: boolean })[],
     env: NodeJS.ProcessEnv,
     readers = new Map<string, SourcePluginWorkspace.GoModReader>(),
     identities?: PluginContentIdentities.Store,
@@ -450,14 +558,20 @@ export namespace NativeSourcePackages {
   ): Array<{ observation: Package; ownModule: boolean }> {
     const groups = new Map<
       string,
-      Array<{ index: number; entry: string; ownModule: boolean }>
+      Array<{
+        index: number;
+        entry: string;
+        moduleRoot: string;
+        ownModule: boolean;
+      }>
     >();
     inputs.forEach((input, index) => {
-      const target = resolvePluginGoModule(input.source, input.label);
-      const ownModule = input.ownModule === true || target.entry === ".";
-      const key = JSON.stringify([target.moduleRoot, ownModule]);
+      const { entry, moduleRoot } =
+        input.module ?? resolvePluginGoModule(input.source, input.label);
+      const ownModule = input.ownModule === true || entry === ".";
+      const key = JSON.stringify([moduleRoot, ownModule]);
       const group = groups.get(key) ?? [];
-      group.push({ index, entry: target.entry, ownModule });
+      group.push({ index, entry, moduleRoot, ownModule });
       groups.set(key, group);
     });
     const output: Array<{ observation: Package; ownModule: boolean }> =
@@ -465,10 +579,15 @@ export namespace NativeSourcePackages {
     const batchReadings: SelectionReadings | undefined =
       readings === undefined
         ? undefined
-        : { ...readings, currentWitnessReadings: new Map() };
+        : {
+            ...readings,
+            currentWitnessReadings:
+              readings.currentWitnessReadings ?? new Map(),
+          };
     for (const group of groups.values()) {
       const first = inputs[group[0]!.index]!;
       const observations = inspect({
+        moduleRoot: group[0]!.moduleRoot,
         source: first.source,
         pluginName: first.label,
         projectRoot,
@@ -542,7 +661,7 @@ export namespace NativeSourcePackages {
       );
     if (result.status !== 0)
       throw new Error(
-        `ttsc: selecting Go packages for plugin "${opts.pluginName}" failed:\n${result.stderr || result.stdout}`,
+        `ttsc: selecting Go packages for plugin "${opts.pluginName}" failed:\n${goCommandFailure(result)}`,
       );
     const packages = parse(result.stdout);
     const selected = new Map(
@@ -663,6 +782,9 @@ function genericHostSource(): string {
   return path.resolve(__dirname, "../../../..", "cmd/utility-host");
 }
 
+/** The root manifests a proposal takes from the generic host. */
+const HOST_MANIFESTS = ["go.mod", "go.sum"] as const;
+
 /** Answer family of package selections (`PluginLoadAnswers`). */
 const SELECTION_ANSWER = "go-package-selection";
 
@@ -693,6 +815,7 @@ interface ISelectionIdentity {
 function selectionIdentity(
   opts: Parameters<typeof NativeSourcePackages.inspect>[0],
   moduleRoot: string,
+  hostModule: string | undefined,
   goBinary: string,
   env: NodeJS.ProcessEnv,
   identities: PluginContentIdentities.Store,
@@ -739,10 +862,6 @@ function selectionIdentity(
       readings.environments?.set(resolvedRoot, environment);
       readings.witnesses?.set(resolvedRoot, witness);
     }
-    const host =
-      opts.proposal === true
-        ? resolvePluginGoModule(genericHostSource(), opts.pluginName).moduleRoot
-        : undefined;
     return {
       witness,
       identity: {
@@ -767,12 +886,7 @@ function selectionIdentity(
           .sort(([left], [right]) =>
             left < right ? -1 : left > right ? 1 : 0,
           ),
-        manifests:
-          host === undefined
-            ? null
-            : ["go.mod", "go.sum"].map((name) =>
-                fileDigest(path.join(host, name)),
-              ),
+        manifests: manifestDigests(hostModule),
         overlays: (readings.overlays ?? selectionOverlayDirs(env)).map(
           directory,
         ),
@@ -811,6 +925,15 @@ function selectionOverlayDirs(env: NodeJS.ProcessEnv): readonly string[] {
   );
 }
 
+/** The digests of the manifests a proposal takes, or null for an actual one. */
+function manifestDigests(
+  hostModule: string | undefined,
+): (string | null)[] | null {
+  return hostModule === undefined
+    ? null
+    : HOST_MANIFESTS.map((name) => fileDigest(path.join(hostModule, name)));
+}
+
 /** A small manifest's content digest, or null when it does not exist. */
 function fileDigest(file: string): string | null {
   try {
@@ -833,7 +956,7 @@ function recallSelection(
   moduleRoot: string,
   count: number,
 ): NativeSourcePackages.Package[] | undefined {
-  if (!Array.isArray(value) || value.length !== count) return undefined;
+  if (!Array.isArray(value)) return undefined;
   try {
     const packages = NativeSourcePackages.parse(
       value.map((input) => JSON.stringify(input)).join("\n"),

@@ -24,6 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Feed the output back through a fresh emit key; assert the bytes are equal.
  * 3. Inline an emit with a CRLF body line ending; assert it too becomes a data:
  *    trailer.
+ * 4. Anchor maps in the compiler's own form and in others, parsed and not, and
+ *    compare them.
  *
  * @evidence contracts/testing.md#behavioral-verification inlineServedSourceMap inlines external metadata, removes sourceRoot, retains the map fields and emitted code, produces identical bytes when its own output is fed back in, and rewrites an emit with a CRLF body line ending once.
  * @evidence contracts/testing.md#independent-expectations The decoded version/file/names/mappings literals and independently constructed source URL constrain correctness before byte-equal idempotence is tested.
@@ -102,6 +104,63 @@ export const test_ttsx_inline_source_map_rewrites_external_maps_and_is_idempoten
       crlfOut.startsWith("exports.x = 1;\r\n//# sourceMappingURL=data:"),
       "the CRLF body and line ending must be preserved",
     );
+
+    // A runtime emit's map changes at its head alone (samchon/ttsc#2520). A
+    // parsed map would lose the spaces this one has after its head.
+    let file = 0;
+    const anchored = (json: string, compilerEmitted: boolean): string => {
+      const emitted = path.join(dir, `emit-${file++}.js`);
+      fs.writeFileSync(`${emitted}.map`, json);
+      const text = inlineServedSourceMap(
+        `exports.x = 1;\n//# sourceMappingURL=${path.basename(emitted)}.map`,
+        emitted,
+        sourceFile,
+        undefined,
+        compilerEmitted,
+      );
+      return Buffer.from(
+        text.slice(text.lastIndexOf(",") + 1),
+        "base64",
+      ).toString("utf8");
+    };
+    const url = JSON.stringify(pathToFileURL(sourceFile).href);
+    const tail = '"names":[ "a" ],"mappings":"AAAA"}';
+    for (const [head, expected] of [
+      [
+        '"version":3,"file":"lib.js","sourceRoot":"","sources":["../src/lib.ts"],',
+        tail,
+      ],
+      ['"version":3,"file":"l\\"b.js","sources":["../src/l\\"b.ts"],', tail],
+      // Any other form is parsed as a whole.
+      ['"version":3,"sourceRoot":"","sources":["../src/lib.ts"],', undefined],
+      ['"version":3,"file":"lib.js","sources":[ "../src/lib.ts"],', undefined],
+      ['"file":"lib.js","version":3,"sources":["../src/lib.ts"],', undefined],
+    ] as const) {
+      const json = `{${head}${tail}`;
+      const parsed = anchored(json, false);
+      const served = anchored(json, true);
+      assert.deepEqual(JSON.parse(served), JSON.parse(parsed), head);
+      assert.equal(served.includes(`"sources":[${url}],`), true, head);
+      assert.equal(served.includes("sourceRoot"), false, head);
+      assert.equal(served.endsWith(tail), expected !== undefined, head);
+    }
+    // Two sources keep their own places.
+    const pair = JSON.stringify({
+      version: 3,
+      file: "lib.js",
+      sourceRoot: "",
+      sources: ["src/lib.ts", "src/other.ts"],
+      names: [],
+      mappings: "AAAA",
+    });
+    assert.deepEqual(
+      (JSON.parse(anchored(pair, true)) as { sources: string[] }).sources,
+      ["src/lib.ts", "src/other.ts"].map(
+        (name) => pathToFileURL(path.join(dir, name)).href,
+      ),
+    );
+    // What the compiler writes ends in the same bytes either way.
+    assert.equal(anchored(map, true), anchored(map, false));
   };
 
 function trailerCount(text: string): number {

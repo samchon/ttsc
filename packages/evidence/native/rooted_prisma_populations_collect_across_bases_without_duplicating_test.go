@@ -1,8 +1,6 @@
 package evidence
 
 import (
-  "os"
-  "path/filepath"
   "sort"
   "strings"
   "testing"
@@ -30,21 +28,12 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestRootedPrismaPopulationsCollectAcrossBasesWithoutDuplicating is one native Go unit entry in this file. The repository runner selects it in its unit population and calls the rule/parser/cache owner in the shared Go test process; authored inventories or fixture files establish inputs without installing a consumer or starting a product host.
  */
 func TestRootedPrismaPopulationsCollectAcrossBasesWithoutDuplicating(t *testing.T) {
-  workspace := t.TempDir()
-  root := filepath.Join(workspace, "project")
-  for _, relative := range []string{
-    "schema/main.prisma",
-    "project/prisma/local.prisma",
-  } {
-    absolute := filepath.Join(workspace, filepath.FromSlash(relative))
-    if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
-      t.Fatal(err)
-    }
-    if err := os.WriteFile(absolute, []byte("model Sale {\n  id String @id\n}\n"), 0o644); err != nil {
-      t.Fatal(err)
-    }
-  }
-  config := decodeInventoryConfig(t, root, `{"claims":[{
+  const schema = "model Sale {\n  id String @id\n}\n"
+  project := newMemoryProject("project", map[string]string{
+    "schema/main.prisma":          schema,
+    "project/prisma/local.prisma": schema,
+  })
+  config := project.config(t, `{"claims":[{
     "type":"typescript",
     "files":["src/**"],
     "reference":[
@@ -68,7 +57,7 @@ func TestRootedPrismaPopulationsCollectAcrossBasesWithoutDuplicating(t *testing.
   if strings.Join(displays, "\n") != want {
     t.Fatalf("addressed schemas:\n%s\nwant:\n%s", strings.Join(displays, "\n"), want)
   }
-  set := distinctPrismaSources(root, addresses)
+  set := distinctPrismaSources(project.root, addresses)
   if strings.Join(set.Sources, "\n") != "../schema/main.prisma\nprisma/local.prisma" {
     t.Fatalf("parser set = %v; a file reached twice must be parsed once", set.Sources)
   }

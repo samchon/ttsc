@@ -8,7 +8,7 @@ import (
   shared "github.com/samchon/ttsc/packages/banner/test/internal/shared"
 )
 
-// TestConfigValueBranches verifies banner config value coercion, key validation, and JSDoc escaping.
+// TestConfigValueBranches verifies banner config value coercion and JSDoc escaping.
 //
 // Banner text arrives from a config file that must export an object with a
 // non-empty "text" string. This pins the exact acceptance contract for loaded
@@ -18,17 +18,16 @@ import (
 //
 //  1. Coerce nil, object, and invalid (including bare-string) values through the
 //     shared helper.
-//  2. Validate tsconfig plugin entry keys: framework keys pass, unknown keys fail.
-//  3. Render a banner with Windows newlines and a closing-comment token via an
+//  2. Render a banner with Windows newlines and a closing-comment token via an
 //     explicit configFile path, asserting JSDoc escaping and trailing-blank-line
 //     stripping.
-//  4. Render whitespace-only trailing lines, an interior blank line and
+//  3. Render whitespace-only trailing lines, an interior blank line and
 //     overlapping closing tokens, and reject whitespace-only text.
 //
-// @evidence contracts/testing.md#behavioral-verification Banner coercion accepts nil/object text and rejects invalid values; framework/configFile keys pass and former inline keys fail. parseBanner over a JSON config file normalizes CRLF, strips trailing blank and whitespace-only lines, keeps an interior blank line, escapes */ and rejects empty or whitespace-only text.
+// @evidence contracts/testing.md#behavioral-verification Banner coercion accepts nil/object text and rejects invalid values. parseBanner over a JSON config file normalizes CRLF, strips trailing blank and whitespace-only lines, keeps an interior blank line, escapes */ and rejects empty or whitespace-only text.
 // @evidence contracts/testing.md#independent-expectations Authored scalar/object inputs and literal expected comments (a * / b, * /* /, the 64-dash separator and the packageDocumentation footer) define independent coercion/escaping/rendering expectations; the loaded text comes from authored JSON bytes.
-// @evidence contracts/testing.md#distinguishing-cases Object text contrasts with missing/bare/numeric values; allowed keys contrast with text/config/banner/options. Nonempty CRLF text, an interior blank line and a whitespace-only trailing line contrast with a JSON config whose text is the empty string or only whitespace, which parseBanner rejects as must be a non-empty string. Two adjacent closing tokens contrast with a single one.
-// @evidence contracts/testing.md#execution-ownership TestConfigValueBranches executes coercion, validation, sanitization and JSON-backed parseBanner through test bridges in one Go process. No Node, compiler or native producer is launched.
+// @evidence contracts/testing.md#distinguishing-cases Object text contrasts with missing/bare/numeric values. Nonempty CRLF text, an interior blank line and a whitespace-only trailing line contrast with a JSON config whose text is the empty string or only whitespace, which parseBanner rejects as must be a non-empty string. Two adjacent closing tokens contrast with a single one.
+// @evidence contracts/testing.md#execution-ownership TestConfigValueBranches executes coercion, sanitization and JSON-backed parseBanner through test bridges in one Go process. No Node, compiler or native producer is launched.
 func TestConfigValueBranches(t *testing.T) {
   // bannerTextFromConfigValue: nil, object, invalid.
   text, ok, err := bannerTextFromConfigValue(nil, "nil")
@@ -54,24 +53,6 @@ func TestConfigValueBranches(t *testing.T) {
   } {
     if _, _, err := bannerTextFromConfigValue(raw, label); err == nil {
       t.Fatalf("expected %s to fail", label)
-    }
-  }
-
-  // validateBannerConfig: framework keys pass, known banner key passes, unknown keys fail.
-  if err := bannerValidateBannerConfig(map[string]any{}); err != nil {
-    t.Fatalf("empty config should be valid: %v", err)
-  }
-  for _, key := range []string{"transform", "name", "stage", "enabled"} {
-    if err := bannerValidateBannerConfig(map[string]any{key: "x"}); err != nil {
-      t.Fatalf("framework key %q should be valid: %v", key, err)
-    }
-  }
-  if err := bannerValidateBannerConfig(map[string]any{"configFile": "banner.config.json"}); err != nil {
-    t.Fatalf("configFile key should be valid: %v", err)
-  }
-  for _, badKey := range []string{"text", "config", "banner", "options"} {
-    if err := bannerValidateBannerConfig(map[string]any{badKey: "x"}); err == nil || !strings.Contains(err.Error(), "unsupported key") {
-      t.Fatalf("expected unsupported key error for %q, got %v", badKey, err)
     }
   }
 

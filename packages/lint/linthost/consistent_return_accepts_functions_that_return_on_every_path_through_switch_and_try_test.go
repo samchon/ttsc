@@ -33,7 +33,7 @@ func TestConsistentReturnAcceptsFunctionsThatReturnOnEveryPathThroughSwitchAndTr
   )
   for _, source := range []string{
     "function pick(k: number): number | undefined {\n  switch (k) {\n    case 1:\n      return 1;\n    case 2:\n      return 2;\n  }\n}\nJSON.stringify(pick);\n",
-    "function guard(): number | undefined {\n  try {\n    return 1;\n  } catch {\n    JSON.stringify(0);\n  }\n}\nJSON.stringify(guard);\n",
+    "function guard(): number | undefined {\n  try {\n    return Number(\"1\");\n  } catch {\n    JSON.stringify(0);\n  }\n}\nJSON.stringify(guard);\n",
   } {
     _, _, findings := runRuleFindingsSnapshot(t, "consistent-return", source, nil)
     if len(findings) != 1 {

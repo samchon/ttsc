@@ -23,6 +23,8 @@ import (
 type typeScriptLoader struct {
   // physical answers a Program source's link-free path; nil asks the disk.
   physical func(fileName string) (string, bool)
+  // target answers what the Program resolved a specifier to; nil knows nothing.
+  target func(importer string, specifier string) (string, bool)
   // modules records what the loader took from the Program.
   modules           *loadedModules
   inputs            evidenceInputReader
@@ -47,6 +49,10 @@ type typeScriptLoader struct {
   // reconstructs, so a program file is not resolved from disk again.
   hosted   map[string]string
   installs map[string]installedPackageLocation
+  // What several references of one evaluation ask alike is answered once.
+  traversals map[string]traversedPopulation
+  walks      map[string]walkedPackage
+  rooted     map[string]*rootedPopulation
 }
 
 func newTypeScriptLoader(
@@ -80,6 +86,9 @@ func newTypeScriptLoaderWithSources(
     identities:       map[string]typeScriptModuleIdentity{},
     physicalDirs:     map[string]typeScriptModuleIdentity{},
     installs:         map[string]installedPackageLocation{},
+    traversals:       map[string]traversedPopulation{},
+    walks:            map[string]walkedPackage{},
+    rooted:           map[string]*rootedPopulation{},
   }
 }
 
@@ -325,52 +334,85 @@ func (loader *typeScriptLoader) resolveUncached(
   specifier string,
 ) string {
   failure := from + " -> " + specifier
-  if strings.HasPrefix(specifier, "./") || strings.HasPrefix(specifier, "../") {
-    if loader.boundary != nil {
-      if canonical, ok := loader.moduleIdentity(from); ok {
-        from = filepath.ToSlash(resolveProjectPath(loader.ensureIdentityRoot(), canonical))
-      }
-    }
-    base := path.Clean(path.Join(path.Dir(from), specifier))
-    candidates := moduleCandidates(base)
-    normalized := make([]string, 0, len(candidates))
-    for _, candidate := range candidates {
-      module := loader.projectPath(candidate)
-      normalized = append(normalized, module)
-    }
-    // The Program answers first, and not only because it answers without a
-    // syscall. A module under edit has to be read as the editor has it rather
-    // than as the disk last saw it, which is the rule `inventory` states for a
-    // file already named. The candidates never include emitted JavaScript, so
-    // an emit beside its sources cannot win here.
-    for _, candidate := range normalized {
-      if loader.programInventory(candidate) != nil {
-        if !loader.withinBoundary(candidate) {
-          loader.failures[failure] = "the re-export leaves the explicitly configured root"
-          return ""
-        }
-        return candidate
-      }
-    }
-    for _, candidate := range normalized {
-      if loader.existsOnDisk(candidate) {
-        if !loader.withinBoundary(candidate) {
-          loader.failures[failure] = "the re-export leaves the explicitly configured root"
-          return ""
-        }
-        return candidate
-      }
+  relative := isRelativeSpecifier(specifier)
+  named := !relative && !strings.HasPrefix(specifier, "/")
+  resolved := ""
+  if relative {
+    resolved = loader.resolveRelative(from, specifier)
+  } else if named && loader.boundary == nil {
+    // An installed package keeps its own address even if the compiler options
+    // map its name elsewhere, because a package reference publishes that one.
+    resolved = loader.resolvePackage(specifier)
+  }
+  if resolved == "" {
+    resolved = loader.resolveInProgram(from, specifier)
+  }
+  if resolved == "" {
+    if named && loader.boundary != nil {
+      loader.failures[failure] = "a package re-export is outside the explicitly configured root"
     }
     return ""
   }
-  if strings.HasPrefix(specifier, "/") {
+  if !loader.withinBoundary(resolved) {
+    loader.failures[failure] = "the re-export leaves the explicitly configured root"
     return ""
   }
+  return resolved
+}
+
+func (loader *typeScriptLoader) resolveRelative(from string, specifier string) string {
   if loader.boundary != nil {
-    loader.failures[failure] = "a package re-export is outside the explicitly configured root"
+    if canonical, ok := loader.moduleIdentity(from); ok {
+      from = filepath.ToSlash(resolveProjectPath(loader.ensureIdentityRoot(), canonical))
+    }
+  }
+  base := path.Join(path.Dir(from), specifier)
+  candidates := directoryCandidates(base)
+  if !namesDirectory(specifier) {
+    candidates = moduleCandidates(base)
+  }
+  for index, candidate := range candidates {
+    candidates[index] = loader.projectPath(candidate)
+  }
+  // The Program answers first, and not only because it answers without a
+  // syscall. A module under edit has to be read as the editor has it rather
+  // than as the disk last saw it, which is the rule `inventory` states for a
+  // file already named. The candidates never include emitted JavaScript, so
+  // an emit beside its sources cannot win here.
+  for _, candidate := range candidates {
+    if loader.programInventory(candidate) != nil {
+      return candidate
+    }
+  }
+  for _, candidate := range candidates {
+    if loader.existsOnDisk(candidate) {
+      return candidate
+    }
+  }
+  return ""
+}
+
+// resolveInProgram takes the target the compiler gave a specifier that names no
+// file by itself, such as a tsconfig paths alias. Only a module of the Program
+// has such an answer.
+func (loader *typeScriptLoader) resolveInProgram(from string, specifier string) string {
+  if loader.target == nil {
     return ""
   }
-  return loader.resolvePackage(specifier)
+  importer := loader.findProgramInventory(from)
+  if importer == nil || importer.Source == nil {
+    return ""
+  }
+  question := moduleQuestion{importer: string(importer.Source.FileName()), specifier: specifier}
+  target := question.ask(loader.target)
+  loader.modules.answer(question, target)
+  if !isTypeScriptPath(target) {
+    return ""
+  }
+  if module := loader.projectPath(target); loader.exists(module) {
+    return module
+  }
+  return ""
 }
 
 type typeScriptModuleIdentity struct {
@@ -397,9 +439,6 @@ func (loader *typeScriptLoader) moduleIdentity(module string) (string, bool) {
   return identity, ok
 }
 
-// physicalPath memoizes resolved parent directories within one evaluation so
-// resolving many files under the same directory does not re-walk every ancestor
-// link component per file.
 // noteHosted records the host's physical path under the spellings a later
 // lookup reconstructs from the file name.
 func (loader *typeScriptLoader) noteHosted(fileName string) {
@@ -418,6 +457,9 @@ func (loader *typeScriptLoader) noteHosted(fileName string) {
   loader.hosted[filepath.ToSlash(filepath.Clean(absolute))] = resolved
 }
 
+// physicalPath memoizes resolved parent directories within one evaluation so
+// resolving many files under the same directory does not re-walk every ancestor
+// link component per file.
 func (loader *typeScriptLoader) physicalPath(absolute string) (string, bool) {
   cleaned := filepath.Clean(absolute)
   if resolved, ok := loader.hosted[filepath.ToSlash(cleaned)]; ok {
@@ -554,10 +596,10 @@ func isCleanProjectRelativePath(value string) bool {
 
 // resolvePackage finds the declaration entry of an installed package.
 //
-// The entry comes from the `types` condition of an `exports` map, then
-// `typesVersions`, then `types` or `typings`. A package that emits JavaScript
-// stops there, because its runtime entry names the emit rather than the
-// declarations a citation addresses.
+// The entry comes from the `types` condition of an `exports` map, then from
+// `types` or `typings` as `typesVersions` redirects it for the running compiler.
+// A package that emits JavaScript stops there, because its runtime entry names
+// the emit rather than the declarations a citation addresses.
 //
 // A source-first workspace package is followed one step further: when its
 // `exports` target or `main` names TypeScript itself, that file is both the
@@ -570,16 +612,11 @@ func (loader *typeScriptLoader) resolvePackage(specifier string) string {
     return ""
   }
   directory, manifest := loader.installedPackage(name)
-  entry := packageTypeEntry(manifest, subpath)
-  if entry == "" {
-    if subpath == "" {
-      return ""
-    }
-    entry = subpath
-  }
-  for _, candidate := range moduleCandidates(path.Join(directory, entry)) {
-    if loader.exists(candidate) {
-      return candidate
+  for _, entry := range packageTypeEntries(manifest, subpath) {
+    for _, candidate := range moduleCandidates(path.Join(directory, entry)) {
+      if loader.exists(candidate) {
+        return candidate
+      }
     }
   }
   return ""
@@ -700,12 +737,27 @@ func resolveLinkedDirectory(directory string, readers ...evidenceInputReader) (s
   return current, err == nil && info.IsDir()
 }
 
+// walkedPackage keeps one listing for every reference that narrows the package.
+type walkedPackage struct {
+  files   []string
+  problem string
+}
+
 // walk lists the project-relative TypeScript files below a directory.
 //
 // A package's files are enumerated from disk for the same reason its entry is
 // parsed from disk: the ones an obligation most needs to name are precisely the
 // ones nothing imported, so the Program cannot be the source of truth.
 func (loader *typeScriptLoader) walk(base string) ([]string, string) {
+  walked, known := loader.walks[base]
+  if !known {
+    walked.files, walked.problem = loader.walkUncached(base)
+    loader.walks[base] = walked
+  }
+  return walked.files, walked.problem
+}
+
+func (loader *typeScriptLoader) walkUncached(base string) ([]string, string) {
   root := path.Join(loader.root, base)
   // A workspace dependency is a link, not a directory: pnpm installs one that
   // way on every platform, and npm and Yarn do the same for a linked package.

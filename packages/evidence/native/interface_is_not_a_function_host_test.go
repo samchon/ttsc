@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification assertHostRefused runs the graph rule with a claim whose symbol is `function` over a documented `export interface ISale` carrying `@evidence docs/spec.md#contract` beside `export function activate()`; it requires `host kind 'type' is not selected (function)` and `Missing acknowledgement for 'docs/spec.md#contract'`.
  * @evidence contracts/testing.md#independent-expectations The expected messages are authored from the host-eligibility contract: an interface registers only the `type` kind, so a function claim must refuse a citation on it; an over-broad registration would accept the tag and discharge the section, which the owed-section assertion would catch.
  * @evidence contracts/testing.md#distinguishing-cases The interface (refused) beside an uncited function (keeps the claim active); the property-claim refusal of the same source is owned by the sibling entry.
- * @evidence contracts/testing.md#execution-ownership TestInterfaceIsNotAFunctionHost is a Go unit entry in the native test process; assertHostRefused writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestInterfaceIsNotAFunctionHost is a Go unit entry in the native test process; assertHostRefused holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestInterfaceIsNotAFunctionHost(t *testing.T) {
   assertHostRefused(t, refusedInterfaceSource, "function", "type")

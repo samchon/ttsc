@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProjectInputWatchRules } from "../../../../../packages/ttsc/src/launcher/internal/watch/ProjectInputWatchRules";
 import { projectInputActiveWatchDirectories } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputActiveWatchDirectories";
-import { projectInputWatchDirectories } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputWatchDirectories";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -22,10 +22,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Decline entirely when even the target's own tree contains the project.
  * 4. Assert the project's own root survives the merge beside an external one.
  *
- * @evidence contracts/testing.md#behavioral-verification projectInputWatchDirectories and projectInputActiveWatchDirectories preserve the project root while narrowing or rejecting external anchors.
+ * @evidence contracts/testing.md#behavioral-verification The recursive root selector and projectInputActiveWatchDirectories preserve the project root while narrowing or rejecting external anchors.
  * @evidence contracts/testing.md#independent-expectations an external recursive anchor may not contain the project and displace its own coverage.
  * @evidence contracts/testing.md#distinguishing-cases a safe sibling keeps its parent anchor, a beside-project target narrows to itself, a containing target is rejected and active merging retains the project root.
- * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/watch; it calls the actual root selectors with default identity over TestProject-owned directories. Nearest-existing-directory and native identity/case observations may include read-only Windows fsutil for an empty ancestor; no watcher, compiler or product host starts. Literal selected roots do not certify actual kernel coverage.
+ * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/watch; it calls the actual root selectors with default identity over TestProject-owned directories. The process guard answers the case policy of an empty ancestor on Windows; no process and no watcher starts. Literal selected roots do not certify actual kernel coverage.
  */
 export function test_project_input_watch_root_never_swallows_the_project(): void {
   const parent = TestProject.tmpdir("ttsc-project-input-anchor-");
@@ -33,10 +33,12 @@ export function test_project_input_watch_root_never_swallows_the_project(): void
   const sibling = path.join(parent, "external", "docs");
   fs.mkdirSync(root, { recursive: true });
   fs.mkdirSync(sibling, { recursive: true });
+  const watchRoot = (target: string): string | undefined =>
+    ProjectInputWatchRules.projectInputRecursiveWatchRoot(target, root);
 
-  assert.deepEqual(
-    projectInputWatchDirectories(sibling, root),
-    [path.join(parent, "external")],
+  assert.equal(
+    watchRoot(sibling),
+    path.join(parent, "external"),
     "a sibling external tree keeps the declared-parent anchor",
   );
 
@@ -44,9 +46,9 @@ export function test_project_input_watch_root_never_swallows_the_project(): void
   // parent rule would rise to a directory containing the project itself.
   const beside = path.join(parent, "selection");
   fs.mkdirSync(beside, { recursive: true });
-  assert.deepEqual(
-    projectInputWatchDirectories(beside, root),
-    [beside],
+  assert.equal(
+    watchRoot(beside),
+    beside,
     "an anchor that would contain the project falls back to its own tree",
   );
 
@@ -54,16 +56,16 @@ export function test_project_input_watch_root_never_swallows_the_project(): void
   // declaration. Every candidate for it contains the project, so there is no
   // root left that would not swallow the project, and declining is the whole
   // point of the rule.
-  assert.deepEqual(
-    projectInputWatchDirectories(parent, root),
-    [],
+  assert.equal(
+    watchRoot(parent),
+    undefined,
     "a declaration containing the project leaves nothing safe to watch",
   );
 
   assert.deepEqual(
     projectInputActiveWatchDirectories([
-      ...projectInputWatchDirectories(beside, root),
-      ...projectInputWatchDirectories(path.join(root, "docs"), root),
+      watchRoot(beside)!,
+      watchRoot(path.join(root, "docs"))!,
     ]),
     [beside, root],
     "the project's own root must survive beside an external anchor",

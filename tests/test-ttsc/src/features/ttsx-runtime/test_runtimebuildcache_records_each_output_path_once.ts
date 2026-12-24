@@ -3,12 +3,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
 
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies that a stored runtime build names each output path once and is read
@@ -51,24 +51,19 @@ export async function test_runtimebuildcache_records_each_output_path_once(): Pr
       const stats = [source, config].map((file) =>
         fs.statSync(file, { bigint: true }),
       );
-      const open = () =>
-        PluginContentIdentities.open({
-          projectRoot: root,
-          cacheDir: contentStore,
-          env: process.env,
-        });
-      let store = open();
-      const deadline = performance.now() + 2_000;
-      const separable = () =>
+      nextFilesystemTick(path.dirname(root));
+      const store = PluginContentIdentities.open({
+        projectRoot: root,
+        cacheDir: contentStore,
+        env: process.env,
+      });
+      assert.ok(
         store !== undefined &&
-        stats.every((entry) =>
-          PluginContentIdentities.separable(store!.references, entry, true),
-        );
-      while (!separable() && performance.now() < deadline) {
-        await setTimeout(10);
-        store = open();
-      }
-      assert.ok(separable(), "the content store needs a later filesystem tick");
+          stats.every((entry) =>
+            PluginContentIdentities.separable(store.references, entry, true),
+          ),
+        "the content store needs a later filesystem tick",
+      );
 
       const emitDir = path.join(root, `run-${++sequence}`);
       const output = path.join(emitDir, "main.js");
@@ -77,7 +72,6 @@ export async function test_runtimebuildcache_records_each_output_path_once(): Pr
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
-        capture: () => undefined,
         identity: () => "selected-main",
         admit: () => true,
         replay: (recorded, excluded, first) => {

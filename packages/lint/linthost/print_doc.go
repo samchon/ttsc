@@ -45,9 +45,6 @@ package linthost
 //     that should appear only in multi-line lists.
 //   - docConcat is a sequence of child docs. The printer flattens nested
 //     concats inline.
-//   - docLineSuffix queues output until the next hardline/softline that
-//     actually breaks; used for trailing line comments that must stick
-//     to their source line.
 //   - docConditionalGroup offers an ordered list of layout options; the
 //     engine renders the first whose first line fits the width budget
 //     and uses the last option as the unconditional fallback.
@@ -84,7 +81,6 @@ const (
   docAlign
   docIfBreak
   docConcat
-  docLineSuffix
   docConditionalGroup
   docFill
 )
@@ -123,7 +119,7 @@ type Doc struct {
   Width int
 
   // Break, meaningful only on a docGroup, forces the group to render
-  // broken regardless of whether its flat form would fit. A
+  // broken regardless of whether its flat form would fit.
   // A ConditionalGroup option can contain a forced-broken group, for example
   // a hugged final object or array argument, to preserve its multiline shape.
   Break bool
@@ -303,25 +299,6 @@ func Concat(parts ...Doc) Doc {
     return parts[0]
   }
   return Doc{Kind: docConcat, Children: parts}
-}
-
-// LineSuffix queues output before the next emitted line break, or drains it
-// at the end when no break occurs. Used for trailing
-// line comments that must appear after the current source line ends.
-//
-// The payload is expected to be single-line: it is emitted verbatim at the
-// line break and is NOT re-indented across any embedded newlines.
-//
-// @evidence contracts/common.md#principled-implementation A suffix node retains ordered operands until the next emitted line break or the final drain under the documented single-line payload premise.
-// @evidence contracts/common.md#clear-and-simple-design One algebra operation separates trailing-comment placement from ordinary sequential content.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Deferred placement uses renderer semantics instead of rewriting comments after output.
-// @evidence contracts/common.md#meaningful-documentation Native prose explains deferred emission and the single-line premise; paragraphs and tags follow documentation guidance.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation LineSuffix performs no filesystem or process operation of its own.
-// @evidenceExclude contracts/performance.md#efficient-algorithms LineSuffix has no loop of its own and runs a fixed number of steps.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work LineSuffix keeps no cache and shares no in-flight computation.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The returned suffix shares supplied child backing storage and reachable payloads. The caller owns immutable-during-print tree lifetime; the renderer separately owns its pending suffix queue and drains it at a break or completion. This constructor stores no historical suffixes, handle or task.
-func LineSuffix(parts ...Doc) Doc {
-  return Doc{Kind: docLineSuffix, Children: parts}
 }
 
 // Join interleaves `sep` between the entries of `parts` and returns the

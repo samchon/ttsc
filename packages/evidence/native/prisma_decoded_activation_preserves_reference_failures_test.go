@@ -1,8 +1,6 @@
 package evidence
 
 import (
-  "os"
-  "path/filepath"
   "testing"
 
   "github.com/samchon/ttsc/packages/lint/rule"
@@ -14,7 +12,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification Uses actual TypeScript and Markdown scanners, activeGraphConfig and the Markdown/Prisma filesystem population loaders without the Prisma parser bridge. The original numeric-export/H1/empty decoded Prisma population drops all three claims. Independently selecting a function, H2 or first Prisma model retains exactly one claim and reports its own missing reference root at error severity.
  * @evidence contracts/testing.md#independent-expectations Zero selected healthy hosts owe no reference population; each single selected host activates its own reference. Expected active counts and missing root names are literal contract decisions, not results calculated through claimIsInactive. Prisma emptiness and the first model are authored decoded records, so this does not establish cold schema admission or the product host's failed flag.
  * @evidence contracts/testing.md#distinguishing-cases Preserves the scaffold case's three exact TypeScript/Markdown inputs and reference configuration, and the first-model case's exact selected model and rooted reference configuration. Actual missing directories distinguish reference failure from a healthy empty glob match. Hidden and failed own populations are covered by TestPrismaDecodedPopulationControlsActivation; parser admission and host reporting remain source/consumer responsibilities.
- * @evidence contracts/testing.md#execution-ownership TestPrismaDecodedActivationPreservesReferenceFailures is one selectable Go entry with four synchronous named cases. t.TempDir holds source/document fixtures for maintained native walkers, while in-process scanners and literal decoded Prisma units supply own populations. No Node child, built loader, installation, product host or artifact build is invoked. Original bridge entries remain until actual survivors execute.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaDecodedActivationPreservesReferenceFailures is one selectable Go entry with four synchronous named cases. A tree in memory holds source/document fixtures for maintained native walkers, while in-process scanners and literal decoded Prisma units supply own populations. No Node child, built loader, installation, product host or artifact build is invoked.
  */
 func TestPrismaDecodedActivationPreservesReferenceFailures(t *testing.T) {
   const wholeConfig = `{"claims":[
@@ -34,23 +32,15 @@ func TestPrismaDecodedActivationPreservesReferenceFailures(t *testing.T) {
     {"first-model-activates-reference", "export const value = 1;\n", "# Claim\n", "missing-prisma-docs"},
   } {
     t.Run(scenario.name, func(t *testing.T) {
-      root := t.TempDir()
-      for path, content := range map[string]string{"src/claim.ts": scenario.source, "docs/claim.md": scenario.document} {
-        absolute := filepath.Join(root, filepath.FromSlash(path))
-        if err := os.MkdirAll(filepath.Dir(absolute), 0o755); err != nil {
-          t.Fatal(err)
-        }
-        if err := os.WriteFile(absolute, []byte(content), 0o644); err != nil {
-          t.Fatal(err)
-        }
-      }
+      project := newMemoryProject("", map[string]string{"src/claim.ts": scenario.source, "docs/claim.md": scenario.document})
+      root := project.root
       raw := wholeConfig
       prismaPath := "prisma/schema/main.prisma"
       if scenario.name == "first-model-activates-reference" {
         raw = `{"claims":[{"type":"prisma","files":["prisma/schema/model.prisma"],"symbol":"model","reference":{"type":"markdown","root":"missing-prisma-docs","files":["**/*.md"],"symbol":"h2"}}]}`
         prismaPath = "prisma/schema/model.prisma"
       }
-      config := decodeInventoryConfig(t, root, raw)
+      config := project.config(t, raw)
       resolveGraphSeverities(&config, rule.SeverityError)
       markdown, ownProblems := loadMarkdownInventories(root, claimPopulationConfig(config, artifactMarkdown))
       assertNoProblems(t, ownProblems)

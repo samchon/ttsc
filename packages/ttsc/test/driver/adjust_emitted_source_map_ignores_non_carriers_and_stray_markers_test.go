@@ -26,9 +26,9 @@ import (
 //     inside a string literal (no `//# sourceMappingURL=` trailer).
 //  3. Feed a `.js` whose last line holds a complete, valid trailer after code on
 //     the same line.
-//  4. Feed a `.js` whose complete, valid trailer starts a line that more code
+//     Feed a `.js` whose complete, valid trailer starts a line that more code
 //     follows.
-//  5. Assert each is returned unchanged with ok=false.
+//  4. Assert each is returned unchanged with ok=false.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls AdjustEmittedSourceMap and requires unchanged text and false for a populated non-carrier, a JavaScript string containing a data URL, and valid trailers that are not the output's last line or do not start it.
 // @evidence contracts/testing.md#independent-expectations The authored populated input strings themselves independently establish exact byte preservation; the valid map uses the separate test-local codec and expectations do not use the production detector.

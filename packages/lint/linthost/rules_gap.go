@@ -110,10 +110,14 @@ func (noDynamicDelete) Name() string           { return "typescript/no-dynamic-d
 func (noDynamicDelete) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindDeleteExpression} }
 func (noDynamicDelete) Check(ctx *Context, node *shimast.Node) {
   del := node.AsDeleteExpression()
-  if del == nil || del.Expression == nil || del.Expression.Kind != shimast.KindElementAccessExpression {
+  if del == nil {
     return
   }
-  access := del.Expression.AsElementAccessExpression()
+  target := stripParens(del.Expression)
+  if target == nil || target.Kind != shimast.KindElementAccessExpression {
+    return
+  }
+  access := target.AsElementAccessExpression()
   if access == nil || isStaticPropertyKey(access.ArgumentExpression) {
     return
   }
@@ -122,7 +126,8 @@ func (noDynamicDelete) Check(ctx *Context, node *shimast.Node) {
 
 // isStaticPropertyKey reports whether node is a literal key that can
 // appear in a delete expression without triggering noDynamicDelete:
-// string literals, no-substitution template literals, and numeric literals.
+// string literals, no-substitution template literals, and numeric literals,
+// also negative ones.
 func isStaticPropertyKey(node *shimast.Node) bool {
   node = stripParens(node)
   if node == nil {
@@ -133,11 +138,17 @@ func isStaticPropertyKey(node *shimast.Node) bool {
     shimast.KindNoSubstitutionTemplateLiteral,
     shimast.KindNumericLiteral:
     return true
+  case shimast.KindPrefixUnaryExpression:
+    prefix := node.AsPrefixUnaryExpression()
+    operand := stripParens(prefix.Operand)
+    return prefix.Operator == shimast.KindMinusToken && operand != nil &&
+      operand.Kind == shimast.KindNumericLiteral
   }
   return false
 }
 
-// noNonNullAssertedNullishCoalescing: `foo! ?? bar` is contradictory.
+// noNonNullAssertedNullishCoalescing: `foo! ?? bar` is contradictory. It is not
+// for a variable without a value so far, which only the assertion lets it read.
 // typescript-eslint strict: https://typescript-eslint.io/rules/no-non-null-asserted-nullish-coalescing/
 type noNonNullAssertedNullishCoalescing struct{}
 
@@ -152,12 +163,29 @@ func (noNonNullAssertedNullishCoalescing) Check(ctx *Context, node *shimast.Node
   if expr == nil || expr.OperatorToken == nil || expr.OperatorToken.Kind != shimast.KindQuestionQuestionToken {
     return
   }
-  if left := stripParens(expr.Left); left != nil && left.Kind == shimast.KindNonNullExpression {
+  if left := stripParens(expr.Left); left != nil && left.Kind == shimast.KindNonNullExpression &&
+    !readsBeforeValue(ctx, left.Expression()) {
     ctx.Report(left, "Nullish coalescing is unnecessary after a non-null assertion.")
   }
-  if right := stripParens(expr.Right); right != nil && right.Kind == shimast.KindNonNullExpression {
-    ctx.Report(right, "Nullish coalescing is unnecessary before a non-null assertion.")
+}
+
+// readsBeforeValue reports whether node reads a variable that neither its
+// declaration nor a write in front of node gives a value.
+func readsBeforeValue(ctx *Context, node *shimast.Node) bool {
+  if node.Kind != shimast.KindIdentifier {
+    return false
   }
+  binding := lexicalScopesOf(ctx, node).bindingOf(node)
+  if binding == nil || !startsUndefined(binding.declaration) || isAmbientDeclaration(binding.declaration) ||
+    binding.declaration.AsVariableDeclaration().ExclamationToken != nil {
+    return false
+  }
+  for _, write := range writesTo(ctx, binding) {
+    if write.End() <= node.Pos() {
+      return false
+    }
+  }
+  return true
 }
 
 // noUnnecessaryTypeConstraint: `<T extends any>` / `<T extends unknown>`.
@@ -188,11 +216,17 @@ func (noUnnecessaryTypeConstraint) Check(ctx *Context, node *shimast.Node) {
   if requiresGenericArrowDisambiguation(ctx, node, param) {
     replacement = ","
   }
-  ctx.ReportFix(
-    param.Constraint,
-    message,
-    TextEdit{Pos: name.End(), End: param.Constraint.End(), Text: replacement},
-  )
+  edit := TextEdit{Pos: name.End(), End: param.Constraint.End(), Text: replacement}
+  if hasCommentBetween(ctx.File.Text(), edit.Pos, edit.End) {
+    ctx.ReportSuggestion(
+      param.Constraint,
+      message,
+      "Remove the constraint, discarding the comment inside it.",
+      edit,
+    )
+    return
+  }
+  ctx.ReportFix(param.Constraint, message, edit)
 }
 
 // requiresGenericArrowDisambiguation reports whether deleting a redundant
@@ -230,14 +264,37 @@ func requiresGenericArrowDisambiguation(
 // typescript-eslint recommended: https://typescript-eslint.io/rules/no-unsafe-function-type/
 type noUnsafeFunctionType struct{}
 
-func (noUnsafeFunctionType) Name() string           { return "typescript/no-unsafe-function-type" }
-func (noUnsafeFunctionType) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeReference} }
+func (noUnsafeFunctionType) Name() string { return "typescript/no-unsafe-function-type" }
+func (noUnsafeFunctionType) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments}
+}
 func (noUnsafeFunctionType) Check(ctx *Context, node *shimast.Node) {
-  ref := node.AsTypeReferenceNode()
-  if ref == nil || identifierText(ref.TypeName) != "Function" {
+  if readsGlobalType(node, "Function") == "" {
     return
   }
   ctx.Report(node, "The Function type is unsafe. Use a specific function type instead.")
+}
+
+// referencedTypeName returns the name by which a type reference, an
+// `implements` clause or the `extends` clause of an interface reads a type. It
+// returns nil for the base of a class, which is a value.
+func referencedTypeName(node *shimast.Node) *shimast.Node {
+  if node.Kind == shimast.KindTypeReference {
+    return node.AsTypeReferenceNode().TypeName
+  }
+  if clause := node.Parent; clause.Kind == shimast.KindHeritageClause &&
+    (clause.AsHeritageClause().Token == shimast.KindImplementsKeyword ||
+      clause.Parent.Kind == shimast.KindInterfaceDeclaration) {
+    return node.Expression()
+  }
+  return nil
+}
+
+// isHeritageType reports whether node is an entry of an `extends` or
+// `implements` clause, where only a name can stand: neither `T[]` nor a
+// primitive. The parser makes such an entry a type reference like any other.
+func isHeritageType(node *shimast.Node) bool {
+  return node.Parent != nil && node.Parent.Kind == shimast.KindHeritageClause
 }
 
 // noWrapperObjectTypes: prefer primitive type keywords over boxed object
@@ -245,33 +302,33 @@ func (noUnsafeFunctionType) Check(ctx *Context, node *shimast.Node) {
 // typescript-eslint recommended: https://typescript-eslint.io/rules/no-wrapper-object-types/
 type noWrapperObjectTypes struct{}
 
-func (noWrapperObjectTypes) Name() string           { return "typescript/no-wrapper-object-types" }
-func (noWrapperObjectTypes) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindTypeReference} }
+func (noWrapperObjectTypes) Name() string { return "typescript/no-wrapper-object-types" }
+func (noWrapperObjectTypes) Visits() []shimast.Kind {
+  return []shimast.Kind{shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments}
+}
 func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
-  ref := node.AsTypeReferenceNode()
-  if ref == nil {
-    return
-  }
-  name := identifierText(ref.TypeName)
+  typeName := referencedTypeName(node)
+  name := identifierText(typeName)
   primitive, ok := wrapperPrimitive(name)
   if !ok {
     return
   }
   message := "Use primitive type keywords instead of wrapper object types."
-  // A file-scope type/interface/class can introduce its own wrapper name.
-  // This AST-local policy also conservatively suppresses reporting beside
-  // same-named value or import bindings, without resolving their type meaning.
-  if fileShadowsWrapperName(ctx.File, name) {
+  // An enclosing scope can introduce its own wrapper name. This AST-local
+  // policy also conservatively suppresses reporting beside same-named value or
+  // import bindings, without resolving their type meaning.
+  if scopeShadowsGlobalType(node, name) {
     return
   }
   // `Object` maps to `object` in ESLint's fix, but the semantics shift
   // enough (boxed object vs lower-case object type) that we surface the
-  // diagnostic without a fix and leave the rewrite to the author.
-  if name == "Object" {
+  // diagnostic without a fix and leave the rewrite to the author. A heritage
+  // clause cannot name a primitive at all.
+  if name == "Object" || isHeritageType(node) {
     ctx.Report(node, message)
     return
   }
-  pos, end := tokenRange(ctx.File, ref.TypeName)
+  pos, end := tokenRange(ctx.File, typeName)
   if pos < 0 {
     ctx.Report(node, message)
     return
@@ -283,16 +340,86 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
   )
 }
 
-// fileShadowsWrapperName reports whether the source file binds its own
-// `String`/`Number`/`Boolean`/`Symbol`/`BigInt`/`Object` at top level.
-// It classifies syntax, not the referenced type's resolved symbol.
-// Walks SourceFile.Statements once; no
-// memoization because the rule already runs once per TypeReference and
-// the average statement count per file dominates the cost over the inner
-// loop.
+// scopeShadowsGlobalType reports whether a scope around the type reference
+// `node` binds `name` itself: a type parameter, a class expression's own name,
+// or a statement of an enclosing block, namespace or file.
+// It classifies syntax, not the referenced type's resolved symbol, and runs
+// only for a reference that spells one of the few global names.
+func scopeShadowsGlobalType(node *shimast.Node, name string) bool {
+  child := node
+  for scope := node.Parent; scope != nil; child, scope = scope, scope.Parent {
+    var parameters *shimast.NodeList
+    switch scope.Kind {
+    case shimast.KindConditionalType:
+      // Only the true branch sees what the `extends` type infers.
+      conditional := scope.AsConditionalTypeNode()
+      if child == conditional.TrueType && typeInfersName(conditional.ExtendsType, name) {
+        return true
+      }
+    case shimast.KindSourceFile,
+      shimast.KindBlock,
+      shimast.KindModuleBlock:
+      if statementsBindName(scope.Statements(), name) {
+        return true
+      }
+    case shimast.KindCaseBlock:
+      if block := scope.AsCaseBlock(); block.Clauses != nil {
+        for _, clause := range block.Clauses.Nodes {
+          if statementsBindName(clause.Statements(), name) {
+            return true
+          }
+        }
+      }
+    case shimast.KindClassExpression:
+      if identifierText(scope.Name()) == name {
+        return true
+      }
+      parameters = scope.TypeParameterList()
+    case shimast.KindClassDeclaration,
+      shimast.KindInterfaceDeclaration,
+      shimast.KindTypeAliasDeclaration:
+      parameters = scope.TypeParameterList()
+    case shimast.KindMappedType:
+      if parameter := scope.AsMappedTypeNode().TypeParameter; parameter != nil &&
+        identifierText(parameter.Name()) == name {
+        return true
+      }
+    default:
+      if function := scope.FunctionLikeData(); function != nil {
+        parameters = function.TypeParameters
+      }
+    }
+    if parameters != nil {
+      for _, parameter := range parameters.Nodes {
+        if identifierText(parameter.Name()) == name {
+          return true
+        }
+      }
+    }
+  }
+  return false
+}
+
+// typeInfersName reports whether an `extends` type holds `infer name` for its
+// own conditional type. The `extends` type of a nested one keeps its names.
+func typeInfersName(node *shimast.Node, name string) bool {
+  if node.Kind == shimast.KindInferType &&
+    identifierText(node.AsInferTypeNode().TypeParameter.Name()) == name {
+    return true
+  }
+  return node.ForEachChild(func(child *shimast.Node) bool {
+    if node.Kind == shimast.KindConditionalType && child == node.AsConditionalTypeNode().ExtendsType {
+      return false
+    }
+    return typeInfersName(child, name)
+  })
+}
+
+// statementsBindName reports whether one of the statements declares `name` in
+// their shared scope.
 //
 // The guard is intentionally comprehensive: it returns true when the
-// wrapper name is bound by ANY file-scope declaration, because over-bailing
+// wrapper name is bound by ANY declaration, because over-bailing
 // (declining to rewrite a real global wrapper because a same-named binding
 // exists) suppresses this rule's finding as well as its fix. A same-named
 // value binding need not create a type, and an import's type meaning is not
@@ -300,15 +427,12 @@ func (noWrapperObjectTypes) Check(ctx *Context, node *shimast.Node) {
 //   - a `type` / `interface` / `class` / `enum` declaration,
 //   - a `function` declaration,
 //   - a `namespace` / `module` declaration,
-//   - a top-level `let` / `const` / `var` value declaration,
+//   - a `let` / `const` / `var` value declaration,
 //   - an import binding (default, namespace, or named — including an
 //     aliased `{ X as String }`, where the LOCAL name is what binds), or
 //   - an `import X = require(...)` / `import X = A.B` binding.
-func fileShadowsWrapperName(file *shimast.SourceFile, name string) bool {
-  if file == nil || file.Statements == nil {
-    return false
-  }
-  for _, stmt := range file.Statements.Nodes {
+func statementsBindName(statements []*shimast.Node, name string) bool {
+  for _, stmt := range statements {
     if stmt == nil {
       continue
     }
@@ -512,7 +636,7 @@ func (consistentTypeDefinitions) Visits() []shimast.Kind {
 }
 func (consistentTypeDefinitions) Check(ctx *Context, node *shimast.Node) {
   alias := node.AsTypeAliasDeclaration()
-  if alias == nil || alias.Type == nil || alias.Type.Kind != shimast.KindTypeLiteral {
+  if alias == nil || alias.Type == nil || preferAsConstUnwrapType(alias.Type).Kind != shimast.KindTypeLiteral {
     return
   }
   ctx.Report(node, "Use an interface instead of a type literal alias.")
@@ -565,7 +689,7 @@ func (dotNotation) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(node, message)
     return
   }
-  edit := TextEdit{Pos: replaceFrom, End: node.End(), Text: replacement}
+  edit := TextEdit{Pos: replaceFrom, End: node.End(), Text: spliceText(src, replaceFrom, node.End(), replacement)}
   switch {
   // A comment inside the replaced `[…]` tail (`p1 /* keep */ ["foo"]`) would be
   // silently deleted by the splice, so it is never imposed — matching ESLint
@@ -661,31 +785,26 @@ func (noUnsafeDeclarationMerging) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (noUnsafeDeclarationMerging) Check(ctx *Context, node *shimast.Node) {
-  classes := map[string]bool{}
-  var interfaces []*shimast.Node
-  walkDescendants(node, func(child *shimast.Node) {
-    switch child.Kind {
-    case shimast.KindClassDeclaration:
-      decl := child.AsClassDeclaration()
-      if decl != nil {
-        if name := identifierText(decl.Name()); name != "" {
-          classes[name] = true
-        }
-      }
-    case shimast.KindInterfaceDeclaration:
-      interfaces = append(interfaces, child)
+  // Declarations merge only inside one block, so the block is part of the key.
+  type binding struct {
+    scope *shimast.Node
+    name  string
+  }
+  classes := map[binding]bool{}
+  forEachFileNode(ctx, shimast.KindClassDeclaration, func(child *shimast.Node) {
+    if name := identifierText(child.Name()); name != "" {
+      classes[binding{child.Parent, name}] = true
     }
   })
-  for _, ifaceNode := range interfaces {
-    decl := ifaceNode.AsInterfaceDeclaration()
-    if decl == nil {
-      continue
-    }
-    name := identifierText(decl.Name())
-    if name != "" && classes[name] {
+  if len(classes) == 0 {
+    return
+  }
+  forEachFileNode(ctx, shimast.KindInterfaceDeclaration, func(ifaceNode *shimast.Node) {
+    name := identifierText(ifaceNode.Name())
+    if classes[binding{ifaceNode.Parent, name}] {
       ctx.Report(ifaceNode, "Unsafe declaration merging between class and interface '"+name+"'.")
     }
-  }
+  })
 }
 
 func init() {

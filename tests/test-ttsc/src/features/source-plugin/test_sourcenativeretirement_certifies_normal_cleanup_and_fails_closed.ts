@@ -5,6 +5,7 @@ import path from "node:path";
 import { OwnedSynchronousProcess } from "../../../../../packages/ttsc/src/internal/OwnedSynchronousProcess";
 import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
 import { CapabilityPluginResult } from "../../../../../packages/ttsc/src/plugin/internal/CapabilityPluginResult";
+import { GoBuildCacheCoordination } from "../../../../../packages/ttsc/src/plugin/internal/source/GoBuildCacheCoordination";
 import { PluginBuildLockProtocol } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildLockProtocol";
 import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/acquirePluginBuildLock";
 import { inspectPluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock";
@@ -686,6 +687,9 @@ export function test_sourcenativeretirement_certifies_normal_cleanup_and_fails_c
           assert.equal(SourceNativeRetirement.isProtected(directory), true);
           SourceNativeRetirement.assertAvailable(directory);
           assert.equal(SourceNativeRetirement.isProtected(directory), true);
+          assert.equal(SourceNativeRetirement.canRelease(), false);
+          SourceNativeRetirement.forget(directory);
+          assert.equal(scope.resources.size, 1, "a pending input stays owned");
           SourceNativeRetirement.settle("boundary", outcome);
           SourceNativeRetirement.settle(
             "boundary",
@@ -742,6 +746,21 @@ export function test_sourcenativeretirement_certifies_normal_cleanup_and_fails_c
       SourceNativeRetirement.recover(scope, "boundary", "joined");
       assert.equal(attempts, 2);
       assert.equal(scope.deferred.length, 0);
+    });
+    check("a joined boundary does not clean up for an unknown one", () => {
+      const scope = SourceNativeRetirement.createScope("two-boundaries");
+      let cleaned = 0;
+      SourceNativeRetirement.run(scope, () => {
+        SourceNativeRetirement.begin("first");
+        SourceNativeRetirement.settle("first", "joined");
+        SourceNativeRetirement.begin("second");
+        SourceNativeRetirement.settle("second", "unknown");
+        SourceNativeRetirement.release(() => ++cleaned);
+      });
+      SourceNativeRetirement.recover(scope, "first", "joined");
+      assert.equal(cleaned, 0);
+      SourceNativeRetirement.recover(scope, "second", "joined");
+      assert.equal(cleaned, 1);
     });
     check("terminal link does not clean guarded destination", () => {
       const directory = path.join(root, "guarded");
@@ -896,6 +915,25 @@ export function test_sourcenativeretirement_certifies_normal_cleanup_and_fails_c
           }),
         );
         assert.equal(SourceNativeRetirement.isProtected(shared), true);
+        // Its guard names no lease, so it keeps every lease, however old, but
+        // no maintenance record, which would stop all other builds.
+        for (const [name, kept] of [
+          [GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR, true],
+          [GoBuildCacheCoordination.GO_BUILD_CACHE_MAINTENANCE_DIR, false],
+        ] as const) {
+          const record = path.join(shared, name, "record.json");
+          fs.mkdirSync(path.dirname(record));
+          fs.writeFileSync(record, "{}");
+          assert.deepEqual(
+            GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
+              shared,
+              name,
+              Date.now() + 100 * 24 * 60 * 60 * 1_000,
+            ),
+            kept ? [record] : [],
+            name,
+          );
+        }
         SourceNativeRetirement.recover(
           first,
           "unmanaged-boundary",

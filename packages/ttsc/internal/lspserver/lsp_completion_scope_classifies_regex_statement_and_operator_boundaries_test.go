@@ -8,7 +8,7 @@ import "testing"
 // declaration, template and CR-recovery examples. It does not observe scope
 // at an interior regex cursor or execute completion requests.
 //
-// @evidence contracts/testing.md#behavioral-verification Actual lexicalScopeAt at len(text) returns literal code or JSDoc scopes for eighteen authored statement-header, operator, declaration/member, template and CR-recovery strings. Closed-regex rows observe the final code scope, not the interior lexicalScopeRegex state; positive unfinished comments distinguish an always-code result.
+// @evidence contracts/testing.md#behavioral-verification Actual lexicalScopeAt at len(text) returns literal code or JSDoc scopes for authored statement-header, operator, declaration/member, template and CR-recovery strings. Closed-regex rows observe the final code scope, not the interior lexicalScopeRegex state; positive unfinished comments distinguish an always-code result.
 // @evidence contracts/testing.md#independent-expectations Each case's expected scope is a literal written next to its source text.
 // @evidence contracts/testing.md#distinguishing-cases Statement headers (if, while, for, with), division and unary operators decide whether a slash starts a regex, so each is its own row.
 // @evidence contracts/testing.md#execution-ownership This Go unit calls the actual package-local lexical scanner on supplied strings and compares the returned enum to each literal expectation. It substitutes no operation and creates no directory or sidecar; no compiler, native process, product host or LSP transport runs, and request matching/publication is outside this table.
@@ -31,11 +31,23 @@ func TestLSPCompletionScopeClassifiesRegexStatementAndOperatorBoundaries(t *test
     {"class heritage object argument", "class C extends mixin({}) {} /[/** @tag]/.test(value)", lexicalScopeCode},
     {"member named class", "const member = object.class; const value = {} / /[/** @tag]/.source", lexicalScopeCode},
     {"object property named class", "const { class: member } = object; const value = {} / /[/** @tag]/.source", lexicalScopeCode},
+    {"object returned after a property named class", "const { class: member } = object; return {} / 2; /** @tag", lexicalScopeJSDoc},
     {"member named like a control keyword", "const value = object.if() / 2; /** @tag", lexicalScopeJSDoc},
     {"division after regex", "const value = /ok/ / 2; /** @tag", lexicalScopeJSDoc},
     {"comment after expression", "const value = 1; /** @tag", lexicalScopeJSDoc},
     {"template interpolation", "const value = `${(() => { if (ok) /[/** @tag]/.test(value); return value; })()}`; /** @tag", lexicalScopeJSDoc},
+    {"object inside a template interpolation", "const value = `${ { nested: `${ inner }` } /** @tag", lexicalScopeJSDoc},
     {"cr recovery", "const bad = \"oops\r/** @tag", lexicalScopeJSDoc},
+    {"regex cr recovery", "const bad = /oops\r/** @tag", lexicalScopeJSDoc},
+    {"escaped slash inside a regex", "const value = /\\/\"/; /** @tag", lexicalScopeJSDoc},
+    {"division after postfix increment", "const value = count++ / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after a non-ascii name", "const value = 가격 / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after a function expression", "const value = function () {} / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after an async function expression", "const value = async function () {} / 2; /** @tag", lexicalScopeJSDoc},
+    {"division after a class expression", "const value = class {} / 2; /** @tag", lexicalScopeJSDoc},
+    {"object property named function", "const object = { function: (1) }; const value = {} / 2; /** @tag", lexicalScopeJSDoc},
+    {"for await header", "for await (const item of items) /[/** @tag]/.test(item)", lexicalScopeCode},
+    {"finally block", "try {} finally {} /[/** @tag]/.test(value)", lexicalScopeCode},
   }
 
   for _, entry := range cases {

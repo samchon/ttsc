@@ -8,6 +8,7 @@ import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/
 import { releaseCaptureResources } from "../../../../../packages/unplugin/src/core/transform/generation/releaseCaptureResources";
 import type { TtscProjectMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/TtscProjectMutationTracker";
 import { createHostInputMutationTracker } from "../../../../../packages/unplugin/src/core/transform/tracker/createHostInputMutationTracker";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -28,6 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership One discoverable source unit invokes the actual production cleanup operation in process on native temporary storage and constructor-owned scripted watch handles. It starts no native watcher, compiler, producer, process or host, and certifies neither resource acquisition nor capture/IPC nor a throwing backend's actual native release. Shared claim release and final clock registration remain caller responsibilities. Finally attempts remaining tracker closes and known clock cleanup.
  */
 export async function test_capture_resource_release_preserves_transfer_and_error_ownership(): Promise<void> {
+  const ledger = new TestFailureLedger();
   for (const mode of [
     "unretained",
     "retained",
@@ -151,6 +153,8 @@ export async function test_capture_resource_release_preserves_transfer_and_error
           [true, true, true],
         );
       }
+    } catch (cause) {
+      ledger.add(new Error(mode, { cause }));
     } finally {
       for (const tracker of trackers) {
         try {
@@ -160,4 +164,5 @@ export async function test_capture_resource_release_preserves_transfer_and_error
       disposeFilesystemClockReference(clock);
     }
   }
+  ledger.throwIfFailed("a capture released its resources wrongly");
 }

@@ -1,16 +1,17 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { ResidentTransformLineage } from "../../../../../packages/ttsc/src/compiler/internal/ResidentTransformLineage";
 import { TransformOutputSpill } from "../../../../../packages/unplugin/src/core/transform/cache/TransformOutputSpill";
 import type { TtscCachedProjectTransform } from "../../../../../packages/unplugin/src/core/transform/cache/TtscCachedProjectTransform";
+import { TtscTransformPredecessors } from "../../../../../packages/unplugin/src/core/transform/cache/TtscTransformPredecessors";
 import { disposeCachedTransform } from "../../../../../packages/unplugin/src/core/transform/cache/disposeCachedTransform";
 import { selectTransformedSource } from "../../../../../packages/unplugin/src/core/transform/envelope/selectTransformedSource";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
+import { TestProject } from "../../../../utils/src/TestProject";
+import { collectGarbage } from "../../internal/collectGarbage";
 
 /**
  * Verifies a generation joined from a resident answer of differences keeps the
@@ -35,28 +36,10 @@ import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/sr
  * @evidence contracts/testing.md#behavioral-verification The real join, spill retain, pin, module selector and disposer run; delivery reads the carried module's bytes.
  * @evidence contracts/testing.md#independent-expectations The authored large and small texts fix the delivered code.
  * @evidence contracts/testing.md#distinguishing-cases The carried module reads from the earlier file after its owner was disposed, the changed module is not spilled because carried text does not count toward the threshold, and the file closes only after the last reader.
- * @evidence contracts/testing.md#execution-ownership A child with explicit collection checks reachability and release of a discarded cache pin. Both fixtures use private storage.
+ * @evidence contracts/testing.md#execution-ownership Unit layer in one process: explicit collections check reachability and the release of a discarded cache pin. Both fixtures use private storage.
  */
 export async function test_joined_generation_reads_unchanged_modules_from_the_earlier_spill(): Promise<void> {
-  const actor = spawnSync(
-    process.execPath,
-    [
-      "--expose-gc",
-      "--import",
-      new URL("../../../../../config/register-unit-loader.mjs", import.meta.url)
-        .href,
-      fileURLToPath(
-        new URL("../../internal/retired-spill-actor.ts", import.meta.url),
-      ),
-    ],
-    {
-      encoding: "utf8",
-      windowsHide: true,
-      env: { ...process.env, NODE_OPTIONS: undefined },
-    },
-  );
-  assert.ifError(actor.error);
-  assert.equal(actor.status, 0, actor.stdout + actor.stderr);
+  await assertJoinedResultReleasesItsPredecessor();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ttsc-spill-join-"));
   const installation = path.join(root, "node_modules");
   const temp = path.join(installation, ".cache", "ttsc", "temp");
@@ -124,4 +107,72 @@ export async function test_joined_generation_reads_unchanged_modules_from_the_ea
       disposeCachedTransform(joinedGeneration);
     fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+/**
+ * Join a result over a predecessor whose cache is dropped without a reset, and
+ * require the predecessor to be collected, its module to stay readable, and the
+ * file to close with the joined result.
+ */
+async function assertJoinedResultReleasesItsPredecessor(): Promise<void> {
+  const root = TestProject.tmpdir("ttsc-spill-owner-");
+  const tsconfig = path.join(root, "tsconfig.json");
+  fs.writeFileSync(tsconfig, "{}");
+  const map = {
+    version: 3 as const,
+    sources: ["a.ts"],
+    names: [],
+    mappings: "AAAA",
+  };
+  const size = 8 * 1024 * 1024;
+  // A frame of its own, so no local of the caller holds the predecessor.
+  const join = async () => {
+    const first = {
+      type: "success" as const,
+      typescript: { "a.ts": "x".repeat(size), "b.ts": "old" },
+      sourceMaps: { "a.ts": map },
+    };
+    const cached: TtscCachedProjectTransform = {
+      inputHashes: {},
+      membershipPolicy: readProjectMembershipPolicy(tsconfig),
+      projectRoot: root,
+      projectSnapshotComplete: true,
+      result: first,
+      tsconfig,
+    };
+    await TransformOutputSpill.retain(cached, () => true);
+    const unpin = TransformOutputSpill.pin(first);
+    unpin();
+    unpin();
+    // A dropped cache never explicitly resets its predecessor pin.
+    TtscTransformPredecessors.record(new Map(), "project", cached);
+    assert.ok(Object.getOwnPropertyDescriptor(first.typescript, "a.ts")?.get);
+    const next = {
+      type: "success" as const,
+      ...ResidentTransformLineage.join<ResidentTransformLineage.IAnswer>(
+        { typescript: { "b.ts": "new" }, delta: { base: "1" } },
+        ResidentTransformLineage.hold("1", first),
+      ),
+    };
+    TransformOutputSpill.adopt(next);
+    return { retired: new WeakRef(first), next };
+  };
+  const { retired, next } = await join();
+  assert.ok(
+    await collectGarbage(() => retired.deref() === undefined),
+    "inherited getters retained the previous result",
+  );
+  assert.equal(next.typescript["a.ts"]!.length, size);
+  assert.deepEqual(next.sourceMaps?.["a.ts"], map);
+  TransformOutputSpill.release(next);
+  assert.ok(
+    await collectGarbage(() => {
+      try {
+        return next.typescript["a.ts"] === undefined;
+      } catch (error) {
+        return /missing spilled module/.test(String(error));
+      }
+    }),
+    "the abandoned pin kept the file open",
+  );
 }

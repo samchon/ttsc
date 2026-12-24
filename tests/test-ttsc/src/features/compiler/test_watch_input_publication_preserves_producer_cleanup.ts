@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
 import { WatchInputPublication } from "../../../../../packages/ttsc/src/compiler/internal/build/WatchInputPublication";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies publication failure reaches suspended producer cleanup.
@@ -70,31 +71,37 @@ export async function test_watch_input_publication_preserves_producer_cleanup():
   }
   assert.equal(WatchInputPublication.run(syncProducer()), 7);
   assert.deepEqual(successful, ["read", "released"]);
-  for (const completion of [
-    Promise.reject(failure),
-    {
-      get then(): never {
-        throw failure;
-      },
-    } as unknown as Promise<void>,
-  ]) {
-    let released = false;
-    function* refusedProducer(): WatchInputPublication.Sequence<void> {
-      try {
-        yield completion;
-        assert.fail("refused completion must not resume the producer");
-      } finally {
-        released = true;
+  const ledger = new TestFailureLedger();
+  for (const [name, completion] of [
+    ["a promise", Promise.reject(failure)],
+    [
+      "a then that throws",
+      {
+        get then(): never {
+          throw failure;
+        },
+      } as unknown as Promise<void>,
+    ],
+  ] as const)
+    ledger.row(name, () => {
+      let released = false;
+      function* refusedProducer(): WatchInputPublication.Sequence<void> {
+        try {
+          yield completion;
+          assert.fail("refused completion must not resume the producer");
+        } finally {
+          released = true;
+        }
       }
-    }
-    assert.throws(
-      () => WatchInputPublication.run(refusedProducer()),
-      completion instanceof Promise
-        ? /asynchronous build entry/
-        : (error) => error === failure,
-    );
-    assert.equal(released, true);
-  }
+      assert.throws(
+        () => WatchInputPublication.run(refusedProducer()),
+        completion instanceof Promise
+          ? /asynchronous build entry/
+          : (error) => error === failure,
+      );
+      assert.equal(released, true);
+    });
+  ledger.throwIfFailed("a refused handoff left its producer suspended");
   let released = false;
   function* rejectedProducer(): WatchInputPublication.Sequence<void> {
     try {

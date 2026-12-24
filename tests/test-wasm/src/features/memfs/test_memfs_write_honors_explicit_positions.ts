@@ -78,6 +78,14 @@ export const test_memfs_write_honors_explicit_positions =
       [...host.readFile("/f.txt")!],
       [0x5a, 0x62, 0x59, 0x59, 0x65, 0x66, 0x00, 0x00, 0x21],
     );
+    // The write above left spare room, so this gap lies in the same buffer.
+    await writeFdText(host.fs, fd, "+", 9);
+    await writeFdText(host.fs, fd, "?", 11);
+    TestValidator.equals(
+      "a gap inside spare room is zero-filled too",
+      [...host.readFile("/f.txt")!.subarray(8)],
+      [0x21, 0x2b, 0x00, 0x3f],
+    );
     // Every write above was positioned or rejected, so the cursor never moved.
     TestValidator.equals(
       "positioned writes leave the cursor alone",

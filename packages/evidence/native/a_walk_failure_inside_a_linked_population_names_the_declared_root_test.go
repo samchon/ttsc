@@ -28,7 +28,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestAWalkFailureInsideALinkedPopulationNamesTheDeclaredRoot is a Go unit entry in the native test process; it calls unreadableEntryProblem directly with constructed paths and an in-memory cause, with no filesystem walk, consumer install or product host.
  */
 func TestAWalkFailureInsideALinkedPopulationNamesTheDeclaredRoot(t *testing.T) {
-  workspace := t.TempDir()
+  workspace := newMemoryProject("", nil).root
   base := resolvePopulationBase(filepath.Join(workspace, "project"), "../documents")
   from := filepath.Join(workspace, "target")
   problem, relevant := unreadableEntryProblem(

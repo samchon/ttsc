@@ -2,6 +2,8 @@ package linthost
 
 import (
   "fmt"
+  "maps"
+  "slices"
   "sort"
   "strings"
   "unicode"
@@ -33,16 +35,16 @@ func (r reactHooksRule) Check(ctx *Context, node *shimast.Node) {
     checkReactUseMemoCall(ctx, node)
     return
   }
-  analyzer := newReactHooksAnalyzer(ctx, node)
+  analyzer := newReactHooksAnalyzer(ctx)
   switch r.name {
   case "react/component-hook-factories":
-    analyzer.checkComponentHookFactories(node)
+    analyzer.checkComponentHookFactories()
   case "react/set-state-in-render":
     analyzer.checkSetStateInRender(node)
   case "react/set-state-in-effect":
     analyzer.checkSetStateInEffect(node)
   case "react/immutability":
-    analyzer.checkImmutability(node)
+    analyzer.checkImmutability()
   case "react/refs":
     analyzer.checkRefs(node)
   }
@@ -60,7 +62,7 @@ func checkReactRulesOfHooksCall(ctx *Context, node *shimast.Node) {
     return
   }
   fnName := reactFunctionName(fnNode)
-  component := isReactComponentName(fnName) || reactFunctionBodyContainsJSX(reactFunctionBody(fnNode))
+  component := isReactComponentFunction(fnNode, fnName)
   hook := isReactHookName(fnName)
   if !component && !hook {
     ctx.Report(node, fmt.Sprintf("React Hook %q is called in a function that is neither a React component nor a custom Hook.", hookName))
@@ -85,9 +87,7 @@ func checkReactExhaustiveDepsCall(ctx *Context, node *shimast.Node) {
   if !isReactFunctionLike(callback) || depsNode == nil || depsNode.Kind != shimast.KindArrayLiteralExpression {
     return
   }
-  used := collectReactHookCallbackReads(callback)
-  deps := collectReactHookDependencyNames(depsNode)
-  missing := missingReactHookDependencies(used, deps)
+  missing := missingReactHookDependencies(ctx, callback, collectReactHookDependencyNames(depsNode))
   if len(missing) == 0 {
     return
   }
@@ -116,50 +116,54 @@ type reactHooksAnalyzer struct {
 }
 
 type reactHooksFunction struct {
-  node        *shimast.Node
-  body        *shimast.Node
-  name        string
-  component   bool
-  hook        bool
-  props       map[string]bool
-  stateValues map[string]bool
-  setters     map[string]bool
-  refs        map[string]bool
+  node      *shimast.Node
+  body      *shimast.Node
+  name      string
+  component bool
+  hook      bool
+  // The sets hold the declared names, so that a shadowing one is not taken for
+  // them.
+  props       map[*shimast.Node]bool
+  stateValues map[*shimast.Node]bool
+  setters     map[*shimast.Node]bool
+  refs        map[*shimast.Node]bool
 }
 
-func newReactHooksAnalyzer(ctx *Context, root *shimast.Node) *reactHooksAnalyzer {
+type reactHooksFunctionsKey struct{}
+
+// newReactHooksAnalyzer reports through ctx. The function table is the same for
+// every rule of the family, so the walk of a file builds it once.
+func newReactHooksAnalyzer(ctx *Context) *reactHooksAnalyzer {
+  if cached, ok := ctx.fileValue(reactHooksFunctionsKey{}); ok {
+    return &reactHooksAnalyzer{ctx: ctx, functions: cached.(map[*shimast.Node]*reactHooksFunction)}
+  }
   a := &reactHooksAnalyzer{
     ctx:       ctx,
     functions: map[*shimast.Node]*reactHooksFunction{},
   }
-  walkDescendants(root, func(node *shimast.Node) {
-    if !isReactFunctionLike(node) {
-      return
-    }
+  forEachFileNodeOf(ctx, reactFunctionKinds, func(node *shimast.Node) {
     fn := &reactHooksFunction{
       node:        node,
       body:        reactFunctionBody(node),
       name:        reactFunctionName(node),
-      props:       map[string]bool{},
-      stateValues: map[string]bool{},
-      setters:     map[string]bool{},
-      refs:        map[string]bool{},
+      props:       map[*shimast.Node]bool{},
+      stateValues: map[*shimast.Node]bool{},
+      setters:     map[*shimast.Node]bool{},
+      refs:        map[*shimast.Node]bool{},
     }
-    fn.component = isReactComponentName(fn.name) || reactFunctionBodyContainsJSX(fn.body)
+    fn.component = isReactComponentFunction(node, fn.name)
     fn.hook = isReactHookName(fn.name)
     a.functions[node] = fn
   })
   for _, fn := range a.functions {
     a.collectFunctionBindings(fn)
   }
+  ctx.setFileValue(reactHooksFunctionsKey{}, a.functions)
   return a
 }
 
-func (a *reactHooksAnalyzer) checkComponentHookFactories(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if !isReactFunctionLike(node) {
-      return
-    }
+func (a *reactHooksAnalyzer) checkComponentHookFactories() {
+  forEachFileNodeOf(a.ctx, reactFunctionKinds, func(node *shimast.Node) {
     outer := a.nearestFunction(node.Parent)
     nested := a.functions[node]
     if outer == nil || nested == nil || (!outer.component && !outer.hook) || (!nested.component && !nested.hook) {
@@ -173,20 +177,17 @@ func (a *reactHooksAnalyzer) checkComponentHookFactories(root *shimast.Node) {
 }
 
 func (a *reactHooksAnalyzer) checkSetStateInRender(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node == nil || node.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(a.ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
     if call == nil {
       return
     }
-    name := callCalleeName(call)
-    if name == "" {
+    fn := a.nearestFunction(node)
+    if fn == nil || (!fn.component && !fn.hook) || !fn.setters[a.declaredName(call.Expression)] {
       return
     }
-    fn := a.nearestFunction(node)
-    if fn == nil || (!fn.component && !fn.hook) || !fn.setters[name] {
+    // A render that skips the call under some condition can come to an end.
+    if firstConditionalHookAncestor(node, fn.node) != nil || firstConditionalReturnBeforeHook(node, fn.node) != nil {
       return
     }
     a.ctx.Report(node, "Do not call a state setter during render.")
@@ -194,16 +195,9 @@ func (a *reactHooksAnalyzer) checkSetStateInRender(root *shimast.Node) {
 }
 
 func (a *reactHooksAnalyzer) checkSetStateInEffect(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node == nil || node.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(a.ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     call := node.AsCallExpression()
     if call == nil {
-      return
-    }
-    name := callCalleeName(call)
-    if name == "" {
       return
     }
     callback := a.nearestFunction(node)
@@ -211,15 +205,15 @@ func (a *reactHooksAnalyzer) checkSetStateInEffect(root *shimast.Node) {
       return
     }
     owner := a.nearestReactFunction(callback.node.Parent)
-    if owner == nil || !owner.setters[name] {
+    if owner == nil || !owner.setters[a.declaredName(call.Expression)] {
       return
     }
     a.ctx.Report(node, "Do not synchronously call a state setter inside an effect.")
   })
 }
 
-func (a *reactHooksAnalyzer) checkImmutability(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
+func (a *reactHooksAnalyzer) checkImmutability() {
+  forEachFileNodeOf(a.ctx, writeKinds, func(node *shimast.Node) {
     switch node.Kind {
     case shimast.KindBinaryExpression:
       expr := node.AsBinaryExpression()
@@ -252,28 +246,138 @@ func (a *reactHooksAnalyzer) reportImmutableWrite(target *shimast.Node, reportNo
   if fn == nil {
     return
   }
-  root := memberAccessRootName(target)
-  if root == "" || (!fn.props[root] && !fn.stateValues[root]) {
+  root := a.declaredName(memberAccessRoot(target))
+  if (!fn.props[root] && !fn.stateValues[root]) || writesThroughRef(target) {
     return
   }
   a.ctx.Report(reportNode, "Do not mutate props or state directly.")
 }
 
-func (a *reactHooksAnalyzer) checkRefs(root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-      return
+// declaredName returns the name that declares what an identifier reads, or nil
+// for another expression and for a name the file does not declare.
+func (a *reactHooksAnalyzer) declaredName(node *shimast.Node) *shimast.Node {
+  node = unwrapReferenceExpression(node)
+  if identifierText(node) == "" {
+    return nil
+  }
+  if binding := lexicalScopesOf(a.ctx, node).bindingOf(node); binding != nil {
+    return binding.name
+  }
+  return nil
+}
+
+// writesThroughRef reports whether a member path goes through `current` of a
+// value named as a ref. A component or Hook that receives one may write to it.
+func writesThroughRef(target *shimast.Node) bool {
+  for node := unwrapReferenceExpression(target); node != nil; {
+    member, ok := referenceMemberParts(node)
+    if !ok {
+      return false
     }
+    node = unwrapReferenceExpression(member.object)
+    if member.staticKey == nil || *member.staticKey != "current" || node == nil {
+      continue
+    }
+    name := identifierText(node)
+    if owner, ok := referenceMemberParts(node); ok && owner.staticKey != nil {
+      name = *owner.staticKey
+    }
+    if name == "ref" || strings.HasSuffix(name, "Ref") {
+      return true
+    }
+  }
+  return false
+}
+
+func (a *reactHooksAnalyzer) checkRefs(root *shimast.Node) {
+  type initialization struct{ guard, ref *shimast.Node }
+  initialized := map[initialization]bool{}
+  forEachFileNode(a.ctx, shimast.KindPropertyAccessExpression, func(node *shimast.Node) {
     access := node.AsPropertyAccessExpression()
     if access == nil || identifierText(access.Name()) != "current" {
       return
     }
     fn := a.nearestFunction(node)
-    if fn == nil || (!fn.component && !fn.hook) || !fn.refs[memberAccessRootName(node)] {
+    if fn == nil || (!fn.component && !fn.hook) {
+      return
+    }
+    ref := a.declaredName(memberAccessRoot(node))
+    if !fn.refs[ref] || refNullCheck(node) != nil {
+      return
+    }
+    // The first write under a check of the same ref initializes it once.
+    if guard := a.refInitializationGuard(node, ref, fn.node); guard != nil && !initialized[initialization{guard, ref}] {
+      initialized[initialization{guard, ref}] = true
       return
     }
     a.ctx.Report(node, "Do not read or write ref.current during render.")
   })
+}
+
+// refNullCheck returns the `if` whose whole condition compares access with
+// `null` or `undefined`, or nil.
+func refNullCheck(access *shimast.Node) *shimast.Node {
+  operand, comparison := outsideWrappers(access)
+  if comparison == nil || comparison.Kind != shimast.KindBinaryExpression {
+    return nil
+  }
+  binary := comparison.AsBinaryExpression()
+  other := binary.Left
+  if other == operand {
+    other = binary.Right
+  }
+  if !isEqualityOperator(binary.OperatorToken.Kind) || !isNullLiteral(other) && !readsUndefined(other) {
+    return nil
+  }
+  condition, statement := outsideWrappers(comparison)
+  if statement == nil || statement.Kind != shimast.KindIfStatement || statement.Expression() != condition {
+    return nil
+  }
+  return statement
+}
+
+// refInitializationGuard returns the `if` around an assignment to access that
+// tests the same ref for a missing value, or nil.
+func (a *reactHooksAnalyzer) refInitializationGuard(access, ref, fn *shimast.Node) *shimast.Node {
+  target, assignment := outsideWrappers(access)
+  if assignment == nil || assignment.Kind != shimast.KindBinaryExpression {
+    return nil
+  }
+  binary := assignment.AsBinaryExpression()
+  if binary.Left != target || binary.OperatorToken.Kind != shimast.KindEqualsToken {
+    return nil
+  }
+  for child, parent := assignment, assignment.Parent; parent != nil && parent != fn; child, parent = parent, parent.Parent {
+    if parent.Kind != shimast.KindIfStatement || parent.Expression() == child {
+      continue
+    }
+    condition := unwrapReferenceExpression(parent.Expression())
+    if condition.Kind == shimast.KindPrefixUnaryExpression {
+      // `!ref.current` is reported itself, so its write is not repeated.
+      unary := condition.AsPrefixUnaryExpression()
+      if unary.Operator == shimast.KindExclamationToken && a.readsCurrentOf(unary.Operand, ref) {
+        return parent
+      }
+      continue
+    }
+    if condition.Kind != shimast.KindBinaryExpression {
+      continue
+    }
+    comparison := condition.AsBinaryExpression()
+    for _, side := range []*shimast.Node{comparison.Left, comparison.Right} {
+      if a.readsCurrentOf(side, ref) && refNullCheck(unwrapReferenceExpression(side)) == parent {
+        return parent
+      }
+    }
+  }
+  return nil
+}
+
+// readsCurrentOf reports whether node is `current` of the declared ref.
+func (a *reactHooksAnalyzer) readsCurrentOf(node, ref *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
+  return node != nil && node.Kind == shimast.KindPropertyAccessExpression &&
+    identifierText(node.Name()) == "current" && a.declaredName(node.Expression()) == ref
 }
 
 func (a *reactHooksAnalyzer) collectFunctionBindings(fn *reactHooksFunction) {
@@ -281,8 +385,7 @@ func (a *reactHooksAnalyzer) collectFunctionBindings(fn *reactHooksFunction) {
     return
   }
   if params := reactFunctionParameters(fn.node); params != nil && len(params.Nodes) > 0 {
-    name := parameterName(params.Nodes[0])
-    if name != "" {
+    for _, name := range bindingIdentifierNodes(params.Nodes[0].Name()) {
       fn.props[name] = true
     }
   }
@@ -297,34 +400,21 @@ func (a *reactHooksAnalyzer) collectFunctionBindings(fn *reactHooksFunction) {
     if decl == nil || decl.Initializer == nil {
       return
     }
-    if isNamedReactCalleeFromCall(decl.Initializer, "useState") {
-      names := bindingPatternNames(decl.Name())
-      if len(names) == 0 {
-        names = parseSimpleArrayBindingNames(nodeText(a.ctx.File, decl.Name()))
+    if isNamedReactCalleeFromCall(decl.Initializer, "useState") ||
+      isNamedReactCalleeFromCall(decl.Initializer, "useReducer") {
+      if whole := decl.Name(); identifierText(whole) != "" {
+        fn.stateValues[whole] = true
       }
-      if len(names) > 0 {
-        fn.stateValues[names[0]] = true
+      for _, state := range bindingIdentifierNodes(arrayBindingElement(decl.Name(), 0)) {
+        fn.stateValues[state] = true
       }
-      if len(names) > 1 {
-        fn.setters[names[1]] = true
-      }
-      return
-    }
-    if isNamedReactCalleeFromCall(decl.Initializer, "useReducer") {
-      names := bindingPatternNames(decl.Name())
-      if len(names) == 0 {
-        names = parseSimpleArrayBindingNames(nodeText(a.ctx.File, decl.Name()))
-      }
-      if len(names) > 0 {
-        fn.stateValues[names[0]] = true
-      }
-      if len(names) > 1 {
-        fn.setters[names[1]] = true
+      if setter := arrayBindingElement(decl.Name(), 1); identifierText(setter) != "" {
+        fn.setters[setter] = true
       }
       return
     }
     if isNamedReactCalleeFromCall(decl.Initializer, "useRef") {
-      if name := identifierText(decl.Name()); name != "" {
+      if name := decl.Name(); identifierText(name) != "" {
         fn.refs[name] = true
       }
     }
@@ -349,15 +439,15 @@ func (a *reactHooksAnalyzer) nearestReactFunction(node *shimast.Node) *reactHook
   return nil
 }
 
+// reactFunctionKinds are the kinds isReactFunctionLike accepts.
+var reactFunctionKinds = []shimast.Kind{
+  shimast.KindFunctionDeclaration,
+  shimast.KindFunctionExpression,
+  shimast.KindArrowFunction,
+}
+
 func isReactFunctionLike(node *shimast.Node) bool {
-  if node == nil {
-    return false
-  }
-  switch node.Kind {
-  case shimast.KindFunctionDeclaration, shimast.KindFunctionExpression, shimast.KindArrowFunction:
-    return true
-  }
-  return false
+  return node != nil && slices.Contains(reactFunctionKinds, node.Kind)
 }
 
 func reactFunctionBody(node *shimast.Node) *shimast.Node {
@@ -439,6 +529,20 @@ func reactFunctionName(node *shimast.Node) string {
   return ""
 }
 
+// isReactComponentFunction reports whether node is a component: by its name, by
+// the JSX it holds, or because `memo` or `forwardRef` makes one of it.
+func isReactComponentFunction(node *shimast.Node, name string) bool {
+  if isReactComponentName(name) || reactFunctionBodyContainsJSX(reactFunctionBody(node)) {
+    return true
+  }
+  if node.Parent == nil || node.Parent.Kind != shimast.KindCallExpression {
+    return false
+  }
+  call := node.Parent.AsCallExpression()
+  return call.Arguments != nil && len(call.Arguments.Nodes) != 0 && call.Arguments.Nodes[0] == node &&
+    (isNamedReactCallee(call.Expression, "memo") || isNamedReactCallee(call.Expression, "forwardRef"))
+}
+
 func isReactComponentName(name string) bool {
   if name == "" {
     return false
@@ -515,20 +619,36 @@ func isReactDependencyHook(node *shimast.Node) bool {
   return false
 }
 
+// firstConditionalHookAncestor returns the nearest construct below stop that may
+// skip or repeat node. The part a construct always evaluates once, such as the
+// condition of an `if`, is not conditional by it.
 func firstConditionalHookAncestor(node *shimast.Node, stop *shimast.Node) *shimast.Node {
-  for cur := node.Parent; cur != nil && cur != stop; cur = cur.Parent {
+  for child, cur := node, node.Parent; cur != nil && cur != stop; child, cur = cur, cur.Parent {
+    conditional := false
     switch cur.Kind {
-    case shimast.KindIfStatement,
-      shimast.KindConditionalExpression,
-      shimast.KindSwitchStatement,
-      shimast.KindCaseClause,
-      shimast.KindDefaultClause,
-      shimast.KindForStatement,
-      shimast.KindForInStatement,
-      shimast.KindForOfStatement,
-      shimast.KindWhileStatement,
-      shimast.KindDoStatement,
-      shimast.KindCatchClause:
+    case shimast.KindIfStatement, shimast.KindSwitchStatement:
+      conditional = cur.Expression() != child
+    case shimast.KindConditionalExpression:
+      conditional = cur.AsConditionalExpression().Condition != child
+    case shimast.KindForStatement:
+      conditional = cur.AsForStatement().Initializer != child
+    case shimast.KindForInStatement, shimast.KindForOfStatement:
+      conditional = cur.AsForInOrOfStatement().Expression != child
+    case shimast.KindWhileStatement, shimast.KindDoStatement, shimast.KindCatchClause:
+      conditional = true
+    case shimast.KindBindingElement:
+      conditional = cur.Initializer() == child
+    case shimast.KindCallExpression:
+      conditional = cur.Flags&shimast.NodeFlagsOptionalChain != 0 && cur.Expression() != child
+    case shimast.KindBinaryExpression:
+      expression := cur.AsBinaryExpression()
+      switch expression.OperatorToken.Kind {
+      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken,
+        shimast.KindAmpersandAmpersandEqualsToken, shimast.KindBarBarEqualsToken, shimast.KindQuestionQuestionEqualsToken:
+        conditional = expression.Right == child
+      }
+    }
+    if conditional {
       return cur
     }
   }
@@ -545,24 +665,13 @@ func firstConditionalReturnBeforeHook(node *shimast.Node, fnNode *shimast.Node) 
       if stmt == cur {
         break
       }
-      if statementIsConditionalReturn(stmt, fnNode) {
+      // A return of its own ends every path; the hook behind it never runs.
+      if stmt.Kind != shimast.KindReturnStatement && statementContainsOwnReturn(stmt, fnNode) {
         return stmt
       }
     }
   }
   return nil
-}
-
-func statementIsConditionalReturn(stmt *shimast.Node, fnNode *shimast.Node) bool {
-  if stmt == nil || stmt.Kind != shimast.KindIfStatement {
-    return false
-  }
-  ifs := stmt.AsIfStatement()
-  if ifs == nil {
-    return false
-  }
-  return statementContainsOwnReturn(ifs.ThenStatement, fnNode) ||
-    statementContainsOwnReturn(ifs.ElseStatement, fnNode)
 }
 
 func statementContainsOwnReturn(stmt *shimast.Node, fnNode *shimast.Node) bool {
@@ -571,7 +680,7 @@ func statementContainsOwnReturn(stmt *shimast.Node, fnNode *shimast.Node) bool {
     if found || node == nil || node.Kind != shimast.KindReturnStatement {
       return
     }
-    found = nearestFunctionNode(node) == fnNode
+    found = nearestFunction(node) == fnNode
   })
   return found
 }
@@ -609,7 +718,7 @@ func functionBlockHasOwnReturn(fnNode *shimast.Node, body *shimast.Node) bool {
     if node != body && isReactFunctionLike(node) {
       return
     }
-    if node.Kind == shimast.KindReturnStatement && nearestFunctionNode(node) == fnNode {
+    if node.Kind == shimast.KindReturnStatement && nearestFunction(node) == fnNode {
       found = true
     }
   })
@@ -625,36 +734,100 @@ func nearestFunctionNode(node *shimast.Node) *shimast.Node {
   return nil
 }
 
-func collectReactHookCallbackReads(callback *shimast.Node) map[string]bool {
-  declared := map[string]bool{}
-  used := map[string]bool{}
-  if params := reactFunctionParameters(callback); params != nil {
-    for _, param := range params.Nodes {
-      collectBindingNames(param.AsParameterDeclaration().Name(), declared)
+// missingReactHookDependencies returns the sorted names callback reads from its
+// component that a render can change and deps does not list.
+//
+// Only the bindings of the function around callback belong to a render. Of them
+// the value stays for a ref, a setter, a constant of a primitive and a function
+// that itself reads nothing a render can change.
+func missingReactHookDependencies(ctx *Context, callback *shimast.Node, deps map[string]bool) []string {
+  component := nearestFunction(callback)
+  if component == nil {
+    return nil
+  }
+  // A function that reaches itself is as stable as the rest of what it reads.
+  stable := map[*shadowBinding]bool{}
+  depth := 0
+  var reactive func(fn *shimast.Node) []string
+  isStable := func(binding *shadowBinding) bool {
+    known, visited := stable[binding]
+    if visited {
+      return known
+    }
+    depth++
+    stable[binding] = true
+    result := false
+    if binding.declaration.Kind == shimast.KindFunctionDeclaration {
+      result = len(reactive(binding.declaration)) == 0
+    } else if binding.declaration.Kind == shimast.KindVariableDeclaration {
+      value := unwrapReferenceExpression(binding.declaration.Initializer())
+      constant := binding.declaration.Parent.Flags&shimast.NodeFlagsConst != 0 &&
+        binding.declaration.Name() == binding.name
+      switch {
+      case value == nil:
+      case isReactFunctionLike(value):
+        result = constant && len(reactive(value)) == 0
+      case value.Kind == shimast.KindCallExpression:
+        result = isStableReactHookResult(value, binding)
+      default:
+        result = constant && isLiteralExpression(value) && value.Kind != shimast.KindRegularExpressionLiteral
+      }
+    }
+    stable[binding] = result
+    if depth--; depth == 0 && !result {
+      // What was found stable on the way may have counted on this binding.
+      maps.DeleteFunc(stable, func(_ *shadowBinding, kept bool) bool { return kept })
+    }
+    return result
+  }
+  reactive = func(fn *shimast.Node) []string {
+    var names []string
+    for _, read := range capturedReads(ctx, fn) {
+      declaration := read.binding.declaration
+      // `const run = useCallback(() => run())` does not depend on itself.
+      if nearestFunction(declaration) == component && !nodeHolds(declaration, fn) && !isStable(read.binding) {
+        names = append(names, identifierText(read.binding.name))
+      }
+    }
+    return names
+  }
+  var missing []string
+  for _, name := range reactive(callback) {
+    if !deps[name] {
+      missing = append(missing, name)
     }
   }
-  walkDescendants(reactFunctionBody(callback), func(node *shimast.Node) {
-    if nearestFunctionNode(node) != callback {
-      return
-    }
-    switch node.Kind {
-    case shimast.KindVariableDeclaration:
-      if decl := node.AsVariableDeclaration(); decl != nil {
-        collectBindingNames(decl.Name(), declared)
-      }
-    case shimast.KindFunctionDeclaration:
-      if fn := node.AsFunctionDeclaration(); fn != nil {
-        collectBindingNames(fn.Name(), declared)
-      }
-    case shimast.KindIdentifier:
-      name := identifierText(node)
-      if name == "" || declared[name] || isReactHookStableName(name) || !isIdentifierRead(node) {
-        return
-      }
-      used[name] = true
-    }
-  })
-  return used
+  sort.Strings(missing)
+  return missing
+}
+
+// isStableReactHookResult reports whether binding holds the part of a hook's
+// result that React keeps between renders.
+func isStableReactHookResult(call *shimast.Node, binding *shadowBinding) bool {
+  switch reactCalleeName(call.AsCallExpression().Expression) {
+  case "useRef", "useEffectEvent":
+    return binding.declaration.Name() == binding.name
+  case "useState", "useReducer", "useTransition", "useActionState":
+    return arrayBindingElement(binding.declaration.Name(), 1) == binding.name
+  }
+  return false
+}
+
+// arrayBindingElement returns the name at index of an array pattern, or nil for
+// a hole and for any other name.
+func arrayBindingElement(name *shimast.Node, index int) *shimast.Node {
+  if name == nil || name.Kind != shimast.KindArrayBindingPattern {
+    return nil
+  }
+  pattern := name.AsBindingPattern()
+  if pattern.Elements == nil || index >= len(pattern.Elements.Nodes) {
+    return nil
+  }
+  element := pattern.Elements.Nodes[index]
+  if element.Kind != shimast.KindBindingElement {
+    return nil
+  }
+  return element.Name()
 }
 
 func collectReactHookDependencyNames(depsNode *shimast.Node) map[string]bool {
@@ -675,173 +848,24 @@ func collectReactHookDependencyNames(depsNode *shimast.Node) map[string]bool {
   return deps
 }
 
-func missingReactHookDependencies(used map[string]bool, deps map[string]bool) []string {
-  var missing []string
-  for name := range used {
-    if !deps[name] {
-      missing = append(missing, name)
-    }
-  }
-  sort.Strings(missing)
-  return missing
-}
-
-func isIdentifierRead(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindIdentifier || node.Parent == nil {
-    return false
-  }
-  parent := node.Parent
-  switch parent.Kind {
-  case shimast.KindVariableDeclaration:
-    decl := parent.AsVariableDeclaration()
-    return decl == nil || decl.Name() != node
-  case shimast.KindBindingElement:
-    elem := parent.AsBindingElement()
-    return elem == nil || elem.Name() != node
-  case shimast.KindParameter:
-    param := parent.AsParameterDeclaration()
-    return param == nil || param.Name() != node
-  case shimast.KindFunctionDeclaration:
-    fn := parent.AsFunctionDeclaration()
-    return fn == nil || fn.Name() != node
-  case shimast.KindFunctionExpression:
-    fn := parent.AsFunctionExpression()
-    return fn == nil || fn.Name() != node
-  case shimast.KindPropertyAccessExpression:
-    access := parent.AsPropertyAccessExpression()
-    return access == nil || access.Name() != node
-  case shimast.KindPropertyAssignment:
-    prop := parent.AsPropertyAssignment()
-    return prop == nil || prop.Name() != node
-  }
-  return true
-}
-
-func isReactHookStableName(name string) bool {
-  switch name {
-  case "console", "Math", "Date", "JSON", "Object", "Array", "String", "Number", "Boolean", "Promise",
-    "React", "window", "document", "undefined", "NaN", "Infinity", "setTimeout", "clearTimeout",
-    "setInterval", "clearInterval", "queueMicrotask", "requestAnimationFrame", "cancelAnimationFrame":
-    return true
-  }
-  return strings.HasPrefix(name, "set") && len(name) > 3 && unicode.IsUpper([]rune(name[3:])[0])
-}
-
-func bindingPatternNames(node *shimast.Node) []string {
-  names := []string{}
-  collectBindingNamesOrdered(node, &names, map[string]bool{})
-  return names
-}
-
-func parseSimpleArrayBindingNames(text string) []string {
-  text = strings.TrimSpace(text)
-  if !strings.HasPrefix(text, "[") || !strings.HasSuffix(text, "]") {
-    return nil
-  }
-  inner := strings.TrimSuffix(strings.TrimPrefix(text, "["), "]")
-  parts := strings.Split(inner, ",")
-  names := make([]string, 0, len(parts))
-  for _, part := range parts {
-    part = strings.TrimSpace(part)
-    if part == "" {
-      continue
-    }
-    if idx := strings.Index(part, "="); idx >= 0 {
-      part = strings.TrimSpace(part[:idx])
-    }
-    if strings.HasPrefix(part, "...") {
-      part = strings.TrimSpace(strings.TrimPrefix(part, "..."))
-    }
-    if isReactSimpleIdentifierName(part) {
-      names = append(names, part)
-    }
-  }
-  return names
-}
-
-func isReactSimpleIdentifierName(text string) bool {
-  if text == "" {
-    return false
-  }
-  for i, r := range text {
-    if i == 0 {
-      if r != '_' && r != '$' && !unicode.IsLetter(r) {
-        return false
-      }
-      continue
-    }
-    if r != '_' && r != '$' && !unicode.IsLetter(r) && !unicode.IsDigit(r) {
-      return false
-    }
-  }
-  return true
-}
-
-func collectBindingNames(node *shimast.Node, out map[string]bool) {
-  if node == nil {
-    return
-  }
-  if name := identifierText(node); name != "" {
-    out[name] = true
-    return
-  }
-  node.ForEachChild(func(child *shimast.Node) bool {
-    collectBindingNames(child, out)
-    return false
-  })
-}
-
-func collectBindingNamesOrdered(node *shimast.Node, names *[]string, seen map[string]bool) {
-  if node == nil {
-    return
-  }
-  if name := identifierText(node); name != "" {
-    if !seen[name] {
-      seen[name] = true
-      *names = append(*names, name)
-    }
-    return
-  }
-  node.ForEachChild(func(child *shimast.Node) bool {
-    collectBindingNamesOrdered(child, names, seen)
-    return false
-  })
-}
-
 func memberAccessRootName(node *shimast.Node) string {
-  node = stripParens(node)
+  return identifierText(memberAccessRoot(node))
+}
+
+// memberAccessRoot returns the identifier a chain of members starts at, or nil.
+func memberAccessRoot(node *shimast.Node) *shimast.Node {
+  node = unwrapReferenceExpression(node)
   for node != nil {
     switch node.Kind {
     case shimast.KindIdentifier:
-      return identifierText(node)
-    case shimast.KindPropertyAccessExpression:
-      access := node.AsPropertyAccessExpression()
-      if access == nil {
-        return ""
-      }
-      node = stripParens(access.Expression)
-    case shimast.KindElementAccessExpression:
-      access := node.AsElementAccessExpression()
-      if access == nil {
-        return ""
-      }
-      node = stripParens(access.Expression)
+      return node
+    case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+      node = unwrapReferenceExpression(node.Expression())
     default:
-      return ""
+      return nil
     }
   }
-  return ""
-}
-
-func parameterName(node *shimast.Node) string {
-  if node == nil {
-    return ""
-  }
-  param := node.AsParameterDeclaration()
-  if param == nil {
-    return ""
-  }
-  return identifierText(param.Name())
+  return nil
 }
 
 func formatQuotedList(names []string) string {

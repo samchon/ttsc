@@ -27,6 +27,8 @@ func TestServeSessionKeepsESMDirectoryCandidateUnchanged(t *testing.T) {
   writeGraphFile(t, filepath.Join(root, "package.json"), `{"type":"module"}`)
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "lib": ["es5"],
+    "skipLibCheck": true,
     "allowJs": true,
     "module": "nodenext",
     "moduleResolution": "nodenext",

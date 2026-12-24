@@ -14,6 +14,7 @@
     "format": "node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/executable/index.ts --format-only",
     "lint": "node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/executable/index.ts --lint-only",
     "merge": "node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/executable/merge.ts",
-    "ttsc-build": "node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/executable/index.ts --ttsc-build-only"
+    "release": "node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/executable/release.ts",
+    "ttsc-build":"node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/executable/index.ts --ttsc-build-only"
   }
 }

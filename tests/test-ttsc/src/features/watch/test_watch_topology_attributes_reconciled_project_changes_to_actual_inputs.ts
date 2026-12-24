@@ -5,7 +5,6 @@ import path from "node:path";
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import { settleWatchEvents } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -173,7 +172,7 @@ async function verifyScenario(
     // Attention for admitted bytes claims no other member's change.
     if (scenario !== "directory" && scenario !== "mixed" && !directoryOnly) {
       deliver(attention);
-      await settleWatchEvents();
+      await topology.whenIdle();
       assert.deepEqual(changes, [], "a stale event must report nothing");
     }
     const unselected = path.join(resolutionRoot, "unselected.md");
@@ -208,13 +207,13 @@ async function verifyScenario(
     const expected: WatchInputChange[] = [];
     for (const [location, change] of events) {
       deliver(location);
-      await settleWatchEvents();
+      await topology.whenIdle();
       expected.push(change);
       assert.deepEqual(changes, expected, `the event of ${location}`);
     }
     for (const location of [first, second])
       if (fs.existsSync(location)) deliver(location);
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(
       changes,
       expected,

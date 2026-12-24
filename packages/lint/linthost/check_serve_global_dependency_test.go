@@ -18,6 +18,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Covers both an imported type behind an unchanged augmentation and an edited namespace export.
 // @evidence contracts/testing.md#execution-ownership Go discovers this in-process unit. Each case owns a temporary project and closes its state.
 func TestCheckServeGlobalDependency(t *testing.T) {
+  runBesideOthers(t)
   for _, tc := range []struct {
     name, declaration, consumer string
   }{
@@ -27,7 +28,7 @@ func TestCheckServeGlobalDependency(t *testing.T) {
     t.Run(tc.name, func(t *testing.T) {
       root := t.TempDir()
       writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-        "compilerOptions": {"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"allowUmdGlobalAccess":true}
+        "compilerOptions": {"checkers": 1, "skipDefaultLibCheck": true, "lib":["ES2022"], "target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"allowUmdGlobalAccess":true}
       }`)
       writeFile(t, filepath.Join(root, "lint.config.json"), `{"rules":{"typescript/await-thenable":"error"}}`)
       writeFile(t, filepath.Join(root, "consumer.ts"), "export async function read() { return await "+tc.consumer+"; }\n")

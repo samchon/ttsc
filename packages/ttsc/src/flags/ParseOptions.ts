@@ -30,9 +30,10 @@ export interface ParseOptions {
 
   /**
    * Observe a validated launcher assignment at its compiler-frame position. The
-   * canonical schema name and parsed value retain alias/value semantics;
-   * passthroughIndex counts compiler tokens already forwarded at this point.
-   * Exceptions propagate from the caller's observer.
+   * canonical schema name and parsed value retain alias/value semantics, with
+   * `null` for the compiler's explicit reset; passthroughIndex counts compiler
+   * tokens already forwarded at this point. Exceptions propagate from the
+   * caller's observer.
    *
    * @evidence contracts/common.md#principled-implementation Canonical validated assignments and their original forwarded-token positions let the launcher retain compiler-frame order without reparsing aliases or scalar operands.
    * @evidence contracts/common.md#clear-and-simple-design One optional observer reports consumed assignments; parseFlags owns validation/consumption and the caller owns which metadata it retains.
@@ -45,7 +46,7 @@ export interface ParseOptions {
    */
   readonly onConsumedFlag?: (
     name: string,
-    value: string | boolean | number,
+    value: string | boolean | number | null,
     passthroughIndex: number,
   ) => void;
 

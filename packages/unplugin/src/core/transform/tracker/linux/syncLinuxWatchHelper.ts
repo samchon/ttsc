@@ -19,6 +19,7 @@ import { sendLinuxWatchHelper } from "./sendLinuxWatchHelper";
  *   callbacks only after every line the same chunk of output carried, so a
  *   caller that must act between the answer and the next event, as a subscriber
  *   joining a shared watch does (`subscribeLinuxDirectoryWatch`), acts here.
+ * @param timeout How long to wait for the answer, in milliseconds.
  * @evidence contracts/common.md#principled-implementation
  *   An id-bound acknowledgment certifies queue ordering; timeout or submission
  *   failure resolves false and cannot authorize reuse from silence.
@@ -47,6 +48,7 @@ import { sendLinuxWatchHelper } from "./sendLinuxWatchHelper";
 export function syncLinuxWatchHelper(
   helper: LinuxWatchHelper,
   onAnswer?: (answered: boolean) => void,
+  timeout: number = SYNC_FALLBACK_MS,
 ): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     const id = helper.nextId++;
@@ -59,7 +61,7 @@ export function syncLinuxWatchHelper(
       onAnswer?.(answered);
       resolve(answered);
     };
-    const timer = setTimeout(() => release(false), SYNC_FALLBACK_MS);
+    const timer = setTimeout(() => release(false), timeout);
     helper.syncs.set(id, release);
     referenceLinuxWatchHelper(helper, 1);
     if (!sendLinuxWatchHelper(helper, { id, op: "sync" })) release(false);

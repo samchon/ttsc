@@ -22,8 +22,8 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  */
 export interface ITtscLintRegexpRules {
   /**
-   * Reject ASCII control characters in regex literals. Alias of the bare core
-   * check.
+   * Reject ASCII control characters in regex literals. Unlike the bare core
+   * check, it also reports a raw one behind a backslash.
    *
    * @reference https://ota-meshi.github.io/eslint-plugin-regexp/rules/no-control-character.html
    */

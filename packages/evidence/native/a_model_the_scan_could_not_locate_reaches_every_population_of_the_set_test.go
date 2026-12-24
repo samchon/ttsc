@@ -14,8 +14,8 @@ import (
  * file of the set answered the same globs. A set now spans populations whose
  * roots spell its files differently, and filing such a unit under the first
  * source's spelling alone would hand it to that population and drop it from the
- * others with nothing said. The state is reached whenever a file the digest read a moment earlier
- * cannot be read again, which one Windows lock is enough to do.
+ * others with nothing said. The state is reached when a file the loader could
+ * read cannot be read here, which one Windows lock is enough to do.
  *
  *  1. Compose a set of two files under two roots, neither present to be read.
  *  2. Give the outcome a model, so the scan can locate nothing at all.
@@ -24,7 +24,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification prismaUnitsFromOutcome is called with a two-source set (alpha/main.prisma, beta/main.prisma, neither present on disk) and an outcome holding one model `sale` with an `id` field; the test requires no problems and that both the alpha and beta inventories carry exactly `prisma:sale@alpha/main.prisma,prisma:sale.id@alpha/main.prisma`.
  * @evidence contracts/testing.md#independent-expectations The expected unit identities and the first-source fallback location are authored literals following the rule that an unlocated model keeps a file-level location and is filed under every population of the set; they are not read back from the locator.
  * @evidence contracts/testing.md#distinguishing-cases The positive case is the unlocatable model reaching both populations; the contrast is a resolver that files it only under the first source, which would leave beta empty and fail the beta comparison. A located model and a rejected outcome are not covered here.
- * @evidence contracts/testing.md#execution-ownership TestAModelTheScanCouldNotLocateReachesEveryPopulationOfTheSet is a Go unit entry in the native test process; it calls prismaUnitsFromOutcome directly on in-memory inventories and an empty temp root, spawning no Prisma bridge, consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestAModelTheScanCouldNotLocateReachesEveryPopulationOfTheSet is a Go unit entry in the native test process; it calls prismaUnitsFromOutcome directly on in-memory inventories and a root that does not exist, spawning no Prisma bridge, consumer install or product host.
  */
 func TestAModelTheScanCouldNotLocateReachesEveryPopulationOfTheSet(t *testing.T) {
   set := prismaSourceSet{
@@ -38,7 +38,7 @@ func TestAModelTheScanCouldNotLocateReachesEveryPopulationOfTheSet(t *testing.T)
     "alpha": {Path: "alpha/main.prisma", Type: artifactPrisma},
     "beta":  {Path: "beta/main.prisma", Type: artifactPrisma},
   }
-  problems := prismaUnitsFromOutcome(t.TempDir(), set, inventories, prismaSetOutcome{
+  problems := prismaUnitsFromOutcome(newMemoryProject("", nil).root, set, inventories, prismaSetOutcome{
     Models: []prismaModel{{
       Name:   "sale",
       Digest: "model-digest",

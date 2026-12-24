@@ -3,7 +3,6 @@ package evidence
 import (
   "fmt"
   "io/fs"
-  "os"
   "path/filepath"
   "testing"
 
@@ -21,21 +20,19 @@ import (
 //     retain distinct targets, units and first-observation owners. Contrast
 //     ordered file exclusions, citation exclusions, reviews and unreadable tags.
 //
-// @evidence contracts/testing.md#behavioral-verification Real graph checks assert inactive references perform no root query, active missing roots report, raw scans project only selected-symbol problems at their strongest owning severity, failed traversal remains failed with one discovery, exclusion coverage passes until reviews are required, and an unreadable tag reports once. Direct inventory loads distinguish two addresses of one physical file and apply expanded file selection after an ordered exclusion.
+// @evidence contracts/testing.md#behavioral-verification Real graph checks assert inactive references perform no root query, active missing roots report, raw scans project only selected-symbol problems at their strongest owning severity, failed traversal remains failed with one discovery, exclusion coverage passes until reviews are required, and an unreadable tag reports once. Direct inventory loads distinguish two addresses of one physical file, apply expanded file selection after an ordered exclusion, and never list a directory that exclusion covers.
 // @evidence contracts/testing.md#independent-expectations H1 cannot activate an H2 claim, while an authored H2 must expose its missing reference. Literal anchor-problem severity and target/ID distinctions follow declared populations and rooted addressing, not cache-generated expectations.
 // @evidence contracts/testing.md#distinguishing-cases Healthy inactive/active claims, claim-versus-reference H2 scan selection, warning/error owners, empty failed traversals, and default-versus-rooted addresses exercise the independent policy boundaries. The reuse test owns volume and expanded-glob controls; the refresh test owns content/failure transitions.
-// @evidence contracts/testing.md#execution-ownership This named native Go unit owns its fixture subtests and directly invokes graph/inventory operations in-process. Public-reader fault injection models a root walk failure without relying on host permission policy; ordinary files and root resolution remain native. No native producer, external bridge or consumer installation runs.
+// @evidence contracts/testing.md#execution-ownership This named native Go unit owns its fixture subtests and directly invokes graph/inventory operations in-process. Public-reader fault injection models a root walk failure without relying on host permission policy, and the documents exist in memory. No native producer, external bridge or consumer installation runs.
 func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
   for _, active := range []bool{false, true} {
     t.Run(fmt.Sprintf("activation/%v", active), func(t *testing.T) {
-      root := linkedPopulationWorkspace(t)
       content := "# Only H1 {#h1}\n"
       if active {
         content = "## Active H2 {#h2}\n"
       }
-      writeMarkdownCaptureFiles(t, root, map[string]string{"claim.md": content})
+      root, reader := newMarkdownCapture(map[string]string{"claim.md": content})
       options := `{"claims":[{"type":"markdown","files":["claim.md"],"symbol":"h2","reference":{"type":"markdown","root":"missing","files":["**/*.md"],"symbol":"h2"}}]}`
-      reader := &markdownCaptureReader{}
       reporter := runMarkdownCaptureGraph(t, root, options, reader)
       if active {
         assertProblemContains(t, reporter.messages, "markdown root 'missing'")
@@ -48,21 +45,19 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
           t.Fatal("inactive reference root was queried")
         }
       }
-      if reader.reads[filepath.Join(root, "claim.md")] != 1 || len(reader.walks) != 1 {
+      if reader.reads[filepath.Join(root, "claim.md")] != 1 || reader.listings[root] != 1 {
         t.Fatal("claim observation repeated")
       }
     })
   }
   for _, referenceH2 := range []bool{false, true} {
     t.Run(fmt.Sprintf("symbol severity/%v", referenceH2), func(t *testing.T) {
-      root := linkedPopulationWorkspace(t)
-      writeMarkdownCaptureFiles(t, root, map[string]string{"doc.md": "# Header {#header}\n<!-- @evidence doc.md#header Covers the scope. -->\n## ---\n"})
+      root, reader := newMarkdownCapture(map[string]string{"doc.md": "# Header {#header}\n<!-- @evidence doc.md#header Covers the scope. -->\n## ---\n"})
       symbol := "h1"
       if referenceH2 {
         symbol = "h2"
       }
       options := fmt.Sprintf(`{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h1","severity":"warning","reference":{"type":"markdown","files":["doc.md"],"symbol":%q,"severity":"error"}}]}`, symbol)
-      reader := &markdownCaptureReader{}
       reporter := runMarkdownCaptureGraph(t, root, options, reader)
       if referenceH2 {
         count := 0
@@ -83,16 +78,14 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
       } else {
         assertNoProblems(t, reporter.messages)
       }
-      if reader.reads[filepath.Join(root, "doc.md")] != 1 || len(reader.walks) != 1 {
+      if reader.reads[filepath.Join(root, "doc.md")] != 1 || reader.listings[root] != 1 {
         t.Fatal("symbol/severity change repeated content discovery")
       }
     })
   }
   t.Run("declared claim problem precedes activation", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
-    writeMarkdownCaptureFiles(t, root, map[string]string{"doc.md": "## ---\n"})
+    root, reader := newMarkdownCapture(map[string]string{"doc.md": "## ---\n"})
     options := `{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h2","severity":"warning","reference":{"type":"markdown","root":"missing","files":["**/*.md"],"symbol":"h2","severity":"error"}}]}`
-    reader := &markdownCaptureReader{}
     reporter := runMarkdownCaptureGraph(t, root, options, reader)
     if len(reporter.findings) != 1 || reporter.findings[0].Severity != rule.SeverityWarn {
       t.Fatalf("claim findings=%v", reporter.findings)
@@ -103,12 +96,12 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     }
   })
   t.Run("walk failure keeps strongest active owner", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
-    reader := &markdownCaptureReader{walkFailures: map[string]error{root: fs.ErrPermission}}
+    root, reader := newMarkdownCapture(nil)
+    reader.listFailures = map[string]error{root: fs.ErrPermission}
     options := `{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h2","severity":"warning","reference":{"type":"markdown","files":["doc.md"],"symbol":"h2","severity":"error"}}]}`
     reporter := runMarkdownCaptureGraph(t, root, options, reader)
-    if len(reader.walks) != 1 || len(reporter.findings) != 1 || reporter.findings[0].Severity != rule.SeverityError || !reader.unavailable {
-      t.Fatalf("failed walk lost ownership: walks=%v findings=%v unavailable=%v", reader.walks, reporter.findings, reader.unavailable)
+    if reader.listings[root] != 1 || len(reporter.findings) != 1 || reporter.findings[0].Severity != rule.SeverityError || !reader.unavailable {
+      t.Fatalf("failed walk lost ownership: listings=%v findings=%v unavailable=%v", reader.listings, reporter.findings, reader.unavailable)
     }
     assertProblemContains(t, reporter.messages, "could not walk Markdown root")
     if reporter.state.(*graphCycleState).Corpus.Markdown != nil {
@@ -116,14 +109,12 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     }
   })
   t.Run("broader discovery cannot repair a captured root failure", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
-    writeMarkdownCaptureFiles(t, root, map[string]string{"docs/claim.md": "## Claim {#claim}\n<!-- @evidence extra/ref.md#ref Answers the reference. -->\n", "extra/ref.md": "## Ref {#ref}\n"})
-    reader := &markdownCaptureReader{walkFailures: map[string]error{root: fs.ErrPermission}}
-    reader.afterWalk = func() { delete(reader.walkFailures, root); reader.afterWalk = nil }
+    root, reader := newMarkdownCapture(map[string]string{"docs/claim.md": "## Claim {#claim}\n<!-- @evidence extra/ref.md#ref Answers the reference. -->\n", "extra/ref.md": "## Ref {#ref}\n"})
+    reader.listFailures = map[string]error{root: fs.ErrPermission}
     options := `{"claims":[{"type":"markdown","files":["docs/*.md"],"symbol":"h2","severity":"warning","reference":{"type":"markdown","files":["extra/*.md"],"symbol":"h2","severity":"error"}}]}`
     first := runMarkdownCaptureGraph(t, root, options, reader)
-    if len(reader.walks) != 1 || len(first.findings) != 1 || first.findings[0].Severity != rule.SeverityError {
-      t.Fatalf("root failure was retried or lost: walks=%v findings=%v", reader.walks, first.findings)
+    if reader.listings[root] != 1 || len(first.findings) != 1 || first.findings[0].Severity != rule.SeverityError {
+      t.Fatalf("root failure was retried or lost: listings=%v findings=%v", reader.listings, first.findings)
     }
     second := runMarkdownCaptureGraph(t, root, options, reader)
     assertNoProblems(t, second.messages)
@@ -132,10 +123,9 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     }
   })
   t.Run("broader discovery retains a failed directory observation", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
+    root, reader := newMarkdownCapture(map[string]string{"docs/public.md": "## Public {#public}\n", "docs/private/hidden.md": "## Hidden {#hidden}\n"})
     private := filepath.Join(root, "docs", "private")
-    writeMarkdownCaptureFiles(t, root, map[string]string{"docs/public.md": "## Public {#public}\n", "docs/private/hidden.md": "## Hidden {#hidden}\n"})
-    reader := &markdownCaptureReader{entryFailures: map[string]error{private: fs.ErrPermission}}
+    reader.entryFailures = map[string]error{private: fs.ErrPermission}
     reader.afterWalk = func() { delete(reader.entryFailures, private); reader.afterWalk = nil }
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/**/*.md"],"symbol":"h2","reference":{"type":"markdown","files":["**/*.md"],"symbol":"h2"}}]}`)
     config.inputs = evidenceInputReader{host: reader}
@@ -156,18 +146,12 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     }
   })
   t.Run("broader discovery retains a disappeared failed directory", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
+    root, reader := newMarkdownCapture(map[string]string{"docs/public.md": "## Public {#public}\n", "docs/private/hidden.md": "## Hidden {#hidden}\n"})
     private := filepath.Join(root, "docs", "private")
-    hidden := filepath.Join(private, "hidden.md")
-    writeMarkdownCaptureFiles(t, root, map[string]string{"docs/public.md": "## Public {#public}\n", "docs/private/hidden.md": "## Hidden {#hidden}\n"})
-    reader := &markdownCaptureReader{entryFailures: map[string]error{private: fs.ErrPermission}}
+    reader.entryFailures = map[string]error{private: fs.ErrPermission}
     reader.afterWalk = func() {
-      if err := os.Remove(hidden); err != nil {
-        t.Fatal(err)
-      }
-      if err := os.Remove(private); err != nil {
-        t.Fatal(err)
-      }
+      reader.remove(filepath.Join(private, "hidden.md"))
+      reader.remove(private)
       reader.afterWalk = nil
     }
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/**/*.md"],"symbol":"h2","severity":"warning","reference":{"type":"markdown","files":["**/*.md"],"symbol":"h2","severity":"error"}}]}`)
@@ -192,10 +176,8 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     }
   })
   t.Run("one physical file keeps two citation spaces", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
-    writeMarkdownCaptureFiles(t, root, map[string]string{"docs/doc.md": "## Entry {#entry}\n"})
+    root, reader := newMarkdownCapture(map[string]string{"docs/doc.md": "## Entry {#entry}\n"})
     config := decodeInventoryConfig(t, root, `{"claims":[{"type":"typescript","files":["src/**"],"reference":[{"type":"markdown","files":["docs/doc.md"],"symbol":"h2"},{"type":"markdown","root":"docs","files":["doc.md"],"symbol":"h2"}]}]}`)
-    reader := &markdownCaptureReader{}
     config.inputs = evidenceInputReader{host: reader}
     resolveGraphBases(root, &config)
     capture := &markdownCapture{}
@@ -219,10 +201,11 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     }
   })
   t.Run("ordered file exclusions do not hide later references", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
-    writeMarkdownCaptureFiles(t, root, map[string]string{"docs/public.md": "## Public {#public}\n", "docs/private.md": "## Private {#private}\n"})
-    config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/*.md","!docs/private.md"],"symbol":"h2","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`)
-    reader := &markdownCaptureReader{}
+    root, reader := newMarkdownCapture(map[string]string{"docs/public.md": "## Public {#public}\n", "docs/private.md": "## Private {#private}\n", "docs/vendor/nested/item.md": "## Vendored {#vendored}\n"})
+    config := decodeInventoryConfig(t, root, `{"claims":[{"type":"markdown","files":["docs/**/*.md","!docs/private.md","!docs/vendor/**"],"symbol":"h2","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`)
+    // The failure fires only when a walk lists the excluded directory, so it
+    // observes the descent itself rather than what the globs later discard.
+    reader.entryFailures = map[string]error{filepath.Join(root, "docs", "vendor", "nested"): fs.ErrPermission}
     config.inputs = evidenceInputReader{host: reader}
     resolveGraphBases(root, &config)
     capture := &markdownCapture{}
@@ -236,11 +219,12 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
     if len(complete) != 2 || reader.reads[filepath.Join(root, "docs", "private.md")] != 1 || reader.reads[filepath.Join(root, "docs", "public.md")] != 1 || len(reader.walks) != 2 {
       t.Fatal("expanded reference selection reused an incomplete traversal or repeated parsing")
     }
+    if reader.unavailable {
+      t.Fatal("a walk listed a directory every selecting population excludes")
+    }
   })
   t.Run("literal leading exclusion marker keeps its glob meaning", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
-    writeMarkdownCaptureFiles(t, root, map[string]string{"!docs/item.md": "## Literal {#literal}\n", "other/item.md": "## Other {#other}\n"})
-    reader := &markdownCaptureReader{}
+    root, reader := newMarkdownCapture(map[string]string{"!docs/item.md": "## Literal {#literal}\n", "other/item.md": "## Other {#other}\n"})
     capture := &markdownCapture{}
     for _, literal := range []bool{false, true} {
       pattern := "!docs/**"
@@ -266,10 +250,8 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
   })
   for _, requireReview := range []bool{false, true} {
     t.Run(fmt.Sprintf("exclusion review/%v", requireReview), func(t *testing.T) {
-      root := linkedPopulationWorkspace(t)
-      writeMarkdownCaptureFiles(t, root, map[string]string{"doc.md": "## Entry {#entry}\n<!-- @evidenceExclude doc.md#entry This claim does not implement the requirement. -->\n"})
+      root, reader := newMarkdownCapture(map[string]string{"doc.md": "## Entry {#entry}\n<!-- @evidenceExclude doc.md#entry This claim does not implement the requirement. -->\n"})
       options := fmt.Sprintf(`{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h2","reference":{"type":"markdown","files":["doc.md"],"symbol":"h2","requireReview":%t}}]}`, requireReview)
-      reader := &markdownCaptureReader{}
       reporter := runMarkdownCaptureGraph(t, root, options, reader)
       if requireReview {
         if countProblemsContaining(reporter.messages, "Unreviewed @evidenceExclude") != 1 {
@@ -285,19 +267,17 @@ func TestMarkdownCapturePreservesPopulationBoundaries(t *testing.T) {
           t.Fatal("capture lost exclusion meaning")
         }
       }
-      if reader.reads[filepath.Join(root, "doc.md")] != 1 || len(reader.walks) != 1 {
+      if reader.reads[filepath.Join(root, "doc.md")] != 1 || reader.listings[root] != 1 {
         t.Fatal("exclusion policy repeated the captured analysis")
       }
     })
   }
   t.Run("unreadable tags report once", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
-    writeMarkdownCaptureFiles(t, root, map[string]string{"doc.md": "## Entry {#entry}\n<!-- @evidence doc.md#entry Self. -->\n@evidenceReview doc.md#entry This prose is not a readable review.\n"})
+    root, reader := newMarkdownCapture(map[string]string{"doc.md": "## Entry {#entry}\n<!-- @evidence doc.md#entry Self. -->\n@evidenceReview doc.md#entry This prose is not a readable review.\n"})
     options := `{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h2","reference":{"type":"markdown","files":["doc.md"],"symbol":"h2"}}]}`
-    reader := &markdownCaptureReader{}
     reporter := runMarkdownCaptureGraph(t, root, options, reader)
-    if countProblemsContaining(reporter.messages, "Unreadable @evidenceReview") != 1 || reader.reads[filepath.Join(root, "doc.md")] != 1 || len(reader.walks) != 1 {
-      t.Fatalf("unreadable annotation capture=%v reads=%v walks=%v", reporter.messages, reader.reads, reader.walks)
+    if countProblemsContaining(reporter.messages, "Unreadable @evidenceReview") != 1 || reader.reads[filepath.Join(root, "doc.md")] != 1 || reader.listings[root] != 1 {
+      t.Fatalf("unreadable annotation capture=%v reads=%v listings=%v", reporter.messages, reader.reads, reader.listings)
     }
   })
 }

@@ -26,12 +26,12 @@ const childProcess = { ...nodeChildProcessForTrace, ...E2eProcessTrace };
  * chooses the process status instead of the graph CLI. The correction must not
  * disturb a successful long-lived viewer or its three bundled assets.
  *
- * 1. Bind a real localhost server to an ephemeral port.
- * 2. Launch the real graph viewer against that occupied port.
- * 3. Assert one actionable package diagnostic, explicit failure status, and no
+ * 1. Bind a real localhost server to an ephemeral port, and launch the real graph
+ *    viewer against that occupied port.
+ * 2. Assert one actionable package diagnostic, explicit failure status, and no
  *    unhandled-event stack before releasing the fixture server.
- * 4. Launch the viewer on port zero and request every served asset.
- * 5. Prove it remains alive until the test explicitly stops it.
+ * 3. Launch the viewer on port zero and request every served asset. Prove it
+ *    remains alive until the test explicitly stops it.
  *
  * @evidence contracts/testing.md#behavioral-verification The workspace-built viewer rejects an occupied localhost port with one owned diagnostic, then a separate port-zero viewer stays alive while index, viewer script and graph JSON return correct statuses and content types.
  * @evidence contracts/testing.md#independent-expectations An actual occupying server and literal HTTP/status/content-type/diagnostic assertions independently require real binding behavior; script length checks asset delivery without asserting its complete contents.

@@ -1,12 +1,14 @@
 // Shared parser-aware comment enumeration for every rule or pass that needs
-// exact comment byte ranges (inline directives, ban-ts-comment, clause-join
-// formatting, and the unicorn prefer-simple-condition-first and
+// exact comment byte ranges (inline directives, ban-ts-comment, JSDoc blocks,
+// clause-join formatting, and the unicorn prefer-simple-condition-first and
 // prevent-abbreviations rules).
 package linthost
 
 import (
+  "slices"
   "sort"
   "strings"
+  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -23,7 +25,37 @@ type sourceSpan struct {
   end int
 }
 
-// forEachCommentToken visits every real comment in `file` in source order.
+// sharedFileComments is the comments of one file for its inline directives and
+// both of its walks.
+type sharedFileComments struct {
+  once   sync.Once
+  tokens []commentToken
+}
+
+func (s *sharedFileComments) get(file *shimast.SourceFile) []commentToken {
+  s.once.Do(func() {
+    forEachCommentToken(file, func(kind shimast.Kind, pos, end int) {
+      s.tokens = append(s.tokens, commentToken{kind: kind, pos: pos, end: end})
+    })
+  })
+  return s.tokens
+}
+
+// forEachFileComment visits the comments of the file of ctx as
+// forEachCommentToken does, and scans a file once for all its rules.
+func forEachFileComment(ctx *Context, visit func(kind shimast.Kind, pos, end int)) {
+  if ctx.shared == nil {
+    forEachCommentToken(ctx.File, visit)
+    return
+  }
+  for _, comment := range ctx.shared.comments.get(ctx.File) {
+    visit(comment.kind, comment.pos, comment.end)
+  }
+}
+
+// forEachCommentToken visits every real comment in `file` once, in source
+// order. It walks the tree and scans the text each time, so a rule reads the
+// comments through forEachFileComment.
 //
 // TypeScript's parser, rather than a context-free scanner, owns the lexical
 // goal for regular expressions, templates, and JSX. The parsed AST retains
@@ -32,54 +64,58 @@ type sourceSpan struct {
 // ordinary JavaScript trivia or punctuation. This preserves the scanner's
 // complete comment and line-terminator behavior without guessing whether a
 // slash is division, manually tracking template braces, or special-casing JSX
-// strings. Exact ranges are deduplicated before the callback runs because a
-// recovery AST can expose overlapping token nodes for malformed source.
+// strings. The spans arrive merged and sorted, so the gaps between them are
+// disjoint and ordered, and so are the comments they hold. A gap without a
+// comment opener is not scanned.
 func forEachCommentToken(file *shimast.SourceFile, visit func(kind shimast.Kind, pos, end int)) {
   if file == nil || visit == nil {
     return
   }
   text := file.Text()
-  if !strings.Contains(text, "//") && !strings.Contains(text, "/*") {
+  if !hasCommentOpener(text) {
     return
   }
-  opaque := parserOpaqueTokenSpans(file)
-  comments := make([]commentToken, 0)
-  seen := make(map[sourceSpan]struct{})
   gapScanner := shimscanner.NewScanner()
-  collect := func(kind shimast.Kind, pos, end int) {
-    if pos < 0 || end <= pos || end > len(text) {
-      return
+  scan := func(from, to int) {
+    if from < to && hasCommentOpener(text[from:to]) {
+      scanCommentGap(gapScanner, text, from, to, visit)
     }
-    span := sourceSpan{pos: pos, end: end}
-    if _, ok := seen[span]; ok {
-      return
-    }
-    seen[span] = struct{}{}
-    comments = append(comments, commentToken{kind: kind, pos: pos, end: end})
   }
-
   cursor := 0
-  for _, span := range opaque {
-    if cursor < span.pos {
-      scanCommentGap(gapScanner, text, cursor, span.pos, collect)
-    }
-    if span.end > cursor {
-      cursor = span.end
-    }
+  for _, span := range parserOpaqueTokenSpans(file) {
+    scan(cursor, span.pos)
+    cursor = max(cursor, span.end)
   }
-  if cursor < len(text) {
-    scanCommentGap(gapScanner, text, cursor, len(text), collect)
-  }
+  scan(cursor, len(text))
+}
 
-  sort.Slice(comments, func(i, j int) bool {
-    if comments[i].pos != comments[j].pos {
-      return comments[i].pos < comments[j].pos
-    }
-    return comments[i].end < comments[j].end
-  })
-  for _, comment := range comments {
-    visit(comment.kind, comment.pos, comment.end)
+func hasCommentOpener(text string) bool {
+  return strings.Contains(text, "//") || strings.Contains(text, "/*")
+}
+
+// isJSDocGraft reports whether node is the root of a subtree the parser copied
+// out of a JSDoc comment. In a JavaScript file the types of `@type`, `@param`,
+// `@template`, `@typedef` and their like become ordinary nodes of the code
+// behind the comment, with positions inside that comment. Only the root of a
+// copy carries the flag, so a walk must not descend below it.
+func isJSDocGraft(node *shimast.Node) bool {
+  return node != nil && node.Flags&shimast.NodeFlagsReparsed != 0
+}
+
+// isJSDocCast reports whether node is the assertion the parser wrapped around an
+// expression for a `/** @type {T} */` or `@satisfies` comment. Its type is a
+// graft, and the expression inside is the code's own.
+func isJSDocCast(node *shimast.Node) bool {
+  return (node.Kind == shimast.KindAsExpression || node.Kind == shimast.KindSatisfiesExpression) &&
+    isJSDocGraft(node.Type())
+}
+
+// authoredNodes returns the nodes the code itself spells, without the grafts.
+func authoredNodes(nodes []*shimast.Node) []*shimast.Node {
+  if !slices.ContainsFunc(nodes, isJSDocGraft) {
+    return nodes
   }
+  return slices.DeleteFunc(slices.Clone(nodes), isJSDocGraft)
 }
 
 // parserOpaqueTokenSpans returns merged source ranges for the parser-owned
@@ -87,7 +123,8 @@ func forEachCommentToken(file *shimast.SourceFile, visit func(kind shimast.Kind,
 // regex literals, template heads/middles/tails, and JSX text. Numeric literals,
 // identifiers, keywords, and punctuation remain in the scanned gaps because
 // they cannot contain comment-shaped source bytes; keeping them there avoids a
-// scanner reset for every ordinary token.
+// scanner reset for every ordinary token. A string inside a JSDoc type is not a
+// token of the code: its span would cut the comment that holds it in two.
 func parserOpaqueTokenSpans(file *shimast.SourceFile) []sourceSpan {
   spans := make([]sourceSpan, 0)
   var walk func(*shimast.Node)
@@ -96,7 +133,7 @@ func parserOpaqueTokenSpans(file *shimast.SourceFile) []sourceSpan {
     return false
   }
   walk = func(node *shimast.Node) {
-    if node == nil {
+    if node == nil || isJSDocGraft(node) {
       return
     }
     if parserOpaqueTokenKind(node.Kind) {

@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { LockHolder } from "../../../internal/LockHolder";
+import { createLockPause } from "../../../internal/createLockPause";
 import { DependencyBuildLockProtocol } from "../../../launcher/internal/runtime/DependencyBuildLockProtocol";
 import { acquireDependencyBuildLock } from "../../../launcher/internal/runtime/acquireDependencyBuildLock";
 import { inspectDependencyBuildLock } from "../../../launcher/internal/runtime/inspectDependencyBuildLock";
@@ -41,7 +43,7 @@ export namespace RuntimeBuildAdmission {
    * The lock of one request, held by this process until its build is findable.
    *
    * @evidence contracts/common.md#principled-implementation The handle carries the acquired lease, so release retires exactly that generation once.
-   * @evidence contracts/common.md#clear-and-simple-design Two members: ask whether anyone waits, and release.
+   * @evidence contracts/common.md#clear-and-simple-design Three members: ask whether anyone waits, announce the compile, and release.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Release is idempotent so every path that ends a publication can call it without retiring a successor.
    * @evidence contracts/common.md#meaningful-documentation Member comments state when to call them.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The interface performs no native operation.
@@ -63,6 +65,21 @@ export namespace RuntimeBuildAdmission {
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The listing holds no handle.
      */
     waited(): boolean;
+
+    /**
+     * Announce that this process now compiles, which blocks it: waiters on
+     * another process table see it alive until the release.
+     *
+     * @evidence contracts/common.md#principled-implementation The shared holder renews its signs from its own thread, which a blocked compile cannot stop.
+     * @evidence contracts/common.md#clear-and-simple-design One call at the point where the compile starts; an adoption never pays for it.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A renewal that cannot start withdraws the holder's promise instead of failing the build.
+     * @evidence contracts/common.md#meaningful-documentation The summary states when to call it and who needs it.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation The shared holder owns the native operations.
+     * @evidence contracts/performance.md#efficient-algorithms One thread start for each compiled request.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work Showing signs is an effect.
+     * @evidence contracts/performance.md#bound-retention-and-release-resources The renewal ends with the release or the process.
+     */
+    compiling(): void;
 
     /**
      * Release the lock; later calls do nothing.
@@ -89,18 +106,24 @@ export namespace RuntimeBuildAdmission {
    *
    * @param lockDir The request's lock directory in the store.
    * @param canChange The managed store's boundary, when it has one.
+   * @param patience How long to wait and how to pass the time between two
+   *   looks; the protocol's budget and a growing pause by default.
    * @evidence contracts/common.md#principled-implementation Only a released, replaced or inspector-abandoned generation ends a wait with a lookup, since each means the producer waited for is done; elapsed time ends it with an ordinary build, never with a stolen lock.
    * @evidence contracts/common.md#clear-and-simple-design One acquisition attempt, then one polling loop over the shared inspector, yields one of three outcomes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed acquisition or a refused boundary declines admission instead of being treated as a free lock.
    * @evidence contracts/common.md#meaningful-documentation Native prose names each outcome and what the caller does with it.
-   * @evidence contracts/portability.md#os-neutral-implementation Node fs/path and the shared lock owners carry the native work; waiting uses the shared Atomics.wait for the protocol's polling interval, with held termination listeners set aside from before the waiter record so each platform's default signal action ends a blocked launcher.
-   * @evidence contracts/performance.md#efficient-algorithms One acquisition; while waiting, one inspection and one 50 ms sleep per poll, and one waiter record per observed generation.
+   * @evidence contracts/portability.md#os-neutral-implementation Node fs/path and the shared lock owners carry the native work; waiting uses the shared growing pause, with held termination listeners set aside from before the waiter record so each platform's default signal action ends a blocked launcher.
+   * @evidence contracts/performance.md#efficient-algorithms One acquisition; while waiting, one inspection and one sleep of at most 50 ms per poll, and one waiter record per observed generation.
    * @evidence contracts/performance.md#reuse-equivalent-work A run that waits reuses the producer's build through the caller's next lookup instead of compiling it again.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The wait is bounded by the protocol's admission budget; the waiter record leaves with the producer's generation.
    */
   export function enter(
     lockDir: string,
     canChange?: (directory: string) => boolean,
+    patience: {
+      budgetMs?: number;
+      pause?: (milliseconds: number) => void;
+    } = {},
   ): Held | "retry" | undefined {
     if (HELD.has(lockDir) || !changeable(lockDir, canChange)) return undefined;
     let lease;
@@ -114,17 +137,22 @@ export namespace RuntimeBuildAdmission {
     // could not run before it ends; without them a signal ends it at once. They
     // are set aside before the waiter is recorded, so no signal is caught
     // between that record and the first sleep.
-    return HeldTerminationSignals.whileBlocked(() => wait(lockDir, canChange));
+    return HeldTerminationSignals.whileBlocked(() =>
+      wait(lockDir, canChange, patience),
+    );
   }
 
   /** {@link enter}'s wait for the producer holding `lockDir`. */
   function wait(
     lockDir: string,
-    canChange?: (directory: string) => boolean,
+    canChange: ((directory: string) => boolean) | undefined,
+    patience: NonNullable<Parameters<typeof enter>[2]>,
   ): "retry" | undefined {
     const startedAt = performance.now();
     let registered: string | undefined;
-    const sleeper = new Int32Array(new SharedArrayBuffer(4));
+    const budgetMs =
+      patience.budgetMs ?? DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAIT_MS;
+    const pause = createLockPause(patience.pause);
     for (;;) {
       let observed;
       try {
@@ -154,17 +182,8 @@ export namespace RuntimeBuildAdmission {
         registered = observed.fence.generation;
         recordWaiter(lockDir, canChange);
       }
-      if (
-        performance.now() - startedAt >=
-        DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAIT_MS
-      )
-        return undefined;
-      HeldTerminationSignals.wait(
-        sleeper,
-        0,
-        0,
-        DependencyBuildLockProtocol.DEP_BUILD_LOCK_POLL_MS,
-      );
+      if (performance.now() - startedAt >= budgetMs) return undefined;
+      pause();
     }
   }
 
@@ -233,6 +252,7 @@ function hold(
         return false;
       }
     },
+    compiling: () => LockHolder.sustain(lockDir, lease.generation),
     release: () => {
       if (released) return;
       released = true;

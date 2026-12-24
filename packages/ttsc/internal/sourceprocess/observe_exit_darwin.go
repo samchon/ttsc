@@ -2,15 +2,11 @@
 
 package sourceprocess
 
-import (
-  "errors"
+import "golang.org/x/sys/unix"
 
-  "golang.org/x/sys/unix"
-)
-
-// observeExit uses NOTE_EXIT without reaping the direct child. ESRCH at
-// registration means this unreaped child already exited; the parent's retained
-// wait status still prevents PID reuse until exec.Cmd.Wait consumes it.
+// observeExit uses NOTE_EXIT without reaping the direct child. The parent's
+// retained wait status prevents PID reuse until exec.Cmd.Wait consumes it, also
+// when the child had exited before the registration.
 func observeExit(pid int) <-chan error {
   finished := make(chan error, 1)
   queue, err := unix.Kqueue()
@@ -21,37 +17,21 @@ func observeExit(pid int) <-chan error {
   var event unix.Kevent_t
   unix.SetKevent(&event, pid, unix.EVFILT_PROC, unix.EV_ADD|unix.EV_ENABLE|unix.EV_ONESHOT)
   event.Fflags = unix.NOTE_EXIT
-  _, err = unix.Kevent(queue, []unix.Kevent_t{event}, nil, nil)
-  if err != nil {
+  if _, err = unix.Kevent(queue, []unix.Kevent_t{event}, nil, nil); err != nil {
     _ = unix.Close(queue)
-    if errors.Is(err, unix.ESRCH) {
-      err = nil
-    }
-    finished <- err
+    finished <- exitRegistrationError(err)
     return finished
   }
   go func() {
     defer unix.Close(queue)
     var events [1]unix.Kevent_t
-    for {
+    finished <- awaitExitEvent(func() (int, error, error) {
       count, err := unix.Kevent(queue, nil, events[:], nil)
-      if errors.Is(err, unix.EINTR) {
-        continue
+      if count > 0 && events[0].Flags&unix.EV_ERROR != 0 {
+        return count, unix.Errno(events[0].Data), err
       }
-      if err != nil {
-        finished <- err
-        return
-      }
-      if count == 0 {
-        continue
-      }
-      if events[0].Flags&unix.EV_ERROR != 0 {
-        finished <- unix.Errno(events[0].Data)
-        return
-      }
-      finished <- nil
-      return
-    }
+      return count, nil, err
+    })
   }()
   return finished
 }

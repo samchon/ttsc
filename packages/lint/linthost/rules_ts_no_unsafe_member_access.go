@@ -6,10 +6,12 @@
 // https://typescript-eslint.io/rules/no-unsafe-member-access/
 //
 // Type-aware. The rule visits dotted access (`x.foo`) and computed
-// access (`x[k]`) and reports when the receiver resolves to `any`. As
+// access (`x[k]`) and reports when the receiver or the key resolves to `any`. As
 // with the rest of the unsafe-* family `unknown` is intentionally NOT
 // flagged: it forces a narrowing assertion before the access, which is
-// the explicit ergonomic the upstream rule pushes toward.
+// the explicit ergonomic the upstream rule pushes toward. The dotted names behind
+// `implements` and behind `extends` of an interface are types, and the parser
+// gives them no access expression.
 package linthost
 
 import (
@@ -29,28 +31,29 @@ func (noUnsafeMemberAccess) Visits() []shimast.Kind {
   }
 }
 func (noUnsafeMemberAccess) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
+  receiver := node.Expression()
+  if typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(receiver)) && !noUnsafeMemberAccessInherits(ctx, receiver) {
+    ctx.Report(node, "Unsafe member access on a value typed as `any`. Narrow the receiver to a concrete type before reading a property.")
+  }
+  if node.Kind != shimast.KindElementAccessExpression {
     return
   }
-  var receiver *shimast.Node
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    if access := node.AsPropertyAccessExpression(); access != nil {
-      receiver = access.Expression
-    }
-  case shimast.KindElementAccessExpression:
-    if access := node.AsElementAccessExpression(); access != nil {
-      receiver = access.Expression
-    }
+  key := node.AsElementAccessExpression().ArgumentExpression
+  if typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(key)) {
+    ctx.Report(key, "Unsafe member access by a key typed as `any`. Narrow the key to a concrete type before reading a property with it.")
   }
-  if receiver == nil {
-    return
+}
+
+// noUnsafeMemberAccessInherits reports whether receiver got its `any` from an
+// access that is reported already. Only the first access of `a.b.c` on an `any`
+// is the cause.
+func noUnsafeMemberAccessInherits(ctx *Context, receiver *shimast.Node) bool {
+  receiver = stripParens(receiver)
+  switch receiver.Kind {
+  case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+    return typeIsUnsafeAny(ctx.Checker.GetTypeAtLocation(receiver.Expression()))
   }
-  t := ctx.Checker.GetTypeAtLocation(receiver)
-  if !typeIsUnsafeAny(t) {
-    return
-  }
-  ctx.Report(node, "Unsafe member access on a value typed as `any`. Narrow the receiver to a concrete type before reading a property.")
+  return false
 }
 
 func init() {

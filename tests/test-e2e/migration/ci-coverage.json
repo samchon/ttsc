@@ -44,13 +44,7 @@
           "id": "packaging.snapshot-merge"
         },
         {
-          "id": "packaging.path-identity"
-        },
-        {
           "id": "packaging.directory-case"
-        },
-        {
-          "id": "packaging.lock-retirement"
         },
         {
           "id": "packaging.resident-lifetime"
@@ -75,13 +69,16 @@
           "id": "packaging.windows-editor-server-shim"
         },
         {
-          "id": "compiler.native-claim-recovery"
+          "id": "compiler.native-claim-recovery",
+          "lane": "companion"
         },
         {
-          "id": "metro.worker-session-records"
+          "id": "metro.worker-session-records",
+          "lane": "companion"
         },
         {
-          "id": "metro.compiler-project-roots"
+          "id": "metro.compiler-project-roots",
+          "lane": "companion"
         },
         {
           "id": "graph.transport"
@@ -93,7 +90,8 @@
           "id": "evidence.consumer"
         },
         {
-          "id": "evidence.backend"
+          "id": "evidence.backend",
+          "lane": "companion"
         },
         {
           "id": "packaging.unplugin-declarations"
@@ -158,13 +156,7 @@
           "id": "packaging.snapshot-merge"
         },
         {
-          "id": "packaging.path-identity"
-        },
-        {
           "id": "packaging.directory-case"
-        },
-        {
-          "id": "packaging.lock-retirement"
         },
         {
           "id": "packaging.resident-lifetime"
@@ -269,10 +261,12 @@
           "id": "compiler.shared-program"
         },
         {
-          "id": "runtime.workspace-corpus"
+          "id": "runtime.workspace-corpus",
+          "lane": "companion"
         },
         {
-          "id": "metro.workspace-corpus"
+          "id": "metro.workspace-corpus",
+          "lane": "companion"
         },
         {
           "id": "runtime.commonjs-profiles"
@@ -328,13 +322,7 @@
           "id": "packaging.snapshot-merge"
         },
         {
-          "id": "packaging.path-identity"
-        },
-        {
           "id": "packaging.directory-case"
-        },
-        {
-          "id": "packaging.lock-retirement"
         },
         {
           "id": "packaging.resident-lifetime"
@@ -412,37 +400,48 @@
           "id": "compiler.lsp.transport"
         },
         {
-          "id": "native_sdk_delegation"
+          "id": "native_sdk_delegation",
+          "lane": "companion"
         },
         {
-          "id": "test_loadprojectplugins_cjs_descriptor_defers_runtime_build_modules"
+          "id": "test_loadprojectplugins_cjs_descriptor_defers_runtime_build_modules",
+          "lane": "companion"
         },
         {
-          "id": "test_loadprojectplugins_tracks_bun_esm_descriptor_dependencies"
+          "id": "test_loadprojectplugins_tracks_bun_esm_descriptor_dependencies",
+          "lane": "companion"
         },
         {
-          "id": "test_plugin_descriptor_failures_propagate_and_cleanup_ttsx_temp"
+          "id": "test_plugin_descriptor_failures_propagate_and_cleanup_ttsx_temp",
+          "lane": "companion"
         },
         {
-          "id": "test_ttsc_descriptor_input_report_preserves_order_and_failure"
+          "id": "test_ttsc_descriptor_input_report_preserves_order_and_failure",
+          "lane": "companion"
         },
         {
-          "id": "test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection"
+          "id": "test_plugin_corpus_source_plugin_warm_load_proves_inputs_without_go_selection",
+          "lane": "companion"
         },
         {
-          "id": "test_buildsourceplugin_builds_against_the_compiler_source_a_project_declares"
+          "id": "test_buildsourceplugin_builds_against_the_compiler_source_a_project_declares",
+          "lane": "companion"
         },
         {
-          "id": "test_source_package_artifact_publisher_seals_real_builder_actions"
+          "id": "test_source_package_artifact_publisher_seals_real_builder_actions",
+          "lane": "companion"
         },
         {
-          "id": "test_gobuildcache_prunes_lru_objects_outside_active_build_leases"
+          "id": "test_gobuildcache_prunes_lru_objects_outside_active_build_leases",
+          "lane": "companion"
         },
         {
-          "id": "test_buildsourceplugin_waiter_reuses_binary_published_during_release"
+          "id": "test_buildsourceplugin_waiter_reuses_binary_published_during_release",
+          "lane": "companion"
         },
         {
-          "id": "test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releases"
+          "id": "test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releases",
+          "lane": "companion"
         },
         {
           "id": "graph.transport"
@@ -454,10 +453,12 @@
           "id": "graph.native-lifetimes"
         },
         {
-          "id": "evidence.consumer"
+          "id": "evidence.consumer",
+          "lane": "companion"
         },
         {
-          "id": "evidence.backend"
+          "id": "evidence.backend",
+          "lane": "companion"
         },
         {
           "id": "utility/lint-transport"
@@ -568,37 +569,52 @@
           "id": "unplugin.bun-filter"
         },
         {
-          "id": "test_native_plugin_default_cache_transitions"
+          "id": "test_native_plugin_default_cache_transitions",
+          "lane": "companion"
         },
         {
-          "id": "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint"
+          "id": "test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint",
+          "lane": "companion"
         },
         {
-          "id": "test_plugin_missing_ttsc_export_condition_falls_back_to_default_entry"
+          "id": "test_plugin_missing_ttsc_export_condition_falls_back_to_default_entry",
+          "lane": "companion"
         },
         {
-          "id": "test_buildsourceplugin_ignores_the_repository_around_its_scratch"
+          "id": "test_buildsourceplugin_ignores_the_repository_around_its_scratch",
+          "lane": "companion"
         },
         {
-          "id": "test_source_package_artifacts_selects_only_matching_admitted_packs"
+          "id": "test_source_package_artifacts_selects_only_matching_admitted_packs",
+          "lane": "companion"
         },
         {
-          "id": "test_loadprojectplugins_reports_the_directories_its_plugin_builds_key_on"
+          "id": "test_loadprojectplugins_reports_the_directories_its_plugin_builds_key_on",
+          "lane": "companion"
         },
         {
-          "id": "test_loadprojectplugins_selected_record_root_contains_parent_descriptor_scratch"
+          "id": "test_loadprojectplugins_selected_record_root_contains_parent_descriptor_scratch",
+          "lane": "companion"
         },
         {
-          "id": "test_ttsccompiler_source_plugin_discovery_shares_one_project"
+          "id": "test_ttsccompiler_source_plugin_discovery_shares_one_project",
+          "lane": "companion"
         },
         {
-          "id": "test_transform_async_shares_the_linked_lint_program"
+          "id": "test_transform_async_shares_the_linked_lint_program",
+          "lane": "companion"
         },
         {
-          "id": "utility/lint-descriptor-isolation"
+          "id": "test_transform_async_joins_a_certified_edit_to_the_held_result",
+          "lane": "companion"
         },
         {
-          "id": "runtime.native-plugins"
+          "id": "utility/lint-descriptor-isolation",
+          "lane": "companion"
+        },
+        {
+          "id": "runtime.native-plugins",
+          "lane": "companion"
         }
       ]
     }

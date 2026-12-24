@@ -40,9 +40,9 @@ function syncFunction(): number {
   return syncWork();
 }
 
-// Negative: async generator — exempt by design (uses `yield`).
+// Negative: async generator that yields a promise, which only an async one awaits.
 async function* asyncGenerator(): AsyncGenerator<number> {
-  yield syncWork();
+  yield getPromise();
 }
 
 JSON.stringify({

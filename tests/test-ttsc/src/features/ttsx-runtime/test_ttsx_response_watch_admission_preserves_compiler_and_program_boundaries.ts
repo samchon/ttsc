@@ -7,10 +7,17 @@ import { assertTtsxNoWatch } from "../../../../../packages/ttsc/src/launcher/int
 import { parseTtsxCLI } from "../../../../../packages/ttsc/src/launcher/internal/parseTtsxCLI";
 
 /**
- * Verifies one-shot mode admission over real response files at the compiler
- * cwd. Parsing keeps the entry/program boundary; preparation's exact shared
- * guard observes only the compiler projection. No compiler, program or watcher
- * runs.
+ * Verifies ttsx refuses a watch flag that arrives in a response file.
+ *
+ * A one-shot run that let `--watch` through would never end. The arguments of
+ * the program are its own, so a flag there must pass.
+ *
+ * 1. Put watch spellings into response files of each encoding and into a nested
+ *    file, and require a refusal.
+ * 2. Change a file between requests, and require the answer of its current text.
+ * 3. Give operands and program arguments that look like a flag or a file, and
+ *    require them admitted.
+ * 4. Give cyclic, malformed and missing files, and require the error of each.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual parser feeds its compiler projection to the actual pre-build guard with a real selected-project directory and authored response bytes; supported requests return and unsupported or unreadable requests throw.
  * @evidence contracts/testing.md#independent-expectations One-shot execution refuses every watch spelling even with false/null operands; scalar @ values and program arguments are data, and relative nested frames retain the compiler cwd.

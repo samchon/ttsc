@@ -1,6 +1,8 @@
-import { createRequire, isBuiltin } from "node:module";
+import { createRequire } from "node:module";
 import path from "node:path";
 
+import type { ParsedTexts } from "../../../internal/ParsedTexts";
+import { realPath } from "../../../internal/pathIdentity/realPath";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { PluginPackageResolution } from "./PluginPackageResolution";
 import { ProjectPluginEntries } from "./ProjectPluginEntries";
@@ -18,7 +20,7 @@ import { moduleResolutionBaseSelects } from "./moduleResolutionBaseSelects";
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc identifies ancestry and missing discovery candidates; the private helper explains the selected-root stopping condition, with paragraph/tag separation following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native resolve/dirname/join and Node createRequire search paths construct OS-neutral host inputs; package-name slash splitting is package-specifier grammar, not filesystem parsing.
  * @evidence contracts/performance.md#efficient-algorithms Config paths are natively normalized and indexed; discovery additionally walks nearest-manifest ancestors, reads/parses manifest bytes and resolves each direct dependency through Node search roots and physical candidate checks. Candidate generation/query work can repeat before Set deduplication. Final sorting costs depend on unique input count and path-text comparisons; native metadata, path/topology and manifest/name bytes remain part of the cost.
- * @evidence contracts/performance.md#reuse-equivalent-work The operation assembles one shared universal input population for the load; identical candidate paths are retained once by the Set, one project-manifest createRequire instance and its bare-package search-path list are reused across direct dependencies of this call, and an optional caller-owned discovery record captures the resolved project manifest and direct-dependency manifest paths so the same load's entry resolver can reuse those bracketed observations without re-resolving every dependency.
+ * @evidence contracts/performance.md#reuse-equivalent-work The operation assembles one shared universal input population for the load; identical candidate paths are retained once by the Set, one project-manifest createRequire instance and its bare-package search-path list are reused across direct dependencies of this call, and an optional caller-owned discovery record captures the resolved project manifest and direct-dependency manifest paths so the same load's entry resolver can reuse those bracketed observations without re-resolving every dependency. A caller that collects again to prove its selection reads and parses the manifest once through `texts`.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The Set and returned array belong to this call, with no cross-call retention or acquired open resource.
  */
@@ -33,6 +35,7 @@ export function collectProjectHostInputs(
     /** The selected project manifest's spelling among the returned inputs. */
     projectManifestInput?: string;
   },
+  texts?: ParsedTexts,
 ): string[] {
   const inputs = new Set<string>(
     [...project.configPaths, ...(project.configInputs ?? [])].map((file) =>
@@ -46,13 +49,13 @@ export function collectProjectHostInputs(
     );
   for (const candidate of manifestCandidates) inputs.add(candidate);
   if (manifest !== undefined) {
-    const projectManifest =
-      PluginPackageResolution.readPackageManifest(manifest);
+    const projectManifest = PluginPackageResolution.readPackageManifest(
+      manifest,
+      texts,
+    );
     const projectRoot = path.dirname(manifest);
     const resolvedManifest =
-      discovered === undefined
-        ? undefined
-        : PluginPackageResolution.resolveRealPath(manifest);
+      discovered === undefined ? undefined : realPath(manifest);
     const samePhysicalRoot =
       resolvedManifest !== undefined &&
       path.dirname(resolvedManifest) === projectRoot;
@@ -64,16 +67,20 @@ export function collectProjectHostInputs(
     if (projectManifest !== undefined) {
       const requireFromManifest = createRequire(manifest);
       let bareSearchPaths: readonly string[] | null | undefined;
+      // Discovery asks for the manifest, so a package named like a builtin
+      // (`events`, `buffer`) is searched for as any other: asking for the bare
+      // name would report no path at all, and its later installation would move
+      // no recorded input.
       const searchPathsFor = (packageName: string): readonly string[] => {
+        const request = `${packageName}/package.json`;
         if (
           packageName.startsWith(".") ||
           packageName.startsWith("#") ||
-          path.isAbsolute(packageName) ||
-          isBuiltin(packageName)
+          path.isAbsolute(packageName)
         ) {
-          return requireFromManifest.resolve.paths(packageName) ?? [];
+          return requireFromManifest.resolve.paths(request) ?? [];
         }
-        bareSearchPaths ??= requireFromManifest.resolve.paths(packageName);
+        bareSearchPaths ??= requireFromManifest.resolve.paths(request);
         return bareSearchPaths ?? [];
       };
       for (const dependency of PluginPackageResolution.directDependencyNames(

@@ -12,11 +12,12 @@ import (
 //
 // It also pins that reporting and declaring are separate acts: a plugin's
 // dependency remains in the aggregate even while the file stays unlisted as
-// complete. Consumer invalidation and plugin classification are not exercised.
+// complete. Last, it names which linked entries have to declare at all.
+// Consumer invalidation is not exercised.
 //
 // @evidence contracts/testing.md#behavioral-verification With two supplied contributors, the aggregate preserves the reported dependency while one contributor is silent, then lists the file complete after that contributor declares every file complete.
 // @evidence contracts/testing.md#independent-expectations The partial dependency and final completeness expectations are literal lists for the two authored contributor states; the final dependency list is not separately asserted.
-// @evidence contracts/testing.md#distinguishing-cases One declaring plugin alone and then both declaring contrast, so the silent contributor blocks the claim.
+// @evidence contracts/testing.md#distinguishing-cases One declaring plugin alone and then both declaring contrast, so the silent contributor blocks the claim; emit-only and check-only entries stand between a preamble, a program and an unknown one.
 // @evidence contracts/testing.md#execution-ownership This driver Go unit mutates its own declaration ledger and calls aggregation directly. It uses no filesystem fixture, compiler Program, consumer installation, or child process.
 func TestTransformDependenciesRequiresEveryContributorToDeclare(t *testing.T) {
   declarations := newPluginFileDeclarations()
@@ -39,5 +40,18 @@ func TestTransformDependenciesRequiresEveryContributorToDeclare(t *testing.T) {
 
   if !reflect.DeepEqual(full.Complete, []string{"src/main.ts"}) {
     t.Fatalf("expected both contributors to complete the claim, got %v", full.Complete)
+  }
+
+  // Who has to declare: whatever can change source output, and an entry whose
+  // plugin is unknown.
+  state := linkedPluginState{entries: []PluginEntry{
+    {Plugin: planEmitHook{}},
+    {Plugin: planPreambleHook{}},
+    {Plugin: planCheckHook{}},
+    {Plugin: planProgramHook{}},
+    {},
+  }}
+  if got := state.transformContributors(); !reflect.DeepEqual(got, []int{1, 3, 4}) {
+    t.Fatalf("the contributors are %v, want the preamble, the program and the unknown entry", got)
   }
 }

@@ -1,10 +1,6 @@
-import {
-  PluginBuildEnvironmentReadings,
-  processPluginBuildEnvironment,
-} from "ttsc/plugin-source";
-
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
+import { pluginBuildEnvironments } from "../inputs/pluginBuildEnvironments";
 import { pluginSourceHolds } from "../inputs/pluginSourceHolds";
 import { usesPreparedPluginBuildEnvironments } from "../inputs/preparePluginBuildEnvironments";
 import type { TtscGenerationProof } from "./TtscGenerationProof";
@@ -18,9 +14,9 @@ import { trackerProvesInputUnchanged } from "./trackerProvesInputUnchanged";
  *
  * A directory whose tracker heard nothing below it has unchanged files, and is
  * skipped while the environment it was last proven under is still this
- * process's prepared reading (`PluginBuildEnvironmentReadings.cached`), which
- * holds only while the Go tool, its environment file, and the C toolchain it
- * names hold: the tracker watches the sources, not the toolchain outside them
+ * process's prepared reading (`pluginBuildEnvironments`), which holds only
+ * while the Go tool, its environment file, and the C toolchain it names hold:
+ * the tracker watches the sources, not the toolchain outside them
  * (samchon/ttsc#1516). Any other is proven by ttsc's rule
  * (`pluginSourceHolds`), since no one path's metadata stands for the files
  * below it. The proof lists the directory as the plugin build lists it, which a
@@ -50,6 +46,8 @@ export function matchesUniversalHostInputTrees(
   validation: TtscHostInputValidation,
   proof?: TtscGenerationProof.Transaction,
 ): boolean {
+  const filesystem = resultFilesystem(cached.result);
+  const readings = pluginBuildEnvironments(filesystem);
   for (const [directory, digest] of validation.trees) {
     // Read before any proof, so the environment recorded below is one the
     // proof saw or older, never a newer one it did not prove.
@@ -57,8 +55,8 @@ export function matchesUniversalHostInputTrees(
     const environment = prepared
       ? proof?.cached === cached && proof.environments !== undefined
         ? proof.environments.get(directory)
-        : PluginBuildEnvironmentReadings.cached(directory)
-      : processPluginBuildEnvironment(directory, false, cached.projectRoot);
+        : readings.cachedAll([directory]).get(directory)
+      : readings.read(directory, false, cached.projectRoot);
     if (environment === undefined) return false;
     if (
       trackerProvesInputUnchanged(cached.hostInputMutationTracker, directory) &&
@@ -69,7 +67,7 @@ export function matchesUniversalHostInputTrees(
       !pluginSourceHolds(
         directory,
         digest,
-        resultFilesystem(cached.result),
+        filesystem,
         prepared ? { environment } : undefined,
         cached.projectRoot,
       )

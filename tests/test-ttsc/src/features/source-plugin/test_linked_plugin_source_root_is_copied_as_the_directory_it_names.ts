@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
-import { SidecarEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/SidecarEnvironment";
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
-import { SourcePluginAdmission } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginAdmission";
 import { SourcePluginWorkspace } from "../../../../../packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
  * Verifies a plugin source root reached through a link is copied as the
@@ -20,12 +19,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * so every package selection of such a plugin failed.
  *
  * 1. Materialize a linked module root and find its files, but not a link below it.
- * 2. Select the package of a linked module root with the real Go toolchain.
+ * 2. Select the package of a linked module root.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the production SourcePluginWorkspace.materialize and NativeSourcePackages.ownPackages on a real directory link (a junction on Windows) with the real Go toolchain and answer store.
+ * @evidence contracts/testing.md#behavioral-verification Calls the production SourcePluginWorkspace.materialize and NativeSourcePackages.ownPackages on a real directory link (a junction on Windows) with a real answer store.
  * @evidence contracts/testing.md#independent-expectations The authored go.mod and main.go bytes and `package main` are the oracles; the nested link is authored to be refused by the copy policy.
  * @evidence contracts/testing.md#distinguishing-cases A linked root against the refused link below it, and the copy against a whole selection that also proves the copy against its keyed digest.
- * @evidence contracts/testing.md#execution-ownership A source unit that owns its module, links, scratch and cache below one temporary root; every Go process is joined by the synchronous selection.
+ * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` lists the copied files. It owns its module, links, scratch and cache below one temporary root.
  */
 export function test_linked_plugin_source_root_is_copied_as_the_directory_it_names(): void {
   const root = TestProject.physicalPath(
@@ -59,24 +58,22 @@ export function test_linked_plugin_source_root_is_copied_as_the_directory_it_nam
     assert.equal(fs.readFileSync(path.join(scratch, "main.go"), "utf8"), main);
 
     // 2. A selection of the linked module copies, keys and lists it.
-    const env = SidecarEnvironment.merge(process.env);
-    for (const name of [
-      "GOFLAGS",
-      "GOTOOLCHAIN",
-      SourcePluginAdmission.COMPILER_SOURCE_ENV,
-    ])
-      SidecarEnvironment.write(env, name, undefined);
+    const go = new AuthoredGoTool(path.join(root, "sdk"));
+    const env = { TTSC_GO_BINARY: go.binary, GOENV: "off" };
     const store = PluginContentIdentities.open({
       projectRoot: root,
       cacheDir: path.join(root, "cache"),
       env,
     });
     assert.ok(store);
-    const [selected] = NativeSourcePackages.ownPackages(
-      [{ source: link, label: "plugin" }],
-      env,
-      undefined,
-      store,
+    const [selected] = go.run(() =>
+      NativeSourcePackages.ownPackages(
+        [{ source: link, label: "plugin" }],
+        env,
+        undefined,
+        store,
+        { overlays: [] },
+      ),
     );
     assert.equal(selected!.Name, "main");
     assert.deepEqual(selected!.GoFiles, ["main.go"]);

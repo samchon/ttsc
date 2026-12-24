@@ -1,74 +1,133 @@
-import { spawnSync } from "node:child_process";
-import { pathToFileURL } from "node:url";
+import fs from "node:fs";
 
 import { assert, path, workspaceRoot } from "../../internal/script-unit";
 
 /**
- * Verifies that the modules serving a checked entry build load without the
- * runtime build chain.
+ * Verifies that neither the runtime hooks nor the modules serving a checked
+ * entry build load the runtime build chain, and that no start loads the modules
+ * of a native host.
  *
  * Every TypeScript module a warm run loads is served from its entry build, yet
  * the serving lane reached its modules through the build barrel, so each warm
  * run's process loaded `runBuild`, the plugin loader and the compiler spawn
  * (about 250 modules, 0.3 s on a 6000-module project) before its first module
- * ran.
+ * ran. A process that loads no TypeScript, such as the evaluator of a CommonJS
+ * plugin descriptor, needs only the hooks. One import of a compiler module in
+ * the hooks makes every such process load it (samchon/ttsc#2350).
  *
- * 1. In a fresh Node child, load the serving barrel and list the repository
- *    modules it loaded.
- * 2. Require the barrel's own serving modules among them, and none of the build
- *    chain's modules.
- * 3. Load the build barrel in another child and observe the same build modules
- *    there, so the probe can see them.
+ * A project without plugins starts no native host, yet every `ttsx` and
+ * `ttsc/register` start loaded the plugin loader with the Go build chain behind
+ * it, which was the longest part of a start that had nothing to compile.
  *
- * @evidence contracts/testing.md#behavioral-verification A Node child loads the maintained barrels through the unit loader and reports the module cache Node itself populated.
- * @evidence contracts/testing.md#independent-expectations The expected and forbidden module files are named literally from the source tree, independent of the barrel's export list.
- * @evidence contracts/testing.md#distinguishing-cases The serving barrel must exclude exactly the build modules the build barrel is observed to load, so a probe that never sees them cannot pass.
- * @evidence contracts/testing.md#execution-ownership A unit test that spawns two bounded Node children running repository source through the unit loader, with no fixture and no environment change.
+ * 1. Follow every import that remains at run time from the serving barrel. Require
+ *    the barrel's own serving modules among them, and none of the build chain's
+ *    modules.
+ * 2. Follow the build barrel the same way and find the same build modules there,
+ *    so the walk can see them.
+ * 3. Follow each entry that can compile: it reaches the build and no module of a
+ *    native host, which the walk finds behind their own barrel.
+ * 4. Follow the preload of every process: it reaches the hooks, but no compiler
+ *    module, neither barrel and nothing a barrel hands out.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The walk reads the maintained sources, whose static imports are what Node loads first.
+ * @evidence contracts/testing.md#independent-expectations The build chain, the serving modules and the modules of a native host are named literally from the source tree. The preload is judged by a folder and by what the deferred barrels hand out, not by a list of its own modules.
+ * @evidence contracts/testing.md#distinguishing-cases The serving barrel must exclude exactly the build modules the build barrel is seen to reach, so a walk that never sees them cannot pass. The compiler module both barrels hand out is seen in each and refused in the preload.
+ * @evidence contracts/testing.md#execution-ownership The case only reads repository sources.
  */
 export function test_runtime_serve_path_loads_no_build_chain(): void {
-  const runtime = path.join(
-    workspaceRoot,
-    "packages/ttsc/src/launcher/internal/runtime",
-  );
-  const loaded = (barrel: string): string[] => {
-    const script = `
-      require(${JSON.stringify(path.join(runtime, barrel))});
-      process.stdout.write(JSON.stringify(Object.keys(require.cache)));
-    `;
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--import",
-        pathToFileURL(
-          path.join(workspaceRoot, "config/register-unit-loader.mjs"),
-        ).href,
-        "-e",
-        script,
-      ],
-      { cwd: workspaceRoot, encoding: "utf8", timeout: 60_000 },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    return (JSON.parse(result.stdout) as string[]).map((file) =>
-      path.relative(workspaceRoot, file).split(path.sep).join("/"),
-    );
+  const source = path.join(workspaceRoot, "packages/ttsc/src");
+  const imported = (name: string): string[] => {
+    const file = path.join(source, name);
+    const modules: string[] = [];
+    // Statements start a line; a type-only one leaves no import behind.
+    for (const [, clause, specifier] of fs
+      .readFileSync(file, "utf8")
+      .matchAll(
+        /^(?:import|export)\s+(?!type\b)(?:([\w*{},\s]*?)\sfrom\s+)?"(\.[^"]+)";/gm,
+      )) {
+      const names = /^\{([^}]*)\}\s*$/.exec(clause ?? "")?.[1];
+      if (
+        names !== undefined &&
+        names
+          .split(",")
+          .filter((entry) => entry.trim() !== "")
+          .every((entry) => /^\s*type\s/.test(entry))
+      )
+        continue;
+      const target = path.resolve(path.dirname(file), specifier!);
+      const module = [`${target}.ts`, path.join(target, "index.ts")].find(
+        (candidate) => fs.existsSync(candidate),
+      );
+      assert.ok(module, `${name} imports ${specifier}`);
+      modules.push(path.relative(source, module).split(path.sep).join("/"));
+    }
+    return modules;
+  };
+  const loaded = (entry: string): Set<string> => {
+    const found = new Set([entry]);
+    // A set iterates the members added meanwhile.
+    for (const name of found)
+      for (const module of imported(name)) found.add(module);
+    return found;
   };
   const buildChain = [
-    "packages/ttsc/src/compiler/internal/build/runBuild.ts",
-    "packages/ttsc/src/compiler/internal/spawnNative.ts",
-    "packages/ttsc/src/launcher/internal/buildSingleRootProject.ts",
-    "packages/ttsc/src/plugin/internal/load/loadProjectPlugins.ts",
+    "compiler/internal/build/RuntimeBuildCache.ts",
+    "compiler/internal/build/runBuild.ts",
+    "compiler/internal/spawnNative.ts",
+    "launcher/internal/buildSingleRootProject.ts",
   ];
+  const nativeHost = [
+    "compiler/internal/compileProjectInMemory.ts",
+    "plugin/internal/load/loadProjectPlugins.ts",
+    "plugin/internal/source/CompilerTarget.ts",
+    "plugin/internal/source/GoEnvironmentReading.ts",
+    "plugin/internal/source/SourcePluginWorkspace.ts",
+    "plugin/internal/source/buildSourcePlugin.ts",
+    "plugin/internal/source/pluginSourceStateHolds.ts",
+  ];
+  const environment = "compiler/internal/sharedHost/SidecarEnvironment.ts";
+  const servePath = "launcher/internal/runtime/RuntimeServePath.ts";
+  const buildPath = "launcher/internal/runtime/RuntimeBuildPath.ts";
 
-  const serve = loaded("RuntimeServePath.ts");
+  const serve = loaded(servePath);
   for (const module of [
-    "packages/ttsc/src/launcher/internal/runtime/RuntimeEntrySources.ts",
-    "packages/ttsc/src/launcher/internal/runtime/RuntimeManifestRegistry.ts",
-    "packages/ttsc/src/launcher/internal/runtime/RuntimeModuleFormat.ts",
+    environment,
+    "launcher/internal/runtime/RuntimeEntrySources.ts",
+    "launcher/internal/runtime/RuntimeManifestRegistry.ts",
+    "launcher/internal/runtime/RuntimeModuleFormat.ts",
   ])
-    assert.ok(serve.includes(module), module);
+    assert.ok(serve.has(module), module);
   for (const module of buildChain)
-    assert.equal(serve.includes(module), false, module);
+    assert.equal(serve.has(module), false, module);
 
-  const build = loaded("RuntimeBuildPath.ts");
-  for (const module of buildChain) assert.ok(build.includes(module), module);
+  const build = loaded(buildPath);
+  for (const module of [environment, ...buildChain])
+    assert.ok(build.has(module), module);
+
+  const host = loaded("compiler/internal/build/NativeHostPath.ts");
+  for (const module of nativeHost) assert.ok(host.has(module), module);
+  for (const entry of ["launcher/ttsx.ts", "register.ts", buildPath]) {
+    const started = loaded(entry);
+    assert.ok(started.has("compiler/internal/build/runBuild.ts"), entry);
+    assert.deepEqual(
+      nativeHost.filter((module) => started.has(module)),
+      [],
+      entry,
+    );
+  }
+
+  const deferred = new Set([
+    servePath,
+    buildPath,
+    ...imported(servePath),
+    ...imported(buildPath),
+  ]);
+  const preload = loaded("launcher/internal/runtimeHookPreload.ts");
+  assert.ok(preload.has("launcher/internal/runtime/installRuntimeHooks.ts"));
+  assert.deepEqual(
+    [...preload].filter(
+      (module) => module.startsWith("compiler/") || deferred.has(module),
+    ),
+    [],
+  );
 }

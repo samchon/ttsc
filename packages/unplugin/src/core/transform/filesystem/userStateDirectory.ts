@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { systemTempOutsideProject } from "ttsc/internal/system-temp";
+import { unpluginState } from "ttsc/internal/unplugin-state";
 
 /**
  * A directory below this user's own root under the system temporary directory,
@@ -14,16 +14,16 @@ import { systemTempOutsideProject } from "ttsc/internal/system-temp";
  * project records of a host whose own tool directory cannot be written
  * (`fallbackToolDirectory`). It also keeps one probe directory per process for
  * the clock references of proofs that hold no generation
- * (`refreshProcessClockReference`), named by the process id so the next session
- * removes one a crashed process left. What the store holds becomes build
- * output, and a record tells a host whether its cache still holds, so only this
- * user may write either: the root is checked where the temporary directory is
- * shared, as `/tmp` is, and so is every directory below it. A platform without
- * user ids checks directory kind but leaves access control to its native
- * temporary-directory policy. The long spelling (`fs.realpathSync.native`)
- * keeps a Windows host watching a record from meeting the short name the
- * temporary directory routinely has (`C:\Users\RUNNER~1\...`), on which libuv's
- * backend aborts.
+ * (`refreshProcessClockReference`), named by its owner (`ProcessOwner`) so the
+ * next session removes one a crashed process left. What the store holds becomes
+ * build output, and a record tells a host whether its cache still holds, so
+ * only this user may write either: the root is checked where the temporary
+ * directory is shared, as `/tmp` is, and so is every directory below it. A
+ * platform without user ids checks directory kind but leaves access control to
+ * its native temporary-directory policy. The long spelling
+ * (`fs.realpathSync.native`) keeps a Windows host watching a record from
+ * meeting the short name the temporary directory routinely has
+ * (`C:\Users\RUNNER~1\...`), on which libuv's backend aborts.
  *
  * @param segment A trusted child name below the root, created and checked.
  * @param projectRoot The host project that must remain outside temporary state.
@@ -72,11 +72,7 @@ export function userStateDirectory(
 export namespace userStateDirectory {
   /** Return the native spelling before checking the directory itself. */
   export function location(projectRoot: string): string {
-    const user = process.getuid?.();
-    return path.join(
-      systemTempOutsideProject(projectRoot),
-      `ttsc-unplugin-sessions${user === undefined ? "" : `-${user}`}`,
-    );
+    return unpluginState.userDirectory(projectRoot);
   }
 }
 

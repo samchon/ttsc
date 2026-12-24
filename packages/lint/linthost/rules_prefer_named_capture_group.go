@@ -1,16 +1,15 @@
 // preferNamedCaptureGroup: an unnamed capturing group `(…)` in a
-// regular-expression literal has to be referenced by ordinal number.
+// regular expression has to be referenced by ordinal number.
 // Named groups `(?<name>…)` document the captured value at the
 // definition site and survive pattern edits that would otherwise renumber
 // the groups silently.
 // https://eslint.org/docs/latest/rules/prefer-named-capture-group
 //
-// AST-only: scan the pattern of every `RegularExpressionLiteral`,
-// stepping past escapes and character classes (where `(` is a literal
-// '(' rather than a group opener). Each `(` that is not followed by `?:`,
-// `?<name>`, `?<=`, `?<!`, `?=`, or `?!` is an unnamed capture group and
-// fires the rule. Character-class contents are skipped because '(' there
-// is a literal byte, never a group opener.
+// AST-only: scan the pattern of every `RegularExpressionLiteral` and of every
+// text given to the global `RegExp`, stepping past escapes and character
+// classes (where `(` is a literal '(' rather than a group opener). Each `(`
+// that no `?` follows is an unnamed capture group and is reported with its
+// text, since one pattern can hold several.
 package linthost
 
 import shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -19,30 +18,50 @@ type preferNamedCaptureGroup struct{}
 
 func (preferNamedCaptureGroup) Name() string { return "prefer-named-capture-group" }
 func (preferNamedCaptureGroup) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindRegularExpressionLiteral}
+  return []shimast.Kind{
+    shimast.KindRegularExpressionLiteral,
+    shimast.KindCallExpression,
+    shimast.KindNewExpression,
+  }
 }
 func (preferNamedCaptureGroup) Check(ctx *Context, node *shimast.Node) {
-  raw := nodeText(ctx.File, node)
-  if len(raw) < 2 || raw[0] != '/' {
-    return
+  var pattern string
+  if node.Kind == shimast.KindRegularExpressionLiteral {
+    raw := nodeText(ctx.File, node)
+    closing := lastSlashOutsideClass(raw)
+    if closing <= 0 {
+      return
+    }
+    pattern = raw[1:closing]
+  } else {
+    arguments := globalRegExpArguments(ctx, node)
+    if len(arguments) == 0 {
+      return
+    }
+    // A regular expression literal in this place answers for itself.
+    pattern = stringLiteralText(stripParens(arguments[0]))
   }
-  closing := lastSlashOutsideClass(raw)
-  if closing <= 0 {
-    return
-  }
-  pattern := raw[1:closing]
-  if regexpHasUnnamedCapture(pattern) {
-    ctx.Report(node, "Capture group should be named.")
+  for _, group := range regexpUnnamedCaptures(pattern) {
+    ctx.Report(node, "Capture group '"+group+"' should be converted to a named or non-capturing group.")
   }
 }
 
-// regexpHasUnnamedCapture reports whether `pattern` contains at least
-// one capturing group that is neither a non-capturing group (`(?:…)`),
-// a named group (`(?<name>…)`), nor a lookaround assertion (`(?=…)`,
-// `(?!…)`, `(?<=…)`, `(?<!…)`). The scan skips escape sequences and
-// character-class contents because `(` is a literal byte in those
-// positions and never opens a group.
-func regexpHasUnnamedCapture(pattern string) bool {
+// regexpUnnamedCaptures returns the text of each capturing group of `pattern`
+// without a name, in the order they open, or nothing when the parentheses do
+// not match. Every other group starts with `(?`: non-capturing (`(?:…)`), flag
+// modifiers (`(?i:…)`), named (`(?<name>…)`) and lookaround (`(?=…)`, `(?!…)`,
+// `(?<=…)`, `(?<!…)`). The scan skips escape sequences and character-class
+// contents because `(` is a literal byte in those positions and never opens a
+// group. A nested `v` class needs no depth, since `(` must be escaped inside
+// one.
+func regexpUnnamedCaptures(pattern string) []string {
+  type opening struct {
+    start int
+    // group is the index in groups, or -1 for a group that is not reported.
+    group int
+  }
+  var groups []string
+  var open []opening
   inClass := false
   for i := 0; i < len(pattern); i++ {
     ch := pattern[i]
@@ -56,41 +75,31 @@ func regexpHasUnnamedCapture(pattern string) bool {
       }
       continue
     }
-    if ch == '[' {
+    switch ch {
+    case '[':
       inClass = true
-      continue
-    }
-    if ch != '(' {
-      continue
-    }
-    // `(` is a group opener; classify what follows.
-    if i+1 >= len(pattern) || pattern[i+1] != '?' {
-      return true
-    }
-    if i+2 >= len(pattern) {
-      // `(?` with nothing after — treat as malformed but not flagged;
-      // the parser would have rejected this regex if it was truly
-      // invalid, so leave it alone.
-      continue
-    }
-    switch pattern[i+2] {
-    case ':', '=', '!':
-      // non-capturing or lookahead
-      continue
-    case '<':
-      if i+3 < len(pattern) && (pattern[i+3] == '=' || pattern[i+3] == '!') {
-        // lookbehind `(?<=` / `(?<!`
-        continue
+    case '(':
+      group := -1
+      if i+1 >= len(pattern) || pattern[i+1] != '?' {
+        group = len(groups)
+        groups = append(groups, "")
       }
-      // named capture `(?<name>…)`
-      continue
+      open = append(open, opening{start: i, group: group})
+    case ')':
+      if len(open) == 0 {
+        return nil
+      }
+      last := open[len(open)-1]
+      open = open[:len(open)-1]
+      if last.group >= 0 {
+        groups[last.group] = pattern[last.start : i+1]
+      }
     }
-    // `(?` followed by something else (e.g. an inline flag group).
-    // Treat as unnamed; ESLint flags these too because they still
-    // capture under the standard regex semantics they target.
-    return true
   }
-  return false
+  if len(open) != 0 {
+    return nil
+  }
+  return groups
 }
 
 // lastSlashOutsideClass returns the index of the closing `/` of a regex

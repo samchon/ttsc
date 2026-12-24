@@ -35,6 +35,7 @@ func TestTransformGraphReplaysCompilerResolutionSemantics(t *testing.T) {
     "tsconfig.json": `{
   "compilerOptions": {
     "allowJs": true,
+    "lib": ["es5"],
     "module": "nodenext",
     "moduleResolution": "nodenext",
     "moduleSuffixes": [".native", ""],
@@ -133,6 +134,7 @@ export const value: Folder = { value: internal + self };
     jsonReferenceFiles := map[string]string{
       "tsconfig.json": fmt.Sprintf(`{
   "compilerOptions": {
+    "lib": ["es5"],
     "module": "commonjs",
     "resolveJsonModule": %t,
     "target": "es2022"
@@ -190,13 +192,15 @@ export const value = true;
     "tsconfig.json": `{
   "compilerOptions": {
     "allowJs": true,
+    "lib": ["es5"],
     "module": "commonjs",
     "noResolve": true,
     "target": "es2022"
   },
   "files": ["src/main.ts"]
 }`,
-    "src/main.ts":     `import { detached } from "./detached"; export { detached };`,
+    "src/main.ts": `/// <reference path="./referenced" />
+import { detached } from "./detached"; export { detached };`,
     "src/detached.js": `export const detached = true;`,
   }
   for name, contents := range noResolveFiles {
@@ -218,11 +222,15 @@ export const value = true;
   if !slices.Contains(noResolveCandidates, filepath.ToSlash(filepath.Join("src", "detached.js"))) {
     t.Fatalf("successful resolution outside the Program graph was dropped: %v", noResolveCandidates)
   }
+  if slices.Contains(noResolveCandidates, "src/referenced.ts") {
+    t.Errorf("a path reference the compiler never followed became an input: %v", noResolveCandidates)
+  }
 
   projectReferenceRoot := t.TempDir()
   projectReferenceFiles := map[string]string{
     "tsconfig.json": `{
   "compilerOptions": {
+    "lib": ["es5"],
     "module": "commonjs",
     "moduleResolution": "node10",
     "target": "es2022"
@@ -238,6 +246,7 @@ export const parent = true;`,
   "compilerOptions": {
     "composite": true,
     "declaration": true,
+    "lib": ["es5"],
     "module": "commonjs",
     "outDir": "lib",
     "rootDir": "src",
@@ -310,7 +319,7 @@ export const parent = true;`,
   semanticRoot := t.TempDir()
   semanticFiles := map[string]string{
     "tsconfig.json": `{
-  "compilerOptions": { "module": "commonjs", "target": "es2022", "types": ["*"] },
+  "compilerOptions": { "lib": ["es5"], "module": "commonjs", "target": "es2022", "types": ["*"] },
   "files": ["src/main.ts"]
 }`,
     "src/main.ts": `export const value = fixtureTypeGlobal;`,

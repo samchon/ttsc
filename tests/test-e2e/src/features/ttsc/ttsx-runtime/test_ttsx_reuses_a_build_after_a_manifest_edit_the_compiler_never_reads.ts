@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
+
 /**
  * Verifies ttsx reuses a stored build after an edit to a `package.json` member
  * the compiler never reads, and builds again after an edit to one it reads.
@@ -40,7 +42,7 @@ export function test_ttsx_reuses_a_build_after_a_manifest_edit_the_compiler_neve
       null,
       2,
     );
-  const root = TestProject.createProject({
+  const root = ProjectFixtures.create({
     "package.json": manifest({}),
     "tsconfig.json": JSON.stringify({
       compilerOptions: {

@@ -17,7 +17,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This Go source unit owns one temporary project and in-process graphSession, closes it and invokes native preparation/projection directly without building or launching a product process.
 func TestServeAlternativeMembersAndReadsRefresh(t *testing.T) {
   root := t.TempDir()
-  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`)
+  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`)
   writeGraphFile(t, filepath.Join(root, "src", "barrel.ts"), "export * from './api';\n")
   var session *graphSession
   for _, state := range []struct{ field, method, className string }{{"deep", "render", "Internal"}, {"changed", "replaced", ""}} {

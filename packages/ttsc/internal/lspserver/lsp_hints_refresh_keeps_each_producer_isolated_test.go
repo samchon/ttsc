@@ -2,7 +2,6 @@ package lspserver
 
 import (
   "bytes"
-  "os/exec"
   "reflect"
   "testing"
 )
@@ -23,19 +22,15 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual failed discoverCompletionHints preserves the two literal seeded hints in manifest order and writes no log bytes. A direct generation-3 store replaces the first producer's item list while retaining the second producer's literal hint. No successful wire answer or mixed successful/failed discovery is exercised.
 // @evidence contracts/testing.md#independent-expectations The expected corpora are literal hint lists per producer.
 // @evidence contracts/testing.md#distinguishing-cases All-failed discovery and a later one-producer direct store distinguish retained caches from shared-slice replacement. Full literal list comparisons also reject mutations of item contents that trigger/count checks alone would miss.
-// @evidence contracts/testing.md#execution-ownership This Go unit uses actual NativePluginSource store/discovery/snapshot methods and an owned logger. LookPath must reject both original binary names before native resident/direct execution attempts; no sidecar is installed or successfully started. No temporary directory or substituted query operation exists, and runtime selection/execution is unverified.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit; refusingPluginProcesses stands for a system without the plugin programs, so it starts no process.
 func TestLSPHintsRefreshKeepsEachProducerIsolated(t *testing.T) {
   var log bytes.Buffer
   first := NativeLSPPluginEntry{Binary: "ttsc-no-such-plugin-binary-a", Name: "@ttsc/lint"}
   second := NativeLSPPluginEntry{Binary: "ttsc-no-such-plugin-binary-b", Name: "@samchon/evidence"}
-  for _, binary := range []string{first.Binary, second.Binary} {
-    if _, err := exec.LookPath(binary); err == nil {
-      t.Fatalf("missing sidecar premise failed: %q resolves to an executable", binary)
-    }
-  }
   source := &NativePluginSource{
-    err:     &log,
-    plugins: []NativeLSPPluginEntry{first, second},
+    processes: refusingPluginProcesses(),
+    err:       &log,
+    plugins:   []NativeLSPPluginEntry{first, second},
   }
   source.storeCompletionHints(first, 1, []LSPCompletionHint{
     {Scope: "jsdoc", After: "@", Items: []LSPCompletionItem{{Insert: "param"}}},

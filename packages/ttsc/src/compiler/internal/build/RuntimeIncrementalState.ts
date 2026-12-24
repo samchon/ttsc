@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
@@ -116,16 +117,17 @@ export namespace RuntimeIncrementalState {
   /**
    * Prepare a run-private directory seeded with the latest stored check-phase
    * incremental state for `(directory, candidateKeys, identity)`. Never shares
-   * a writable file between concurrent runs.
+   * a writable file between concurrent runs. The directory lies inside `runDir`
+   * when given, so whoever collects a killed run collects it too.
    *
    * @evidence contracts/common.md#principled-implementation Copies validated check build-info and lint state into a fresh run-private directory and publishes updates atomically without sharing writable files between concurrent runs.
    * @evidence contracts/common.md#clear-and-simple-design One constructor resolves candidate keys, validates checksum and identity, seeds the private files and returns persistence and cleanup callbacks.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Oversized, linked, malformed, checksum-mismatched or foreign-identity documents are skipped; failed publication never changes the build result.
    * @evidence contracts/common.md#meaningful-documentation The doc comment states private-directory isolation, candidate order and non-sharing across concurrent runs.
-   * @evidence contracts/portability.md#os-neutral-implementation createProjectTempDirectory selects a native private directory and node:path plus native rename place files atomically across platforms.
+   * @evidence contracts/portability.md#os-neutral-implementation OwnedTempDirectory inside the run, or createProjectTempDirectory without one, selects a private directory, and node:path plus native rename place files atomically across platforms.
    * @evidence contracts/performance.md#efficient-algorithms Each candidate read verifies one checksummed envelope; persistence reads two bounded files and writes one envelope.
    * @evidence contracts/performance.md#reuse-equivalent-work Reuses verified cross-process check build-info and lint state under matching identity and checksum.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Run-private directories are removed by cleanup, document sizes are capped and failed publication unlinks its temporary file.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Run-private directories are removed by cleanup, or with their run when the process is killed first; document sizes are capped and failed publication unlinks its temporary file.
    */
   export function prepareCheckSession(props: {
     directory: string;
@@ -134,15 +136,20 @@ export namespace RuntimeIncrementalState {
     identity: string;
     projectRoot: string;
     additionalProjectRoots?: readonly string[];
+    /** Run that owns the directory; a system temp directory without one. */
+    runDir?: string;
     canChange?: (directory: string) => boolean;
   }): CheckSession | undefined {
     let dir: string;
     try {
-      dir = createProjectTempDirectory(
-        "ttsc-check-incremental-",
-        props.projectRoot,
-        props.additionalProjectRoots,
-      );
+      dir =
+        props.runDir !== undefined && props.canChange?.(props.runDir) !== false
+          ? OwnedTempDirectory.create("ttsx-check-", props.runDir)
+          : createProjectTempDirectory(
+              "ttsc-check-incremental-",
+              props.projectRoot,
+              props.additionalProjectRoots,
+            );
     } catch {
       return undefined;
     }
@@ -304,11 +311,12 @@ export namespace RuntimeIncrementalState {
   /**
    * Seed a standalone check-only `.tsbuildinfo` (without any JS outputs) into
    * `targetDir/.ttsc.tsbuildinfo` when no verified emitted generation exists
-   * yet.
+   * yet. State that was written in `targetDir` itself is refused, since only
+   * another directory makes upstream emit every file again.
    *
    * @evidence contracts/common.md#principled-implementation Validates a checksummed identity-matched standalone build-info envelope and relocates it with outputsTravel false so upstream re-emits while reusing unchanged diagnostics.
    * @evidence contracts/common.md#clear-and-simple-design One function searches candidate keys, validates the envelope and writes one relocated target build-info file.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, foreign, missing or oversized state returns false and no output is claimed to travel with the check-only state.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Corrupt, foreign, missing, oversized or same-directory state returns false and no output is claimed to travel with the check-only state.
    * @evidence contracts/common.md#meaningful-documentation The doc comment and inline note explain the output-free seeding and why the emit location still changes.
    * @evidence contracts/portability.md#os-neutral-implementation Validates absolute native directories and relocates dot-relative paths using node:path.
    * @evidence contracts/performance.md#efficient-algorithms Reads one checksummed candidate envelope per attempt and writes one relocated build-info file.
@@ -360,7 +368,10 @@ export namespace RuntimeIncrementalState {
           entry?.identity !== props.identity ||
           typeof entry.buildInfo !== "string" ||
           typeof entry.buildInfoDir !== "string" ||
-          !path.isAbsolute(entry.buildInfoDir)
+          !path.isAbsolute(entry.buildInfoDir) ||
+          // State of this same directory would claim the outputs that went
+          // with its build, and nothing would be emitted (samchon/ttsc#2879).
+          path.resolve(entry.buildInfoDir) === path.resolve(props.targetDir)
         )
           continue;
         recordCacheFileUse(storeFile);

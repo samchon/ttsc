@@ -16,11 +16,11 @@ import (
 // values must not enter the object graph.
 //
 //  1. Scan a generic surface containing returns, callbacks, and a source method.
-//  2. Confirm only the intentionally input-only object is initially unreachable.
-//  3. Remove a package producer and confirm its generic type-keyed gap appears.
-//  4. Remove a method consumer's producer and confirm that gap appears too.
-//  5. Repeat through recursive named callbacks and containers without hanging.
-//  6. Prove package-operation cycles fail until an independent root is added.
+//     Confirm only the intentionally input-only object is initially unreachable.
+//  2. Remove a package producer and confirm its generic type-keyed gap appears.
+//     Remove a method consumer's producer and confirm that gap appears too.
+//  3. Repeat through recursive named callbacks and containers without hanging.
+//  4. Prove package-operation cycles fail until an independent root is added.
 //
 // @evidence contracts/testing.md#behavioral-verification Producer closure rejects a consumed reference after its only producer is removed, including through callbacks, recursive named callbacks and package-operation cycles.
 // @evidence contracts/testing.md#independent-expectations The expected gaps are literal type-keyed findings for the fixture source.

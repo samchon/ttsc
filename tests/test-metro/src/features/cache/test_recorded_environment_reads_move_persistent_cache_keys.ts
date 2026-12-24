@@ -68,7 +68,7 @@ export async function test_recorded_environment_reads_move_persistent_cache_keys
   });
   assert.equal(api.readSnapshotState(root).tainted, false);
   assert.equal(key(environment), stable);
-  const directory = path.join(root, "node_modules", ".cache", "ttsc-metro");
+  const directory = path.join(root, "node_modules/.cache/ttsc/metro/snapshot");
   for (const file of fs.readdirSync(directory))
     if (file.endsWith(".json"))
       assert.equal(
@@ -98,6 +98,7 @@ export async function test_recorded_environment_reads_move_persistent_cache_keys
   assert.equal(key(environment), key(environment));
   for (const invalid of [
     null,
+    [7],
     ["MODE", "MODE"],
     ["z", "a"],
     [""],
@@ -111,20 +112,26 @@ export async function test_recorded_environment_reads_move_persistent_cache_keys
     api.prepareSnapshot(root);
     assert.equal(key(environment), key(environment));
   }
-  const malformedRun = api.prepareSnapshot(root);
-  key(environment, malformedRun);
-  const baselineFile = path.join(
-    directory,
-    `key-baseline-${malformedRun}.json`,
-  );
-  const baseline = JSON.parse(fs.readFileSync(baselineFile, "utf8"));
-  baseline.environment = { MODE: "not-a-digest" };
-  fs.writeFileSync(baselineFile, JSON.stringify(baseline));
-  api.createSnapshotRecorder(malformedRun).recordMany({
+  // The baseline knows the value the worker reads. Only the digest under a name
+  // that nobody reads can refuse it.
+  const read = {
     inputs: [],
     project,
     environmentInputs: { MODE: "development" },
-  });
-  assert.equal(api.readSnapshotState(root).tainted, true);
+  };
+  api.createSnapshotRecorder(api.prepareSnapshot(root)).recordMany(read);
+  for (const [unread, refused] of [
+    ["0".repeat(64), false],
+    ["not-a-digest", true],
+  ] as const) {
+    const run = api.prepareSnapshot(root);
+    key(environment, run);
+    const file = path.join(directory, `key-baseline-${run}.json`);
+    const baseline = JSON.parse(fs.readFileSync(file, "utf8"));
+    baseline.environment.UNREAD = unread;
+    fs.writeFileSync(file, JSON.stringify(baseline));
+    api.createSnapshotRecorder(run).recordMany(read);
+    assert.equal(api.readSnapshotState(root).tainted, refused, unread);
+  }
   assert.notEqual(key(environment), key(environment));
 }

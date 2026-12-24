@@ -8,17 +8,21 @@
 package linthost
 
 import (
+  "cmp"
   "crypto/sha256"
   "fmt"
   "io"
   "os"
   "path/filepath"
+  "slices"
   "sort"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimdw "github.com/microsoft/typescript-go/shim/diagnosticwriter"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
 )
 
 // maxFixPasses bounds the native fix cascade. Real-world cascades (noVar →
@@ -33,8 +37,8 @@ const maxFixPasses = 10
 // @evidence contracts/common.md#clear-and-simple-design Shared flag parsing and edit selection serve fix and format while this entry point selects all-rule diagnostics policy.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The pass cap detects a nonconverging fixer and reports failure instead of hiding repeated edits with retries or expected-source substitutions.
 // @evidence contracts/common.md#meaningful-documentation Native prose distinguishes applying fixes, remaining diagnostics and no JavaScript emission; cascade comments explain ownership and the convergence cap.
-// @evidence contracts/portability.md#os-neutral-implementation RunFix resolves native cwd/config/source paths through shared flag and compiler-host helpers. The cascade resolves writable finding paths with filepath, orders them deterministically and writes source bytes through os.WriteFile. Per-finding selection atomicity is not a transactional file-write guarantee; no shell text or OS-name case assumption represents these paths.
-// @evidence contracts/performance.md#efficient-algorithms Flags/config are loaded once, then at most ten lint/edit passes run. A pass that writes files updates that one Program from those files and reparses only the files whose text changed. A path that is not a source file reloads the Program. Final compiler and lint diagnostics follow. Work includes each pass's source/checker/rule visits, grouped edit selection, sorted file paths, transformed and written bytes, and any reload. The pass cap bounds iterations rather than project/byte work or evaluator time; no fixed total command cost is claimed.
+// @evidence contracts/portability.md#os-neutral-implementation RunFix resolves native cwd/config/source paths through shared flag and compiler-host helpers. The cascade resolves writable finding paths with filepath, orders them deterministically and writes each source in the encoding and byte order mark its bytes on disk have, unless those bytes no longer hold the text the findings were made from. Per-finding selection atomicity is not a transactional file-write guarantee; no shell text or OS-name case assumption represents these paths.
+// @evidence contracts/performance.md#efficient-algorithms Flags/config are loaded once, then at most ten lint/edit passes run. A pass that writes files updates that one Program from those files and reparses only the files whose text changed. A path that is not a source file reloads the Program. The text that format rules give a file is parsed once more to compare it with its source. Final compiler and lint diagnostics follow. Work includes each pass's source/checker/rule visits, grouped edit selection, sorted file paths, transformed and written bytes, and any reload. The pass cap bounds iterations rather than project/byte work or evaluator time; no fixed total command cost is claimed.
 // @evidence contracts/performance.md#reuse-equivalent-work The invocation reuses its resolved policy and Engine across cascade passes. Unwritten files keep their AST findings. Type findings stand for files the edit's dependency graph does not reach. Rules that declare no cache scope run again. A converged pass's findings are kept instead of repeating that walk. Config evaluation retains its own dependency-validated reuse policy. Effectful source writes and diagnostics are not shared across invocations merely because flags or edit values match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Reload closes the old standalone checker before acquiring a new Program, and the final deferred close drops the current checker on every later return. Program, findings and per-file edit/output buffers become reclaimable when otherwise unreferenced; policy/Engine live for the command and global registries/config caches retain separate state. There is no total source/output byte bound, caller deadline or rollback of earlier successful file writes on later failure.
 func RunFix(args []string) int {
@@ -58,6 +62,7 @@ func runFixWithIO(args []string, stdout, stderr io.Writer) int {
     return 2
   }
   opts.noEmit = true
+  opts.diagnosticReport = diagnosticcompletion.Capture("fix", args)
   return runFix(opts, stdout, stderr)
 }
 
@@ -67,28 +72,17 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     fmt.Fprintln(stderr, err)
     return 2
   }
-  // `ttsc fix` runs lint autofixes AND format-rule edits in one pass. Formatting
-  // is configured solely through the `format` block (a format/* key in `rules`
-  // is dropped), so wrap the resolver in formatCommandResolver to force-activate
-  // the format rules that block configured — the same promotion `ttsc format`
-  // applies to a configured block.
-  //
-  // The configured resolver shares its format-rule roster across the fix
-  // cascade. A plain fix with no `format` block applies lint fixes alone.
-  // `ttsc format` owns the always-on default rules. This policy is pinned by
-  // command_fix_skips_default_formatting_that_format_applies_test.go and the
-  // website lint docs.
-  engine := NewEngineWithResolver(newConfiguredFormatCommandResolver(rules))
-  if err := engine.ConfigError(); err != nil {
+  engine, err := newFixEngine(rules, opts.cwd)
+  if err != nil {
     fmt.Fprintln(stderr, err)
     return 2
   }
   engine.SetSerial(opts.singleThreaded)
-  engine.SetCurrentDirectory(opts.cwd)
-  needsRuleChecker := engine.needsStandalone
-
-  parsedFiles := shimcompiler.NewParsedFileCache()
-  prog, code := loadFixProgram(opts, needsRuleChecker, stderr, parsedFiles)
+  load := loadProgramOptions{
+    needsRuleChecker: engine.needsStandalone,
+    parsedFiles:      shimcompiler.NewParsedFileCache(),
+  }
+  prog, code := loadFixProgram(opts, load, stderr)
   if code != 0 {
     return code
   }
@@ -105,8 +99,13 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   // format-class rules. The dual `ttsc format` subcommand exists for
   // the format-only path; fix is the "run everything" entry point so
   // users don't have to chain two invocations. The engine emits both
-  // kinds of findings in one pass — no filtering needed here.
+  // kinds of findings in one pass, and fixesOfPass orders them.
+  workers := lintWorkers()
+  if opts.singleThreaded {
+    workers = 1
+  }
   cascadeConverged := false
+  var refused []corruptedFormat
   var finalFindings []*Finding
   for pass := 0; pass < maxFixPasses; pass++ {
     engine.resetUnknownDirectives()
@@ -116,23 +115,24 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     // source reaches the report below, never the disk.
     findings := prog.runLintCycle(engine)
     state.finishLintCycle(prog)
-    fixed, written, err := applyFindingFixesTracked(
-      opts.cwd,
-      prog.projectWritableFindings(findings),
-    )
+    // A file with a syntax error keeps its text: its tree is a guess, and the
+    // error is reported below beside its findings.
+    var fixes []*Finding
+    fixes, refused = fixesOfPass(parsedFormatFindings(prog.projectWritableFindings(findings)), workers)
+    fixed, moved, err := applyFindingFixesTracked(opts.cwd, fixes)
     if err != nil {
       fmt.Fprintln(stderr, err)
       return 3
     }
-    if fixed == 0 {
+    if len(moved) == 0 {
       cascadeConverged = true
       finalFindings = findings
       break
     }
     totalFixes += fixed
-    state.followChanges(true, written)
-    if _, refreshed := refreshCascadeProgram(prog, written); !refreshed {
-      prog, code = reloadFixProgram(prog, opts, needsRuleChecker, stderr, parsedFiles)
+    state.followChanges(true, moved)
+    if !refreshCascadeProgram(prog, moved) {
+      prog, code = reloadFixProgram(prog, opts, load, stderr)
       if code != 0 {
         return code
       }
@@ -152,6 +152,10 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
       "@ttsc/lint: fix cascade did not converge after %d passes; remaining diagnostics are reported below\n",
       maxFixPasses)
   }
+  for _, file := range refused {
+    file.path = absoluteProjectPath(opts.cwd, file.path)
+    fmt.Fprint(stderr, file.report())
+  }
 
   var astDiags []*shimast.Diagnostic
   var lintDiags []*shimdw.LintDiagnostic
@@ -170,14 +174,20 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
     }
   }
   warnUnknownRules(stderr, engine.UnknownRules())
-  errCount := shimdw.FormatMixedDiagnostics(stderr, astDiags, lintDiags, opts.cwd)
+  // The report covers the whole Program at the text now on disk, so the
+  // launcher needs no check of its own after this command (#2486).
+  var errCount int
+  opts.diagnosticReport.Report(stderr, func(w io.Writer) {
+    errCount = shimdw.FormatMixedDiagnostics(w, astDiags, lintDiags, opts.cwd)
+  })
   if errCount > 0 {
     return 2
   }
-  if !cascadeConverged {
+  if !cascadeConverged || len(refused) > 0 {
     // Diagnostics may all be warnings (or empty) yet the cascade did
-    // not settle — surface the failure as exit 2 so the warning above
-    // is not lost in a shell `&& echo ok` pipeline.
+    // not settle or a file was left as it was — surface the failure as
+    // exit 2 so the warning above is not lost in a shell `&& echo ok`
+    // pipeline.
     return 2
   }
   if opts.verbose && totalFixes > 0 {
@@ -186,21 +196,37 @@ func runFix(opts *subcommandOpts, stdout, stderr io.Writer) int {
   return 0
 }
 
+// newFixEngine prepares the engine of a fix command in cwd.
+//
+// `ttsc fix` runs lint autofixes AND format-rule edits in one pass. Formatting
+// is configured solely through the `format` block (a format/* key in `rules`
+// is dropped), so the resolver is wrapped in formatCommandResolver to
+// force-activate the format rules that block configured — the same promotion
+// `ttsc format` applies to a configured block.
+//
+// The configured resolver shares its format-rule roster across the fix
+// cascade. A plain fix with no `format` block applies lint fixes alone.
+// `ttsc format` owns the always-on default rules. This policy is pinned by
+// format_policy_selects_rules_and_files_test.go and the website lint docs.
+func newFixEngine(rules RuleResolver, cwd string) (*Engine, error) {
+  engine := NewEngineWithResolver(newConfiguredFormatCommandResolver(rules))
+  engine.SetCurrentDirectory(cwd)
+  return engine, engine.ConfigError()
+}
+
 // loadFixProgram loads the TypeScript program for a fix/format pass with
-// NoEmit forced on. Returns (nil, 2) when loading or config parsing fails.
-func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool, stderr io.Writer, parsedFiles *shimcompiler.ParsedFileCache) (*program, int) {
-  prog, parseDiags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
-    forceNoEmit:        true,
-    outDir:             opts.outDir,
-    semanticConfigPath: opts.semanticConfigPath,
-    needsRuleChecker:   needsRuleChecker,
-    singleThreaded:     opts.singleThreaded,
-    checkers:           opts.checkers,
-    tsgoArgs:           opts.tsgoArgs,
-    tsgoArgsCwd:        opts.tsgoArgsCwd,
-    projectIdentity:    opts.projectIdentity,
-    parsedFiles:        parsedFiles,
-  })
+// NoEmit forced on and the command line's own settings filled into options.
+// Returns (nil, 2) when loading or config parsing fails.
+func loadFixProgram(opts *subcommandOpts, options loadProgramOptions, stderr io.Writer) (*program, int) {
+  options.forceNoEmit = true
+  options.outDir = opts.outDir
+  options.semanticConfigPath = opts.semanticConfigPath
+  options.singleThreaded = opts.singleThreaded
+  options.checkers = opts.checkers
+  options.tsgoArgs = opts.tsgoArgs
+  options.tsgoArgsCwd = opts.tsgoArgsCwd
+  options.projectIdentity = opts.projectIdentity
+  prog, parseDiags, err := loadProgram(opts.cwd, opts.tsconfig, options)
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
     return nil, 2
@@ -215,27 +241,28 @@ func loadFixProgram(opts *subcommandOpts, needsRuleChecker bool, stderr io.Write
 // reloadFixProgram closes `current` and loads a fresh program from disk.
 // Used between cascade passes so the engine sees edits applied in the
 // previous pass rather than stale in-memory AST nodes.
-func reloadFixProgram(current *program, opts *subcommandOpts, needsRuleChecker bool, stderr io.Writer, parsedFiles *shimcompiler.ParsedFileCache) (*program, int) {
+func reloadFixProgram(current *program, opts *subcommandOpts, options loadProgramOptions, stderr io.Writer) (*program, int) {
   if current != nil {
     current.close()
   }
-  return loadFixProgram(opts, needsRuleChecker, stderr, parsedFiles)
+  return loadFixProgram(opts, options, stderr)
 }
 
-// refreshCascadeProgram moves prog to the files this pass wrote. Every write
-// has already reached disk, so one reconstruction reads the whole batch at its
-// new text, which is the batch order Session.ApplyAll uses for an overlay.
-// False means a written path is not a source file and the caller reloads.
-func refreshCascadeProgram(prog *program, written []string) (cascadePass, bool) {
+// refreshCascadeProgram moves prog to the files this pass found moved. Every
+// write has already reached disk, so one reconstruction reads the whole batch
+// at its new text, which is the batch order Session.ApplyAll uses for an
+// overlay. False means a path is not a source file and the caller reloads.
+func refreshCascadeProgram(prog *program, written []string) bool {
   if prog == nil || len(written) == 0 {
-    return cascadePass{}, true
+    return true
   }
+  before := prog.tsProgram
   updates, loads, ok := prog.applyChangedSources(written, nil)
-  pass := cascadePass{Parsed: prog.lastParsed, Loads: loads, Updates: updates}
   if cascadeObserved != nil {
-    *cascadeObserved = append(*cascadeObserved, pass)
+    parsed := replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles())
+    *cascadeObserved = append(*cascadeObserved, cascadePass{Parsed: parsed, Loads: loads, Updates: updates})
   }
-  return pass, ok
+  return ok
 }
 
 // fileFixes groups all pending automatic TextEdit fixes for a single file,
@@ -257,7 +284,10 @@ func applyFindingFixes(cwd string, findings []*Finding) (int, error) {
   return fixed, err
 }
 
-// applyFindingFixesTracked applies edits and returns the paths a pass wrote.
+// applyFindingFixesTracked applies edits and returns the paths whose text no
+// longer is what the findings were made from: the files this pass wrote, and
+// the files with pending edits that something else saved first. A pass settles
+// a cascade only when it names no path.
 func applyFindingFixesTracked(cwd string, findings []*Finding) (int, []string, error) {
   return applyFindingFixesWithTrace(cwd, findings, nil)
 }
@@ -299,41 +329,46 @@ func applyFindingFixesWithTrace(cwd string, findings []*Finding, trace map[strin
   }
   sort.Strings(paths)
   total := 0
-  written := make([]string, 0, len(paths))
+  moved := make([]string, 0, len(paths))
   for _, p := range paths {
     bucket := byFile[p]
-    fixed, err := applyTextEditsToFile(bucket.path, bucket.text, bucket.groups, trace)
+    fixed, changed, err := applyTextEditsToFile(bucket.path, bucket.text, bucket.groups, trace)
     if err != nil {
-      return total, written, err
+      return total, moved, err
     }
-    if fixed > 0 {
-      written = append(written, bucket.path)
+    if changed {
+      moved = append(moved, bucket.path)
     }
     total += fixed
   }
-  return total, written, nil
+  return total, moved, nil
 }
 
 // applyTextEditsToFile selects a non-overlapping, per-finding-atomic set of
 // edits from `groups` (one group per finding), applies them to `source` in
 // source order without shifting snapshot offsets, and writes the
 // result to `path`. Returns the number of edits applied, or 0 when no edits
-// survive selection.
-func applyTextEditsToFile(path, source string, groups []*Finding, trace map[string]formatWrite) (int, error) {
+// survive selection. moved reports that the file no longer reads as `source`:
+// this call rewrote it, or an outside save did and this call left it alone.
+func applyTextEditsToFile(path, source string, groups []*Finding, trace map[string]formatWrite) (applied int, moved bool, err error) {
   var rules map[string]struct{}
   if trace != nil {
     rules = make(map[string]struct{})
   }
   selected := selectTextEditGroups(source, groups, rules)
   if len(selected) == 0 {
-    return 0, nil
+    return 0, false, nil
   }
   next := applySelectedTextEdits(source, selected)
   if next == source {
-    return 0, nil
+    return 0, false, nil
   }
-  if err := os.WriteFile(path, []byte(next), 0o644); err != nil {
-    return 0, fmt.Errorf("@ttsc/lint fix: write %s: %w", path, err)
+  wrote, err := writeEditedSource(path, source, next)
+  if err != nil {
+    return 0, false, err
+  }
+  if !wrote {
+    return 0, true, nil
   }
   if trace != nil {
     trace[path] = formatWrite{
@@ -342,7 +377,7 @@ func applyTextEditsToFile(path, source string, groups []*Finding, trace map[stri
       rules:  sortedKeys(rules),
     }
   }
-  return len(selected), nil
+  return len(selected), true, nil
 }
 
 // applySelectedTextEdits renders validated, source-ordered disjoint edits.
@@ -364,194 +399,153 @@ func applySelectedTextEdits(source string, selected []TextEdit) string {
   return out.String()
 }
 
-// selectTextEdits filters and sorts `edits` into a non-overlapping
-// application sequence. Out-of-bounds edits and exact duplicates are
-// removed first; the remainder is sorted by start position then end
-// position (left to right). A greedy scan then keeps the earliest-starting
-// edit and drops any that overlap with it, producing a disjoint set.
-func selectTextEdits(sourceLen int, edits []TextEdit) []TextEdit {
-  if len(edits) == 0 {
-    return nil
-  }
-  sorted := make([]TextEdit, 0, len(edits))
-  seen := map[TextEdit]struct{}{}
-  for _, edit := range edits {
-    if edit.Pos < 0 || edit.End < edit.Pos || edit.End > sourceLen {
-      continue
-    }
-    if _, exists := seen[edit]; exists {
-      continue
-    }
-    seen[edit] = struct{}{}
-    sorted = append(sorted, edit)
-  }
-  sort.SliceStable(sorted, func(i, j int) bool {
-    if sorted[i].Pos != sorted[j].Pos {
-      return sorted[i].Pos < sorted[j].Pos
-    }
-    if sorted[i].End != sorted[j].End {
-      return sorted[i].End < sorted[j].End
-    }
-    return sorted[i].Text < sorted[j].Text
-  })
-
-  selected := make([]TextEdit, 0, len(sorted))
-  lastEnd := -1
-  // lastInsertAt marks the offset of the previously-selected edit when that
-  // edit was a zero-width insert (Pos==End), else -1. A new zero-width
-  // insert at that same offset must be dropped: two coincident inserts both
-  // pass the `edit.Pos < lastEnd` gate and concatenate at one point, making
-  // competing replacement intentions into a single unintended result. This
-  // edit-level selector keeps one winner and drops the rest; selectTextEditGroups turns that drop
-  // into a whole-finding skip, which is the contract rule.TextEdit states. A
-  // zero-width insert sitting at the end of a prior NON-empty edit is left
-  // alone: it applies cleanly after the replacement and is a legitimate
-  // adjacency.
-  lastInsertAt := -1
-  for _, edit := range sorted {
-    if edit.Pos < lastEnd {
-      continue
-    }
-    if edit.Pos == edit.End && edit.Pos == lastInsertAt {
-      continue
-    }
-    selected = append(selected, edit)
-    lastEnd = edit.End
-    if edit.Pos == edit.End {
-      lastInsertAt = edit.Pos
-    } else {
-      lastInsertAt = -1
-    }
-  }
-  return selected
-}
-
 // selectTextEditGroups selects a non-overlapping application sequence from
-// per-finding edit GROUPS, applying each group all-or-nothing. Unlike
-// selectTextEdits, which resolves conflicts edit-by-edit, this keeps a
+// per-finding edit GROUPS, applying each group all-or-nothing. This keeps a
 // finding's multi-edit fix atomic: a fix such as noImportTypeSideEffects emits
 // an `import type` insert paired with an inline `type` deletion, and applying
 // only one member emits invalid code (`import type { type A }`). Groups are
 // considered earliest-edit-first, and a group is accepted only when every one
-// of its edits coexists — under the same disjointness rules as selectTextEdits
-// — with the edits already accepted from earlier groups. If any member would be
-// dropped (it overlaps an already-selected group, duplicates an already-
-// selected edit, is a coincident zero-width insert, or is out of bounds), the
-// WHOLE group is skipped so the owning finding re-fires on the next cascade
-// pass rather than half-applying (samchon/ttsc#605).
+// of its edits stands beside the edits already accepted from earlier groups. If
+// any member would not (it overlaps or repeats an accepted edit, inserts at the
+// offset of another insertion, or is out of bounds), the WHOLE group is skipped
+// so the owning finding re-fires on the next cascade pass rather than
+// half-applying (samchon/ttsc#605). An insertion at the end of a replacement
+// stands beside it.
 // When rules is nonnil, record the names of accepted groups for diagnostics.
 func selectTextEditGroups(source string, groups []*Finding, rules map[string]struct{}) []TextEdit {
-  order := make([]*Finding, 0, len(groups))
+  type editGroup struct {
+    finding *Finding
+    edits   []TextEdit
+  }
+  order := make([]editGroup, 0, len(groups))
+  total := 0
   for _, finding := range groups {
     if finding != nil && len(finding.Fix) > 0 {
-      order = append(order, finding)
+      edits := distinctTextEdits(finding.Fix)
+      order = append(order, editGroup{finding: finding, edits: edits})
+      total += len(edits)
     }
   }
-  sort.SliceStable(order, func(a, b int) bool {
-    return textEditGroupLess(order[a].Fix, order[b].Fix)
+  slices.SortStableFunc(order, func(a, b editGroup) int {
+    return compareTextEdits(a.edits[0], b.edits[0])
   })
-  selected := make([]TextEdit, 0)
+  selection := newTextEditSelection(total)
   flattenEnd := -1
-  for _, finding := range order {
+  for _, group := range order {
     // Two groups can each fit only because the other is broken (#2124).
     // Flatten the earlier one first and remeasure the other next pass.
     // An intervening newline keeps their columns independent. Breaking
     // must stay parallel even for chains longer than the pass limit.
-    flatten := finding.Rule == (formatPrintWidth{}).Name() && len(finding.Fix) == 1 &&
-      !strings.ContainsAny(finding.Fix[0].Text, "\r\n\u2028\u2029")
-    if flatten && flattenEnd >= 0 && !sliceContainsNewline(source, flattenEnd, finding.Fix[0].Pos) {
+    flatten := group.finding.Rule == (formatPrintWidth{}).Name() && len(group.finding.Fix) == 1 &&
+      !hasLineBreak(group.edits[0].Text)
+    if flatten && flattenEnd >= 0 && !sliceContainsNewline(source, flattenEnd, group.edits[0].Pos) {
       continue
     }
-    // Syntax gaps arrive in source order. Append a disjoint run without
-    // copying and sorting the accepted prefix for each operator (#2126).
-    group := finding.Fix
-    tail := TextEdit{Pos: -1, End: -1}
-    if len(selected) > 0 {
-      tail = selected[len(selected)-1]
-    }
-    appendable := true
-    for _, edit := range group {
-      if edit.Pos < 0 || edit.End < edit.Pos || edit.End > len(source) || edit.Pos < tail.End ||
-        edit.Pos == tail.Pos && edit.End == edit.Pos {
-        appendable = false
-        break
-      }
-      tail = edit
-    }
-    if appendable {
-      selected = append(selected, group...)
-    } else {
-      group = dedupeTextEdits(group)
-      candidate := append(selected, group...)
-      kept := selectTextEdits(len(source), candidate)
-      if len(kept) != len(candidate) {
-        continue // Reject the whole group if any member collided.
-      }
-      selected = kept
+    if !selection.accept(len(source), group.edits) {
+      continue
     }
     if flatten {
-      flattenEnd = group[0].End
+      flattenEnd = group.edits[0].End
     }
     if rules != nil {
-      rules[finding.Rule] = struct{}{}
+      rules[group.finding.Rule] = struct{}{}
     }
   }
-  return selected
+  return selection.edits()
 }
 
-// dedupeTextEdits removes exact-duplicate edits while preserving order. A
-// finding that emits the same edit twice still applies its distinct edits;
-// deduping here keeps such a finding from being rejected as "internally
-// inconsistent" by selectTextEditGroups, since an exact duplicate is not a
-// conflict the way an overlap is.
-func dedupeTextEdits(edits []TextEdit) []TextEdit {
-  if len(edits) == 0 {
-    return nil
+// textEditSelection holds the accepted edits of one source in order.
+//
+// A rule that lays out a whole file reports one group reaching from its first
+// line to its last, and every smaller group behind it belongs between edits
+// already accepted. The buffer therefore keeps its free room at the front line
+// of the scan: buffer[:settled] starts before every group still to come, and
+// buffer[pending:] lies ahead. A group moves only the accepted edits inside its
+// own range, never the rest of the file (#2126).
+type textEditSelection struct {
+  buffer           []TextEdit
+  settled, pending int
+}
+
+// newTextEditSelection makes room for every edit the caller will offer.
+func newTextEditSelection(capacity int) textEditSelection {
+  return textEditSelection{buffer: make([]TextEdit, capacity), pending: capacity}
+}
+
+// accept takes the whole group, or nothing when a member leaves the source or
+// collides with an accepted edit or with another member. The group is in order
+// and starts no earlier than the groups offered before it.
+func (s *textEditSelection) accept(sourceLen int, group []TextEdit) bool {
+  for s.pending < len(s.buffer) && compareTextEdits(s.buffer[s.pending], group[0]) < 0 {
+    s.buffer[s.settled] = s.buffer[s.pending]
+    s.settled++
+    s.pending++
   }
-  seen := make(map[TextEdit]struct{}, len(edits))
-  out := make([]TextEdit, 0, len(edits))
-  for _, edit := range edits {
-    if _, ok := seen[edit]; ok {
-      continue
+  previous := TextEdit{Pos: -1, End: -1}
+  if s.settled > 0 {
+    previous = s.buffer[s.settled-1]
+  }
+  fits := func(edit TextEdit) bool {
+    ok := edit.Pos >= previous.End && (edit.Pos != edit.End || edit.Pos != previous.Pos)
+    previous = edit
+    return ok
+  }
+  behind := s.pending
+  for _, edit := range group {
+    if edit.Pos < 0 || edit.End < edit.Pos || edit.End > sourceLen {
+      return false
     }
-    seen[edit] = struct{}{}
-    out = append(out, edit)
-  }
-  return out
-}
-
-// textEditGroupLess orders edit groups by their earliest member under the same
-// (Pos, End, Text) key selectTextEdits sorts by, so selection is deterministic
-// and the earliest-starting finding wins a contested range.
-func textEditGroupLess(a, b []TextEdit) bool {
-  ea, eb := minTextEdit(a), minTextEdit(b)
-  if ea.Pos != eb.Pos {
-    return ea.Pos < eb.Pos
-  }
-  if ea.End != eb.End {
-    return ea.End < eb.End
-  }
-  return ea.Text < eb.Text
-}
-
-// minTextEdit returns the least edit of a non-empty group under the
-// (Pos, End, Text) order. Panics on an empty slice; callers filter empties out.
-func minTextEdit(edits []TextEdit) TextEdit {
-  least := edits[0]
-  for _, edit := range edits[1:] {
-    if textEditLess(edit, least) {
-      least = edit
+    for ; behind < len(s.buffer) && compareTextEdits(s.buffer[behind], edit) < 0; behind++ {
+      if !fits(s.buffer[behind]) {
+        return false
+      }
+    }
+    if !fits(edit) {
+      return false
     }
   }
-  return least
+  if behind < len(s.buffer) && !fits(s.buffer[behind]) {
+    return false
+  }
+  read := s.pending
+  s.pending -= len(group)
+  write := s.pending
+  for _, edit := range group {
+    for ; read < behind && compareTextEdits(s.buffer[read], edit) < 0; read++ {
+      s.buffer[write] = s.buffer[read]
+      write++
+    }
+    s.buffer[write] = edit
+    write++
+  }
+  return true
 }
 
-func textEditLess(a, b TextEdit) bool {
-  if a.Pos != b.Pos {
-    return a.Pos < b.Pos
+func (s *textEditSelection) edits() []TextEdit {
+  count := copy(s.buffer[s.settled:], s.buffer[s.pending:])
+  return s.buffer[:s.settled+count]
+}
+
+// distinctTextEdits returns a finding's edits in order, each once. A finding
+// that emits the same edit twice still applies its distinct edits, since an
+// exact duplicate is not a conflict the way an overlap is. A finding that
+// already lists them so keeps its own slice.
+func distinctTextEdits(edits []TextEdit) []TextEdit {
+  for i := 1; i < len(edits); i++ {
+    if compareTextEdits(edits[i-1], edits[i]) >= 0 {
+      edits = slices.Clone(edits)
+      slices.SortFunc(edits, compareTextEdits)
+      return slices.Compact(edits)
+    }
   }
-  if a.End != b.End {
-    return a.End < b.End
+  return edits
+}
+
+// compareTextEdits orders edits by start, end and text, so selection is
+// deterministic and the earliest-starting finding wins a contested range.
+func compareTextEdits(a, b TextEdit) int {
+  if order := cmp.Or(cmp.Compare(a.Pos, b.Pos), cmp.Compare(a.End, b.End)); order != 0 {
+    return order
   }
-  return a.Text < b.Text
+  return strings.Compare(a.Text, b.Text)
 }

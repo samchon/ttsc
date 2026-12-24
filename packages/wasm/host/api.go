@@ -32,9 +32,13 @@ import (
 // @evidence contracts/portability.md#os-neutral-implementation LoadProgram owns filesystem access through the driver's supported host. Native filepath.Rel identifies inside/outside destinations, including volume differences, and ToSlash changes JSON spelling without lowercasing identity.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Build closes its Program before returning and transfers the output to the caller, so it retains nothing.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Build delegates parsing, checking and emit to the driver and adds one pass over the diagnostics and the emitted output map.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work Build loads a fresh Program per call because the virtual filesystem may have changed; sharing a loaded Program is the snapshot verbs' purpose.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A direct call stands alone. The build endpoint of an API runs the same code over the API's parsed files.
 func Build(cwd, tsconfigPath string) ([]byte, int, error) {
-  prog, diags, err := driver.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
+  return build(nil, cwd, tsconfigPath)
+}
+
+func build(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
+  prog, diags, err := files.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
     ForceEmit: true,
   })
   if err != nil {
@@ -64,7 +68,7 @@ func Build(cwd, tsconfigPath string) ([]byte, int, error) {
     Output:      output,
   }
   for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, toAPIDiagnostic(d))
+    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
   }
   data, err := json.Marshal(result)
   if err != nil {
@@ -87,9 +91,13 @@ func Build(cwd, tsconfigPath string) ([]byte, int, error) {
 // @evidence contracts/portability.md#os-neutral-implementation The driver resolves cwd/config through its filesystem host; diagnostic paths use filepath.ToSlash only for wire spelling. The adapter neither guesses case policy nor constructs a shell command.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Check closes its Program before returning and transfers the diagnostics to the caller, so it retains nothing.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Check delegates loading and checking to the driver and adds one pass over the diagnostics.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work Check loads a fresh Program per call because the virtual filesystem may have changed; sharing a loaded Program is the snapshot verbs' purpose.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A direct call stands alone. The check endpoint of an API runs the same code over the API's parsed files.
 func Check(cwd, tsconfigPath string) ([]byte, int, error) {
-  prog, diags, err := driver.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
+  return check(nil, cwd, tsconfigPath)
+}
+
+func check(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
+  prog, diags, err := files.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
     ForceNoEmit: true,
   })
   if err != nil {
@@ -104,7 +112,7 @@ func Check(cwd, tsconfigPath string) ([]byte, int, error) {
     Output:      map[string]string{},
   }
   for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, toAPIDiagnostic(d))
+    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
   }
   data, err := json.Marshal(result)
   if err != nil {
@@ -131,9 +139,13 @@ func Check(cwd, tsconfigPath string) ([]byte, int, error) {
 // @evidence contracts/portability.md#os-neutral-implementation Source identities come from LoadProgram, then the shared filepath relative/absolute mapping preserves native case and handles outside/other-volume paths before slash serialization.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Transform closes its Program after copying the source text, so it retains nothing.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Transform delegates loading to the driver and adds one pass over the source files and diagnostics.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work Transform loads a fresh Program per call because the virtual filesystem may have changed; sharing a loaded Program is the snapshot verbs' purpose.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A direct call stands alone. The transform endpoint of an API runs the same code over the API's parsed files.
 func Transform(cwd, tsconfigPath string) ([]byte, int, error) {
-  prog, diags, err := driver.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
+  return transform(nil, cwd, tsconfigPath)
+}
+
+func transform(files *ParsedFiles, cwd, tsconfigPath string) ([]byte, int, error) {
+  prog, diags, err := files.LoadProgram(cwd, tsconfigPath, driver.LoadProgramOptions{
     ForceNoEmit: true,
   })
   if err != nil {
@@ -152,7 +164,7 @@ func Transform(cwd, tsconfigPath string) ([]byte, int, error) {
     TypeScript:  typescript,
   }
   for _, d := range diags {
-    result.Diagnostics = append(result.Diagnostics, toAPIDiagnostic(d))
+    result.Diagnostics = append(result.Diagnostics, NewCompileDiagnostic(d))
   }
   data, err := json.Marshal(result)
   if err != nil {
@@ -165,10 +177,22 @@ func Transform(cwd, tsconfigPath string) ([]byte, int, error) {
   return data, code, nil
 }
 
-// toAPIDiagnostic converts a driver.Diagnostic into the JSON-serialisable
+// NewCompileDiagnostic converts a driver.Diagnostic into the JSON-serialisable
 // CompileDiagnostic. File paths are normalised to forward slashes so the JS
 // host can compare them against its own MemFS paths.
-func toAPIDiagnostic(diag driver.Diagnostic) CompileDiagnostic {
+//
+// A host.Plugin that loads its own Program uses it to report compiler findings
+// in the shape Build and Check return.
+//
+// @evidence contracts/common.md#principled-implementation Every compiler field of the driver diagnostic maps to one wire field, with an absent file as nil and every severity but a warning as an error.
+// @evidence contracts/common.md#clear-and-simple-design Build, Check, Transform, the snapshot verbs and plugins share this projection instead of repeating the category and path rules.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Coordinates pass through as the driver reported them, without a guess for a diagnostic that has none.
+// @evidence contracts/common.md#meaningful-documentation The comment states the path form and why a plugin calls this function.
+// @evidence contracts/portability.md#os-neutral-implementation filepath.ToSlash changes only the separator of the native path; its case and volume stay as the driver resolved them.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources NewCompileDiagnostic returns a value to the caller and retains nothing.
+// @evidenceExclude contracts/performance.md#efficient-algorithms NewCompileDiagnostic copies a fixed set of fields and chooses no algorithm.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work NewCompileDiagnostic copies a fixed set of fields, which is no shared computation.
+func NewCompileDiagnostic(diag driver.Diagnostic) CompileDiagnostic {
   var file *string
   if diag.File != "" {
     value := filepath.ToSlash(diag.File)

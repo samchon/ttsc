@@ -18,8 +18,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Require false, empty and all-disabled explicit inputs to remain absent, and
  *    mixed or implicitly enabled inputs to remain present.
  * 2. Resolve omitted inputs from configured and automatic entries, including
- *    ordinary absence and disabled automatic markers.
- * 3. Require malformed automatic markers to throw their literal diagnostics.
+ *    ordinary absence and disabled automatic markers. Require malformed
+ *    automatic markers to throw their literal diagnostics.
+ * 3. Leave out a tsconfig entry of the language service, and keep every other one.
  * 4. Retain one default automatic strip entry from an own or ancestor manifest; a
  *    configured entry for that package replaces it and preserves configFile.
  *
@@ -75,6 +76,16 @@ export function test_project_plugin_presence_preserves_explicit_selection_and_di
         { transform: "./descriptor.cjs", enabled: false },
         { transform: "./descriptor.cjs" },
       ],
+      expected: true,
+    },
+    {
+      name: "a language service plugin alone is not an entry",
+      configured: [{ name: "next" }],
+      expected: false,
+    },
+    {
+      name: "an explicit list is ttsc's own",
+      explicit: [{ name: "next" }],
       expected: true,
     },
     {
@@ -159,6 +170,35 @@ export function test_project_plugin_presence_preserves_explicit_selection_and_di
     } catch (error) {
       failures.push(new Error(scenario.name, { cause: error }));
     }
+  }
+  try {
+    // The bases follow their own entries past the one that is left out, and a
+    // malformed entry stays for the loader to report (samchon/ttsc#2871).
+    const root = TestProject.physicalPath(
+      TestProject.tmpdir("ttsc-plugin-language-service-"),
+    );
+    const kept: ITtscProjectPluginConfig[] = [
+      { transform: "./descriptor.cjs", name: "both" },
+      {},
+      { name: "" },
+      { name: "empty", transform: "" },
+      { name: "null", transform: null as unknown as string },
+    ];
+    const config = path.join(root, "tsconfig.json");
+    fs.writeFileSync(
+      config,
+      JSON.stringify({
+        compilerOptions: { plugins: [{ name: "next" }, ...kept] },
+      }),
+    );
+    assert.deepEqual(
+      ProjectPluginEntries.resolvePluginEntries(
+        readProjectConfig({ tsconfig: config }),
+      ),
+      kept.map((entry) => ({ baseDir: root, config: entry })),
+    );
+  } catch (error) {
+    failures.push(new Error("language service entries", { cause: error }));
   }
   for (const packageLocation of ["own", "ancestor"] as const) {
     const workspace = TestProject.physicalPath(

@@ -134,6 +134,12 @@ export function test_map_diagnostic_derives_a_missing_start_from_line_and_byte_c
       expected: { line: 2, column: 2, length: 1 },
     },
     {
+      name: "a start between CR and LF is the start of the next line",
+      source: "ab\r\ncd",
+      input: { start: 3, length: 1 },
+      expected: { line: 2, column: 1, length: 1 },
+    },
+    {
       name: "missing length is one unit",
       source: "abc",
       input: { start: 1 },

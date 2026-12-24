@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "bytes"
   "context"
   "crypto/sha256"
   "encoding/hex"
@@ -20,9 +21,13 @@ import (
 
 const lintIncrementalStateFormat = 1
 
+// persistedLintState holds the findings of one check. The files a later check
+// must lint again are those that moved since its build information, so the
+// state names that information by digest and serves no other.
 type persistedLintState struct {
   Format     int                          `json:"format"`
   ConfigHash string                       `json:"configHash"`
+  BuildInfo  string                       `json:"buildInfo"`
   Files      map[string]persistedFileLint `json:"files"`
 }
 
@@ -65,12 +70,18 @@ type persistedFinding struct {
 type incrementalCheckSession struct {
   dir              string
   logicalBuildInfo string
-  prog             *program
-  engine           *Engine
-  configHash       string
-  canPersistLint   bool
-  fileVersions     map[shimtspath.PathKey]string
-  fileRefs         map[shimtspath.PathKey]resolvedRefSnapshot
+  // buildInfo is the digest of the build information in dir.
+  buildInfo string
+  // storedBuildInfo and storedState are the files of dir as this check read
+  // them. A check that ends with the same content does not write them again.
+  storedBuildInfo, storedState []byte
+  prog                         *program
+
+  engine         *Engine
+  configHash     string
+  canPersistLint bool
+  fileVersions   map[shimtspath.PathKey]string
+  fileRefs       map[shimtspath.PathKey]resolvedRefSnapshot
 }
 
 type resolvedRefSnapshot struct {
@@ -96,6 +107,8 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   session := &incrementalCheckSession{
     dir:              opts.checkIncrementalDir,
     logicalBuildInfo: logicalBuildInfo,
+    buildInfo:        digestIncrementalFile(buildInfoBytes),
+    storedBuildInfo:  buildInfoBytes,
     prog:             prog,
     engine:           engine,
     configHash:       configHash,
@@ -133,11 +146,13 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   if err != nil || len(rawState) == 0 {
     return session
   }
+  session.storedState = rawState
   var persisted persistedLintState
   if err := json.Unmarshal(rawState, &persisted); err != nil {
     return session
   }
-  if persisted.Format != lintIncrementalStateFormat || persisted.ConfigHash != configHash || persisted.Files == nil {
+  if persisted.Format != lintIncrementalStateFormat || persisted.ConfigHash != configHash ||
+    persisted.BuildInfo != session.buildInfo || persisted.Files == nil {
     return session
   }
 
@@ -202,9 +217,10 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   }
 
   // Affected files are computed lazily after programDiagnostics settles the
-  // upstream incremental comparison.
+  // upstream incremental comparison. A query that compared nothing, as one that
+  // stops at a syntax error, does not say which files the changes reach.
   prog.affectedFn = func() affectedFileSet {
-    if prog.incremental.CheckedWholeProgram() {
+    if !prog.incremental.Settled() || prog.incremental.CheckedWholeProgram() {
       return allFilesAffected()
     }
     affected := make(map[*shimast.SourceFile]struct{}, len(changedOrNew)+len(prog.incremental.CheckedPaths()))
@@ -221,15 +237,25 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   return session
 }
 
-// finish atomically persists updated build information and per-file lint state
-// into the caller-owned private incremental directory. Errors are ignored so
-// incremental-cache IO cannot alter check diagnostics or exit status.
+// finish atomically persists build information and per-file lint state that
+// differ from the stored ones into the caller-owned private directory. Errors are ignored so
+// incremental-cache IO cannot alter check diagnostics or exit status. A check
+// whose changes nothing compared, or whose build information could not be
+// stored, leaves the state of the last stored check as it is.
 func (s *incrementalCheckSession) finish() {
-  if s == nil || s.prog == nil || s.prog.tsProgram == nil {
+  if s == nil || s.prog == nil || s.prog.tsProgram == nil || !s.prog.incremental.Settled() {
     return
   }
-  if data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo); err == nil && len(data) > 0 {
-    _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data)
+  data, err := s.prog.incremental.WriteBuildInfo(context.Background(), s.logicalBuildInfo)
+  if err != nil {
+    return
+  }
+  // No data says that the stored build information still describes the Program.
+  if len(data) > 0 && !bytes.Equal(data, s.storedBuildInfo) {
+    if atomicWriteIncrementalFile(filepath.Join(s.dir, "check.tsbuildinfo"), data) != nil {
+      return
+    }
+    s.buildInfo = digestIncrementalFile(data)
   }
   if !s.canPersistLint || s.prog.fileCache == nil {
     return
@@ -245,6 +271,7 @@ func (s *incrementalCheckSession) finish() {
   state := persistedLintState{
     Format:     lintIncrementalStateFormat,
     ConfigHash: s.configHash,
+    BuildInfo:  s.buildInfo,
     Files:      make(map[string]persistedFileLint, len(s.fileVersions)),
   }
   for _, sf := range s.prog.tsProgram.SourceFiles() {
@@ -297,7 +324,7 @@ func (s *incrementalCheckSession) finish() {
     }
     state.Files[string(key)] = saved
   }
-  if encoded, err := json.Marshal(state); err == nil {
+  if encoded, err := json.Marshal(state); err == nil && !bytes.Equal(encoded, s.storedState) {
     _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "lint-state.json"), encoded)
   }
 }
@@ -408,15 +435,14 @@ func lintIncrementalConfigHash(opts *subcommandOpts, prog *program, rules RuleRe
   return hex.EncodeToString(sum[:]), true
 }
 
+// dehydrateFindings copies kept findings, among which is no engine failure: a
+// file whose rule failed keeps none.
 func dehydrateFindings(in []*Finding) []persistedFinding {
   if len(in) == 0 {
     return nil
   }
   out := make([]persistedFinding, 0, len(in))
   for _, f := range in {
-    if f == nil || f.engineFailure {
-      continue
-    }
     out = append(out, persistedFinding{
       Rule:               f.Rule,
       Severity:           f.Severity,
@@ -481,9 +507,18 @@ func extractUnknownDirectiveRules(directives *lintInlineDirectives) []string {
   return out
 }
 
+func digestIncrementalFile(data []byte) string {
+  sum := sha256.Sum256(data)
+  return hex.EncodeToString(sum[:])
+}
+
+// incrementalStagingPrefix starts the name of a file whose writer has not
+// renamed it into place yet.
+const incrementalStagingPrefix = ".lint-inc-"
+
 func atomicWriteIncrementalFile(target string, data []byte) error {
   dir := filepath.Dir(target)
-  temp, err := os.CreateTemp(dir, ".lint-inc-*")
+  temp, err := os.CreateTemp(dir, incrementalStagingPrefix+"*")
   if err != nil {
     return err
   }

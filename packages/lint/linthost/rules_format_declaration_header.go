@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -49,10 +50,11 @@ import (
 type formatDeclarationHeader struct{ optionsRule }
 
 type formatDeclarationHeaderOptions struct {
-  PrintWidth *int    `json:"printWidth"`
-  TabWidth   *int    `json:"tabWidth"`
-  UseTabs    *bool   `json:"useTabs"`
-  EndOfLine  *string `json:"endOfLine"`
+  PrintWidth    *int    `json:"printWidth"`
+  TabWidth      *int    `json:"tabWidth"`
+  UseTabs       *bool   `json:"useTabs"`
+  EndOfLine     *string `json:"endOfLine"`
+  TrailingComma string  `json:"trailingComma"`
 }
 
 func (formatDeclarationHeader) Name() string   { return "format/declaration-header" }
@@ -74,7 +76,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     return
   }
   hasTypeParams := typeParams != nil && len(typeParams.Nodes) > 0
-  hasHeritage := heritage != nil && len(heritage.Nodes) > 0
+  hasHeritage := len(heritage) > 0
   if !hasTypeParams && !hasHeritage {
     return // nothing in the header to reflow
   }
@@ -88,8 +90,11 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   // The header line starts at the first non-whitespace byte of the line
   // holding the declaration name; decorators and modifiers on that line
   // are carried verbatim in the prefix.
-  headerStart := lineFirstNonSpace(src, name.Pos())
-  if headerStart < 0 {
+  headerStart := lineFirstNonSpace(ctx.File, name.Pos())
+  if headerStart < node.Pos() {
+    // Other code stands in front on the line: a node begins where the token
+    // before it ends. The declaration has no line of its own to lay out until
+    // `format/statement-split` gives it one.
     return
   }
 
@@ -100,17 +105,16 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   if hasTypeParams {
     // A type-parameter NodeList ends at the last parameter, before the
     // closing `>`. Advance past that `>` so the body-brace search does
-    // not stop on it (the heritage case is already past it via
-    // heritage.End()).
+    // not stop on it (the heritage case is already past it).
     scanFrom = maxInt(scanFrom, typeParams.End())
-    if gt := findCloseTokenAfter(src, typeParams.End(), '>'); gt >= 0 {
+    if gt := findTokenAfter(src, typeParams.End(), '>'); gt >= 0 {
       scanFrom = maxInt(scanFrom, gt+1)
     }
   }
   if hasHeritage {
-    scanFrom = maxInt(scanFrom, heritage.End())
+    scanFrom = maxInt(scanFrom, heritage[len(heritage)-1].End())
   }
-  bracePos := findCloseTokenAfter(src, scanFrom, '{')
+  bracePos := findTokenAfter(src, scanFrom, '{')
   if bracePos < 0 {
     return
   }
@@ -118,9 +122,12 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   // Everything from the end of the verbatim prefix (the name) to the
   // brace is discarded and rebuilt element by element, so a comment
   // anywhere in that span would be lost, including one between the name
-  // and `extends`, or between `extends` and its first type. Scan the whole
+  // and `extends`, or between `extends` and its first type. Read the whole
   // [nameEnd, brace) region and abstain on any comment.
-  if containsComment(src[nameEnd:bracePos]) {
+  gaps := commentGaps{src: src, cursor: nameEnd}
+  if hasTypeParams && slices.ContainsFunc(typeParams.Nodes, gaps.commentAround) ||
+    slices.ContainsFunc(heritage, gaps.commentAround) ||
+    gapHasComment(src, gaps.cursor, bracePos) {
     return
   }
 
@@ -135,7 +142,11 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
   }
 
   // Gather verbatim element texts; abstain if any spans multiple lines.
-  paramTexts, ok := nodeListTexts(src, typeParams)
+  var paramTexts []string
+  ok := true
+  if hasTypeParams {
+    paramTexts, ok = nodeTexts(src, typeParams.Nodes)
+  }
   if !ok {
     return
   }
@@ -144,7 +155,7 @@ func (formatDeclarationHeader) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  base := src[lineStartOffset(src, headerStart):headerStart]
+  base := src[lineStartOffset(ctx.File, headerStart):headerStart]
   startCol := visualWidth(base, layout.tabWidth)
   flat := prefix + flatTypeParams(paramTexts) + flatHeritage(clauses) + " {"
   region := src[headerStart : bracePos+1]
@@ -199,6 +210,8 @@ type declarationHeaderLayout struct {
   // so a reflowed CRLF header stays consistently CRLF instead of gaining
   // lone LFs.
   eol string
+  // typeParamComma puts a comma behind the last type parameter of a broken list.
+  typeParamComma bool
 }
 
 func (l declarationHeaderLayout) indent(base string, depth int) string {
@@ -209,7 +222,10 @@ var formatDeclarationHeaderOptionsCache = newJSONOptionsCache[formatDeclarationH
 
 func loadDeclarationHeaderLayout(ctx *Context) declarationHeaderLayout {
   opts, _ := formatDeclarationHeaderOptionsCache.getForContext(ctx)
-  l := declarationHeaderLayout{printWidth: 80, tabWidth: 2, oneLevel: "  ", eol: "\n"}
+  l := declarationHeaderLayout{
+    printWidth: 80, tabWidth: 2, oneLevel: "  ", eol: "\n",
+    typeParamComma: opts.TrailingComma != "none",
+  }
   if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
     l.printWidth = *opts.PrintWidth
   }
@@ -233,35 +249,40 @@ type heritageClauseText struct {
   types   []string
 }
 
-// declarationHeaderParts returns the type-parameter list, heritage clause
-// list, and name node for a class or interface declaration.
-func declarationHeaderParts(node *shimast.Node) (*shimast.NodeList, *shimast.NodeList, *shimast.Node) {
+// declarationHeaderParts returns the type-parameter list, the heritage clauses,
+// and the name node for a class or interface declaration, as the header spells
+// them. A class in a JavaScript file also lists what `@template` and
+// `@implements` declare in the comment above it.
+func declarationHeaderParts(node *shimast.Node) (*shimast.NodeList, []*shimast.Node, *shimast.Node) {
+  var typeParams, heritage *shimast.NodeList
   switch node.Kind {
   case shimast.KindClassDeclaration:
-    d := node.AsClassDeclaration()
-    if d == nil {
-      return nil, nil, nil
+    if d := node.AsClassDeclaration(); d != nil {
+      typeParams, heritage = d.TypeParameters, d.HeritageClauses
     }
-    return d.TypeParameters, d.HeritageClauses, node.Name()
   case shimast.KindInterfaceDeclaration:
-    d := node.AsInterfaceDeclaration()
-    if d == nil {
-      return nil, nil, nil
+    if d := node.AsInterfaceDeclaration(); d != nil {
+      typeParams, heritage = d.TypeParameters, d.HeritageClauses
     }
-    return d.TypeParameters, d.HeritageClauses, node.Name()
+  default:
+    return nil, nil, nil
   }
-  return nil, nil, nil
+  if typeParams != nil && slices.ContainsFunc(typeParams.Nodes, isJSDocGraft) {
+    typeParams = nil
+  }
+  var clauses []*shimast.Node
+  if heritage != nil {
+    clauses = authoredNodes(heritage.Nodes)
+  }
+  return typeParams, clauses, node.Name()
 }
 
-// nodeListTexts returns the trimmed verbatim source of each node in the
-// list. ok is false if any node spans multiple lines, so the caller
-// abstains rather than collapsing a multi-line element.
-func nodeListTexts(src string, list *shimast.NodeList) ([]string, bool) {
-  if list == nil {
-    return nil, true
-  }
-  out := make([]string, 0, len(list.Nodes))
-  for _, n := range list.Nodes {
+// nodeTexts returns the trimmed verbatim source of each node. ok is false if
+// any node spans multiple lines, so the caller abstains rather than collapsing
+// a multi-line element.
+func nodeTexts(src string, nodes []*shimast.Node) ([]string, bool) {
+  out := make([]string, 0, len(nodes))
+  for _, n := range nodes {
     if n == nil {
       return nil, false
     }
@@ -281,12 +302,9 @@ func nodeListTexts(src string, list *shimast.NodeList) ([]string, bool) {
 
 // heritageClauseInfos extracts keyword + type texts for each heritage
 // clause. ok is false on any multi-line type, so the caller abstains.
-func heritageClauseInfos(src string, list *shimast.NodeList) ([]heritageClauseText, bool) {
-  if list == nil {
-    return nil, true
-  }
-  out := make([]heritageClauseText, 0, len(list.Nodes))
-  for _, clauseNode := range list.Nodes {
+func heritageClauseInfos(src string, clauses []*shimast.Node) ([]heritageClauseText, bool) {
+  out := make([]heritageClauseText, 0, len(clauses))
+  for _, clauseNode := range clauses {
     if clauseNode == nil {
       return nil, false
     }
@@ -298,7 +316,7 @@ func heritageClauseInfos(src string, list *shimast.NodeList) ([]heritageClauseTe
     if clause.Token == shimast.KindExtendsKeyword {
       keyword = "extends"
     }
-    types, ok := nodeListTexts(src, clause.Types)
+    types, ok := nodeTexts(src, authoredNodes(clause.Types.Nodes))
     if !ok || len(types) == 0 {
       return nil, false
     }
@@ -355,9 +373,6 @@ func brokenDeclarationHeader(
     }
     return multiTypeHeader(prefix, clauses[0], layout, base, brace, emptyBody), true
   case hasTypeParams:
-    if len(clauses) == 1 && len(clauses[0].types) >= 2 {
-      return "", false
-    }
     return typeParamExplodeHeader(src, base, prefix, typeParams, clauses, layout, isClass), true
   }
   return "", false
@@ -406,7 +421,8 @@ func multiClauseHeader(prefix string, clauses []heritageClauseText, layout decla
     b.WriteString(c.keyword)
     inlineWidth := visualWidth(indent1+c.keyword+" "+strings.Join(c.types, ", "), layout.tabWidth)
     if ci == len(clauses)-1 && !strings.HasPrefix(brace, layout.eol) {
-      inlineWidth += visualWidth(brace, layout.tabWidth)
+      // A class glues its brace only above an empty body, whose `}` follows.
+      inlineWidth += visualWidth(brace, layout.tabWidth) + 1
     }
     if inlineWidth <= layout.printWidth {
       b.WriteString(" ")
@@ -490,21 +506,22 @@ func multiTypeHeader(prefix string, clause heritageClauseText, layout declaratio
 // On a second pass the rewritten type spans multiple lines, so
 // heritageClauseInfos abstains before this point and the broken form is a
 // stable fixed point.
-func singleGenericHeritageHeader(src, base, prefix string, typeParams, heritage *shimast.NodeList, layout declarationHeaderLayout) (string, bool) {
+func singleGenericHeritageHeader(src, base, prefix string, typeParams *shimast.NodeList, heritage []*shimast.Node, layout declarationHeaderLayout) (string, bool) {
   if typeParams != nil && len(typeParams.Nodes) > 0 {
     return "", false
   }
-  if heritage == nil || len(heritage.Nodes) != 1 || heritage.Nodes[0] == nil {
+  if len(heritage) != 1 || heritage[0] == nil {
     return "", false
   }
-  clause := heritage.Nodes[0].AsHeritageClause()
-  if clause == nil || clause.Types == nil || len(clause.Types.Nodes) != 1 {
+  clause := heritage[0].AsHeritageClause()
+  if clause == nil || clause.Types == nil {
     return "", false
   }
-  typeNode := clause.Types.Nodes[0]
-  if typeNode == nil {
+  types := authoredNodes(clause.Types.Nodes)
+  if len(types) != 1 || types[0] == nil {
     return "", false
   }
+  typeNode := types[0]
   // An interface's `extends` and a class's `implements` element is a type
   // reference when it names an entity; other elements keep the expression form.
   var typeArguments *shimast.NodeList
@@ -513,7 +530,7 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams, heritage 
   } else if ewta := typeNode.AsExpressionWithTypeArguments(); ewta != nil {
     typeArguments = ewta.TypeArguments
   }
-  if typeArguments == nil || len(typeArguments.Nodes) < 2 {
+  if typeArguments == nil || len(authoredNodes(typeArguments.Nodes)) < 2 {
     return "", false
   }
   nameStart := shimscanner.SkipTrivia(src, typeNode.Pos())
@@ -521,11 +538,9 @@ func singleGenericHeritageHeader(src, base, prefix string, typeParams, heritage 
   if nameStart < 0 || ltPos <= nameStart {
     return "", false
   }
+  // heritageClauseInfos already refused a type that spans lines.
   typeName := strings.TrimRight(src[nameStart:ltPos], " \t")
-  if strings.ContainsRune(typeName, '\n') {
-    return "", false
-  }
-  args, ok := nodeListTexts(src, typeArguments)
+  args, ok := nodeTexts(src, typeArguments.Nodes)
   if !ok {
     return "", false
   }
@@ -600,9 +615,12 @@ func typeParamExplodeHeader(
   b.WriteString("<")
   b.WriteString(layout.eol)
   paramIndent := layout.indent(base, 1)
-  for _, p := range typeParams.Nodes {
-    b.WriteString(renderExplodedTypeParam(src, p, layout, paramIndent))
-    b.WriteString(",")
+  for i, p := range typeParams.Nodes {
+    comma := ""
+    if layout.typeParamComma || i < len(typeParams.Nodes)-1 {
+      comma = ","
+    }
+    b.WriteString(renderExplodedTypeParam(src, p, layout, paramIndent, comma))
     b.WriteString(layout.eol)
   }
   b.WriteString(base)
@@ -626,20 +644,21 @@ func typeParamExplodeHeader(
   return b.String()
 }
 
-// renderExplodedTypeParam renders one type parameter on its indented
-// line, breaking after `=` when `name extends C = Default` overflows.
-func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHeaderLayout, paramIndent string) string {
+// renderExplodedTypeParam renders one type parameter and the comma behind it on
+// its indented line, breaking after `=` when `name extends C = Default`
+// overflows.
+func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHeaderLayout, paramIndent, comma string) string {
   start := shimscanner.SkipTrivia(src, p.Pos())
   end := p.End()
   if start < 0 || end < start || end > len(src) {
-    return paramIndent
+    return paramIndent + comma
   }
-  full := strings.TrimRight(src[start:end], " \t")
+  full := strings.TrimRight(src[start:end], " \t") + comma
   decl := p.AsTypeParameterDeclaration()
   // Break after `=` only when the flat parameter line overflows and the
   // parameter has a default; Prettier hangs the default one level deeper.
   if decl != nil && decl.DefaultType != nil {
-    flatWidth := visualWidth(paramIndent, layout.tabWidth) + visualWidth(full, layout.tabWidth) + 1
+    flatWidth := visualWidth(paramIndent, layout.tabWidth) + visualWidth(full, layout.tabWidth)
     if flatWidth > layout.printWidth {
       defStart := shimscanner.SkipTrivia(src, decl.DefaultType.Pos())
       // Guard the slice: defStart must sit strictly inside the parameter
@@ -648,7 +667,7 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHead
         head := strings.TrimRight(src[start:defStart], " \t") // ends in `=`
         def := strings.TrimSpace(src[defStart:end])
         if head != "" && def != "" {
-          return paramIndent + head + layout.eol + paramIndent + layout.oneLevel + def
+          return paramIndent + head + layout.eol + paramIndent + layout.oneLevel + def + comma
         }
       }
     }
@@ -658,18 +677,13 @@ func renderExplodedTypeParam(src string, p *shimast.Node, layout declarationHead
 
 // lineFirstNonSpace returns the offset of the first non-space, non-tab
 // byte on the line containing `pos`.
-func lineFirstNonSpace(src string, pos int) int {
-  ls := lineStartOffset(src, pos)
-  i := ls
+func lineFirstNonSpace(file *shimast.SourceFile, pos int) int {
+  src := file.Text()
+  i := lineStartOffset(file, pos)
   for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
     i++
   }
   return i
-}
-
-// containsComment reports whether `s` holds a line or block comment.
-func containsComment(s string) bool {
-  return strings.Contains(s, "//") || strings.Contains(s, "/*")
 }
 
 func maxInt(a, b int) int {

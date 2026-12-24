@@ -27,9 +27,10 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The second, unchanged cycle is the one upstream would answer without its semantic stage; a lost TS2322 there fails both the code check and the cold comparison.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit drives the resident state in the test process over a temporary project; no binary starts.
 func TestCheckServeRepeatsItsAnswerForAnUnchangedCycle(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "declare const resource: { [Symbol.dispose](): void };\nexport function run(): void {\n  using held = resource;\n}\nexport const beta: number = \"beta\";\n")
   writeFile(t, filepath.Join(root, "tsconfig.json"),
-    `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"lib":["es2022"],"types":[]},"files":["src/main.ts"]}`+"\n")
+    `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","strict":true,"lib":["es2022"],"types":[]},"files":["src/main.ts"]}`+"\n")
   seedLintRules(t, root, map[string]string{})
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
   base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)

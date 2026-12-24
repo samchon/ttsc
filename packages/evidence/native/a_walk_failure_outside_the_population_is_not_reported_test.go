@@ -24,7 +24,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestAWalkFailureOutsideThePopulationIsNotReported is a Go unit entry in the native test process; it calls unreadableEntryProblem on constructed paths with no filesystem walk, consumer install or product host.
  */
 func TestAWalkFailureOutsideThePopulationIsNotReported(t *testing.T) {
-  base := resolvePopulationBase(filepath.Join(t.TempDir(), "project"), "../documents")
+  base := resolvePopulationBase(newMemoryProject("project", nil).root, "../documents")
   problem, relevant := unreadableEntryProblem(
     base,
     base.Absolute,

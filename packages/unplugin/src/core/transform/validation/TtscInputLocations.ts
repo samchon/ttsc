@@ -1,9 +1,11 @@
 import path from "node:path";
+import { filesystemPathIdentityKey } from "ttsc/path-identity";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
 import { derivationIdentity } from "../envelope/derivationIdentity";
 import { envelopeDerivation } from "../envelope/envelopeDerivation";
+import { pathIsWithin } from "../filesystem/pathIsWithin";
 import { hostInputRealpath } from "../inputs/hostInputRealpath";
 import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
 
@@ -85,12 +87,12 @@ export class TtscInputLocations {
     if (answer === undefined) {
       const target = nativeSpelling(recorded);
       const { physical, spelling } = envelopeDerivation(this.cached).project;
-      const below = path.relative(path.resolve(spelling), spelled);
+      const root = path.resolve(spelling);
       answer =
         spelled !== target &&
-        (below.startsWith("..") ||
-          path.isAbsolute(below) ||
-          below !== path.relative(path.resolve(physical), target));
+        (!pathIsWithin(spelled, root) ||
+          path.relative(root, spelled) !==
+            path.relative(path.resolve(physical), target));
       linked.set(spelled, answer);
     }
     return answer;
@@ -176,13 +178,14 @@ export class TtscInputLocations {
     const { proven } = generationLocations(this.cached);
     if (proven.get(spelled) === directory) return true;
     let physical: string | null = path.join(directory, path.basename(spelled));
-    if (physical !== nativeSpelling(recorded)) {
+    if (nativeSpelling(physical) !== nativeSpelling(recorded)) {
       physical = hostInputRealpath(input, resultFilesystem(this.cached.result));
       if (
         !sameHostInputRealpath(
           recorded,
           physical,
           envelopeDerivation(this.cached).identityContext,
+          resultFilesystem(this.cached.result),
         )
       )
         return false;
@@ -219,8 +222,5 @@ function generationLocations(
 
 /** The absolute path in one spelling; the compiler can lower a drive letter. */
 function nativeSpelling(file: string): string {
-  const absolute = path.resolve(file);
-  return /^[a-z]:/.test(absolute)
-    ? absolute[0]!.toUpperCase() + absolute.slice(1)
-    : absolute;
+  return filesystemPathIdentityKey(path.resolve(file));
 }

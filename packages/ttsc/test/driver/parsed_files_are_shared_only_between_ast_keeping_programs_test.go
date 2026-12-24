@@ -8,6 +8,7 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 type sharedFilesMutatingProbe struct{}
@@ -18,8 +19,10 @@ func (sharedFilesMutatingProbe) ApplyProgram(*driver.Program, driver.PluginConte
 
 type sharedFilesCheckingProbe struct{ sharedFilesMutatingProbe }
 
-func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginContext) error {
-  return nil
+// CheckProgram asks for the apply pass, as a source access inside a check does.
+// It must not start there: a borrowed or read-only Program would refuse it.
+func (sharedFilesCheckingProbe) CheckProgram(program *driver.Program, _ driver.PluginContext) error {
+  return program.ApplyLinkedPlugins()
 }
 
 // TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms verifies that
@@ -34,21 +37,25 @@ func (sharedFilesCheckingProbe) CheckProgram(*driver.Program, driver.PluginConte
 //  1. Load a project and then a second one importing its source over one
 //     cache; require the second to take the first's source and default
 //     library.
-//  2. Register a ProgramPlugin and load the second project again with a clean
+//  2. Load the second project again with a ProgramPlugin linked and a clean
 //     donor; require it to parse its own copy.
 //  3. Borrow the clean tree for a declared read-only check and reject apply.
-//  4. Unregister the plugin and load a third project over the cache; require it
+//     Borrow nothing for a check that may mutate or from a donor whose trees
+//     may be rewritten, and let that load apply.
+//     Load the second project with ReadOnly under each plugin; require it to
+//     share the tree, run only a declared read-only check and refuse to apply.
+//  4. Load a third project without a plugin over the cache; require it
 //     to take the first project's tree, not the copy the plugin's Program made.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Programs load over one parse cache, and sharing is observed through their SourceFile pointers.
 // @evidence contracts/testing.md#independent-expectations The expected sharing follows from which loads have a ProgramPlugin registered, stated per step.
 // @evidence contracts/testing.md#distinguishing-cases Programs without plugins share, a Program with a ProgramPlugin parses its own copy, and a later Program takes the clean tree rather than that copy.
-// @evidence contracts/testing.md#execution-ownership External driver test over temporary projects; the plugin registry and manifest variable are reset by the test.
+// @evidence contracts/testing.md#execution-ownership External driver test over temporary projects; each load is handed its own plugins.
 func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
+  runAlone(t)
+  libraryfixture.ParseOwn(t)
   root := t.TempDir()
-  config := `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`
+  config := `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`
   writeProjectFile(t, root, "alpha/tsconfig.json", config)
   writeProjectFile(t, root, "alpha/src/index.ts", "export const alpha = 1;\n")
   for _, name := range []string{"beta", "gamma"} {
@@ -56,9 +63,9 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
     writeProjectFile(t, root, name+"/src/index.ts", "import { alpha } from \"../../alpha/src/index\";\nexport const value = alpha;\n")
   }
   cache := shimcompiler.NewParsedFileCache()
-  load := func(name string, donor *driver.Program, checkOnly bool) *driver.Program {
+  load := func(name string, donor *driver.Program, checkOnly bool, plugins ...any) *driver.Program {
     t.Helper()
-    prog, diags, err := driver.LoadProgram(filepath.Join(root, name), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, LendFrom: donor, CheckLinkedPluginsOnly: checkOnly})
+    prog, diags, err := driver.LoadProgram(filepath.Join(root, name), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, LendFrom: donor, CheckLinkedPluginsOnly: checkOnly, LinkedPlugins: linkedPlugins(plugins...)})
     if err != nil || len(diags) != 0 {
       t.Fatalf("%s: load: %v %v", name, err, diags)
     }
@@ -76,28 +83,65 @@ func TestDriverParsedFilesAreSharedOnlyBetweenASTKeepingPrograms(t *testing.T) {
     t.Fatal("a second project parsed the default library again")
   }
 
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"mutating","stage":"transform"}]`)
-  driver.RegisterPlugin(sharedFilesMutatingProbe{})
-  mutating := load("beta", beta, false)
+  mutating := load("beta", beta, false, sharedFilesMutatingProbe{})
   if sourceFile(t, mutating, alphaSource) == sourceFile(t, alpha, alphaSource) {
     t.Fatal("a Program whose plugin may rewrite ASTs took another project's tree")
   }
 
-  resetLinkedPluginRegistry()
-  driver.RegisterPlugin(sharedFilesCheckingProbe{})
-  checked := load("beta", beta, true)
+  checked := load("beta", beta, true, sharedFilesCheckingProbe{})
   if sourceFile(t, checked, alphaSource) != sourceFile(t, beta, alphaSource) {
     t.Fatal("the read-only check did not borrow an unchanged source")
   }
   if err := checked.CheckLinkedPlugins(); err != nil {
     t.Fatalf("read-only linked check: %v", err)
   }
-  if err := checked.ApplyLinkedPlugins(); err == nil {
+  if err := checked.ApplyLinkedPlugins(); err == nil || !strings.Contains(err.Error(), "borrowed ASTs") {
     t.Fatal("the read-only borrower accepted mutating hooks")
   }
 
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, "")
+  for _, c := range []struct {
+    name      string
+    donor     *driver.Program
+    checkOnly bool
+    plugins   []any
+  }{
+    {"a check that may rewrite its trees", beta, true, []any{sharedFilesMutatingProbe{}}},
+    {"a load that is more than a check", beta, false, []any{sharedFilesCheckingProbe{}}},
+    {"a donor whose trees may be rewritten", mutating, true, []any{sharedFilesCheckingProbe{}}},
+    {"such a donor for a load without plugins", mutating, false, nil},
+  } {
+    kept := load("beta", c.donor, c.checkOnly, c.plugins...)
+    if sourceFile(t, kept, alphaSource) == sourceFile(t, c.donor, alphaSource) {
+      t.Errorf("%s: the load took the donor's tree", c.name)
+    }
+    if err := kept.ApplyLinkedPlugins(); err != nil {
+      t.Errorf("%s: a load that borrowed nothing refused its plugins: %v", c.name, err)
+    }
+  }
+
+  for _, c := range []struct {
+    name   string
+    plugin any
+    checks bool
+  }{{"checking", sharedFilesCheckingProbe{}, true}, {"mutating", sharedFilesMutatingProbe{}, false}} {
+    kept, diags, err := driver.LoadProgram(filepath.Join(root, "beta"), "tsconfig.json", driver.LoadProgramOptions{ParsedFiles: cache, ReadOnly: true, LinkedPlugins: linkedPlugins(c.plugin)})
+    if err != nil || len(diags) != 0 {
+      t.Fatalf("%s: read-only load: %v %v", c.name, err, diags)
+    }
+    if sourceFile(t, kept, alphaSource) != sourceFile(t, alpha, alphaSource) {
+      t.Errorf("%s: a read-only Program parsed a shared source again", c.name)
+    }
+    if err := kept.CheckLinkedPlugins(); (err == nil) != c.checks {
+      t.Errorf("%s: read-only linked check: %v", c.name, err)
+    }
+    if err := kept.ApplyLinkedPlugins(); err == nil || !strings.Contains(err.Error(), "ReadOnly") {
+      t.Errorf("%s: read-only apply: %v", c.name, err)
+    }
+    if err := kept.Close(); err != nil {
+      t.Error(err)
+    }
+  }
+
   gamma := load("gamma", nil, false)
   if got := sourceFile(t, gamma, alphaSource); got != sourceFile(t, alpha, alphaSource) || got == sourceFile(t, mutating, alphaSource) {
     t.Fatal("a later project did not take the tree of the Program without plugins")

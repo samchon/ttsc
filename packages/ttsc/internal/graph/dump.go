@@ -295,7 +295,7 @@ type DumpOrigin struct {
 // @evidence contracts/performance.md#reuse-equivalent-work One dump context shares raw path mapping, physical aliases and per-source line indices across facts, diagnostics and provenance for this immutable snapshot.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Mapping, line indices, grouping and output arrays scale without a payload cap. Local caches become unreachable after the call, but returned fields may borrow original literal/member payloads; the caller owns their shared lifetimes and immutability. Projection failure returns no partial Dump, without reclaiming caller inputs or publishing bytes.
 func NewDump(g *Graph, project, tsconfig string, ignored map[string]bool, sources map[string]string, origin DumpOrigin) (Dump, error) {
-  facts, ctx, err := newDumpFacts(g, project, ignored, sources)
+  facts, ctx, err := newDumpFacts(g, newDumpPathMapper(project, !g.pathCaseInsensitive), ignored, sources)
   if err != nil {
     return Dump{}, err
   }
@@ -347,22 +347,23 @@ func NewDump(g *Graph, project, tsconfig string, ignored map[string]bool, source
 // The graph must be non-nil and supplied facts/text remain stable during the
 // call. Returned literal payloads may share the graph's original values; this
 // projection does not freeze native identity or deep-copy every fact.
+// The caller made paths with the case policy of the graph's Program.
 //
 // @evidence contracts/common.md#principled-implementation A partial graph uses the same identity and evidence codec as a full graph without pretending it carries project-wide origin facts.
 // @evidence contracts/common.md#clear-and-simple-design One shared projection function supplies the actual shard payload rather than constructing and trimming a full Dump.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No response cap or guessed diagnostic omission changes shard fact identity.
 // @evidence contracts/common.md#meaningful-documentation Native prose describes partial-build input and absent project-wide work, with documentation-skill tag spacing.
-// @evidence contracts/portability.md#os-neutral-implementation Shard coordinates retain the graph's reported case policy; shared best-effort native alias mapping may retain lexical spelling and rejects detected cross-root or identity-collision failures without certifying observation-time physical identity.
+// @evidence contracts/portability.md#os-neutral-implementation Shard coordinates follow the supplied vocabulary's case policy; shared best-effort native alias mapping may retain lexical spelling and rejects detected cross-root or identity-collision failures without certifying observation-time physical identity.
 // @evidence contracts/performance.md#efficient-algorithms Shared projection includes node/edge text-key sorting, member/tag/decorator payloads, path-byte hashing and native ancestor resolution on cache misses, source line construction and repeated trivia/signature scans for emitted spans; it omits project-wide provenance and diagnostic work.
-// @evidence contracts/performance.md#reuse-equivalent-work The shard-local context shares path and line-index results among all emitted facts; unchanged shard reuse belongs to its resident caller.
+// @evidence contracts/performance.md#reuse-equivalent-work The caller's path vocabulary shares its resolutions with the rest of the projection, and the shard-local context shares line indices among all emitted facts; unchanged shard reuse belongs to its resident caller.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Uncapped mapping, grouping, line-index and output arrays scale with the supplied graph. Local caches become unreachable after return; the caller owns returned arrays and shared original literal payload lifetimes and keeps those borrowed values stable.
-func NewDumpFacts(g *Graph, project string, ignored map[string]bool, sources map[string]string) (DumpFacts, error) {
-  facts, _, err := newDumpFacts(g, project, ignored, sources)
+func NewDumpFacts(g *Graph, paths *WirePaths, ignored map[string]bool, sources map[string]string) (DumpFacts, error) {
+  facts, _, err := newDumpFacts(g, paths.mapper, ignored, sources)
   return facts, err
 }
 
-func newDumpFacts(g *Graph, project string, ignored map[string]bool, sources map[string]string) (DumpFacts, *dumpContext, error) {
-  ctx := newDumpContext(project, sources, !g.pathCaseInsensitive)
+func newDumpFacts(g *Graph, paths *dumpPathMapper, ignored map[string]bool, sources map[string]string) (DumpFacts, *dumpContext, error) {
+  ctx := newDumpContext(paths, sources)
 
   // Decorators ride on their target node; group by the internal node id before
   // ids are relativized for output.
@@ -638,9 +639,9 @@ type dumpContext struct {
   lines   map[string]lineStarts
 }
 
-func newDumpContext(project string, sources map[string]string, caseSensitive ...bool) *dumpContext {
+func newDumpContext(paths *dumpPathMapper, sources map[string]string) *dumpContext {
   return &dumpContext{
-    paths:   newDumpPathMapper(project, caseSensitive...),
+    paths:   paths,
     sources: sources,
     lines:   map[string]lineStarts{},
   }

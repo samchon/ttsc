@@ -33,9 +33,10 @@ export interface ITtscLintStorybookRules {
    * Require forwarding the play-function `context` argument when invoking
    * another story's `play` function.
    *
-   * The check recognizes `.play` calls and the nearest function's first
-   * parameter, accepting that context name or an object spreading it. It does
-   * not execute the nested play function or inspect runtime hooks.
+   * The check recognizes `.play` calls and the first parameter of every
+   * enclosing function, accepting that context name or an object spreading it.
+   * Unlike upstream, it accepts a call inside a step and a context destructured
+   * under another name, because both pass the same value.
    *
    * @reference https://github.com/storybookjs/eslint-plugin-storybook/blob/main/docs/rules/context-in-play-function.md
    */
@@ -52,9 +53,9 @@ export interface ITtscLintStorybookRules {
   "storybook/csf-component"?: TtscLintRuleSetting;
 
   /**
-   * Require a default export unless the source has a recognized `storiesOf`
-   * import or CSF4 meta call. This is a source convention, not an observation
-   * of Storybook indexing.
+   * Require a default export unless the source imports `storiesOf` from a
+   * Storybook package or has a CSF4 meta call. Unlike upstream, a `storiesOf`
+   * of another module is not the Storybook builder and exempts nothing.
    *
    * @reference https://github.com/storybookjs/eslint-plugin-storybook/blob/main/docs/rules/default-exports.md
    */
@@ -125,8 +126,9 @@ export interface ITtscLintStorybookRules {
   "storybook/no-renderer-packages"?: TtscLintRuleSetting;
 
   /**
-   * Reject recognized Storybook imports of the legacy `storiesOf` builder,
-   * removed in Storybook 8. Calls alone do not establish such an import.
+   * Reject imports of the legacy `storiesOf` builder, removed in Storybook 8.
+   * Unlike upstream, the import must name a Storybook package: a `storiesOf` of
+   * another module is not this builder.
    *
    * Findings have no `Deprecated` tag because the import predicate does not
    * establish an earlier working runtime version.
@@ -157,10 +159,12 @@ export interface ITtscLintStorybookRules {
   "storybook/no-uninstalled-addons"?: TtscLintRuleOptionsSetting<ITtscLintStorybookNoUninstalledAddonsRuleOptions>;
 
   /**
-   * Require named story exports to use PascalCase.
+   * Require the name of an exported story variable to start with a capital
+   * letter.
    *
-   * Recognized story filters, underscore-prefixed exports, and `storiesOf`
-   * imports affect eligibility. Sidebar rendering is not observed.
+   * Exports with a leading underscore, exports that a story filter leaves out,
+   * and files that import `storiesOf` from a Storybook package are not
+   * checked.
    *
    * @reference https://github.com/storybookjs/eslint-plugin-storybook/blob/main/docs/rules/prefer-pascal-case.md
    */
@@ -170,6 +174,7 @@ export interface ITtscLintStorybookRules {
    * Require at least one eligible named story when default metadata is
    * recognized, respecting include/exclude filters and the `storiesOf` import
    * exemption. Sources without recognized metadata are outside this check.
+   * Unlike upstream, an exported type does not count, because it is no value.
    *
    * @reference https://github.com/storybookjs/eslint-plugin-storybook/blob/main/docs/rules/story-exports.md
    */

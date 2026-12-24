@@ -280,6 +280,8 @@ export function test_complete_snapshot_reproves_unreadable_candidate_appearance(
   const scratch = fs.realpathSync.native(
     TestProject.tmpdir("ttsc-scratch-exclusion-unit-"),
   );
+  // A name of its own answers the directory's case policy without a process.
+  fs.writeFileSync(path.join(scratch, "kept.txt"), "");
   const temporary = path.join(scratch, "tsconfig.json");
   const alias = path.join(
     TestProject.tmpdir("ttsc-scratch-exclusion-alias-"),

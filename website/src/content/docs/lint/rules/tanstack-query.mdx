@@ -4,6 +4,8 @@ TanStack Query rules from `@tanstack/eslint-plugin-query`.
 
 They guard the ergonomic and correctness contracts of TanStack Query (`useQuery`, `useMutation`, query-options factories) inside React TypeScript sources.
 
+A hook or `QueryClient` counts when it is imported from a package named `@tanstack/*-query`. Unlike upstream, one imported under another name or read from a namespace counts too, because it is the same function.
+
 Source: [`@tanstack/eslint-plugin-query`](https://github.com/TanStack/query/tree/main/packages/eslint-plugin-query) (MIT).
 
 ## Rule index
@@ -27,7 +29,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### `tanstack-query/exhaustive-deps`
 
-Require TanStack Query `queryKey` arrays to include every variable read by the `queryFn` body, mirroring React Hooks dependency tracking.
+Require TanStack Query `queryKey` arrays to include every variable read by the `queryFn` body, mirroring React Hooks dependency tracking. Globals, imports and other names of the module need no entry.
 
 Example:
 
@@ -102,7 +104,9 @@ export function useSave() {
 
 Reject `...rest` destructuring on TanStack Query hook results.
 
-The result object is a tracked proxy that only re-renders for the fields you read; rest-destructuring touches every field, subscribes the component to all of them, and disables that optimization.
+The result object is a tracked proxy that only re-renders for the fields you read; rest-destructuring touches every field, subscribes the component to all of them, and disables that optimization. A spread of the result does the same and is reported too.
+
+The result of another function counts when its declared type is one of the library's query results, such as `UseQueryResult`. A rest inside the pattern of one member (`{ data: { id, ...rest } }`) is accepted.
 
 Example:
 
@@ -125,7 +129,7 @@ export function Todos() {
 
 Reject passing entire TanStack Query hook results into React dependency arrays.
 
-The returned object is a fresh reference on every render, so `useEffect` / `useMemo` / `useCallback` would re-run unconditionally; depend on the specific fields you read instead.
+The returned object is a fresh reference on every render, so `useEffect` / `useMemo` / `useCallback` would re-run unconditionally; depend on the specific fields you read instead. A custom hook of the same file whose only return is a query-hook call counts as that hook.
 
 Example:
 
@@ -158,9 +162,11 @@ export function Todos() {
 
 ### `tanstack-query/no-void-query-fn`
 
-Reject `queryFn` callbacks that resolve to `void`.
+Reject `queryFn` callbacks whose return type, once awaited, is or includes `void` or `undefined`.
 
-The return value is what TanStack Query caches and exposes as `data`; a void implementation always populates the cache with `undefined` and almost always indicates a forgotten `return`.
+The return value is what TanStack Query caches and exposes as `data`; a path without a value leaves nothing to cache and almost always indicates a forgotten `return`.
+
+Upstream reads every file. This rule reads only the files that import TanStack Query, because RTK Query has an option of the same name.
 
 Example:
 
@@ -184,6 +190,10 @@ Prefer wrapping query options in the `queryOptions()` helper over inline `{ quer
 
 The helper co-locates key and fetcher, lets `queryClient.getQueryData` and `setQueryData` share the same typed key, and prevents the same key being paired with two different `queryFn`s.
 
+The rule reads the options of the query hooks, the `queries` of `useQueries`, and the options of the fetching methods of a query client, such as `prefetchQuery`. For the other client methods (`getQueryData`, `invalidateQueries` and the like) and `useIsFetching`, it reports a key written as an array.
+
+A variable stands for a client unless the file writes to it again. Upstream reads its first value even then, although it may hold another object.
+
 Example:
 
 ```ts
@@ -204,7 +214,7 @@ export function useTodo(todoId: string) {
 
 ### `tanstack-query/stable-query-client`
 
-Reject creating a `QueryClient` inside a React component or hook body, the client must be stable across renders.
+Reject creating a `QueryClient` of `@tanstack/react-query` inside a React component or hook body: the client must be stable across renders.
 
 Example:
 

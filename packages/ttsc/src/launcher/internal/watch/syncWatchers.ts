@@ -1,21 +1,35 @@
+import { isWatchLimit } from "./isWatchLimit";
+
 /**
- * Reconcile the live watchers with the desired set, transactionally.
+ * Reconcile the live watchers with the desired set.
  *
- * Missing watchers are created first. Only when every desired watcher exists
- * are the ones no longer desired closed, so a failed or interrupted creation
- * retains the previously live watcher map. This ordering alone does not prove
- * native coverage during backend failure. A watcher that later errors removes
- * itself and reports through `onError`.
+ * Missing watchers are created first and the ones no longer desired are closed
+ * afterwards, so a change of coverage leaves no gap. A creation that fails
+ * keeps an obsolete watcher only while that one hears the place left without
+ * its own, which `covers` tells. Every other obsolete watcher is closed
+ * whatever failed, or one directory that never opens would keep them all for
+ * the session. This ordering alone does not prove native coverage during
+ * backend failure. A watcher that later errors removes itself and reports
+ * through `onError`.
  *
+ * Where the system grants no more watches, every obsolete watcher is closed at
+ * once and the refused creation is tried again: they hold what it needs. A
+ * second refusal ends the pass, since every later creation would fail the same
+ * way and report it again (samchon/ttsc#2268). The report names the limit to
+ * raise.
+ *
+ * @param covers Whether the watcher under the first key also hears the place of
+ *   the second; none does by default.
+ * @param platform The system whose limit an exhausted creation names.
  * @returns `false` when a creation failed or `shouldContinue` stopped the pass.
- * @evidence contracts/common.md#principled-implementation New coverage is admitted before obsolete watchers are retired, so a failed creation leaves the previously live observation set intact.
- * @evidence contracts/common.md#clear-and-simple-design Creation and retirement are two explicit passes; one captured watcher identity qualifies later error removal.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed creation is reported instead of replacing the missing watcher with a fake success or discarding old coverage.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain transaction order, late failure and interruption following the documentation skill.
+ * @evidence contracts/common.md#principled-implementation An obsolete watcher is worth keeping only for the coverage a failed creation did not replace, and never at the price of a desired one. An exhausted limit is a property of the system and not of one path, so it ends the pass once nothing obsolete is left to give back.
+ * @evidence contracts/common.md#clear-and-simple-design Creation and retirement are two explicit steps, and one function closes obsolete watchers for both of its reasons; one captured watcher identity qualifies later error removal.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed creation is reported instead of replacing the missing watcher with a fake success, and a limit is reported only when the desired set itself exceeds it.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the order, what a failure retains, late failure, an exhausted limit and interruption following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native watcher construction is injected through one supported boundary while the shared reconciler preserves its error and close semantics.
- * @evidence contracts/performance.md#efficient-algorithms One desired-map pass and, if complete, one live-map pass inspect D desired and L live entries. Indexed key text, shouldContinue, create, error subscription and close callbacks contribute their own costs, including delegated native observation/lifecycle work. Partial creation stops retirement; D/L and key text are uncapped here.
+ * @evidence contracts/performance.md#efficient-algorithms One desired-map pass and one live-map pass inspect D desired and L live entries, and at most one more live-map pass follows an exhausted limit. Each obsolete watcher is compared with the failed keys, of which there are normally none. Indexed key text, shouldContinue, create, error subscription and close callbacks contribute their own costs, including delegated native observation/lifecycle work. D/L and key text are uncapped here.
  * @evidence contracts/performance.md#reuse-equivalent-work A still-live watcher under the same desired key is reused; changed desired membership creates replacement coverage before retiring old keys.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the live map and handles. Obsolete and failed watchers receive close attempts, while partial creation retains old entries until later reconciliation or shutdown. Backend close/callback failures can propagate; map ownership does not certify native release or uninterrupted event coverage.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the live map and handles. After an uninterrupted pass it holds desired watchers and those that cover a failed place, and shutdown releases them. Backend close/callback failures can propagate; map ownership does not certify native release or uninterrupted event coverage.
  */
 export function syncWatchers<T extends SynchronizedWatcher>(
   watchers: Map<string, T>,
@@ -23,14 +37,11 @@ export function syncWatchers<T extends SynchronizedWatcher>(
   create: (location: string, key: string) => T,
   onError: (location: string, error: unknown) => void,
   shouldContinue: () => boolean = () => true,
+  covers: (watcher: string, place: string) => boolean = () => false,
+  platform: NodeJS.Platform = process.platform,
 ): boolean {
-  let complete = true;
-  for (const [key, location] of desired) {
-    if (!shouldContinue()) {
-      complete = false;
-      break;
-    }
-    if (watchers.has(key)) continue;
+  const failed: string[] = [];
+  const open = (key: string, location: string): void => {
     let watcher: T | undefined;
     try {
       watcher = create(location, key);
@@ -45,20 +56,59 @@ export function syncWatchers<T extends SynchronizedWatcher>(
       watchers.set(key, watcher);
     } catch (error) {
       watcher?.close();
-      complete = false;
+      throw error;
+    }
+  };
+  const retire = (kept: (key: string) => boolean): boolean => {
+    let closed = false;
+    for (const [key, watcher] of watchers) {
+      if (desired.has(key) || kept(key)) continue;
+      watcher.close();
+      watchers.delete(key);
+      closed = true;
+    }
+    return closed;
+  };
+  for (const [key, location] of desired) {
+    if (!shouldContinue()) return false;
+    if (watchers.has(key)) continue;
+    try {
+      try {
+        open(key, location);
+      } catch (error) {
+        if (!isWatchLimit(error) || !retire(() => false)) throw error;
+        open(key, location);
+      }
+    } catch (error) {
+      failed.push(key);
+      if (isWatchLimit(error)) {
+        onError(location, watchLimitError(error, platform));
+        break;
+      }
       onError(location, error);
     }
   }
-  if (!complete) return false;
-  for (const [key, watcher] of watchers) {
-    if (desired.has(key)) continue;
-    watcher.close();
-    watchers.delete(key);
-  }
-  return true;
+  if (!shouldContinue()) return false;
+  retire((key) => failed.some((place) => covers(key, place)));
+  return failed.length === 0;
 }
 
 type SynchronizedWatcher = {
   close(): void;
   on(event: "error", listener: (error: Error) => void): unknown;
 };
+
+/** The refusal with what to do about it, under the code it was raised with. */
+function watchLimitError(cause: unknown, platform: NodeJS.Platform): Error {
+  return Object.assign(
+    new Error(
+      `${cause instanceof Error ? cause.message : String(cause)}. ` +
+        "Changes in the directories left unwatched start no build. " +
+        (platform === "linux"
+          ? "Raise fs.inotify.max_user_watches or fs.inotify.max_user_instances with sysctl, or watch a smaller project."
+          : "Raise the limit of open files, or watch a smaller project."),
+      { cause },
+    ),
+    { code: (cause as NodeJS.ErrnoException).code },
+  );
+}

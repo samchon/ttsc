@@ -78,7 +78,7 @@ func (g *Graph) resolve(checker *shimchecker.Checker, ref *shimast.Node) *Target
 // @evidence contracts/common.md#clear-and-simple-design Syntax-specific supported checker queries feed shared alias unwrapping and declaration classification in one endpoint adapter.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Barrel resolution uses the supported checker API rather than guessing export files or rewriting foreign state.
 // @evidence contracts/common.md#meaningful-documentation Native prose states alias behavior, unresolved outcomes and source ownership, with documentation-skill tag spacing.
-// @evidence contracts/performance.md#efficient-algorithms Delegated contextual lookup/alias resolution can perform lazy semantic work beyond the returned symbol. Up to three declaration passes, source ancestry and filename classification add declaration-count/depth/string costs; this adapter itself performs no repository scan.
+// @evidence contracts/performance.md#efficient-algorithms Delegated contextual lookup/alias resolution can perform lazy semantic work beyond the returned symbol. One declaration pass, source ancestry and filename classification add declaration-count/depth/string costs; this adapter itself performs no repository scan.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Direct Resolve owns no repeated-request cache; Graph.resolve supplies build-local AST-keyed reuse for graph passes.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The new endpoint and borrowed symbol transfer to the caller and can retain declarations/AST state. The compiler owner must keep that generation stable; this adapter owns no historical cache, generation lease or native handle release.
 // @evidence contracts/portability.md#os-neutral-implementation Returned filename spelling and declaration-file/node_modules classification come from the supplied compiler tree. Lexical classification does not resolve native aliases or establish physical workspace ownership.
@@ -131,52 +131,115 @@ func Resolve(checker *shimchecker.Checker, ref *shimast.Node) *Target {
       symbol = aliased
     }
   }
-  target := &Target{Symbol: symbol}
   if declaration := declarationNode(symbol); declaration != nil {
-    target.Pos = declaration.Pos()
-    target.End = declaration.End()
-    if file := shimast.GetSourceFileOfNode(declaration); file != nil {
-      target.File = string(file.FileName())
-      target.External = !IsWorkspaceSourceFile(file)
+    return targetAt(symbol, declaration)
+  }
+  return &Target{Symbol: symbol}
+}
+
+// declarationNode returns the declaration that represents symbol, or nil when
+// it carries none (an intrinsic or synthesized symbol). The checker resolves
+// symlinks to realpath because preserveSymlinks defaults to false, so a pnpm
+// `workspace:*` sibling resolves to its real source here and is not
+// misclassified as external by Resolve.
+func declarationNode(symbol *shimast.Symbol) *shimast.Node {
+  return preferredDeclaration(symbol, func(*shimast.Node) bool { return true })
+}
+
+// preferredDeclaration returns the admitted declaration that represents symbol,
+// or nil when none is admitted.
+//
+// Prefer a non-declaration-file declaration. A declaration-merged symbol (a
+// class paired with an interface, or a function with a namespace) can list a
+// `.d.ts` declaration first; classifying by it would mark a real workspace
+// symbol external and sever it from the graph.
+func preferredDeclaration(symbol *shimast.Symbol, admits func(*shimast.Node) bool) *shimast.Node {
+  var preferred *shimast.Node
+  best := 0
+  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
+    if !admits(declaration) {
+      continue
     }
+    rank := 1
+    if declaration.Body() != nil {
+      rank++
+    }
+    if file := shimast.GetSourceFileOfNode(declaration); file != nil && !file.IsDeclarationFile {
+      rank += 2
+    }
+    if rank > best {
+      preferred, best = declaration, rank
+    }
+  }
+  return preferred
+}
+
+// meaning is what a reference asks of a name that a value and a type can share.
+type meaning int
+
+const (
+  // anyMeaning accepts either, as a documentation link does.
+  anyMeaning meaning = iota
+  valueMeaning
+  typeMeaning
+)
+
+// admits reports whether a declaration of kind answers the meaning. A class
+// and an enum are both.
+func (m meaning) admits(kind NodeKind) bool {
+  switch kind {
+  case NodeClass, NodeEnum:
+    return true
+  case NodeInterface, NodeTypeAlias:
+    return m != valueMeaning
+  case NodeFunction, NodeMethod, NodeVariable:
+    return m != typeMeaning
+  default:
+    return false
+  }
+}
+
+// flags are the symbol flags that state the meaning. anyMeaning needs none.
+func (m meaning) flags() shimast.SymbolFlags {
+  switch m {
+  case valueMeaning:
+    return shimast.SymbolFlagsValue
+  case typeMeaning:
+    return shimast.SymbolFlagsType
+  default:
+    return 0
+  }
+}
+
+// endpoint returns the kind of node a reference with the wanted meaning
+// reaches, and the target at the declaration that has it. `interface Foo` and
+// `const Foo` are one symbol but two nodes, so the kind and the location must
+// come from the same declaration.
+//
+// Without such a declaration the symbol keeps the kind of its first one, as a
+// class that extends a constant does. The kind is "" when the symbol has the
+// meaning all the same: `const { Foo } = source` and a namespace declare no
+// node, and their use must not reach the type of that name.
+func (t *Target) endpoint(wanted meaning) (NodeKind, *Target) {
+  declaration := preferredDeclaration(t.Symbol, func(declaration *shimast.Node) bool {
+    return wanted.admits(declarationKind(declaration))
+  })
+  if declaration != nil {
+    return declarationKind(declaration), targetAt(t.Symbol, declaration)
+  }
+  kind := symbolNodeKind(t.Symbol)
+  if !wanted.admits(kind) && shimast.SymbolFlagsOf(t.Symbol)&wanted.flags() != 0 {
+    return "", t
+  }
+  return kind, t
+}
+
+// targetAt locates symbol at one of its declarations.
+func targetAt(symbol *shimast.Symbol, declaration *shimast.Node) *Target {
+  target := &Target{Symbol: symbol, Pos: declaration.Pos(), End: declaration.End()}
+  if file := shimast.GetSourceFileOfNode(declaration); file != nil {
+    target.File = string(file.FileName())
+    target.External = !IsWorkspaceSourceFile(file)
   }
   return target
-}
-
-// declarationFile returns the source file of symbol's first declaration, or nil
-// when the symbol carries no declaration (an intrinsic or synthesized symbol).
-// The checker resolves symlinks to realpath because preserveSymlinks defaults to
-// false, so a pnpm `workspace:*` sibling resolves to its real source here and is
-// not misclassified as external by Resolve.
-func declarationFile(symbol *shimast.Symbol) *shimast.SourceFile {
-  if declaration := declarationNode(symbol); declaration != nil {
-    return shimast.GetSourceFileOfNode(declaration)
-  }
-  return nil
-}
-
-func declarationNode(symbol *shimast.Symbol) *shimast.Node {
-  if len(shimast.SymbolDeclarationsOf(symbol)) == 0 {
-    return nil
-  }
-  // Prefer a non-declaration-file declaration. A declaration-merged symbol (a
-  // class paired with an interface, or a function with a namespace) can list a
-  // `.d.ts` declaration first; classifying by it would mark a real workspace
-  // symbol external and sever it from the graph.
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if file := shimast.GetSourceFileOfNode(declaration); file != nil && !file.IsDeclarationFile && declaration.Body() != nil {
-      return declaration
-    }
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if file := shimast.GetSourceFileOfNode(declaration); file != nil && !file.IsDeclarationFile {
-      return declaration
-    }
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    if declaration.Body() != nil {
-      return declaration
-    }
-  }
-  return shimast.SymbolDeclarationsOf(symbol)[0]
 }

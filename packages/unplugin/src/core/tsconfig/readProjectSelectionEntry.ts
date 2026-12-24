@@ -1,13 +1,13 @@
 import crypto from "node:crypto";
 import path from "node:path";
 
+import { realpath } from "../observer/realpath";
 import { BoundedMap } from "../transform/utils/BoundedMap";
 import { PROJECT_SELECTION_ENTRIES } from "./PROJECT_SELECTION_ENTRIES";
 import { TsconfigReadTransaction } from "./TsconfigReadTransaction";
 import { readProjectMembershipPolicy } from "./readProjectMembershipPolicy";
 import { readTsconfigReferences } from "./readTsconfigReferences";
 import { readTsconfigSourceSnapshot } from "./readTsconfigSourceSnapshot";
-import { resolveNativeRootPath } from "./resolveNativeRootPath";
 
 /** Maximum retained project-selection memo entries in this process. */
 const MAX_PROJECT_SELECTION_ENTRIES = 256;
@@ -110,7 +110,7 @@ function stampOf(tsconfig: string): string {
   const hash = crypto.createHash("sha256");
   for (const source of readTsconfigSourceSnapshot(tsconfig)) {
     hash.update(
-      JSON.stringify([source.path, resolveNativeRootPath(source.path)]),
+      JSON.stringify([source.path, realpath(source.path) ?? source.path]),
     );
     hash.update(
       source.contents === null

@@ -3,6 +3,7 @@ package strip_test
 import (
   "os"
   "path/filepath"
+  "strings"
   "testing"
 
   shared "github.com/samchon/ttsc/packages/strip/test/internal/shared"
@@ -23,8 +24,10 @@ import (
 //  3. Assert one evaluated input with its content digest and physical path, the
 //     directory candidate with the directory digest and its physical path, and
 //     the nineteen absent candidates with nil hash and nil realpath.
+//  4. Place a second candidate at the root and require the error together with
+//     the nineteen names the search rejected on the way.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the real loader with recording reporters and asserts the single reported input, its hash and realpath, the directory candidate's hash and realpath, the nineteen nil-hash nil-realpath absent candidates and that the incomplete reporter never fires for a JSON config.
+// @evidence contracts/testing.md#behavioral-verification Calls the real loader with recording reporters and asserts the single reported input, its hash and realpath, the directory candidate's hash and realpath, the nineteen nil-hash nil-realpath absent candidates and that the incomplete reporter never fires for a JSON config. Two candidates in one directory end in the error that names both, after the rejected names were reported.
 // @evidence contracts/testing.md#independent-expectations The expected digests are SHA-256 values of the literal config bytes and of the literal "ttsc:host-input:directory" marker followed by a NUL byte, computed outside the implementation; physical paths come from filepath.EvalSymlinks and the candidate list from the seven documented filenames across the three searched directories.
 // @evidence contracts/testing.md#distinguishing-cases Separates the evaluated file, a directory occupying a candidate name and absent candidates, and fixes the search extent: the nested directory, its parent and the project root, and nothing above the match.
 // @evidence contracts/testing.md#execution-ownership Unit entry TestConfigReportsEveryObservedInputAndRejectedCandidate is discovered in test/unit by `go test ./packages/strip/...`, the root `test:go` command. It runs the loader, shared discovery and JSON parsing in the Go process; no Node child, compiler or Program is involved.
@@ -45,6 +48,7 @@ func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   realpaths := map[string]*string{}
   incomplete := 0
   config, err := stripLoadStripConfigMapWithReporters(
+    configLoaderEdge{},
     map[string]any{"transform": "@ttsc/strip"},
     nested,
     filepath.Join(nested, "tsconfig.json"),
@@ -108,5 +112,24 @@ func TestConfigReportsEveryObservedInputAndRejectedCandidate(t *testing.T) {
   }
   if len(hashes) != 21 {
     t.Fatalf("hash reports = %d, want 21 (config, directory candidate, 19 absent)", len(hashes))
+  }
+
+  // A search that ends ambiguous examined the nearer directories all the same.
+  shared.WriteFile(t, filepath.Join(root, "strip.config.js"), "")
+  hashes, realpaths = map[string]*string{}, map[string]*string{}
+  _, err = stripLoadStripConfigMapWithReporters(
+    configLoaderEdge{},
+    map[string]any{"transform": "@ttsc/strip"},
+    nested,
+    filepath.Join(nested, "tsconfig.json"),
+    func(input string) { t.Errorf("an ambiguous search reported the input %s", input) },
+    func(input string, hash *string) { hashes[input] = hash },
+    func(input string, realpath *string) { realpaths[input] = realpath },
+  )
+  if err == nil || !strings.Contains(err.Error(), "multiple strip config files found in "+root+" (strip.config.js, strip.config.json)") {
+    t.Fatalf("two candidates: %v", err)
+  }
+  if hash := hashes[directoryCandidate]; hash == nil || *hash != directoryDigest || len(hashes) != 19 || len(realpaths) != 19 {
+    t.Fatalf("the ambiguous search reported %d hashes and %d realpaths, want the directory candidate and 18 absent names", len(hashes), len(realpaths))
   }
 }

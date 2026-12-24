@@ -1,17 +1,12 @@
-// unicorn/prefer-ternary: when an `if`/`else` pair only differs in the
-// value being returned (or, in the upstream rule, assigned), the
-// equivalent `return cond ? a : b` is one line, removes the
-// duplicated `return` keyword, and matches the shape of every other
-// "pick one of two values" expression in the language.
+// unicorn/prefer-ternary: when the two branches of an `if`/`else` differ only
+// in the value they return, throw or assign to one target, `return cond ? a : b`
+// says it once.
 //
-// AST-only minimum-viable port: visit `IfStatement` and match only the
-// return-statement case. Both then- and else-branches must each be a
-// single `ReturnStatement` with a non-nil expression — either a bare
-// `return …;` directly under the if, or a block wrapping exactly one
-// such return. The assignment shape (`if (cond) x = a; else x = b;`)
-// from the upstream rule is out of scope for this MVP; both call sites
-// look syntactically symmetric, so adding the assignment branch later
-// is a straightforward extension.
+// AST-only: each branch must be one such statement, bare or alone in a block.
+// An assignment needs the same target and the same operator, and a target that
+// has to be evaluated, such as `f().a`, is not the same twice. An `else if`
+// chain and a branch or condition that already holds a ternary would become
+// nested ternaries, so they are left alone.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-ternary.md
 package linthost
 
@@ -24,46 +19,54 @@ func (unicornPreferTernary) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindIfStatement}
 }
 func (unicornPreferTernary) Check(ctx *Context, node *shimast.Node) {
-  stmt := node.AsIfStatement()
-  if stmt == nil || stmt.ThenStatement == nil || stmt.ElseStatement == nil {
+  statement := node.AsIfStatement()
+  if statement.ElseStatement == nil || stripParens(statement.Expression).Kind == shimast.KindConditionalExpression {
     return
   }
-  // Reject `else if` — an `if`/`else if`/`else` ladder is a different
-  // rewrite target (it becomes nested ternaries, which the upstream
-  // rule explicitly does not require).
-  if stmt.ElseStatement.Kind == shimast.KindIfStatement {
+  if parent := node.Parent; parent.Kind == shimast.KindIfStatement && parent.AsIfStatement().ElseStatement == node {
     return
   }
-  if !unicornPreferTernaryIsSingleReturn(stmt.ThenStatement) {
+  then, otherwise := onlyStatementOf(statement.ThenStatement), onlyStatementOf(statement.ElseStatement)
+  if then == nil || otherwise == nil || then.Kind != otherwise.Kind {
     return
   }
-  if !unicornPreferTernaryIsSingleReturn(stmt.ElseStatement) {
-    return
+  switch then.Kind {
+  case shimast.KindReturnStatement:
+    if isTernaryBranch(then.Expression()) && isTernaryBranch(otherwise.Expression()) {
+      ctx.Report(node, "Use a ternary instead of `if`/`else` whose branches differ only in the returned value.")
+    }
+  case shimast.KindThrowStatement:
+    if isTernaryBranch(then.Expression()) && isTernaryBranch(otherwise.Expression()) {
+      ctx.Report(node, "Use a ternary instead of `if`/`else` whose branches differ only in the thrown value.")
+    }
+  case shimast.KindExpressionStatement:
+    left, right := stripParens(then.Expression()), stripParens(otherwise.Expression())
+    if !isAssignmentExpression(left) || !isAssignmentExpression(right) {
+      return
+    }
+    first, second := left.AsBinaryExpression(), right.AsBinaryExpression()
+    if first.OperatorToken.Kind == second.OperatorToken.Kind && sameReferenceExpression(first.Left, second.Left) &&
+      isTernaryBranch(first.Right) && isTernaryBranch(second.Right) {
+      ctx.Report(node, "Use a ternary instead of `if`/`else` whose branches differ only in the assigned value.")
+    }
   }
-  ctx.Report(node, "Use a ternary instead of `if`/`else` whose branches differ only in the returned value.")
 }
 
-// unicornPreferTernaryIsSingleReturn reports whether `branch` is a
-// single `return expr;` — either directly or wrapped in a one-statement
-// block. Returns false for empty returns (`return;`); ternary cannot
-// fold those because both arms have to produce a value.
-func unicornPreferTernaryIsSingleReturn(branch *shimast.Node) bool {
-  if branch == nil {
-    return false
+// onlyStatementOf returns the branch itself, or the statement alone in its
+// block, or nil when the block holds another number of statements.
+func onlyStatementOf(branch *shimast.Node) *shimast.Node {
+  if branch.Kind != shimast.KindBlock {
+    return branch
   }
-  stmt := branch
-  if branch.Kind == shimast.KindBlock {
-    block := branch.AsBlock()
-    if block == nil || block.Statements == nil || len(block.Statements.Nodes) != 1 {
-      return false
-    }
-    stmt = block.Statements.Nodes[0]
+  if statements := branch.Statements(); len(statements) == 1 {
+    return statements[0]
   }
-  if stmt == nil || stmt.Kind != shimast.KindReturnStatement {
-    return false
-  }
-  ret := stmt.AsReturnStatement()
-  return ret != nil && ret.Expression != nil
+  return nil
+}
+
+// isTernaryBranch reports whether value exists and is not a ternary itself.
+func isTernaryBranch(value *shimast.Node) bool {
+  return value != nil && stripParens(value).Kind != shimast.KindConditionalExpression
 }
 
 func init() {

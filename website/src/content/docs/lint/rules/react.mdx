@@ -33,11 +33,11 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 ### Other checks
 
 - [`react/button-has-type`](#rule-react-button-has-type): Require explicit, valid `type` values on JSX `<button>` elements.
-- [`react/display-name`](#rule-react-display-name): Require components wrapped in `React.memo(...)` or `React.forwardRef(...)`.
+- [`react/display-name`](#rule-react-display-name): Require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named.
 - [`react/exhaustive-deps`](#rule-react-exhaustive-deps): Detect high-confidence missing identifiers in React Hook dependency arrays.
 - [`react/component-hook-factories`](#rule-react-component-hook-factories): Reject declaring a component or custom Hook inside another component or Hook body.
 - [`react/iframe-missing-sandbox`](#rule-react-iframe-missing-sandbox): Require JSX `<iframe>` elements to declare a `sandbox` attribute.
-- [`react/immutability`](#rule-react-immutability): Reject mutating props, state, or Hook return values inside a component or Hook.
+- [`react/immutability`](#rule-react-immutability): Reject mutating props or state inside a component or Hook.
 - [`react/jsx-key`](#rule-react-jsx-key): Require `key` props on JSX elements produced from arrays or `.map(...)` calls.
 - [`react/jsx-no-duplicate-props`](#rule-react-jsx-no-duplicate-props): Reject duplicate JSX prop names on the same element, later occurrences silently overwrite earlier ones.
 - [`react/jsx-no-script-url`](#rule-react-jsx-no-script-url): Reject `javascript:` URLs in JSX URL-like props.
@@ -47,7 +47,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`react/only-export-components`](#rule-react-only-export-components): Keep React Fast Refresh component modules from exporting non-component values.
 - [`react/refs`](#rule-react-refs): Reject reading or writing `ref.current` during render.
 - [`react/rules-of-hooks`](#rule-react-rules-of-hooks): Enforce the Rules of Hooks: only call Hooks at the top level of a component or custom Hook.
-- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject unconditional `setState` calls in `useEffect` bodies.
+- [`react/set-state-in-effect`](#rule-react-set-state-in-effect): Reject synchronous `setState` calls in `useEffect` bodies.
 - [`react/set-state-in-render`](#rule-react-set-state-in-render): Reject calling `setState` during render.
 - [`react/style-prop-object`](#rule-react-style-prop-object): Reject string-form `style` values such.
 - [`react/use-memo`](#rule-react-use-memo): Reject `useMemo` calculation callbacks.
@@ -59,7 +59,9 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### `react/button-has-type`
 
-Require explicit, valid `type` values on JSX `<button>` elements (`"button"`, `"submit"`, `"reset"`), the HTML default of `"submit"` causes accidental form submissions.
+Require explicit, valid `type` values on JSX `<button>` elements (`"button"`, `"submit"`, `"reset"`), the HTML default of `"submit"` causes accidental form submissions. `React.createElement("button")` needs one too, and both arms of a condition have to be valid.
+
+Unlike upstream, any other expression, such as `type={kind}`, is accepted, because the type of the prop already allows only the three values. A function imported or stored under another name, such as `h`, is still `createElement`, where upstream asks for that name.
 
 Example:
 
@@ -72,9 +74,9 @@ const a = <button>Submit</button>;
 
 ### `react/display-name`
 
-Require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named, either by passing a named function, assigning the call to a named binding, or setting an explicit `displayName`.
+Require components wrapped in `React.memo(...)` or `React.forwardRef(...)` to be named. Pass a named function, assign the call to a variable or property, or export it as the default.
 
-Anonymous wrappers leave the resulting component nameless in React DevTools and runtime stack frames.
+Anonymous wrappers leave the resulting component nameless in React DevTools and runtime stack frames. The rule does not follow a later `displayName` assignment.
 
 Example:
 
@@ -82,7 +84,7 @@ Example:
 import { memo } from "react";
 
 // reports: react/display-name (error)
-export default memo(() => <div />);
+register(memo(() => <div />));
 ```
 
 <a id="rule-react-exhaustive-deps"></a>
@@ -90,6 +92,8 @@ export default memo(() => <div />);
 ### `react/exhaustive-deps`
 
 Detect high-confidence missing identifiers in React Hook dependency arrays (`useEffect`, `useLayoutEffect`, `useInsertionEffect`, `useMemo`, `useCallback`).
+
+Only names the component declares count, also when a nested callback reads them. Refs, state setters, primitive constants and functions that read nothing changing need no entry.
 
 Example:
 
@@ -147,9 +151,11 @@ const a = <iframe src={url} />;
 
 ### `react/immutability`
 
-Reject mutating props, state, or Hook return values inside a component or Hook.
+Reject assignments, `++` and `--` on a member of props or state inside a component or Hook. Destructured props count too.
 
 React treats these as read-only; mutating a memoized value can desync renders from the dependencies React tracked it under.
+
+A write to `.current` of a value named `ref` or `…Ref` is accepted. The rule does not follow other Hook return values or calls such as `push`.
 
 Example:
 
@@ -166,6 +172,8 @@ function Component(props: { value: { count: number } }) {
 ### `react/jsx-key`
 
 Require `key` props on JSX elements produced from arrays or `.map(...)` calls, React uses the key to track list identity across renders.
+
+The callbacks of `.flatMap(...)` and `Array.from(items, callback)` count as well.
 
 Example:
 
@@ -193,7 +201,7 @@ const a = [<span>one</span>, <span>two</span>];
 
 ### `react/jsx-no-duplicate-props`
 
-Reject duplicate JSX prop names on the same element, later occurrences silently overwrite earlier ones.
+Reject duplicate JSX prop names on the same element, later occurrences silently overwrite earlier ones. Names that differ in case are two props.
 
 Example:
 
@@ -221,9 +229,11 @@ const a = <a href="javascript:void(0)">click</a>;
 
 ### `react/jsx-no-target-blank`
 
-Reject `<a target="_blank">` (or any JSX element with `target="_blank"`) that does not also carry `rel="noreferrer"` (or `rel="noopener noreferrer"`).
+Reject `<a target="_blank">` (or any JSX element with `target="_blank"`) that does not also carry `rel="noreferrer"` (or `rel="noopener noreferrer"`). An element without `href` passes, and so does a literal `href` inside the site.
 
 Without those tokens the opened page can navigate the originating window through `window.opener`, a phishing and tab-nabbing vector.
+
+A literal `href` without a scheme or host, such as `/about`, stays on the same site and needs no `rel`. An `href` the rule cannot read counts as external.
 
 Example:
 
@@ -259,7 +269,7 @@ const a = <Missing />;
 
 Reject JSX fragments that wrap exactly one element child or have no meaningful content, the child (or nothing) can be returned directly.
 
-Covers both the short `<>...</>` form and explicit `<Fragment>` / `<React.Fragment>` elements.
+Covers both the short `<>...</>` form and explicit `<Fragment>` / `<React.Fragment>` elements. A fragment with a `key` is accepted, because the short form takes none.
 
 Example:
 
@@ -279,6 +289,10 @@ const a = (
 ### `react/no-array-index-key`
 
 Reject `key={index}` patterns inside JSX lists, array index keys reorder incorrectly on insertion.
+
+A key built from the index is reported too: a template, an operation such as `index + 1`, `String(index)` or `index.toString()`. The rule knows the index that `map`, `flatMap`, `forEach`, `filter`, `find`, `findIndex`, `every`, `some`, `reduce`, `reduceRight`, `Children.map` and `Children.forEach` hand to a callback, at any depth inside it. It reads the `key` of `React.createElement` and `React.cloneElement` as well.
+
+Upstream compares spellings, while this rule asks what a name stands for. So it also reports `index!`, `index as number`, a quoted `"key"` and the two functions in a variable, and leaves alone a parameter that shadows the index.
 
 Example:
 
@@ -344,6 +358,8 @@ const a = <div dangerouslySetInnerHTML={{ __html: html }}>extra</div>;
 
 Reject direct writes to `this.state` outside constructor initialization. Use `this.setState(...)` instead.
 
+An assignment, `++` or `--` is a write, also on a nested member such as `this.state.items[0]`. The rule reads classes that extend `Component` or `PureComponent` and the argument of `createReactClass`. A constructor may write the state, but a callback in it may not.
+
 Example:
 
 ```tsx
@@ -379,7 +395,7 @@ const a = ReactDOM.findDOMNode(component);
 
 ### `react/no-is-mounted`
 
-Reject `this.isMounted()` calls on class components.
+Reject `this.isMounted()` inside a method of a class or an object.
 
 The API is deprecated, and anti-patterns around it usually hide a memory leak in async callbacks; cancel the work in `componentWillUnmount` instead.
 
@@ -399,7 +415,7 @@ class Widget extends Component {
 
 ### `react/no-string-refs`
 
-Reject string-form JSX refs (`ref="myInput"`).
+Reject JSX refs written as a string literal (`ref="myInput"`). As upstream does by default, a template literal is accepted. `this.refs` is not reported, because React allows a component its own since 18.3.
 
 The API is legacy, slated for removal, and has well-known issues with static typing, owner tracking, and stale references; use `useRef` or a callback ref instead.
 
@@ -445,7 +461,7 @@ Options:
 
 - `checkJS?: boolean`
 
-  Also scan JavaScript files that import React. TSX files are always scanned. Default: `false`.
+  Also scan JavaScript files that import React. TSX files are always scanned, where upstream's option skips the ones without an import of React, which the automatic JSX runtime does not need. Default: `false`.
 
 Example:
 
@@ -466,6 +482,8 @@ Reject reading or writing `ref.current` during render.
 
 Refs persist mutably across renders without re-rendering, so touching them in render breaks the pure-render contract and produces inconsistent output between render passes.
 
+The first write under `if (ref.current === null)` is accepted, because it initializes the ref once.
+
 Example:
 
 ```tsx
@@ -482,6 +500,8 @@ function Component() {
 ### `react/rules-of-hooks`
 
 Enforce the Rules of Hooks: only call Hooks at the top level of a component or custom Hook, never inside conditionals, loops, or nested functions.
+
+The right side of `&&`, `||` and `??` and the code after a possible `return` are conditional too. The condition of an `if` always runs, so a Hook may stand there.
 
 Example:
 
@@ -514,7 +534,7 @@ function Component({ enabled }: { enabled: boolean }) {
 
 ### `react/set-state-in-effect`
 
-Reject unconditional `setState` calls in `useEffect` bodies.
+Reject `setState` calls that a `useEffect` body makes itself, also under a condition. A call in a nested callback is accepted.
 
 The state update schedules another render and re-runs the effect, which usually loops forever; the value almost always belongs in `useMemo` or derived state instead.
 
@@ -540,7 +560,7 @@ function Component() {
 
 Reject calling `setState` during render.
 
-Render must stay pure; queuing an update from the render body schedules another render that queues another update, producing an infinite render loop unless guarded by an explicit equality check.
+Render must stay pure; queuing an update from the render body schedules another render that queues another update, producing an infinite render loop. A call that a condition or an earlier `return` can skip is accepted.
 
 Example:
 

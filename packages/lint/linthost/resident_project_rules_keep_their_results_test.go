@@ -13,8 +13,8 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// claimedSourcesRule reports how many sources its population holds and the text
-// of one external file beside it.
+// claimedSourcesRule reports how many sources its population holds, the text of
+// one external file beside it and the target of the alias in alias.ts.
 type claimedSourcesRule struct{ checks *int }
 
 func (claimedSourcesRule) Name() string                 { return "reuse-probe/claimed" }
@@ -27,9 +27,12 @@ func (claimedSourcesRule) claims(source publicrule.ProjectSource) bool {
 
 func (r claimedSourcesRule) Check(ctx *publicrule.ProjectContext) {
   *r.checks++
-  claimed, marks := 0, 0
+  claimed, marks, alias := 0, 0, ""
   for _, source := range ctx.Sources {
     name := string(source.FileName())
+    if target, ok := ctx.ResolvedModule(name, "@side"); ok {
+      alias = " and the alias of " + filepath.Base(target)
+    }
     physical, ok := ctx.PhysicalSource(name)
     if !ok {
       ctx.Report("no physical path for " + name)
@@ -39,12 +42,15 @@ func (r claimedSourcesRule) Check(ctx *publicrule.ProjectContext) {
       marks += strings.Count(source.Text(), "mark")
     }
   }
+  if physical, ok := ctx.PhysicalSource("/no/source.ts"); ok {
+    ctx.Report("a name outside the sources has the physical path " + physical)
+  }
   document, err := ctx.Inputs.ReadFile(filepath.Join(ctx.Identity.PhysicalProjectRoot, "claim.txt"))
   if err != nil {
     document = []byte("missing")
   }
   ctx.SetState(claimed)
-  ctx.Report(fmt.Sprintf("%s claims %d sources with %d marks for %s", filepath.Base(ctx.Identity.PhysicalProjectRoot), claimed, marks, document))
+  ctx.Report(fmt.Sprintf("%s claims %d sources with %d marks for %s%s", filepath.Base(ctx.Identity.PhysicalProjectRoot), claimed, marks, document, alias))
 }
 
 func (r claimedSourcesRule) ReuseProjectState(state any, changes publicrule.ProjectSourceChanges) (any, bool) {
@@ -67,14 +73,14 @@ func (r claimedSourcesRule) ReuseProjectState(state any, changes publicrule.Proj
 //  1. Check a project and a workspace package that both enable one rule.
 //  2. Repeat without a change and edit a source outside the population.
 //  3. Move each input: a source, the population's members, the external file, an
-//     ignore entry and the options. Require a fresh lifecycle without a
-//     Program reload for the external edit.
+//     ignore entry, the options and a compiler option. Require a fresh
+//     lifecycle without a Program reload for the external edit.
 //  4. Let a file rule report into the project rule in a later cycle, and repeat
 //     the steps that matter through the linked route.
 //
 // @evidence contracts/testing.md#behavioral-verification Real cycles of both resident routes print the findings a cold check of the same files prints.
 // @evidence contracts/testing.md#independent-expectations The rule counts its own runs; the files each step touches decide how many are due.
-// @evidence contracts/testing.md#distinguishing-cases No change, an unclaimed edit and an unclaimed new file separate reuse from a claimed edit, an entered and a left member, changed, deleted and restored external text, an ignore entry and lost events, for a consumer and a sibling package.
+// @evidence contracts/testing.md#distinguishing-cases No change, an unclaimed edit and an unclaimed new file separate reuse from a claimed edit, an entered and a left member, changed, deleted and restored external text, an ignore entry, another target of a paths alias and lost events, for a consumer and a sibling package.
 // @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace with rule registrations that end with the test.
 func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   t.Setenv(pluginConfigDirEnv, "")
@@ -97,7 +103,13 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   imported := filepath.Join(api, "src", "index.ts")
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, 'packages/*']\n")
   writeFile(t, filepath.Join(app, "package.json"), `{"name":"app","devDependencies":{"@ttsc/lint":"*"}}`)
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler"},"include":["src"]}`)
+  alias := func(target string) {
+    writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","paths":{"@side":["./src/`+target+`"]}},"include":["src"]}`)
+  }
+  alias("left.ts")
+  writeFile(t, filepath.Join(app, "src", "alias.ts"), "export { side } from \"@side\";\n")
+  writeFile(t, filepath.Join(app, "src", "left.ts"), "export const side = 1;\n")
+  writeFile(t, filepath.Join(app, "src", "right.ts"), "export const side = 1;\n")
   writeFile(t, filepath.Join(api, "package.json"), `{"name":"api","devDependencies":{"@ttsc/lint":"*"}}`)
   writeFile(t, filepath.Join(api, "tsconfig.json"), `{"include":["src"]}`)
   writeFile(t, main, "export { api } from \"../../packages/api/src/index\";\n")
@@ -117,7 +129,7 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  state := &residentCheckState{}
+  state := workspaceCheckState()
   defer state.close()
 
   // cycle requires want runs of the rule and the answer of a cold check, which
@@ -127,7 +139,7 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
     before := checks
     reply := state.run(base, state.apply(req))
     ran := checks - before
-    cold := &residentCheckState{}
+    cold := workspaceCheckState()
     defer cold.close()
     if answer := cold.run(base, false); reply.Stderr != answer.Stderr || reply.Status != answer.Status {
       t.Fatalf("%s: the resident answer differs from a cold check\nresident: %s\ncold: %s", step, reply.Stderr, answer.Stderr)
@@ -146,6 +158,9 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   }
 
   first := cycle("the first check", serveCheckRequest{}, 2)
+  if strings.Contains(first, "physical path") {
+    t.Fatalf("the rule got a wrong population: %s", first)
+  }
   for _, want := range []string{"app claims 1 sources with 1 marks for v1", "api claims 0 sources with 0 marks for v1"} {
     if !strings.Contains(first, want) {
       t.Fatalf("the first check lacks %q: %s", want, first)
@@ -212,7 +227,11 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
   cycle("an external write of the same text", external(document), 0)
   // Nothing names this change, as after lost events.
   writeFile(t, filepath.Join(api, "claim.txt"), "v3")
+  replays := sibling.projectResults.replays
   cycle("an unreported external edit", serveCheckRequest{}, 1)
+  if repeated := sibling.projectResults.replays - replays; repeated != 1 {
+    t.Fatalf("a package whose result fell repeated the reads %d times, want once", repeated)
+  }
   if err := os.Remove(document); err != nil {
     t.Fatal(err)
   }
@@ -224,10 +243,18 @@ func TestResidentProjectRulesKeepTheirResults(t *testing.T) {
     t.Fatalf("an ignored source still counts: %s", stderr)
   }
   configure(app, "generated/**")
-  cycle("the ignore entry removed", external(filepath.Join(app, "lint.config.json")), 1)
+  if stderr := cycle("the ignore entry removed", external(filepath.Join(app, "lint.config.json")), 1); !strings.Contains(stderr, "the alias of left.ts") {
+    t.Fatalf("the rule lost the target of an alias: %s", stderr)
+  }
+  // No source moves with a compiler option, so nothing else can tell the rules.
+  alias("right.ts")
+  if stderr := cycle("another target of an alias", serveCheckRequest{Invalidate: true}, 2); !strings.Contains(stderr, "the alias of right.ts") {
+    t.Fatalf("a kept result holds the old target of an alias: %s", stderr)
+  }
+  cycle("no change after another target", serveCheckRequest{}, 0)
 
   // The linked route publishes the reads of a result it keeps.
-  var linked LoadedProgramCheckState
+  linked := LoadedProgramCheckState{discovery: suppliedPackages()}
   var changed []string
   complete := true
   borrowed := func(step string, want int) {

@@ -3,6 +3,7 @@ import { TestProject } from "@ttsc/testing";
 import { ensureExecutableGoToolchain } from "../../../../../packages/ttsc/lib/plugin/internal/source/ensureExecutableGoToolchain.js";
 import { resolveGoCompiler } from "../../../../../packages/ttsc/lib/plugin/internal/source/resolveGoCompiler.js";
 import { test_native_plugin_default_cache_transitions } from "../../boundaries/test_native_plugin_default_cache_transitions";
+import { test_transform_async_joins_a_certified_edit_to_the_held_result } from "../../features/ttsc/api/test_transform_async_joins_a_certified_edit_to_the_held_result";
 import { test_transform_async_shares_the_linked_lint_program } from "../../features/ttsc/api/test_transform_async_shares_the_linked_lint_program";
 import { test_ttsccompiler_source_plugin_discovery_shares_one_project } from "../../features/ttsc/api/test_ttsccompiler_source_plugin_discovery_shares_one_project";
 import { test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint } from "../../features/ttsc/native-plugins/corpus-misc/test_plugin_corpus_missing_go_toolchain_points_users_at_the_install_hint";
@@ -72,6 +73,7 @@ export async function runNativePluginBoundary(
       test_buildsourceplugin_waiter_recovers_when_holder_fails_and_releases,
       test_ttsccompiler_source_plugin_discovery_shares_one_project,
       test_transform_async_shares_the_linked_lint_program,
+      test_transform_async_joins_a_certified_edit_to_the_held_result,
     ].map((operation) => [operation.name, operation] as const),
   ] as const) {
     try {

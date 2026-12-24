@@ -2,7 +2,6 @@ package linthost
 
 import (
   "os"
-  "os/exec"
   "path/filepath"
   "runtime"
   "testing"
@@ -27,7 +26,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Calls configCacheDirAmong on authored candidates and, on Windows, loadCachedConfigFile with a counting evaluator, asserting the selected directory, the written entry and the evaluator's call count.
 // @evidence contracts/testing.md#independent-expectations The documented node_modules/.cache/ttsc/temp/ttsc-lint-config-cache layout and the evaluator's own call count define every expectation.
 // @evidence contracts/testing.md#distinguishing-cases A refused candidate inside the project falls back, a linked cache refuses, and a cleared process memo still reuses the disk entry. A qualified system temporary directory is owned by TestConfigCacheDirIgnoresAnUnmarkedInvocationDirectory.
-// @evidence contracts/testing.md#execution-ownership This Go unit runs in-process on its own tree. It redirects TEMP, TMP, TMPDIR and USERPROFILE through t.Setenv, and on Windows cmd mklink /J only creates a junction fixture.
+// @evidence contracts/testing.md#execution-ownership This Go unit runs in-process on its own tree. It redirects TEMP, TMP, TMPDIR and USERPROFILE through t.Setenv, and on Windows the product's own junction call creates the link fixture.
 func TestConfigCacheFallsBackToTheInstallationTemp(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   root, err := filepath.EvalSymlinks(t.TempDir())
@@ -63,8 +62,8 @@ func TestConfigCacheFallsBackToTheInstallationTemp(t *testing.T) {
   }
   link := filepath.Join(linked, "node_modules", ".cache")
   if runtime.GOOS == "windows" {
-    if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, source).CombinedOutput(); err != nil {
-      t.Fatalf("mklink /J failed: %v: %s", err, out)
+    if err := createWindowsJunction(link, source); err != nil {
+      t.Fatalf("create directory junction: %v", err)
     }
     t.Cleanup(func() { _ = os.Remove(link) })
   } else if err := os.Symlink(source, link); err != nil {

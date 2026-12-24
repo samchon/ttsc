@@ -11,10 +11,15 @@
 // whose cooked JavaScript UTF-16 length matches N. The compiler string codec
 // preserves lone surrogate units; UTF-8 bytes and Unicode rune counts are not
 // the slice bound. Reports on the binary expression.
+//
+// The other spelling is a test of a pattern that is one fixed text with one
+// anchor, `/^http/.test(s)` or `/\.js$/.test(s)`, reported on the call.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-string-starts-ends-with.md
 package linthost
 
 import (
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimstringutil "github.com/microsoft/typescript-go/shim/stringutil"
 )
@@ -25,9 +30,15 @@ func (unicornPreferStringStartsEndsWith) Name() string {
   return "unicorn/prefer-string-starts-ends-with"
 }
 func (unicornPreferStringStartsEndsWith) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindBinaryExpression}
+  return []shimast.Kind{shimast.KindBinaryExpression, shimast.KindCallExpression}
 }
 func (unicornPreferStringStartsEndsWith) Check(ctx *Context, node *shimast.Node) {
+  if node.Kind == shimast.KindCallExpression {
+    if method := unicornAnchoredTest(ctx, node); method != "" {
+      ctx.Report(node, "Prefer `String#"+method+"()` over a regular expression with an anchor.")
+    }
+    return
+  }
   bin := node.AsBinaryExpression()
   if bin == nil || bin.OperatorToken == nil || bin.Left == nil || bin.Right == nil {
     return
@@ -44,6 +55,38 @@ func (unicornPreferStringStartsEndsWith) Check(ctx *Context, node *shimast.Node)
     unicornPreferStringStartsEndsWithMatches(right, left) {
     ctx.Report(node, "Prefer `String#startsWith()` / `String#endsWith()` over slice-and-compare.")
   }
+}
+
+// unicornAnchoredTest returns the string method that asks the same as
+// `/^text/.test(value)` or `/text$/.test(value)`, or "". The flag `i` ignores
+// the case, `m` moves the anchors to every line and `y` holds the match to the
+// start, which the methods do not.
+func unicornAnchoredTest(ctx *Context, call *shimast.Node) string {
+  callee := call.Expression()
+  if callee.Kind != shimast.KindPropertyAccessExpression || identifierText(callee.Name()) != "test" ||
+    len(call.Arguments()) != 1 || call.Arguments()[0].Kind == shimast.KindSpreadElement {
+    return ""
+  }
+  receiver := stripParens(callee.Expression())
+  if receiver.Kind != shimast.KindRegularExpressionLiteral {
+    return ""
+  }
+  parsed, err := regexParseLiteral(nodeText(ctx.File, receiver))
+  if err != nil || strings.ContainsAny(parsed.Flags, "imy") {
+    return ""
+  }
+  terms := regexpTermsOf(parsed)
+  if len(terms) < 2 {
+    return ""
+  }
+  last := len(terms) - 1
+  if anchor, ok := terms[0].(*regexAssertionNode); ok && anchor.Kind == "^" && regexpIsFixedText(terms[1:]) {
+    return "startsWith"
+  }
+  if anchor, ok := terms[last].(*regexAssertionNode); ok && anchor.Kind == "$" && regexpIsFixedText(terms[:last]) {
+    return "endsWith"
+  }
+  return ""
 }
 
 // unicornPreferStringStartsEndsWithMatches reports whether `callSide` is

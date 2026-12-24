@@ -7,7 +7,6 @@ import (
   "io"
   "sync"
   "testing"
-  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -116,11 +115,7 @@ func TestLSPServerIsolatesConcurrentUpstreams(t *testing.T) {
     }
     t.Cleanup(func() {
       closeSession()
-      select {
-      case <-finished:
-      case <-time.After(3 * time.Second):
-        t.Errorf("server %s did not finish during cleanup", tag)
-      }
+      <-finished
     })
 
     return &lspInvocationHarness{
@@ -137,12 +132,7 @@ func TestLSPServerIsolatesConcurrentUpstreams(t *testing.T) {
 
   observed := map[string]bool{}
   for len(observed) != 4 {
-    select {
-    case event := <-events:
-      observed[event] = true
-    case <-time.After(3 * time.Second):
-      t.Fatalf("upstreams did not start; observed=%v", observed)
-    }
+    observed[<-events] = true
   }
   for _, expected := range []string{"validate:A", "run:A", "validate:B", "run:B"} {
     if !observed[expected] {
@@ -163,33 +153,19 @@ func TestLSPServerIsolatesConcurrentUpstreams(t *testing.T) {
       t.Fatal(err)
     }
 
-    response := make(chan []byte, 1)
-    readErr := make(chan error, 1)
-    go func() {
-      _, body, err := server.output.Read()
-      if err != nil {
-        readErr <- err
-        return
-      }
-      response <- body
-    }()
-
-    select {
-    case body := <-response:
-      var envelope struct {
-        ID     int    `json:"id"`
-        Result string `json:"result"`
-      }
-      if err := json.Unmarshal(body, &envelope); err != nil {
-        t.Fatal(err)
-      }
-      if envelope.ID != id || envelope.Result != expected {
-        t.Fatalf("response mismatch: id=%d result=%q, want id=%d result=%q", envelope.ID, envelope.Result, id, expected)
-      }
-    case err := <-readErr:
+    _, body, err := server.output.Read()
+    if err != nil {
       t.Fatal(err)
-    case <-time.After(3 * time.Second):
-      t.Fatalf("server %s did not answer request %d", expected, id)
+    }
+    var envelope struct {
+      ID     int    `json:"id"`
+      Result string `json:"result"`
+    }
+    if err := json.Unmarshal(body, &envelope); err != nil {
+      t.Fatal(err)
+    }
+    if envelope.ID != id || envelope.Result != expected {
+      t.Fatalf("response mismatch: id=%d result=%q, want id=%d result=%q", envelope.ID, envelope.Result, id, expected)
     }
   }
 
@@ -197,23 +173,13 @@ func TestLSPServerIsolatesConcurrentUpstreams(t *testing.T) {
   exchange(serverB, 2, "B")
 
   serverA.close()
-  select {
-  case err := <-serverA.done:
-    if err != nil {
-      t.Fatalf("server A did not close cleanly: %v", err)
-    }
-  case <-time.After(3 * time.Second):
-    t.Fatal("server A did not close")
+  if err := <-serverA.done; err != nil {
+    t.Fatalf("server A did not close cleanly: %v", err)
   }
 
   exchange(serverB, 3, "B")
   serverB.close()
-  select {
-  case err := <-serverB.done:
-    if err != nil {
-      t.Fatalf("server B did not close cleanly: %v", err)
-    }
-  case <-time.After(3 * time.Second):
-    t.Fatal("server B did not close")
+  if err := <-serverB.done; err != nil {
+    t.Fatalf("server B did not close cleanly: %v", err)
   }
 }

@@ -4,16 +4,15 @@
 // and avoids the named-binding hoisting of `function` expressions.
 // https://eslint.org/docs/latest/rules/prefer-arrow-callback
 //
-// AST-only: visit every `CallExpression`/`NewExpression` and check
-// whether any of its arguments is a `FunctionExpression`. A few shapes
-// are skipped because converting them would change behaviour:
+// AST-only: visit every `FunctionExpression` and check whether it is an
+// argument of a call, also behind `||`, `&&`, `??`, `? :` or `.bind(…)`.
+// A few shapes are skipped because converting them would change
+// behaviour:
 //
 //   - generators (`function* () {}`) cannot be arrows at all.
 //   - bodies that read `this` or `arguments` rely on the function
 //     expression's own binding; an arrow would capture the surrounding
-//     binding instead.
-//   - functions immediately followed by `.bind(…)` opt the caller into
-//     an explicit `this` binding that an arrow cannot honour.
+//     binding instead. `.bind(this)` asks for exactly that `this`.
 //
 // Named function expressions (`function name() { … }`) still flag —
 // ESLint's default `allowNamedFunctions` is `false` — but a body that
@@ -27,96 +26,97 @@ type preferArrowCallback struct{}
 
 func (preferArrowCallback) Name() string { return "prefer-arrow-callback" }
 func (preferArrowCallback) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindCallExpression, shimast.KindNewExpression}
+  return []shimast.Kind{shimast.KindFunctionExpression}
 }
 func (preferArrowCallback) Check(ctx *Context, node *shimast.Node) {
-  args := callArgumentsList(node)
-  if args == nil {
-    return
-  }
-  for _, arg := range args.Nodes {
-    fn := stripParens(arg)
-    if fn == nil || fn.Kind != shimast.KindFunctionExpression {
-      continue
-    }
-    if !preferArrowCallbackEligible(fn) {
-      continue
-    }
-    ctx.Report(fn, "Unexpected function expression. Use an arrow function instead.")
+  isCallback, bindsThis := callbackPosition(node)
+  if isCallback && canBecomeArrow(ctx, node, bindsThis) {
+    ctx.Report(node, "Unexpected function expression. Use an arrow function instead.")
   }
 }
 
-// callArgumentsList returns the argument NodeList of a CallExpression or
-// NewExpression, or nil when the node either lacks arguments or is not a
-// call/new shape.
-func callArgumentsList(node *shimast.Node) *shimast.NodeList {
-  switch node.Kind {
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
-      return nil
+// callbackPosition reports whether the value of a function expression is an
+// argument of a call, and whether the innermost `.bind(…)` around it is
+// `.bind(this)`.
+func callbackPosition(fn *shimast.Node) (isCallback, bindsThis bool) {
+  bound := false
+  for node, parent := fn, fn.Parent; parent != nil; node, parent = parent, parent.Parent {
+    switch parent.Kind {
+    case shimast.KindParenthesizedExpression, shimast.KindConditionalExpression:
+    case shimast.KindBinaryExpression:
+      switch parent.AsBinaryExpression().OperatorToken.Kind {
+      case shimast.KindBarBarToken, shimast.KindAmpersandAmpersandToken, shimast.KindQuestionQuestionToken:
+      default:
+        return false, false
+      }
+    case shimast.KindPropertyAccessExpression:
+      call := callOfFunction(parent)
+      if call == nil || identifierText(parent.Name()) != "bind" {
+        return false, false
+      }
+      if !bound {
+        bound = true
+        arguments := call.Arguments()
+        bindsThis = len(arguments) == 1 && stripParens(arguments[0]).Kind == shimast.KindThisKeyword
+      }
+      parent = call
+    case shimast.KindCallExpression, shimast.KindNewExpression:
+      return parent.Expression() != node, bindsThis
+    default:
+      return false, false
     }
-    return call.Arguments
-  case shimast.KindNewExpression:
-    newExpr := node.AsNewExpression()
-    if newExpr == nil {
-      return nil
-    }
-    return newExpr.Arguments
   }
-  return nil
+  return false, false
 }
 
-// preferArrowCallbackEligible reports whether `fn` (a FunctionExpression)
-// can be converted to an arrow without changing observable behaviour.
-// The function must not be a generator, must not read `this` or
-// `arguments` outside any nested function-like, and must not reference
-// its own inner name (a self-recursion handle that an arrow cannot
-// reproduce).
-func preferArrowCallbackEligible(fn *shimast.Node) bool {
+// canBecomeArrow reports whether `fn` (a FunctionExpression) can be
+// converted to an arrow without changing observable behaviour. The
+// function must not be a generator and must not read its own
+// `arguments`, `new.target` or, unless it is bound to the `this` around
+// it, `this`, also not from a nested arrow function, which shares them.
+// No nested function may use its inner name either, a self-recursion
+// handle that an arrow cannot reproduce.
+func canBecomeArrow(ctx *Context, fn *shimast.Node, bindsThis bool) bool {
   expr := fn.AsFunctionExpression()
-  if expr == nil {
-    return false
-  }
   if expr.AsteriskToken != nil {
     return false
   }
   innerName := identifierText(expr.Name())
-  body := expr.Body
-  if body == nil {
-    return true
-  }
-  usesForbidden := false
-  walkFunctionBody(body, func(child *shimast.Node) {
-    if usesForbidden || child == nil {
-      return
-    }
-    switch child.Kind {
+  // uses walks one node. own is false inside a nested function that has its own
+  // `this`, `arguments` and `new.target`; the name stays in scope there.
+  var uses func(node *shimast.Node, own bool) bool
+  uses = func(node *shimast.Node, own bool) bool {
+    switch node.Kind {
     case shimast.KindThisKeyword:
-      usesForbidden = true
+      return own && !bindsThis
+    case shimast.KindMetaProperty:
+      return own && node.AsMetaProperty().KeywordToken == shimast.KindNewKeyword
     case shimast.KindIdentifier:
-      text := identifierText(child)
-      if text == "arguments" {
-        // Skip `obj.arguments` — that's an unrelated member access.
-        if parent := child.Parent; parent != nil && parent.Kind == shimast.KindPropertyAccessExpression {
-          if access := parent.AsPropertyAccessExpression(); access != nil && access.Name() == child {
-            return
-          }
-        }
-        usesForbidden = true
-        return
+      text := identifierText(node)
+      isArguments := own && text == "arguments"
+      if !isArguments && (innerName == "" || text != innerName) ||
+        !isValueReference(node) && node.Parent.Kind != shimast.KindTypeQuery {
+        return false
       }
-      if innerName != "" && text == innerName {
-        if parent := child.Parent; parent != nil && parent.Kind == shimast.KindPropertyAccessExpression {
-          if access := parent.AsPropertyAccessExpression(); access != nil && access.Name() == child {
-            return
-          }
-        }
-        usesForbidden = true
+      binding := lexicalScopesOf(ctx, node).bindingOf(node)
+      if isArguments {
+        // A parameter or variable of that name replaces the implicit one.
+        return binding == nil || !nodeHolds(fn, binding.declaration)
       }
+      return binding != nil && binding.declaration == fn
     }
-  })
-  return !usesForbidden
+    if isFunctionLikeKind(node) && node.Kind != shimast.KindArrowFunction {
+      own = false
+    }
+    return node.ForEachChild(func(child *shimast.Node) bool { return uses(child, own) })
+  }
+  for _, parameter := range fn.Parameters() {
+    // A declared `this` parameter has no counterpart in an arrow.
+    if identifierText(parameter.Name()) == "this" || uses(parameter, true) {
+      return false
+    }
+  }
+  return expr.Body == nil || !uses(expr.Body, true)
 }
 
 func init() {

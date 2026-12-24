@@ -1,5 +1,4 @@
 import { TestProject } from "@ttsc/testing";
-import os from "node:os";
 
 import { test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e } from "../features/ttsc/native-plugins/source-plugin/test_ttsc_reclaims_dead_legacy_source_plugin_lock_e2e";
 import { ProjectFixtures } from "../internal/ttsc/internal/ProjectFixtures";
@@ -30,13 +29,9 @@ import {
  * @evidence contracts/e2e.md#preserved-coverage Preserves cold and warm default cache placement, concurrent successful outputs, edited output, prepare without emit, numeric dual-diagnostic failure and actual public abandoned-owner recovery. The holder and waiter scenarios separately observe admission under a live owner.
  */
 export async function test_native_plugin_default_cache_transitions(): Promise<void> {
-  // The checkout's workspace marker outranks an empty installation, so put
-  // both projects outside the checkout. The nested project shares the default
-  // installation without an explicit writer racing the installation marker.
-  const root = ProjectFixtures.copy(
-    "go-source-plugin",
-    process.env.E2E_INHERITED_TMPDIR ?? os.tmpdir(),
-  );
+  // The nested project shares the default installation without an explicit
+  // writer racing the installation marker.
+  const root = ProjectFixtures.copy("go-source-plugin");
   const sibling = ProjectFixtures.copy("go-source-plugin", root);
   const modules = path.join(root, "node_modules");
   fs.mkdirSync(modules);

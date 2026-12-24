@@ -20,8 +20,8 @@ import (
 //  2. Call LoadRuleConfig with `configFile: "./a.config.json"`.
 //  3. Assert a non-nil error that says `extends cycle detected` and names both
 //     files.
-//  4. Repeat the original discovery-root cycle and reject its return edge.
-//  5. Remove that return edge and accept the adjacent acyclic chain.
+//  4. Repeat the original discovery-root cycle and reject its return edge, then
+//     remove that edge and accept the adjacent acyclic chain.
 //
 // @evidence contracts/testing.md#behavioral-verification LoadRuleConfig rejects an explicit a-to-b-to-a cycle and LoadConfigResolver rejects the migrated discovered lint.config.json-to-b-to-lint cycle before any rule or native host executes.
 // @evidence contracts/testing.md#independent-expectations A finite config-extends lineage must not revisit a file; independently authored two-file graphs and the literal cycle diagnostic establish rejection, with both filenames required for the explicit-path case.

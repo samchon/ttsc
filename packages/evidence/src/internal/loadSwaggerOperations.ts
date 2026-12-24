@@ -2,10 +2,13 @@ import type { OpenApi } from "@typia/interface";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse } from "yaml";
 
+import type { ILocalSource } from "./ILocalSource";
 import { canonicalDigest } from "./canonicalDigest";
 import { normalizeSwaggerDocument } from "./normalizeSwaggerDocument";
+import { withSwaggerPathItems } from "./withSwaggerPathItems";
 
 const MAX_DOCUMENT_BYTES: number = 16 * 1024 * 1024;
 const REMOTE_TIMEOUT_MILLISECONDS: number = 30_000;
@@ -26,13 +29,35 @@ interface ISwaggerDocumentInventory {
   source: string;
   operations: ISwaggerOperation[];
   digest: string;
+  references?: ISwaggerReference[];
 }
 
 interface ISwaggerDocumentProblem {
   source: string;
   message: string;
   digest: string;
+  references?: ISwaggerReference[];
 }
+
+/**
+ * A document that an outcome read by its name: a native path, or a URL. The
+ * document itself is one when it refers to its own file by name.
+ *
+ * The digest is that of its raw bytes, and empty for a URL and for a file that
+ * could not be read.
+ */
+interface ISwaggerReference {
+  location: string;
+  digest: string;
+}
+
+/** One document of a request, parsed when its first reader asks. */
+interface IOpenedDocument {
+  digest: string;
+  parse: () => unknown;
+}
+
+type INormalizedDocument = ReturnType<typeof normalizeSwaggerDocument>;
 
 interface ISwaggerOperation {
   method: string;
@@ -61,6 +86,17 @@ interface IReadSource {
   text: string;
   digest: string;
 }
+
+/** What reads a remote document: the request, and the signal that ends it. */
+interface ISwaggerTransport {
+  fetch: (source: string, init: { signal: AbortSignal }) => Promise<Response>;
+  deadline: (milliseconds: number) => AbortSignal;
+}
+
+const NATIVE_TRANSPORT: ISwaggerTransport = {
+  fetch: (source, init) => fetch(source, init),
+  deadline: (milliseconds) => AbortSignal.timeout(milliseconds),
+};
 
 /**
  * Loads and normalizes every configured Swagger source for the native rule.
@@ -95,23 +131,74 @@ interface IReadSource {
  *
  * @internal
  */
-export const loadSwaggerOperations = async (request: {
-  root: string;
-  sources: string[];
-}) => {
+export const loadSwaggerOperations = async (
+  request: {
+    root: string;
+    sources: string[];
+  },
+  transport: ISwaggerTransport = NATIVE_TRANSPORT,
+  open: (location: string, flags: "r") => Promise<ILocalSource> = fs.open,
+) => {
+  // One request reads and parses each document once, whether a source names it
+  // or any number of path items do.
+  const opened = new Map<string, Promise<IOpenedDocument>>();
+  const openDocument = (
+    location: string,
+    spelling: string,
+  ): Promise<IOpenedDocument> => {
+    let document = opened.get(location);
+    if (document === undefined) {
+      document = readSource(request.root, spelling, transport, open).then(
+        openedDocument,
+      );
+      opened.set(location, document);
+    }
+    return document;
+  };
   const loaded: Array<ISwaggerDocumentInventory | ISwaggerDocumentProblem> =
     await Promise.all(
       request.sources.map(async (source) => {
         let digest: string = "";
+        const references = new Map<string, string>();
         try {
-          const read: IReadSource = await readSource(request.root, source);
-          digest = read.digest;
-          const input: unknown = parse(read.text);
-          const normalized = normalizeSwaggerDocument(input, componentAt);
+          const location: string = source.includes("://")
+            ? new URL(source).href
+            : pathToFileURL(path.resolve(request.root, source)).href;
+          const document = await openDocument(location, source);
+          digest = document.digest;
+          let settled = true;
+          const parts = await withSwaggerPathItems(
+            { location, document: document.parse() },
+            async (referred) => {
+              const spelling: string = referred.startsWith("file:")
+                ? fileURLToPath(referred)
+                : referred;
+              // Named before it is read: a file that is missing now ends this
+              // outcome when it appears.
+              references.set(spelling, "");
+              try {
+                const other = await openDocument(referred, spelling);
+                references.set(spelling, other.digest);
+                return other.parse();
+              } catch (error) {
+                if (spelling === referred) settled = false;
+                throw error;
+              }
+            },
+            valueAt,
+          ).catch((error: unknown) => {
+            // An address that failed can answer the next time, and no local
+            // byte would tell. Without a digest the failure is not remembered.
+            if (!settled) digest = "";
+            throw error;
+          });
           return {
             source,
-            operations: operationsOf(normalized),
+            operations: operationsOf(
+              parts.map((part) => normalizeSwaggerDocument(part, componentAt)),
+            ),
             digest,
+            ...referencesOf(references),
           } satisfies ISwaggerDocumentInventory;
         } catch (error) {
           return {
@@ -120,6 +207,7 @@ export const loadSwaggerOperations = async (request: {
               ? redactSwaggerUrls(errorMessage(error), source)
               : errorMessage(error),
             digest,
+            ...referencesOf(references),
           } satisfies ISwaggerDocumentProblem;
         }
       }),
@@ -130,15 +218,36 @@ export const loadSwaggerOperations = async (request: {
   };
 };
 
+const openedDocument = ({ text, digest }: IReadSource): IOpenedDocument => {
+  let parsed: { value: unknown } | undefined;
+  return {
+    digest,
+    parse: () => (parsed ??= { value: parse(text) as unknown }).value,
+  };
+};
+
+const referencesOf = (
+  references: Map<string, string>,
+): { references?: ISwaggerReference[] } =>
+  references.size === 0
+    ? {}
+    : {
+        references: [...references]
+          .sort(([left], [right]) => (left < right ? -1 : 1))
+          .map(([location, digest]) => ({ location, digest })),
+      };
+
 const readSource = async (
   root: string,
   source: string,
+  transport: ISwaggerTransport,
+  open: (location: string, flags: "r") => Promise<ILocalSource>,
 ): Promise<IReadSource> => {
   if (source.includes("://")) {
     const location: URL = new URL(source);
     if (location.protocol !== "http:" && location.protocol !== "https:")
       throw new Error("only http: and https: URLs are supported");
-    return { text: await readRemoteSource(source), digest: "" };
+    return { text: await readRemoteSource(source, transport), digest: "" };
   }
 
   // A local document may sit anywhere on the filesystem, including above the
@@ -146,7 +255,7 @@ const readSource = async (
   // spelling; this side only has to resolve it the same way, which
   // `path.resolve` already does for both forms.
   const location: string = path.resolve(root, source);
-  const handle = await fs.open(location, "r");
+  const handle = await open(location, "r");
   try {
     const stat = await handle.stat();
     if (!stat.isFile())
@@ -199,14 +308,20 @@ const documentSizeError = (): Error =>
     `the Swagger document exceeds the ${MAX_DOCUMENT_BYTES} byte limit`,
   );
 
-const readRemoteSource = async (source: string): Promise<string> => {
-  const response: Response = await fetch(source, {
-    signal: AbortSignal.timeout(REMOTE_TIMEOUT_MILLISECONDS),
+const readRemoteSource = async (
+  source: string,
+  transport: ISwaggerTransport,
+): Promise<string> => {
+  const response: Response = await transport.fetch(source, {
+    signal: transport.deadline(REMOTE_TIMEOUT_MILLISECONDS),
   });
-  if (!response.ok)
+  if (!response.ok) {
+    // An unread body holds the connection, and the connection the process.
+    await response.body?.cancel();
     throw new Error(
       `HTTP ${response.status} ${response.statusText || "response"}`,
     );
+  }
   if (response.body === null) return "";
 
   const reader: ReadableStreamDefaultReader<Uint8Array> =
@@ -237,8 +352,33 @@ const readRemoteSource = async (source: string): Promise<string> => {
 const decodeUtf8 = (content: Uint8Array): string =>
   UTF8_DECODER.decode(content);
 
-const operationsOf = (
-  normalized: ReturnType<typeof normalizeSwaggerDocument>,
+/** Every operation of one document, whose path items may lie in several files. */
+const operationsOf = (parts: INormalizedDocument[]): ISwaggerOperation[] => {
+  const operations: ISwaggerOperation[] = parts.flatMap(partOperationsOf);
+  operations.sort((left, right) => {
+    const leftTarget: string = `${left.method}:${left.path}`;
+    const rightTarget: string = `${right.method}:${right.path}`;
+    // Code-unit order, never locale order: collation treats canonically
+    // equivalent spellings as equal, which can leave two identical targets
+    // apart and hide the duplicate the next loop looks for.
+    return leftTarget < rightTarget ? -1 : leftTarget > rightTarget ? 1 : 0;
+  });
+  for (let index: number = 1; index < operations.length; index++) {
+    const previous: ISwaggerOperation = operations[index - 1]!;
+    const current: ISwaggerOperation = operations[index]!;
+    if (
+      `${previous.method}:${previous.path}` ===
+      `${current.method}:${current.path}`
+    )
+      throw new Error(
+        `OpenAPI operation '${current.method} ${current.path}' is declared more than once`,
+      );
+  }
+  return operations;
+};
+
+const partOperationsOf = (
+  normalized: INormalizedDocument,
 ): ISwaggerOperation[] => {
   const document = normalized.document;
   const defaultSecurity = canonicalSecurity(document.security ?? []);
@@ -275,25 +415,6 @@ const operationsOf = (
         ),
       );
   }
-  operations.sort((left, right) => {
-    const leftTarget: string = `${left.method}:${left.path}`;
-    const rightTarget: string = `${right.method}:${right.path}`;
-    // Code-unit order, never locale order: collation treats canonically
-    // equivalent spellings as equal, which can leave two identical targets
-    // apart and hide the duplicate the next loop looks for.
-    return leftTarget < rightTarget ? -1 : leftTarget > rightTarget ? 1 : 0;
-  });
-  for (let index: number = 1; index < operations.length; index++) {
-    const previous: ISwaggerOperation = operations[index - 1]!;
-    const current: ISwaggerOperation = operations[index]!;
-    if (
-      `${previous.method}:${previous.path}` ===
-      `${current.method}:${current.path}`
-    )
-      throw new Error(
-        `OpenAPI operation '${current.method} ${current.path}' is declared more than once`,
-      );
-  }
   return operations;
 };
 
@@ -302,7 +423,7 @@ const operationOf = (
   operationPath: string,
   operation: OpenApi.IOperation,
   item: OpenApi.IPath,
-  normalized: Parameters<typeof operationsOf>[0],
+  normalized: INormalizedDocument,
   defaultSecurity: Record<string, string[]>[],
   resolvedTargets: Map<string, unknown>,
 ): ISwaggerOperation => {
@@ -310,10 +431,7 @@ const operationOf = (
     throw new Error(
       `OpenAPI path '${operationPath}' must start with '/' to form an operation target`,
     );
-  if (
-    /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u.test(method) === false ||
-    method.includes(":")
-  )
+  if (/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u.test(method) === false)
     throw new Error(
       `OpenAPI method '${method}' cannot form a '<METHOD>:<path>' target`,
     );
@@ -427,8 +545,9 @@ const redactSwaggerUrls = (message: string, source: string): string => {
  * whole content lives behind a reference.
  *
  * Any pointer under `#/components/` is followed, not only one into `schemas`,
- * because a request body, a response, a parameter, and a header are all
- * declarable there and each is part of the operation a reviewer read. A pointer
+ * because a request body, a response, a parameter, a header, a callback and a
+ * link are all declarable there and each is part of the operation a reviewer
+ * read. The converter inlines some of them and copies the others. A pointer
  * anywhere else is left as written: `#/paths/...` would fold one operation's
  * content into another's and reintroduce the cross-expiry this replaces.
  *
@@ -447,7 +566,7 @@ const redactSwaggerUrls = (message: string, source: string): string => {
  */
 const withResolvedReferences = (
   value: unknown,
-  normalized: Parameters<typeof operationsOf>[0],
+  normalized: INormalizedDocument,
   resolvedTargets: Map<string, unknown> = new Map<string, unknown>(),
 ): unknown =>
   resolveReferences(value, normalized, new Set<string>(), resolvedTargets)
@@ -464,7 +583,7 @@ const withResolvedReferences = (
  */
 const resolveReferences = (
   value: unknown,
-  normalized: Parameters<typeof operationsOf>[0],
+  normalized: INormalizedDocument,
   open: Set<string>,
   resolvedTargets: Map<string, unknown>,
 ): { value: unknown; hitCycle: boolean } => {
@@ -484,9 +603,11 @@ const resolveReferences = (
     });
     return { value: out, hitCycle };
   }
+  // The converter writes the attributes a reference does not have as undefined.
+  // Such a key says nothing, so it must not override the target's own.
   const entries: Array<[string, unknown]> = Object.entries(
     value as Record<string, unknown>,
-  );
+  ).filter(([, element]) => element !== undefined);
   const reference: unknown = (value as Record<string, unknown>)["$ref"];
   const preserved =
     typeof reference === "string"
@@ -598,8 +719,19 @@ const literalValue = (
 
 const COMPONENT_REFERENCE_PREFIX = "/components/";
 
+/** Reads one local URI fragment that names a component, or nothing. */
+const componentAt = (
+  components: Record<string, unknown>,
+  reference: string,
+): { pointer: string; value: unknown } | undefined => {
+  const found = valueAt({ components }, reference);
+  return found?.pointer.startsWith(COMPONENT_REFERENCE_PREFIX)
+    ? found
+    : undefined;
+};
+
 /**
- * Reads one local component URI fragment, or nothing.
+ * Reads one local URI fragment of a document, or nothing.
  *
  * RFC 6901 URI decoding precedes tokenization: %2F separates pointer tokens,
  * while ~1 names a slash inside one token. Malformed URI or tilde escapes name
@@ -613,8 +745,8 @@ const COMPONENT_REFERENCE_PREFIX = "/components/";
  * of percent-escape spelling. Walking costs the fragment length plus its token
  * count and retains only this lookup's tokens and result.
  */
-const componentAt = (
-  components: Record<string, unknown>,
+const valueAt = (
+  document: Record<string, unknown>,
   reference: string,
 ): { pointer: string; value: unknown } | undefined => {
   if (!reference.startsWith("#")) return undefined;
@@ -624,11 +756,9 @@ const componentAt = (
   } catch {
     return undefined;
   }
-  if (!pointer.startsWith(COMPONENT_REFERENCE_PREFIX)) return undefined;
-  const tokens: string[] = pointer
-    .slice(COMPONENT_REFERENCE_PREFIX.length)
-    .split("/");
-  let current: unknown = components;
+  if (!pointer.startsWith("/")) return undefined;
+  const tokens: string[] = pointer.slice(1).split("/");
+  let current: unknown = document;
   for (const token of tokens) {
     if (/~(?:[^01]|$)/u.test(token)) return undefined;
     const segment: string = token.replaceAll("~1", "/").replaceAll("~0", "~");

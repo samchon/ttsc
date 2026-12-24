@@ -26,7 +26,7 @@ export interface ITtscGraphEntrypoints {
   /** Direct dependency context for the resolved mentions and highest hits. */
   neighborhood: ITtscGraphEntrypoints.INeighborhood[];
 
-  /** True when some low-signal seeds or references were capped; the list stands. */
+  /** True when weaker hits, seeds or references were left out; the list stands. */
   truncated?: boolean;
 }
 
@@ -56,7 +56,7 @@ export namespace ITtscGraphEntrypoints {
     query: string;
 
     /**
-     * Maximum ranked hits to return.
+     * Maximum ranked hits to return, at most 6.
      *
      * @default 4
      */

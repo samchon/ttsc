@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule accepts the same citation with and without Friendly label, then reports the named claim after citation removal.
  * @evidence contracts/testing.md#independent-expectations Claim names are diagnostic labels, not graph identities; both accepted variants are independently required to be clean.
  * @evidence contracts/testing.md#distinguishing-cases The failing arm checks the label and target, but does not compare an unnamed failure's complete message.
- * @evidence contracts/testing.md#execution-ownership TestClaimNameChangesDiagnosticsButNotGraphBehavior is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClaimNameChangesDiagnosticsButNotGraphBehavior is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClaimNameChangesDiagnosticsButNotGraphBehavior(t *testing.T) {
   files := map[string]string{

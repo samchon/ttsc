@@ -358,10 +358,11 @@ export async function test_ttscserver_launcher_uses_native_flag_authority(prepar
       fs.realpathSync.native(upstream.cwd),
       fs.realpathSync.native(emptyRoot),
     );
-    assert.equal(
+    // Without a plugin the manifest still names the compiler's files, whose
+    // replacement ends the session (samchon/ttsc#2832).
+    assert.ok(
       events.some((event) => event.argv?.includes("--lsp-plugins-file")),
-      false,
-      "no implicit config creates no private plugin manifest",
+      "a project without plugins hands over the files its session depends on",
     );
     fs.rmdirSync(emptyRoot);
   } catch (cause) {

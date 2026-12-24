@@ -26,6 +26,7 @@ import {
   resolveCapabilityPluginResolution,
   resolveCapabilityPlugins,
 } from "../../../../packages/ttsc/lib/plugin/resolveCapabilityPlugins";
+import { projectSignals } from "../../../../packages/unplugin/lib/core/bridge/projectSignals.js";
 import { E2eProcessTrace } from "../../../utils/src/E2eProcessTrace";
 import { waitFor } from "../../../utils/src/internal/waitFor";
 import { BatchWorkspace } from "../batch/BatchWorkspace";
@@ -82,11 +83,12 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * Descriptor and build admission repeat at capture; no held binary is forced.
  * Cache withdrawal schedules disposal; the worker close is joined separately.
  * An independent tracked observation directory carries the real native
- * command/key/terminal receipts and the inherited cache selection. Successful
- * traces remain exit-owned; failed traces transfer to the reporting caller
- * before that cleanup. When the runner configures an observation sink, this
- * allocation is its child so the artifact owner can collect the native
- * receipts. It retains no copied fixture or Go cache. Retention failure
+ * command/key/terminal receipts and the inherited cache selection. When the
+ * runner configures an observation sink, this allocation is its child and stays
+ * there after a success as well, so the artifact owner can read the time of
+ * every pool phase. Without a sink, successful traces remain exit-owned and
+ * failed traces transfer to the reporting caller before that cleanup. The
+ * allocation retains no copied fixture or Go cache. Retention failure
  * accompanies the original error rather than replacing it. Descriptor and
  * capability reuse require the owned resolver observation contract. When native
  * require.resolve bypasses public hooks, the runtime supplies module-local
@@ -96,21 +98,21 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * assertions remain, while undeclared or unproved reads require fresh factory
  * evaluation. Default maintenance borrows one upfront normal package outside
  * prior cache consumers; neither runtime versions nor operating-system names
- * select these assertions. The existing scripted Go protocol producer also
- * rewrites and restores its selected launcher during every build. Its three
- * bounded transactions must all refuse publication; restoring the stable
- * producer then permits recovery. These repeated scripted commands share the
- * original protocol project and are distinct from actual native Go builds and
- * resident Program receipts. The scripted tool reports a private local SDK so
- * the fixture can verify that its source-side key names the actually published
- * managed entry before exercising path and lock refusal. Copied overlay
- * selection follows the actual Go workspace's module identity, independently of
- * compact directory names. The same official Go parser also contrasts quoted
- * and bare original comment-prefix paths at the serializer boundary; these
- * read-only commands do not compile another native artifact. They add three
- * official Go parser processes: copied-overlay selection and the quoted/bare
- * serializer contrast. The existing captured-workspace parser supplies the
- * copied module identities without another native preparation.
+ * select these assertions. The scripted Go commands share the original protocol
+ * project and are distinct from actual native Go builds and resident Program
+ * receipts. A tool that changes under a build belongs to the unit
+ * `test_buildsourceplugin_publishes_only_what_go_built_from_the_keyed_sources`,
+ * and with a real Go to the source-publication preparation. The scripted tool
+ * reports a private local SDK so the fixture can verify that its source-side
+ * key names the actually published managed entry before exercising path and
+ * lock refusal. Copied overlay selection follows the actual Go workspace's
+ * module identity, independently of compact directory names. The same official
+ * Go parser also contrasts quoted and bare original comment-prefix paths at the
+ * serializer boundary; these read-only commands do not compile another native
+ * artifact. They add three official Go parser processes: copied-overlay
+ * selection and the quoted/bare serializer contrast. The existing
+ * captured-workspace parser supplies the copied module identities without
+ * another native preparation.
  *
  * The normal linked probe includes excluded-tag and foreign-OS main files; its
  * existing native output assertions must still execute. The existing public
@@ -157,6 +159,8 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * publications and load completion remain blocked; the cold epoch must also
  * leave its native artifact population absent until registration finishes. The
  * same three loads retain their real Go builds and final source assertions.
+ * Phases that load a plugin and never run its host, these among them, build a
+ * producer that imports no package, so they link no compiler (#2355).
  * Mixed-package transform/check failures and an actual missing selected Go tool
  * must retain those repair interests without reaching a native build. Their
  * setup/removal errors remain separate, and uncertain source restoration denies
@@ -165,14 +169,14 @@ import { positionOf } from "../internal/unplugin/internal/source-map/positionOf"
  * existing terminal file-to-directory materialization refusal; it claims no
  * successful build.
  *
- * @evidence contracts/testing.md#behavioral-verification Metro forwards transformed source and original arguments; Turbopack completes once with executable source, linked-host printed TypeScript, its owned authored map and dependency records. Initial native admission requires one actual ApplyProgram receipt across the two workers while that hook writes an independently authored non-input log, whose bytes must appear without joining the declared record. The nested relative banner configFile must produce its own text and exclude the discovered root decoy; later edits to that exact nested file must replace the native publication. The final existing Metro resident must compile through an implicit referenced project with a distinct native cwd, reject an authored type error, and persist an actual native-only directory predicate whose changed membership moves a stable built key. Two sequential sibling workers additionally contrast omitted backend cwd and explicit ancestor cwd, absolute outside-root and relative inside-root output keys, real sentinel transformation and distinct root-qualified publications.
- * @evidence contracts/testing.md#independent-expectations Independently authored source coordinates, map provenance, marker, caller arguments and native ApplyProgram log distinguish delivery and shared compilation independently of adapter counters. The actual resident Program's case-policy receipt supplies an independent reference for two Node cache-root proxy queries; both roots are assumed to have the selected fixture's comparison policy, without certifying arbitrary volumes or executables. The final native cwd is compared with the existing tools compiler root, independently of both Metro's src host root and the selected referenced config's workspace root; package resolution uses the installed ancestor. The raw directory digest comes from the authored single dependency.cjs regular-file entry, not from the producer or baseline implementation. Unchanged same-run keys and changed nonnonce current keys distinguish reuse from withdrawal; the changed state must refuse publication under the old run identity and preserve its original baseline bytes.
- * @evidence contracts/testing.md#distinguishing-cases Excluded-tag and Plan9 main files must preserve the ordinary linked native probe, while the existing explicit public host phase must print the linked banner and transformed marker with its retained neighbor. Two resident processes request different modules through different built adapters, then observe failure/replay/repair under the same options/session; real publication identities distinguish reuse from another compile. The original native compile-count assertion is limited to initial pool admission, before the explicit declaration/candidate/membership transitions. A new root member must replace the consumed directory generation and advance ApplyProgram; three later delete/recreate transitions inside the existing excluded outDir must retain that replacement publication and receipt. The final resident contrasts referenced-project success and genuine type diagnostics, then unchanged and changed native-only directory membership after joined closure. A failed positive delivery retains its actual error and explicitly blocks dependent predicate proof; every spawned resident still joins. Source/config restoration and retained uncertain ownership remain explicit failure boundaries.
+ * @evidence contracts/testing.md#behavioral-verification Metro forwards transformed source and original arguments; Turbopack completes once with executable source, linked-host printed TypeScript, its owned authored map and dependency records. Initial native admission requires one actual ApplyProgram receipt across the two workers while that hook writes an independently authored non-input log, whose bytes must appear without joining the declared record. The nested relative banner configFile must produce its own text and exclude the discovered root decoy; later edits to that exact nested file must replace the native publication. The final existing Metro resident must compile through an implicit referenced project with a distinct native cwd, reject an authored type error, and publish an actual native-only directory predicate. Two sequential sibling workers additionally contrast omitted backend cwd and explicit ancestor cwd, absolute outside-root and relative inside-root output keys, real sentinel transformation and distinct root-qualified publications.
+ * @evidence contracts/testing.md#independent-expectations Independently authored source coordinates, map provenance, marker, caller arguments and native ApplyProgram log distinguish delivery and shared compilation independently of adapter counters. The actual resident Program's case-policy receipt supplies an independent reference for two Node cache-root proxy queries; both roots are assumed to have the selected fixture's comparison policy, without certifying arbitrary volumes or executables. The final native cwd is compared with the existing tools compiler root, independently of both Metro's src host root and the selected referenced config's workspace root; package resolution uses the installed ancestor. The raw directory digest comes from the authored single dependency.cjs regular-file entry, not from the producer or baseline implementation.
+ * @evidence contracts/testing.md#distinguishing-cases Excluded-tag and Plan9 main files must preserve the ordinary linked native probe, while the existing explicit public host phase must print the linked banner and transformed marker with its retained neighbor. Two resident processes request different modules through different built adapters, then observe failure/replay/repair under the same options/session; real publication identities distinguish reuse from another compile. The original native compile-count assertion is limited to initial pool admission, before the explicit declaration/candidate/membership transitions. A new root member must replace the consumed directory generation and advance ApplyProgram; three later delete/recreate transitions inside the existing excluded outDir must retain that replacement publication and receipt. The final resident contrasts referenced-project success and genuine type diagnostics. A failed positive delivery retains its actual error and explicitly blocks dependent predicate proof; every spawned resident still joins. Source/config restoration and retained uncertain ownership remain explicit failure boundaries.
  * @evidence contracts/testing.md#execution-ownership One pool starts two resident workers, the existing Turbopack owner in development mode with its real default bridge, each observing normal/failure/replay/repair and changed-external/replay states with root-membership invalidation followed by excluded output churn in the same existing two deliveries. The existing external-config epoch also changes both delivered source files while its two requests carry their original stale bytes; actual native source and executable value must follow disk. The first churn delivery replaces its publication after a new root member, and the next retains the replacement despite divergent host text, and real stderr must contain one divergent-source warning per captured generation, including rejected adoption before retry, with no additional warning during reuse of the accepted generation. The first Metro response additionally forwards one excluded source unchanged; later commands do not repeat that control. The initial two residents perform seventeen planned adapter transforms within sixteen worker commands. No request creates another worker, host, project or configuration profile; initial native producer receipt and later publication identities are asserted separately. The final existing resident now owns two commands and three adapter transforms, including its existing excluded-file pass-through and one new negative delivery. Its native checks use the original installed lint contributor; no worker or preparation is added by these new controls.
- * @evidence contracts/e2e.md#necessary-boundary Built loaders, inherited session and real producer cross process boundaries. The existing Metro worker now exercises CJS withTtsc and requires its actual returned transformer, executes getCacheKey and retains a native-banner-shifted upstream AST identifier whose start/end must return to independently authored source coordinates. This is not a running Next or Metro server; key shape is not proof of a productive snapshot. Actual native cwd and type diagnostics distinguish public option transport and solution selection from a pure resolver test; actual native graph evidence reaching persistent Metro keys distinguishes the producer-to-recorder connection from authored unit envelopes.
- * @evidence contracts/e2e.md#shared-execution The existing explicit-host transform proof phase adds one linked banner contribution and source-pipeline operation to its already required native composition; changed native inputs require that host binary, while its existing Program request/session and normal shared object cache remain the preparation owners. One public prepare call in the initial Metro resident owns its required native installation before the graph-proof delivery. This adds descriptor/admission observation without a Program, worker or transform; actual binary paths and elapsed time are reported, and later capture revalidates its selected keys instead of accepting readiness as proof. Upfront public prepare requests share the owned native source with two instance cache namespaces; plugin/Go cache admission and source/environment edits then exercise that same producer before adapter startup. These are actual build/key/native-transform phases of this experiment, not a single Program assertion or per-original fixture loop. The Metro Node caller advances one descriptor scope through nine failure inputs before its adapter admission, with real evaluator attempts and no extra worker. The pool borrows one prepared population. Metro explicitly selects its root project; Turbopack discovers the nested files-empty solution and selects that same root through its reference. Both requests must still share one initial native admission. No worker creates a project or a per-case producer. The existing six adapter roots and skipLibCheck=false policy are established before the first graph-proof request; imported dependencies and the later membership root remain selected, while runtime-only roots keep their separate runtime owner. This moves the existing config write without adding a request, producer, Program or warmup. Descriptor observation/search, separate project-root, replacement and moving-proof consumers share the pool's Go object storage only when their effective environment has neither a dedicated nor external cache; binary authorities and required preparations remain independent. Collection/default ownership, admission, tool-environment, ambient capability and native failure lanes retain their original cache inputs. Object sharing is delegated to Go's input validation and does not assert a cache hit or measured time reduction. The final referenced-project, compiler-root and native-predicate controls share the already-required fresh Metro resident and its installation. Their source/config changes incur real validation work; no extra contributor, Go rule or public preparation is introduced. The static sibling contrast requires two additional Metro worker lifetimes because public options are memoized per worker; both reuse the same installation, session and supported native source cache without claiming zero native admission cost.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Environment copies and a fresh session isolate the pool. Both cache-root queries use the actual platform before native admission, so their directory creation cannot introduce an extra input epoch; the selected Program independently reports that same native comparison policy. Source/config bytes and both authored churn files are restored before close; the initially absent output recreation subtree is owned exclusively and removed. The capture-time producer configuration and its initially absent log are restored only after both workers join. Actual close is joined separately from command rejection; unknown closure retains inputs. The independent observation allocation is retained on every propagated pool failure, including setup or cleanup failure, with its path reported. Its identity-checked retention and any failure remain separate from native result acceptance; a successful whole pool leaves trace reclamation to the tracked exit owner. The initial adapter arms its native write only after the independent graph-proof captures and serializes that current tick immediately before delivery; its owned observation directory is outside compiler input membership and is removed after joined workers close. The final copied config imports an existing authored module from an exclusively allocated tools subdirectory outside Metro's src host walk. Native graph requests are read before compaction; compaction and membership mutation wait for actual resident close. Every restoration is attempted after closure, while unresolved ownership retains all live inputs.
- * @evidence contracts/e2e.md#preserved-coverage Metro forwarding and Turbopack source/authored-map/dependency delivery retain the two-worker single-compile distinction. Adds actual shared failed publication/replay/repair and relative nested configFile selection over a discovered-root decoy while preserving initial arguments/authored-map/dependency delivery; The existing Turbopack watching worker additionally owns real declaration signal/repeat/acknowledgment, ignored package bytes, preferred candidate appearance, source membership and persistent record after joined close. Additional native recompilation and predicate revalidation are state costs of this same pool, not claimed as one total Program. A genuinely fresh Metro worker after both old workers close must deliver an offline-edited marker and one accepted fresh generation with trace-qualified cold alias-learning attempts without deleting retained publications; it adds one Node worker and necessary native preparation. This entry runs only runResidentLoaderPool under metro.workspace-corpus; builtin-only resident and contained-entry transport controls run separately under compiler.loader-command-lifetimes (case_compiler_protocol_boundaries), and dead-claim native recovery runs separately under compiler.native-claim-recovery (case_compiler_dead_claim). A live external bundler watcher remains unproved. The final fresh resident preserves its offline marker and accepted-generation/native-attempt assertions while adding implicit reference selection, distinct native cwd, a real type-error rejection and native-only persistent-key invalidation. Portable four-kind codec, migration, malformed-state and recovery cases remain in their owning unplugin and Metro units.
+ * @evidence contracts/e2e.md#necessary-boundary Built loaders, inherited session and real producer cross process boundaries. The existing Metro worker now exercises CJS withTtsc and requires its actual returned transformer, executes getCacheKey and retains a native-banner-shifted upstream AST identifier whose start/end must return to independently authored source coordinates. This is not a running Next or Metro server; key shape is not proof of a productive snapshot. Actual native cwd and type diagnostics distinguish public option transport and solution selection from a pure resolver test; actual native graph evidence in the published result distinguishes the producer from authored unit envelopes.
+ * @evidence contracts/e2e.md#shared-execution The existing explicit-host transform proof phase adds one linked banner contribution and source-pipeline operation to its already required native composition; changed native inputs require that host binary, while its existing Program request/session and normal shared object cache remain the preparation owners. One public prepare call in the initial Metro resident owns its required native installation before the graph-proof delivery. This adds descriptor/admission observation without a Program, worker or transform; actual binary paths and elapsed time are reported, and later capture revalidates its selected keys instead of accepting readiness as proof. Upfront public prepare requests share the owned native source with two instance cache namespaces; plugin/Go cache refusal and source/environment edits then exercise that same producer before adapter startup. A module that imports no package owns the admission of both caches below its pruned directory, so its empty Go cache compiles no compiler package. These are actual build/key/native-transform phases of this experiment, not a single Program assertion or per-original fixture loop. The Metro Node caller advances one descriptor scope through nine failure inputs before its adapter admission, with real evaluator attempts and no extra worker. The pool borrows one prepared population. Metro explicitly selects its root project; Turbopack discovers the nested files-empty solution and selects that same root through its reference. Both requests must still share one initial native admission. No worker creates a project or a per-case producer. The existing six adapter roots and skipLibCheck=false policy are established before the first graph-proof request; imported dependencies and the later membership root remain selected, while runtime-only roots keep their separate runtime owner. This moves the existing config write without adding a request, producer, Program or warmup. Descriptor observation/search, separate project-root, replacement and moving-proof consumers share the pool's Go object storage only when their effective environment has neither a dedicated nor external cache; binary authorities and required preparations remain independent. Collection/default ownership, admission, tool-environment, ambient capability and native failure lanes retain their original cache inputs. Object sharing is delegated to Go's input validation and does not assert a cache hit or measured time reduction. The final referenced-project, compiler-root and native-predicate controls share the already-required fresh Metro resident and its installation. Their source/config changes incur real validation work; no extra contributor, Go rule or public preparation is introduced. The static sibling contrast requires two additional Metro worker lifetimes because public options are memoized per worker; both reuse the same installation, session and supported native source cache without claiming zero native admission cost.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Environment copies and a fresh session isolate the pool. Both cache-root queries use the actual platform before native admission, so their directory creation cannot introduce an extra input epoch; the selected Program independently reports that same native comparison policy. Source/config bytes and both authored churn files are restored before close; the initially absent output recreation subtree is owned exclusively and removed. The capture-time producer configuration and its initially absent log are restored only after both workers join. Actual close is joined separately from command rejection; unknown closure retains inputs. The independent observation allocation is retained on every propagated pool failure, including setup or cleanup failure, with its path reported. Its identity-checked retention and any failure remain separate from native result acceptance; a successful whole pool leaves trace reclamation to the caller of a configured sink, or else to the tracked exit owner. The initial adapter arms its native write only after the independent graph-proof captures and serializes that current tick immediately before delivery; its owned observation directory is outside compiler input membership and is removed after joined workers close. The final copied config imports an existing authored module from an exclusively allocated tools subdirectory outside Metro's src host walk. Native graph requests are read after actual resident close. Every restoration is attempted after closure, while unresolved ownership retains all live inputs.
+ * @evidence contracts/e2e.md#preserved-coverage Metro forwarding and Turbopack source/authored-map/dependency delivery retain the two-worker single-compile distinction. Adds actual shared failed publication/replay/repair and relative nested configFile selection over a discovered-root decoy while preserving initial arguments/authored-map/dependency delivery; The existing Turbopack watching worker additionally owns real declaration signal/repeat/acknowledgment, ignored package bytes, preferred candidate appearance, source membership and persistent record after joined close. Additional native recompilation and predicate revalidation are state costs of this same pool, not claimed as one total Program. A genuinely fresh Metro worker after both old workers close must deliver an offline-edited marker and one accepted fresh generation with trace-qualified cold alias-learning attempts without deleting retained publications; it adds one Node worker and necessary native preparation. This entry runs only runResidentLoaderPool under metro.workspace-corpus; builtin-only resident and contained-entry transport controls run separately under compiler.loader-command-lifetimes (case_compiler_protocol_boundaries), and dead-claim native recovery runs separately under compiler.native-claim-recovery (case_compiler_dead_claim). A live external bundler watcher remains unproved. The final fresh resident preserves its offline marker and accepted-generation/native-attempt assertions while adding implicit reference selection, distinct native cwd, a real type-error rejection and a published native-only predicate. The Metro units own how a recorded predicate moves the full key. Portable four-kind codec, migration, malformed-state and recovery cases remain in their owning unplugin and Metro units.
  */
 export async function test_e2e_metro_batch(): Promise<void> {
   await runResidentLoaderPool();
@@ -206,12 +210,18 @@ async function runResidentLoaderPool(): Promise<void> {
   // The observation allocation owns only this invocation's trace files. It
   // cannot inherit the shared Go/plugin cache's unconditional exit cleanup.
   const configuredTraceRoot = process.env.TTSC_E2E_TRACE;
-  if (configuredTraceRoot !== undefined)
+  if (configuredTraceRoot !== undefined) {
     assert.ok(path.isAbsolute(configuredTraceRoot));
-  const traceRoot = TestProject.tmpdir(
-    "ttsc-loader-pool-observations-",
-    configuredTraceRoot,
-  );
+    fs.mkdirSync(configuredTraceRoot, { recursive: true });
+  }
+  // A configured sink belongs to its caller, who also reads the pool's phases
+  // after a success. Only an unconfigured allocation ends with this process.
+  const traceRoot =
+    configuredTraceRoot === undefined
+      ? TestProject.tmpdir("ttsc-loader-pool-observations-")
+      : fs.mkdtempSync(
+          path.join(configuredTraceRoot, "ttsc-loader-pool-observations-"),
+        );
   try {
     fs.writeFileSync(
       path.join(traceRoot, "preparation-environment.json"),
@@ -278,6 +288,12 @@ async function runResidentLoaderPool(): Promise<void> {
         "cmd/public-probe",
       ),
       publicCommand: true,
+    };
+    // Phases that load a plugin and never run its host need no compiler in it.
+    const plainProducer = path.join(workspace.root, "tools/plain-producer");
+    const plainProbe = {
+      ...publicNativeProbe,
+      fixtureSource: path.join(plainProducer, "cmd/producer"),
     };
     // Public preparation pays for this same producer before either adapter starts.
     // Two simultaneous instance cache owners differ only in their environment;
@@ -501,23 +517,54 @@ async function runResidentLoaderPool(): Promise<void> {
           }).prepare(),
         refusal(refusedGoCache),
       );
-      const excludedCacheRoot = path.join(
-        sourceModule,
-        "node_modules/.cache/public-admission",
+      // The Go cache below the pruned directory starts empty. A producer that
+      // imports no package proves its admission without compiling the compiler.
+      const admissionModule = path.join(
+        workspace.root,
+        "tools/public-admission",
       );
-      const excludedCompiler = new TtscCompiler({
-        cwd: workspace.root,
-        plugins: [publicNativeProbe],
-        cacheDir: path.join(excludedCacheRoot, "plugins"),
-        env: { TTSC_GO_CACHE_DIR: path.join(excludedCacheRoot, "go") },
-      });
-      const excludedPrepared = excludedCompiler.prepare();
-      assert.equal(excludedPrepared.length, 1);
-      assert.equal(
-        fs.existsSync(excludedPrepared[0]!),
-        true,
-        "both publication and Go caches below a pruned directory are admitted by the actual prepare caller",
-      );
+      assert.equal(fs.existsSync(admissionModule), false);
+      fs.mkdirSync(admissionModule);
+      try {
+        fs.writeFileSync(
+          path.join(admissionModule, "go.mod"),
+          "module example.com/batch-public-admission\n\ngo 1.26\n",
+        );
+        fs.writeFileSync(
+          path.join(admissionModule, "main.go"),
+          "package main\n\nfunc main() {}\n",
+        );
+        const excludedCacheRoot = path.join(
+          admissionModule,
+          "node_modules/.cache/public-admission",
+        );
+        const excludedGoCache = path.join(excludedCacheRoot, "go");
+        const excludedPrepared = new TtscCompiler({
+          cwd: workspace.root,
+          plugins: [{ ...nativeProbe, fixtureSource: admissionModule }],
+          cacheDir: path.join(excludedCacheRoot, "plugins"),
+          env: { TTSC_GO_CACHE_DIR: excludedGoCache },
+        }).prepare();
+        assert.equal(excludedPrepared.length, 1);
+        assert.equal(
+          excludedPrepared[0]!.startsWith(
+            path.join(excludedCacheRoot, "plugins") + path.sep,
+          ),
+          true,
+        );
+        assert.equal(
+          fs.existsSync(excludedPrepared[0]!),
+          true,
+          "both publication and Go caches below a pruned directory are admitted by the actual prepare caller",
+        );
+        assert.notDeepEqual(
+          fs.readdirSync(excludedGoCache),
+          [],
+          "the build used the admitted Go cache",
+        );
+      } finally {
+        fs.rmSync(admissionModule, { recursive: true, force: true });
+      }
       const producerFile = path.join(nativeProbe.fixtureSource, "probe.go");
       const originalProducer = fs.readFileSync(producerFile);
       const excludedGo = path.join(
@@ -883,7 +930,7 @@ async function runResidentLoaderPool(): Promise<void> {
         "descriptor-" + observation + ".txt",
       );
       const entry = {
-        ...nativeProbe,
+        ...plainProbe,
         ...(observation === "collection"
           ? {
               transform: path.join(workspace.root, "descriptors/default.cjs"),
@@ -1143,9 +1190,12 @@ async function runResidentLoaderPool(): Promise<void> {
       workspace.root,
       "descriptors/node_modules/batch-observation-selection",
     );
+    // In a searched folder whose own parent holds still. The workspace lies in
+    // the temporary directory `ttsx` writes to, and entries that appear in a
+    // folder and in its parent alike look like a rename, which proves nothing.
     const selectionSibling = path.join(
       workspace.root,
-      "descriptor-search-sibling",
+      "descriptors/descriptor-search-sibling",
     );
     const scopedSelectionOuter = path.join(
       workspace.root,
@@ -1226,7 +1276,7 @@ async function runResidentLoaderPool(): Promise<void> {
               env: withSharedDefaultObjects(descriptorEnv),
               entries: [
                 {
-                  ...publicNativeProbe,
+                  ...plainProbe,
                   transform,
                   selectionMode,
                   selectionNearer,
@@ -1292,10 +1342,13 @@ async function runResidentLoaderPool(): Promise<void> {
                 true,
                 "the actual nearer candidate is observed before it appears",
               );
+              // The descriptor makes and removes it after the resolver answered.
+              // An answer that contradicts the first readings is a unit's row:
+              // `test_resolution_inputs_name_every_file_a_resolver_could_choose`.
               assert.equal(
                 proven(selectionNearer),
-                false,
-                "a nearer candidate that came and went cannot retain absence proof",
+                true,
+                "a nearer candidate that came and went after the choice changes no answer",
               );
             }
             const allowedRoots = (
@@ -1386,7 +1439,7 @@ async function runResidentLoaderPool(): Promise<void> {
               env: withSharedDefaultObjects(descriptorEnv),
               entries: [
                 {
-                  ...publicNativeProbe,
+                  ...plainProbe,
                   transform,
                   selectionMode: "mapped-record",
                   selectionSpecifier: "#observation-selection",
@@ -1504,7 +1557,7 @@ async function runResidentLoaderPool(): Promise<void> {
         const config = JSON.parse(originalConfig.toString("utf8"));
         config.compilerOptions.plugins = [
           {
-            ...publicNativeProbe,
+            ...plainProbe,
             transform: "./node_modules/batch-selected-descriptor/default.cjs",
           },
         ];
@@ -1620,9 +1673,8 @@ async function runResidentLoaderPool(): Promise<void> {
         fs.rmSync(owned, { recursive: true, force: true });
       }
     }
-    const replacementModule = path.dirname(nativeProbe.fixtureSource);
-    const replacementManifest = path.join(replacementModule, "go.mod");
-    const originalReplacementManifest = fs.readFileSync(replacementManifest);
+    const plainManifest = path.join(plainProducer, "go.mod");
+    const originalPlainManifest = fs.readFileSync(plainManifest);
     const replacementInput = path.join(workspace.root, "replacement-input");
     const replacementFixture = path.join(
       TestProject.WORKSPACE_ROOT,
@@ -1634,7 +1686,7 @@ async function runResidentLoaderPool(): Promise<void> {
     );
     const moduleAlias = path.join(workspace.root, "replacement-module-alias");
     const internalReplacement = path.join(
-      replacementModule,
+      plainProducer,
       "internal-replacement",
     );
     for (const owned of [
@@ -1651,25 +1703,25 @@ async function runResidentLoaderPool(): Promise<void> {
     try {
       fs.cpSync(replacementFixture, replacementInput, { recursive: true });
       fs.symlinkSync(replacementInput, replacementAlias, "junction");
-      fs.symlinkSync(replacementModule, moduleAlias, "junction");
+      fs.symlinkSync(plainProducer, moduleAlias, "junction");
       const manifest = (target: string): string =>
-        originalReplacementManifest.toString("utf8") +
+        originalPlainManifest.toString("utf8") +
         "\nrequire example.com/batch-replacement v0.0.0\nreplace example.com/batch-replacement => " +
         JSON.stringify(target.split(path.sep).join("/")) +
         "\n";
       const expected = [
         fs.realpathSync.native(replacementInput),
-        fs.realpathSync.native(replacementModule),
+        fs.realpathSync.native(plainProducer),
       ].sort();
       // These are directive epochs on one module and one loader cache. A changed
       // target does not materialize another project or replay an old fixture.
       for (const [spelling, target] of [
         ["absolute", replacementInput],
-        ["relative", path.relative(replacementModule, replacementInput)],
+        ["relative", path.relative(plainProducer, replacementInput)],
         ["physical-link", replacementAlias],
       ] as const) {
         try {
-          fs.writeFileSync(replacementManifest, manifest(target));
+          fs.writeFileSync(plainManifest, manifest(target));
           let reported: readonly string[] | undefined;
           const publications: string[][] = [];
           const registration = Promise.withResolvers<void>();
@@ -1683,7 +1735,7 @@ async function runResidentLoaderPool(): Promise<void> {
             tsconfig: configPath,
             cacheDir: publicationCache,
             env: withSharedDefaultObjects(descriptorEnv),
-            entries: [publicNativeProbe],
+            entries: [plainProbe],
             onWatchInputs: (inputs) => {
               reported = inputs;
               publications.push([...inputs]);
@@ -1730,8 +1782,8 @@ async function runResidentLoaderPool(): Promise<void> {
           assert.deepEqual(
             publications[0],
             [
-              fs.realpathSync.native(replacementModule),
-              fs.realpathSync.native(publicNativeProbe.fixtureSource),
+              fs.realpathSync.native(plainProducer),
+              fs.realpathSync.native(plainProbe.fixtureSource),
             ].sort(),
             "replacement discovery must follow structural watch publication: " +
               spelling,
@@ -1771,11 +1823,11 @@ async function runResidentLoaderPool(): Promise<void> {
       }
       fs.cpSync(replacementFixture, internalReplacement, { recursive: true });
       fs.writeFileSync(
-        replacementManifest,
+        plainManifest,
         manifest(path.join(moduleAlias, "internal-replacement")),
       );
       assert.deepEqual(
-        pluginModuleReplaceDirectories(replacementModule, descriptorEnv),
+        pluginModuleReplaceDirectories(plainProducer, descriptorEnv),
         [],
         "actual Go directive JSON and physical containment must keep an aliased internal target inside its source owner",
       );
@@ -1791,8 +1843,7 @@ async function runResidentLoaderPool(): Promise<void> {
       const restored = await TestExecutor.collectPhases([
         {
           name: "restore replacement manifest",
-          run: () =>
-            fs.writeFileSync(replacementManifest, originalReplacementManifest),
+          run: () => fs.writeFileSync(plainManifest, originalPlainManifest),
         },
         ...[replacementAlias, moduleAlias].map((link) => ({
           name: "remove replacement link " + link,
@@ -1833,6 +1884,8 @@ async function runResidentLoaderPool(): Promise<void> {
         );
       }
     }
+    const replacementModule = path.dirname(nativeProbe.fixtureSource);
+    const replacementManifest = path.join(replacementModule, "go.mod");
     // Rejected source metadata still publishes structural repair interests;
     // these existing source owners never reach a native build in this epoch.
     const watchFailurePackage = publicNativeProbe.fixtureSource;
@@ -2034,7 +2087,7 @@ async function runResidentLoaderPool(): Promise<void> {
         (error: unknown) => {
           assert.equal(
             (error as NodeJS.ErrnoException).code,
-            "ERR_FS_CP_NON_DIR_TO_DIR",
+            "ENOTDIR",
             "existing file-to-contributor materialization must remain terminal",
           );
           return true;
@@ -2513,66 +2566,8 @@ async function runResidentLoaderPool(): Promise<void> {
       } finally {
         fs.renameSync(managedEntryBackup, managedEntry);
       }
-      // The already executing scripted compiler changes/restores its selected
-      // executable during this build. No separate editor process is required.
       const scriptFile = path.join(toolProtocol, "fake-go.cjs");
       const stableScript = fs.readFileSync(scriptFile, "utf8");
-      const raceToolBytes = fs.readFileSync(tool);
-      const raceToolTime = fs.statSync(tool).mtimeMs;
-      const raceEnv = { ...env, GOFLAGS: "-tags=ttsc_toolchain_witness_epoch" };
-      const raceEntry = path.join(toolCache, "plugins", key(tool, raceEnv));
-      const cachedRaceBinaries = () =>
-        fs.existsSync(raceEntry)
-          ? fs
-              .readdirSync(raceEntry, { recursive: true })
-              .map(String)
-              .filter((name) => /plugin(\.exe)?$/.test(name))
-          : [];
-      assert.deepEqual(cachedRaceBinaries(), []);
-      const raceBody = [
-        `const selectedTool = ${JSON.stringify(tool)};`,
-        "const selectedBytes = fs.readFileSync(selectedTool);",
-        'fs.writeFileSync(selectedTool, Buffer.concat([selectedBytes, Buffer.from("\\n")]));',
-        "fs.writeFileSync(selectedTool, selectedBytes);",
-        `fs.utimesSync(selectedTool, new Date(${raceToolTime + 1000}), new Date(${raceToolTime + 1000}));`,
-      ].join("\n");
-      try {
-        assert.equal(
-          stableScript.includes(
-            "if (process.env.FAKE_GO_BUILD_BARRIER_FILE) {",
-          ),
-          true,
-        );
-        fs.writeFileSync(
-          scriptFile,
-          stableScript.replace(
-            "if (process.env.FAKE_GO_BUILD_BARRIER_FILE) {",
-            raceBody + "\nif (process.env.FAKE_GO_BUILD_BARRIER_FILE) {",
-          ),
-        );
-        assert.throws(
-          () => request(raceEnv),
-          /Go toolchain of plugin "source-tool-protocol" changed while it was being built/,
-        );
-        assert.deepEqual(
-          fs.readFileSync(tool),
-          raceToolBytes,
-          "restoring bytes cannot retrospectively authorize the changed tool witness",
-        );
-        assert.deepEqual(
-          cachedRaceBinaries(),
-          [],
-          "the raced build must not publish a binary",
-        );
-      } finally {
-        fs.writeFileSync(scriptFile, stableScript);
-        fs.writeFileSync(tool, raceToolBytes);
-      }
-      assert.equal(
-        fs.existsSync(request(raceEnv)),
-        true,
-        "an unchanged subsequent build publishes the same epoch",
-      );
       const overlay = path.join(toolProtocol, "overlay");
       fs.cpSync(replacementFixture, overlay, { recursive: true });
       const overlayFile = path.join(overlay, "dep.go");
@@ -4115,7 +4110,7 @@ async function runResidentLoaderPool(): Promise<void> {
         env: withSharedDefaultObjects(descriptorEnv),
         entries: [
           {
-            ...publicNativeProbe,
+            ...plainProbe,
             cacheObservation: "descriptor-aba",
             evaluationCounter: proofCounter,
             observationDependency: proofDependency,
@@ -4164,7 +4159,7 @@ async function runResidentLoaderPool(): Promise<void> {
         env: withSharedDefaultObjects(descriptorEnv),
         entries: [
           {
-            ...publicNativeProbe,
+            ...plainProbe,
             cacheObservation: "descriptor-retarget",
             evaluationCounter: proofCounter,
             observationLink: proofLink,
@@ -4669,13 +4664,21 @@ async function runResidentLoaderPool(): Promise<void> {
         ].replace(/\r\n/g, "\n"),
         originalDelivered[1]!.replace(/\r\n/g, "\n"),
       );
-      assert.equal(
-        turbopack.dependencies.length,
-        1,
-        "the real loader must hand over only the project's record",
+      const signalFiles: string[] = turbopack.dependencies;
+      const projectRecordFile = projectSignals.recordOf(signalFiles[0]!)!;
+      assert.ok(
+        projectRecordFile,
+        "the first dependency must be the project's signal",
+      );
+      assert.deepEqual(
+        signalFiles,
+        [
+          projectSignals.ofProject(projectRecordFile),
+          projectSignals.ofModule(projectRecordFile, deliveredPaths[1]!),
+        ],
+        "the real loader must hand over only the project's signal and the module's own",
       );
       assert.deepEqual(turbopack.contextDependencies, []);
-      const projectRecordFile = turbopack.dependencies[0]!;
       assert.equal(
         path.dirname(projectRecordFile),
         path.join(
@@ -4925,11 +4928,14 @@ async function runResidentLoaderPool(): Promise<void> {
           ),
           "the actual native reported dependency must retain each independently retargetable lexical alias",
         );
-      const signal = () => fs.readFileSync(projectRecordFile, "utf8");
+      // Turbopack runs the module once either file moves.
+      const signal = () =>
+        signalFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
+      const recordText = () => fs.readFileSync(projectRecordFile, "utf8");
       const quiet = async (message: string) => {
-        const before = signal();
+        const before = [signal(), recordText()];
         await new Promise((resolve) => setTimeout(resolve, 1_500));
-        assert.equal(signal(), before, message);
+        assert.deepEqual([signal(), recordText()], before, message);
       };
       const signalBeforeEdit = signal();
       const metadataProgramBaseline = fs.statSync(workspace.programRunLog).size;
@@ -4955,7 +4961,7 @@ async function runResidentLoaderPool(): Promise<void> {
       fs.writeFileSync(bannerPath, metadataBanner);
       await waitFor(
         () => signal() !== signalBeforeEdit,
-        "the resident record to move for the combined native input epoch",
+        "a resident signal to move for the combined native input epoch",
         {
           check: () =>
             assert.equal(
@@ -4968,7 +4974,7 @@ async function runResidentLoaderPool(): Promise<void> {
       const firstSignal = signal();
       await waitFor(
         () => signal() !== firstSignal,
-        "the same resident record to repeat its unacknowledged move",
+        "the same resident signals to repeat their unacknowledged move",
         {
           check: () =>
             assert.equal(
@@ -5013,10 +5019,8 @@ async function runResidentLoaderPool(): Promise<void> {
         1,
         "one native ApplyProgram admission consumes the combined declaration, candidate, membership and descriptor appearance epoch",
       );
-      assert.deepEqual(metadataDelivery[1]!.value.dependencies, [
-        projectRecordFile,
-      ]);
-      const acknowledged = JSON.parse(signal());
+      assert.deepEqual(metadataDelivery[1]!.value.dependencies, signalFiles);
+      const acknowledged = JSON.parse(recordText());
       for (const input of [declaration, candidate, addedRoot])
         assert.ok(
           Object.prototype.hasOwnProperty.call(acknowledged.inputs, input),
@@ -5038,11 +5042,11 @@ async function runResidentLoaderPool(): Promise<void> {
       assert.equal(fs.readFileSync(candidate, "utf8"), candidateSource);
       assert.equal(fs.readFileSync(addedRoot, "utf8"), membershipSource);
       await quiet(
-        "one delivery that consumed the combined epoch settles the actual record",
+        "one delivery that consumed the combined epoch settles the signals and the record",
       );
       fs.writeFileSync(unrelatedPackageFile, "unrelated package bytes\n");
       await quiet(
-        "unrelated package content does not move the acknowledged record",
+        "unrelated package content moves neither a signal nor the acknowledged record",
       );
       for (const dependency of turbopack.dependencies) {
         assert.ok(fs.existsSync(dependency));
@@ -5292,8 +5296,8 @@ async function runResidentLoaderPool(): Promise<void> {
       assert.match(failed[1]!.callbackObservation!.errors[0]!, /index\.d\.ts/);
       assert.doesNotMatch(failed[1]!.callbackObservation!.errors[0]!, /\x1b\[/);
       assert.ok(
-        Object.hasOwn(JSON.parse(signal()).inputs, declaration),
-        "the actual record channel retains the reached declaration whose repair changes this failure",
+        Object.hasOwn(JSON.parse(recordText()).inputs, declaration),
+        "the actual record retains the reached declaration whose repair changes this failure",
       );
       const failedPublications = publications();
       assert.equal(
@@ -5305,7 +5309,7 @@ async function runResidentLoaderPool(): Promise<void> {
           JSON.stringify({
             publications: failedPublications,
             replies: failed,
-            record: JSON.parse(signal()),
+            record: JSON.parse(recordText()),
             invocationTrace: Object.entries(failureTrace()).flatMap(
               ([name, rows]) =>
                 rows
@@ -5468,11 +5472,11 @@ async function runResidentLoaderPool(): Promise<void> {
         external[1]!.value.content,
       );
       assert.equal(externalReplay[1]!.value.value, "disk-drifted-marker");
-      assert.deepEqual(external[1]!.value.dependencies, [projectRecordFile]);
+      assert.deepEqual(external[1]!.value.dependencies, signalFiles);
       assert.deepEqual(
         externalReplay[1]!.value.dependencies,
-        [projectRecordFile],
-        "a cache delivery must repeat the real project-record handoff",
+        signalFiles,
+        "a cache delivery must repeat the real signal handoff",
       );
       assert.deepEqual(external[1]!.value.contextDependencies, []);
       assert.deepEqual(externalReplay[1]!.value.contextDependencies, []);
@@ -5554,9 +5558,7 @@ async function runResidentLoaderPool(): Promise<void> {
         external[1]!.value.content,
       );
       assert.equal(repeatedDivergence[1]!.value.value, "disk-drifted-marker");
-      assert.deepEqual(repeatedDivergence[1]!.value.dependencies, [
-        projectRecordFile,
-      ]);
+      assert.deepEqual(repeatedDivergence[1]!.value.dependencies, signalFiles);
       assert.deepEqual(repeatedDivergence[1]!.value.contextDependencies, []);
       assert.deepEqual(repeatedDivergence[1]!.value.cacheability, []);
       assert.deepEqual(
@@ -6169,23 +6171,6 @@ async function runResidentLoaderPool(): Promise<void> {
                   }
                 if (restarted !== undefined && freshDeliveryAccepted) {
                   try {
-                    const fingerprint = createRequire(import.meta.url)(
-                      path.join(lib, "core/fingerprint.js"),
-                    ) as typeof import("../../../../packages/metro/lib/core/fingerprint");
-                    const retained =
-                      fingerprint.readSnapshotState(metroHostRoot);
-                    assert.ok(retained !== undefined);
-                    assert.ok(
-                      retained.nativePredicates[nativeDirectory]?.includes(
-                        "directory",
-                      ),
-                      "the real public Metro delivery must persist its native config-directory request",
-                    );
-                    assert.equal(
-                      retained.accessibleEntries.includes(nativeDirectory),
-                      false,
-                      "compiler-visible listings must not supply this native-only proof",
-                    );
                     const nativePredicates = fs
                       .readdirSync(finalSession)
                       .filter((name) => name.endsWith(".json"))
@@ -6228,53 +6213,6 @@ async function runResidentLoaderPool(): Promise<void> {
                       ),
                       "the actual native envelope must carry the independently authored raw directory bytes and physical target",
                     );
-                    const runId = fingerprint.prepareSnapshot(metroHostRoot);
-                    assert.doesNotMatch(runId, /^nonce:/);
-                    const keyOptions = { projectRoot: metroHostRoot, runId };
-                    const before =
-                      fingerprint.computeProjectFingerprint(keyOptions);
-                    assert.doesNotMatch(before, /^nonce:/);
-                    assert.equal(
-                      fingerprint.computeProjectFingerprint(keyOptions),
-                      before,
-                      "an unchanged persisted native input must produce the same key",
-                    );
-                    const baselinePath = path.join(
-                      metroHostRoot,
-                      "node_modules/.cache/ttsc-metro",
-                      `key-baseline-${runId}.json`,
-                    );
-                    const baselineBytes = fs.readFileSync(baselinePath);
-                    fs.writeFileSync(
-                      path.join(nativeDirectory, "new-member"),
-                      "member\n",
-                    );
-                    const refused =
-                      fingerprint.computeProjectFingerprint(keyOptions);
-                    assert.match(
-                      refused,
-                      /^nonce:/,
-                      "changed inputs cannot replace the original run's immutable baseline",
-                    );
-                    assert.deepEqual(
-                      fs.readFileSync(baselinePath),
-                      baselineBytes,
-                      "refused same-run publication must preserve the original baseline bytes",
-                    );
-                    const currentOptions = { projectRoot: metroHostRoot };
-                    const after =
-                      fingerprint.computeProjectFingerprint(currentOptions);
-                    assert.doesNotMatch(after, /^nonce:/);
-                    assert.notEqual(
-                      after,
-                      before,
-                      "native-only membership outside the project walk must change the built Metro key",
-                    );
-                    assert.equal(
-                      fingerprint.computeProjectFingerprint(currentOptions),
-                      after,
-                      "the changed key must remain stable rather than withdrawing with a nonce",
-                    );
                     fs.writeFileSync(
                       path.join(
                         traceRoot,
@@ -6287,9 +6225,6 @@ async function runResidentLoaderPool(): Promise<void> {
                         nativeDirectory,
                         expectedDirectoryDigest,
                         nativePredicates,
-                        before,
-                        refused,
-                        after,
                       }),
                     );
                   } catch (error) {
@@ -6298,7 +6233,7 @@ async function runResidentLoaderPool(): Promise<void> {
                 } else
                   recordPhases([
                     {
-                      name: "native-only predicate persisted-key checks",
+                      name: "native-only predicate envelope checks",
                       status: "blocked",
                       blockedBy: ["no validated fresh delivery"],
                     },
@@ -6656,10 +6591,11 @@ async function runResidentLoaderPool(): Promise<void> {
     }
   } catch (error) {
     try {
-      TestProject.retainTemporaryDirectory(
-        traceRoot,
-        "Metro loader-pool failure retains native argv/key/terminal observations",
-      );
+      if (configuredTraceRoot === undefined)
+        TestProject.retainTemporaryDirectory(
+          traceRoot,
+          "Metro loader-pool failure retains native argv/key/terminal observations",
+        );
       console.error("Metro loader-pool observations retained: " + traceRoot);
     } catch (retentionError) {
       throw new AggregateError(

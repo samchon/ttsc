@@ -24,7 +24,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The driver Go runner discovers this direct compiler-API test; a private temporary project and each Program are owned by the test, with cleanup closing every acquired checker lease.
 func TestResponseFileReadsRemainCompilerGraphInputs(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020"},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020"},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", "export const value: string = undefined;\n")
   writeProjectFile(t, root, "args/main.rsp", "@nested.rsp\n")
   for _, strict := range []string{"--strict", "--strict false"} {
@@ -71,6 +71,10 @@ func TestResponseFileReadsRemainCompilerGraphInputs(t *testing.T) {
       if !suffixes[extension] {
         t.Fatalf("missing effective extension %s: %#v", extension, suffixes)
       }
+    }
+    // A declaration suffix ends in one of these, so it adds no possible root.
+    if len(suffixes) != 9 {
+      t.Fatalf("redundant or unknown extensions: %#v", suffixes)
     }
     errors := driver.CountErrors(program.Diagnostics())
     if (strict == "--strict" && errors == 0) || (strict != "--strict" && errors != 0) {

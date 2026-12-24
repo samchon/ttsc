@@ -19,11 +19,19 @@ import { spawnSyncWithLowDescriptors } from "./spawnSyncWithLowDescriptors";
  * descriptor pressure but does not prove a numeric descriptor ceiling or
  * successful recovery.
  *
- * Broker callers supply file-backed output and no stdin input or shell mode. It
- * does not reconstruct arbitrary spawn stdio contracts. Opt-in private tracing
- * observes this actual attempt and any broker/target separately; it adds
- * metadata/output-byte sink work without changing results.
+ * Callers supply file-backed output and no stdin input or shell mode. A command
+ * read through pipes belongs to `spawnSyncPiped`, which keeps them from the
+ * hosts of other threads. The broker does not reconstruct arbitrary spawn stdio
+ * contracts. Opt-in private tracing observes this actual attempt and any
+ * broker/target separately; it adds metadata/output-byte sink work without
+ * changing results.
  *
+ * @param command The program.
+ * @param args Its arguments.
+ * @param options Native spawn options and the consumer roots around them.
+ * @param output Files of the output, which `options.stdio` has open and a retry
+ *   opens again.
+ * @param platform Running system; Windows has no descriptor retry.
  * @evidence contracts/common.md#principled-implementation Ordinary spawning is retained; only POSIX EBADF with explicit capture paths selects one isolated broker retry. That error class permits the retry but does not prove descriptor height was the original cause or guarantee retry success.
  * @evidence contracts/common.md#clear-and-simple-design This operation selects between the ordinary path and one broker owner; file capture and output reconstruction remain the callers' responsibility.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The retry targets the supported descriptor-limit failure class without converting an ordinary command failure into fabricated success; it neither patches spawn nor substitutes target output.
@@ -39,7 +47,8 @@ export function spawnSyncResilient(
   command: string,
   args: readonly string[],
   options: OwnedSynchronousProcess.CommandOptions,
-  output?: SpawnSyncOutputFiles,
+  output: SpawnSyncOutputFiles,
+  platform: NodeJS.Platform = process.platform,
 ): ReturnType<typeof spawnSync> {
   const nativeArgs = [...args];
   const trace = E2ETrace.begin(
@@ -56,12 +65,7 @@ export function spawnSyncResilient(
       spawnSync(command, nativeArgs, options),
   );
   E2ETrace.result(trace, result);
-  if (
-    output === undefined ||
-    process.platform === "win32" ||
-    !isSpawnSyncFdExhaustion(result.error)
-  ) {
+  if (platform === "win32" || !isSpawnSyncFdExhaustion(result.error))
     return result;
-  }
   return spawnSyncWithLowDescriptors(command, args, options, output);
 }

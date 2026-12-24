@@ -20,7 +20,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The same file is first a dependency and then an explicit root. With the consumer file unchanged, the expected lint difference depends on selection; linked workspace sources are covered by TestWorkspaceLinkResolvesASiblingPackageToItsSource.
 // @evidence contracts/testing.md#execution-ownership This Go unit calls the native check entry with separate streams and uses an authored temporary package and JSON rule config, without a package installation or plugin build.
 func TestCheckInstalledTypeScriptIsOnlyLintedWhenSelected(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
+  runBesideOthers(t)
   root := t.TempDir()
   dependency := filepath.Join(root, "node_modules", "fixture-raw")
   writeFile(t, filepath.Join(dependency, "package.json"), `{"name":"fixture-raw","types":"./index.ts"}`)

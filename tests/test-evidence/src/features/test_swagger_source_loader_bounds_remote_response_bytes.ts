@@ -1,35 +1,38 @@
 import assert from "node:assert/strict";
-import http from "node:http";
 
 /**
- * Verifies remote Swagger admission accepts the byte limit and rejects
- * overflow.
+ * Verifies a remote Swagger source is bounded in bytes and in time.
  *
  * A URL source has no stat to admit it, so the limit applies to the bytes the
- * stream actually delivers. A document exactly at the limit must load and one
- * byte more must be refused, whatever the response claims about its length.
+ * stream actually delivers. What is not read must be released: an open response
+ * keeps the process of the bridge alive.
  *
- * 1. Serve one valid OpenAPI document padded to exactly 16MiB over loopback HTTP.
- * 2. Serve the same document one byte larger, streamed in chunks.
- * 3. Require the first to load with an empty digest and the second to become a
- *    size problem attributed to its URL.
+ * 1. Answer with one OpenAPI document padded to exactly 16MiB, and with one byte
+ *    more.
+ * 2. Answer with an endless refusal, with no body, and after the deadline.
+ * 3. Compare each document or problem, the bytes that were pulled, and whether the
+ *    response was released.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations source API against a real loopback HTTP server through the actual fetch implementation. The exact-limit document must load with the literal POST operation and the over-limit stream must produce a source problem instead of a document.
- * @evidence contracts/testing.md#independent-expectations The 16777216 byte limit is the loader's documented contract and the payload sizes are authored literals; operation identity is the authored path and method, and the empty digest follows the documented rule that a remote source has no content-cache digest.
- * @evidence contracts/testing.md#distinguishing-cases Exactly the limit is the accepting boundary and limit plus one the rejecting one, with identical content apart from trailing padding, so an off-by-one in either direction fails exactly one arm.
- * @evidence contracts/testing.md#execution-ownership The matching src/features export is discovered by test-evidence's runner and central function claim. It imports the maintained loader and serves its own loopback server in the same Node process, closing it before returning, with no consumer installation, Go build or compiler host.
+ * @evidence contracts/testing.md#behavioral-verification Calls the authored loadSwaggerOperations with a transport that answers in memory with real Response streams. The exact-limit document loads with its operation, and every other answer becomes a source problem of its URL.
+ * @evidence contracts/testing.md#independent-expectations The 16777216 bytes and the 30 seconds are literals of the documented contract; operation identity is the authored path and method, and the empty digest follows the rule that a remote source has no content-cache digest.
+ * @evidence contracts/testing.md#distinguishing-cases Exactly the limit is the accepting boundary and limit plus one the rejecting one, with identical content apart from trailing padding. A stream read to its end is not cancelled, while an oversized and a refused one are.
+ * @evidence contracts/testing.md#execution-ownership The matching src/features export is discovered by test-evidence's runner. It imports the maintained loader and passes the transport as an argument, so no server listens and no request leaves the process.
  */
 export async function test_swagger_source_loader_bounds_remote_response_bytes(): Promise<void> {
+  interface ITransport {
+    fetch(source: string, init: { signal: AbortSignal }): Promise<Response>;
+    deadline(milliseconds: number): AbortSignal;
+  }
   const { loadSwaggerOperations } = (await import(
     new URL(
       "../../../../packages/evidence/src/internal/loadSwaggerOperations.ts",
       import.meta.url,
     ).href
   )) as {
-    loadSwaggerOperations(request: {
-      root: string;
-      sources: string[];
-    }): Promise<{
+    loadSwaggerOperations(
+      request: { root: string; sources: string[] },
+      transport: ITransport,
+    ): Promise<{
       documents: Array<{
         source: string;
         digest: string;
@@ -48,75 +51,91 @@ export async function test_swagger_source_loader_bounds_remote_response_bytes():
       },
     }),
   );
-  const payload = (length: number): Buffer =>
-    Buffer.concat([document, Buffer.alloc(length - document.length, 32)]);
-  const bodies: Record<string, Buffer> = {
-    "/exact.json": payload(limit),
-    "/over.json": payload(limit + 1),
-  };
-  const server = http.createServer((request, response) => {
-    const body = bodies[request.url ?? ""];
-    if (body === undefined) {
-      response.writeHead(404).end();
-      return;
-    }
-    // No content-length: the loader must count what arrives, not trust a header.
-    response.writeHead(200, { "content-type": "application/json" });
-    for (let offset = 0; offset < body.length; offset += 1024 * 1024)
-      response.write(body.subarray(offset, offset + 1024 * 1024));
-    response.end();
-  });
-  const failures: unknown[] = [];
-  try {
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(0, "127.0.0.1", resolve);
-    });
-    const address = server.address();
-    assert.ok(address && typeof address !== "string");
-    const origin = `http://127.0.0.1:${address.port}`;
-    const result = await loadSwaggerOperations({
-      root: process.cwd(),
-      sources: [`${origin}/exact.json`, `${origin}/over.json`],
-    });
-    try {
-      assert.equal(result.documents.length, 1);
-      assert.equal(result.documents[0]!.source, `${origin}/exact.json`);
-      assert.equal(result.documents[0]!.digest, "");
-      assert.deepEqual(
-        result.documents[0]!.operations.map((value) => [
-          value.method,
-          value.path,
-        ]),
-        [["POST", "/Members"]],
-      );
-      assert.equal(result.problems.length, 1);
-      assert.equal(result.problems[0]!.source, `${origin}/over.json`);
-      assert.equal(
-        result.problems[0]!.message,
-        "the Swagger document exceeds the 16777216 byte limit",
-      );
-      assert.equal(result.problems[0]!.digest, "");
-    } catch (error) {
-      failures.push(error);
-    }
-  } catch (error) {
-    failures.push(error);
-  } finally {
-    try {
-      server.closeAllConnections();
-      await new Promise<void>((resolve, reject) =>
-        server.close((error) => (error ? reject(error) : resolve())),
-      );
-      assert.equal(server.listening, false);
-    } catch (error) {
-      failures.push(error);
-    }
-  }
-  if (failures.length === 1) throw failures[0];
-  if (failures.length > 1)
-    throw new AggregateError(
-      failures,
-      "Remote Swagger bound and cleanup failed.",
+  const padding = Buffer.alloc(1024 * 1024, 32);
+  const late = new AbortController();
+  late.abort(new Error("the deadline passed"));
+
+  const run = async (
+    length: number,
+    init: ResponseInit = {},
+    signal: AbortSignal = new AbortController().signal,
+  ) => {
+    const source = "https://example.com/openapi.json";
+    const deadlines: number[] = [];
+    let pulled = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) => {
+          if (pulled >= length) return controller.close();
+          const chunk = (pulled === 0 ? document : padding).subarray(
+            0,
+            length - pulled,
+          );
+          pulled += chunk.length;
+          controller.enqueue(chunk);
+        },
+        cancel: () => {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
     );
+    const result = await loadSwaggerOperations(
+      { root: "/project", sources: [source] },
+      {
+        deadline: (milliseconds) => {
+          deadlines.push(milliseconds);
+          return signal;
+        },
+        fetch: async (location, options) => {
+          assert.equal(location, source);
+          assert.equal(options.signal, signal);
+          options.signal.throwIfAborted();
+          return new Response(length === 0 ? null : body, init);
+        },
+      },
+    );
+    assert.deepEqual(deadlines, [30_000]);
+    for (const answer of [...result.documents, ...result.problems]) {
+      assert.equal(answer.source, source);
+      assert.equal(answer.digest, "");
+    }
+    return {
+      operations: result.documents.map((value) =>
+        value.operations.map(({ method, path }) => `${method} ${path}`),
+      ),
+      problems: result.problems.map((value) => value.message),
+      pulled,
+      cancelled,
+    };
+  };
+
+  assert.deepEqual(await run(limit), {
+    operations: [["POST /Members"]],
+    problems: [],
+    pulled: limit,
+    cancelled: false,
+  });
+  assert.deepEqual(await run(limit + 1), {
+    operations: [],
+    problems: ["the Swagger document exceeds the 16777216 byte limit"],
+    pulled: limit + 1,
+    cancelled: true,
+  });
+  assert.deepEqual(await run(Infinity, { status: 503, statusText: "Busy" }), {
+    operations: [],
+    problems: ["HTTP 503 Busy"],
+    pulled: 0,
+    cancelled: true,
+  });
+  assert.deepEqual((await run(0, { status: 404 })).problems, [
+    "HTTP 404 response",
+  ]);
+  assert.deepEqual((await run(limit, {}, late.signal)).problems, [
+    "the deadline passed",
+  ]);
+  const empty = await run(0);
+  assert.deepEqual(empty.operations, []);
+  assert.equal(empty.problems.length, 1);
 }

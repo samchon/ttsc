@@ -5,10 +5,7 @@ import path from "node:path";
 import { createCaseSensitivityObservations } from "../../../../../packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
-import {
-  recordWatchers,
-  settleWatchEvents,
-} from "../../../../utils/src/RecordedWatchers";
+import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -100,7 +97,7 @@ export async function test_watch_topology_shares_case_observations_within_a_deci
     );
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     const sets = listings.length;
     const before = docsListings();
     topology.setProjectInputs(inputs);
@@ -109,7 +106,7 @@ export async function test_watch_topology_shares_case_observations_within_a_deci
       1,
       "one decision lists the documents directory once",
     );
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     const again = docsListings();
     topology.setProjectInputs({ ...inputs, files: [...files] });

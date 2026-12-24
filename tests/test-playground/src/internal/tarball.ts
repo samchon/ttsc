@@ -5,7 +5,10 @@ const encoder = new TextEncoder();
 export interface ITarEntry {
   body: string | Uint8Array;
   path: string;
-  type?: "0" | "L" | "x";
+
+  /** Directory part that the ustar header stores beside `path`. */
+  prefix?: string;
+  type?: "0" | "5" | "L" | "x";
 }
 
 /** Build a minimal gzip tarball for browser-side npm-loader feature tests. */
@@ -21,6 +24,7 @@ export function createTarball(entries: readonly ITarEntry[]): ArrayBuffer {
     writeOctal(header, 136, 12, 0);
     header[156] = (entry.type ?? "0").charCodeAt(0);
     header.set(encoder.encode("ustar\0"), 257);
+    header.set(encoder.encode(entry.prefix ?? "").subarray(0, 155), 345);
     blocks.push(
       header,
       body,

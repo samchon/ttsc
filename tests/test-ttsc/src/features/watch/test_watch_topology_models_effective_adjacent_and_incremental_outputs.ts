@@ -12,7 +12,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
-const WATCH_EVENT_DEADLINE_MS = 30_000;
 const subscriptions = new WeakMap<WatchTopology, IRecordedWatcher[]>();
 const membership = new Map<string, string[]>();
 
@@ -57,14 +56,14 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
       adjacent.setProjectInputs({ root, files: [javascript], globs: [] });
       fs.writeFileSync(javascript, "export const value = 1;\n", "utf8");
       notify(adjacent, javascript);
-      await expectProjectQuiet(adjacentChanges);
+      await expectProjectQuiet(adjacent, adjacentChanges);
 
       const declaration = path.join(root, "src", "main.d.ts");
       adjacent.setProjectInputs({ root, files: [declaration], globs: [] });
       const previous = projectChangeCount(adjacentChanges);
       fs.writeFileSync(declaration, "export declare const external: 1;\n");
       notify(adjacent, declaration);
-      await waitForProjectChange(adjacentChanges, previous);
+      await waitForProjectChange(adjacent, adjacentChanges, previous);
     } catch (error) {
       failures.push(new Error("adjacent positional output", { cause: error }));
     } finally {
@@ -83,7 +82,7 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
       incremental.setProjectInputs({ root, files: [buildInfo], globs: [] });
       fs.writeFileSync(buildInfo, "{}\n", "utf8");
       notify(incremental, buildInfo);
-      await expectProjectQuiet(incrementalChanges);
+      await expectProjectQuiet(incremental, incrementalChanges);
     } catch (error) {
       failures.push(new Error("incremental noEmit", { cause: error }));
     } finally {
@@ -110,7 +109,7 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
         "export declare const value: 1;\n",
       );
       notify(declaration, path.join(root, "types", "main.d.ts"));
-      await expectProjectQuiet(declarationChanges);
+      await expectProjectQuiet(declaration, declarationChanges);
     } catch (error) {
       failures.push(new Error("declaration aliases", { cause: error }));
     } finally {
@@ -148,7 +147,11 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
         "export declare const external: 1;\n",
       );
       notify(declarationDisabled, disabledDeclaration);
-      await waitForProjectChange(declarationDisabledChanges, previous);
+      await waitForProjectChange(
+        declarationDisabled,
+        declarationDisabledChanges,
+        previous,
+      );
     } catch (error) {
       failures.push(new Error("declaration disabled", { cause: error }));
     } finally {
@@ -175,7 +178,7 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
         "utf8",
       );
       notify(declarationOnly, declarationOutput);
-      await expectProjectQuiet(declarationOnlyChanges);
+      await expectProjectQuiet(declarationOnly, declarationOnlyChanges);
 
       const javascriptOutput = path.join(root, "src", "main.js");
       declarationOnly.setProjectInputs({
@@ -190,7 +193,11 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
         "utf8",
       );
       notify(declarationOnly, javascriptOutput);
-      await waitForProjectChange(declarationOnlyChanges, previous);
+      await waitForProjectChange(
+        declarationOnly,
+        declarationOnlyChanges,
+        previous,
+      );
     } catch (error) {
       failures.push(new Error("declaration-only", { cause: error }));
     } finally {
@@ -219,7 +226,7 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
       fs.mkdirSync(path.dirname(passthroughOutput), { recursive: true });
       fs.writeFileSync(passthroughOutput, "export const value = 1;\n", "utf8");
       notify(outDir, passthroughOutput);
-      await waitForProjectChange(outDirChanges, 0);
+      await waitForProjectChange(outDir, outDirChanges, 0);
 
       const launcherOutput = path.join(
         root,
@@ -235,7 +242,7 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
       fs.mkdirSync(path.dirname(launcherOutput), { recursive: true });
       fs.writeFileSync(launcherOutput, "export const value = 1;\n", "utf8");
       notify(outDir, launcherOutput);
-      await expectProjectQuiet(outDirChanges, 1);
+      await expectProjectQuiet(outDir, outDirChanges, 1);
     } catch (error) {
       failures.push(new Error("positional outDir", { cause: error }));
     } finally {
@@ -260,14 +267,14 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
         "utf8",
       );
       notify(jsx, javascriptOutput);
-      await expectProjectQuiet(jsxChanges);
+      await expectProjectQuiet(jsx, jsxChanges);
 
       const jsxOutput = path.join(root, "src", "view.jsx");
       jsx.setProjectInputs({ root, files: [jsxOutput], globs: [] });
       const previous = projectChangeCount(jsxChanges);
       fs.writeFileSync(jsxOutput, "export const external = <div />;\n", "utf8");
       notify(jsx, jsxOutput);
-      await waitForProjectChange(jsxChanges, previous);
+      await waitForProjectChange(jsx, jsxChanges, previous);
     } catch (error) {
       failures.push(new Error("React Native JSX", { cause: error }));
     } finally {
@@ -308,7 +315,7 @@ export const test_watch_topology_models_effective_adjacent_and_incremental_outpu
         "export declare const external: 1;\n",
       );
       notify(externalDeclaration, declarationOutput);
-      await expectProjectQuiet(externalDeclarationChanges);
+      await expectProjectQuiet(externalDeclaration, externalDeclarationChanges);
     } catch (error) {
       failures.push(
         new Error("external JavaScript declaration", { cause: error }),
@@ -376,11 +383,12 @@ function writeConfig(
 }
 
 async function expectProjectQuiet(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   expected = 0,
 ): Promise<void> {
   const count = projectChangeCount(changes);
-  await delay();
+  await topology.whenIdle();
   assert.equal(projectChangeCount(changes), count);
   assert.equal(projectChangeCount(changes), expected);
   assert.equal(
@@ -391,16 +399,15 @@ async function expectProjectQuiet(
 }
 
 async function waitForProjectChange(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   previous: number,
 ): Promise<void> {
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  while (projectChangeCount(changes) <= previous) {
-    if (Date.now() >= deadline) {
-      assert.fail(`expected a project change after ${previous}`);
-    }
-    await delay(25);
-  }
+  await topology.whenIdle();
+  assert.ok(
+    projectChangeCount(changes) > previous,
+    `expected a project change after ${previous}`,
+  );
 }
 
 function projectChangeCount(changes: readonly WatchInputChange[]): number {
@@ -412,10 +419,6 @@ function changeKindCount(
   kind: WatchInputChange["kind"],
 ): number {
   return changes.filter((change) => change.kind === kind).length;
-}
-
-function delay(milliseconds = 350): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 /** Deliver the changed entry, or creation of its not-yet-subscribed ancestor. */

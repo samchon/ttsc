@@ -2,7 +2,6 @@ package linthost
 
 import (
   "encoding/json"
-  "os"
   "strings"
   "testing"
 )
@@ -28,7 +27,7 @@ func TestUnicornStringContentFixFalseReportsSuggestionOnly(t *testing.T) {
   source := `const foo = "unicorn";` + "\n"
   options := `{"patterns":{"unicorn":{"suggest":"🦄","fix":false}}}`
 
-  root, filePath, findings := runRuleFindingsSnapshot(t, "unicorn/string-content", source, json.RawMessage(options))
+  _, _, findings := runRuleFindingsSnapshot(t, "unicorn/string-content", source, json.RawMessage(options))
   if len(findings) != 1 {
     t.Fatalf("want one finding, got %d (%+v)", len(findings), findings)
   }
@@ -56,18 +55,7 @@ func TestUnicornStringContentFixFalseReportsSuggestionOnly(t *testing.T) {
     t.Fatalf("suggestion must replace only the quoted literal [%d,%d), got finding %+v and edit %+v", wantStart, wantEnd, finding, suggestion.Edits[0])
   }
 
-  fixed, err := applyFindingFixes(root, findings)
-  if err != nil {
-    t.Fatalf("applyFindingFixes: %v", err)
-  }
-  if fixed != 0 {
-    t.Fatalf("suggestion-only finding must not be auto-applied, got %d fixes", fixed)
-  }
-  got, err := os.ReadFile(filePath)
-  if err != nil {
-    t.Fatalf("ReadFile: %v", err)
-  }
-  if string(got) != source {
-    t.Fatalf("source must stay untouched:\nwant %q\ngot  %q", source, string(got))
+  if got, fixed := applySnapshotFixes(source, findings); fixed != 0 || got != source {
+    t.Fatalf("suggestion-only finding must not be auto-applied, got %d fixes and %q", fixed, got)
   }
 }

@@ -31,22 +31,21 @@ export function test_evidence_unknown_readers_refuse_shared_cache_reuse(): void 
   const root = fs.mkdtempSync(
     path.join(os.tmpdir(), "evidence-cache-admission-unit-"),
   );
-  const previous = process.env.TTSC_TEST_CACHE_DIR;
   const delegated: string[] = [];
   const ownership = EvidenceProcessOwnership.create((reason) =>
     delegated.push(reason),
   );
+  const select = (fixture: string, location: string): string =>
+    pluginCacheDirectory(fixture, ownership, { TTSC_TEST_CACHE_DIR: location });
   const first = path.join(root, "first-fixture");
   const second = path.join(root, "second-fixture");
   const cache = path.join(root, "cache");
   const reason = new Error("Authored unresolved-reader state input.");
   try {
-    process.env.TTSC_TEST_CACHE_DIR = path.relative(process.cwd(), cache);
-    assert.equal(pluginCacheDirectory(first, ownership), cache);
+    assert.equal(select(first, path.relative(process.cwd(), cache)), cache);
     fs.mkdirSync(path.join(cache, "nested"));
-    process.env.TTSC_TEST_CACHE_DIR =
-      cache + path.sep + "nested" + path.sep + "..";
-    assert.equal(pluginCacheDirectory(second, ownership), cache);
+    const respelled = cache + path.sep + "nested" + path.sep + "..";
+    assert.equal(select(second, respelled), cache);
     ownership.retain(first, reason);
     ownership.retain(
       first,
@@ -54,24 +53,17 @@ export function test_evidence_unknown_readers_refuse_shared_cache_reuse(): void 
     );
     assert.deepEqual(delegated, [reason.message]);
     assert.throws(() => ownership.assertAvailable(first), { cause: reason });
-    assert.throws(() => pluginCacheDirectory(second, ownership), {
-      cause: reason,
-    });
+    assert.throws(() => select(second, respelled), { cause: reason });
     fs.rmSync(cache, { recursive: true });
-    assert.throws(() => pluginCacheDirectory(second, ownership), {
-      cause: reason,
-    });
+    assert.throws(() => select(second, respelled), { cause: reason });
     assert.equal(
       fs.existsSync(cache),
       false,
       "Refusal must precede cache mkdir.",
     );
     const independent = path.join(root, "independent-cache");
-    process.env.TTSC_TEST_CACHE_DIR = independent;
-    assert.equal(pluginCacheDirectory(second, ownership), independent);
-    assert.throws(() => pluginCacheDirectory(first, ownership), {
-      cause: reason,
-    });
+    assert.equal(select(second, independent), independent);
+    assert.throws(() => select(first, independent), { cause: reason });
 
     const delegateFailure = new Error("Authored retention delegate failure.");
     const failing = EvidenceProcessOwnership.create(() => {
@@ -93,8 +85,6 @@ export function test_evidence_unknown_readers_refuse_shared_cache_reuse(): void 
       cause: reason,
     });
   } finally {
-    if (previous === undefined) delete process.env.TTSC_TEST_CACHE_DIR;
-    else process.env.TTSC_TEST_CACHE_DIR = previous;
     // The reasons above are explicit operation inputs; no process reader exists.
     fs.rmSync(root, { recursive: true, force: true });
   }

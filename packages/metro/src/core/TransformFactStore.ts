@@ -1,0 +1,359 @@
+import { createHash } from "node:crypto";
+
+import type { MetroCacheStore } from "./MetroCacheStore";
+import type {
+  TransformEvidence,
+  TransformEvidenceInput,
+} from "./transformEvidence";
+
+/**
+ * The input facts of one cache store's results, each stored once
+ * (samchon/ttsc#2274).
+ *
+ * Most inputs of a module are inputs of every module. An entry therefore refers
+ * to its facts by position in a pack, a list of facts stored under its own
+ * SHA-256 digest. Packs lie in the same store as the entries, because a remote
+ * store cannot reach a file beside a local one.
+ *
+ * A result's unknown facts go into the open pack. A pack closes when the
+ * previous one is written, so results that arrive during a write share the next
+ * pack. An entry is handed out only after its packs are written, and a failed
+ * write fails it.
+ *
+ * A pack that is missing, altered or malformed leaves its entries without
+ * evidence. Another process or a cleaner may remove one at any time, so a
+ * failed load is not remembered. A later entry would name the removed pack too.
+ * A write therefore proves each pack it names against the store and writes a
+ * missing one again. One proof serves the writes of the next second, so a pack
+ * removed within that second can still cost one transform.
+ *
+ * Every edit of a module leaves a fact that no later result names. The process
+ * therefore releases a pack that none of the last 4,096 results used
+ * (samchon/ttsc#2675). The pack stays in the store: an entry that names it
+ * loads it again, and a result that needs one of its facts writes that fact
+ * into another pack. Only a transform writes, so the store grows by at most the
+ * facts of the entries it takes in at the same time.
+ *
+ * @evidence contracts/common.md#principled-implementation A pack is addressed by the digest of its facts and verified on load, and every entry is written after the packs it names.
+ * @evidence contracts/common.md#clear-and-simple-design One object maps between a result's facts and their stored positions; validation and store wrapping stay with their owners.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Unusable stored evidence has no fallback and yields no facts.
+ * @evidence contracts/common.md#meaningful-documentation The comment states the layout, the write order and what an unusable pack means.
+ * @evidence contracts/portability.md#os-neutral-implementation Facts are carried as JSON without reading their paths.
+ * @evidence contracts/performance.md#efficient-algorithms Writing encodes each fact of a result once, and reading resolves one array position per fact.
+ * @evidence contracts/performance.md#reuse-equivalent-work A fact is stored once per store and process unless its pack was removed or released. It is shared by reference between the results that name it, and writes within one second share the proof of a pack.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The process keeps the packs that the last 4,096 results used, with their facts and proofs. Clearing the store releases them all.
+ */
+export class TransformFactStore {
+  private readonly locations = new Map<string, IFactLocation>();
+
+  /** Kept packs by digest, the least recently used first. */
+  private readonly packs = new Map<string, IPack>();
+
+  /** Results written or read so far, the age of a pack's last use. */
+  private results = 0;
+  private open: IOpenPack | undefined;
+  private writing: Promise<unknown> = Promise.resolve();
+
+  public constructor(
+    /** Store that holds the entries and their packs. */
+    private readonly store: MetroCacheStore,
+
+    /** Monotonic clock in milliseconds that ages the proof of a pack. */
+    private readonly now: () => number = () => performance.now(),
+
+    /** Results after which a pack that none of them used is released. */
+    private readonly recent: number = RECENT_RESULTS,
+  ) {}
+
+  /**
+   * Store the facts of one result and return the evidence its entry carries.
+   *
+   * @evidence contracts/common.md#principled-implementation The returned references exist only after every named pack was written, and after a pack proven earlier was proven again.
+   * @evidence contracts/common.md#clear-and-simple-design Positions are grouped by the pack that holds them.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed pack write rejects instead of returning a reference to nothing.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the effect and the result.
+   * @evidence contracts/portability.md#os-neutral-implementation Only bytes are written.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the result's facts.
+   * @evidence contracts/performance.md#reuse-equivalent-work Known facts are referred to, and written only when the store lost their pack.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The class states what stays in memory.
+   */
+  public async write(evidence: TransformEvidence): Promise<StoredEvidence> {
+    const locations = evidence.inputs.map((input) => this.locate(input));
+    const digests = new Map(
+      await Promise.all(
+        [...new Set(locations.map(({ pack }) => pack))].map(
+          async (pack) => [pack, await pack.digest] as const,
+        ),
+      ),
+    );
+    for (const digest of digests.values()) this.use(digest);
+    this.release();
+    await Promise.all(
+      [...digests].map(([pack, digest]) => this.prove(pack, digest)),
+    );
+    const facts: Record<string, number[]> = {};
+    for (const { index, pack } of locations)
+      (facts[digests.get(pack)!] ??= []).push(index);
+    return { version: 2, environment: evidence.environment, facts };
+  }
+
+  /**
+   * Resolve the evidence of a stored entry, or `undefined` when the entry or a
+   * pack it names cannot be used.
+   *
+   * @evidence contracts/common.md#principled-implementation Every named position must exist in a verified pack.
+   * @evidence contracts/common.md#clear-and-simple-design The result has the shape the worker attached, so Metro can write it into another store.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts One unusable reference rejects the whole entry.
+   * @evidence contracts/common.md#meaningful-documentation The comment defines the undefined answer.
+   * @evidence contracts/portability.md#os-neutral-implementation Facts are not interpreted here.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the named positions.
+   * @evidence contracts/performance.md#reuse-equivalent-work Loaded packs serve every later entry.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The class states what stays in memory.
+   */
+  public async read(stored: unknown): Promise<TransformEvidence | undefined> {
+    if (!isStoredEvidence(stored)) return undefined;
+    const inputs: TransformEvidenceInput[] = [];
+    const packs = Object.entries(stored.facts).map(
+      async ([digest, indexes]) => [await this.pack(digest), indexes] as const,
+    );
+    this.release();
+    for (const [pack, indexes] of await Promise.all(packs)) {
+      if (pack === undefined || !Array.isArray(indexes)) return undefined;
+      for (const index of indexes) {
+        const fact = pack[index];
+        if (fact === undefined) return undefined;
+        inputs.push(fact);
+      }
+    }
+    return { version: 1, inputs, environment: stored.environment };
+  }
+
+  /**
+   * Forget every pack, because the store was cleared.
+   *
+   * @evidence contracts/common.md#principled-implementation A cleared store holds no pack an entry could refer to.
+   * @evidence contracts/common.md#clear-and-simple-design Both maps describe the store's contents and are emptied together.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Later results write their facts again.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the reason.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No path or process is involved.
+   * @evidence contracts/performance.md#efficient-algorithms Two maps are emptied.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Nothing remains to reuse.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Releases every kept fact.
+   */
+  public clear(): void {
+    this.locations.clear();
+    this.packs.clear();
+  }
+
+  /** Mark a kept pack as used by the current result, and tell which it is. */
+  private use(digest: string): IPack | undefined {
+    const pack = this.packs.get(digest);
+    if (pack === undefined) return undefined;
+    pack.used = this.results;
+    this.packs.delete(digest);
+    this.packs.set(digest, pack);
+    return pack;
+  }
+
+  /** Count one result and release the packs no recent result used. */
+  private release(): void {
+    ++this.results;
+    for (const [digest, pack] of this.packs) {
+      if (this.results - pack.used <= this.recent) return;
+      this.packs.delete(digest);
+      for (const text of pack.texts)
+        if (this.locations.get(text)?.pack === pack)
+          this.locations.delete(text);
+    }
+  }
+
+  /** Share one proof that the store holds a pack between nearby writes. */
+  private prove(pack: IPack, digest: string): Promise<void> {
+    const at = this.now();
+    if (pack.proof === undefined || at - pack.proof.at >= PROOF_MS) {
+      const held = this.restore(pack, digest).catch((error: unknown) => {
+        pack.proof = undefined;
+        throw error;
+      });
+      pack.proof = { at, held };
+    }
+    return pack.proof.held;
+  }
+
+  /** Write a pack again when the store no longer answers with it. */
+  private async restore(pack: IPack, digest: string): Promise<void> {
+    if ((await this.load(digest)) !== undefined) return;
+    await this.store.set(Buffer.from(digest, "hex"), {
+      [TRANSFORM_FACTS_KEY]: await pack.facts,
+    });
+  }
+
+  /** Where a fact is stored, after adding an unknown one to the open pack. */
+  private locate(input: TransformEvidenceInput): IFactLocation {
+    const text = JSON.stringify(input);
+    let location = this.locations.get(text);
+    if (location === undefined) {
+      const open = (this.open ??= this.openPack());
+      location = { index: open.pack.texts.push(text) - 1, pack: open.pack };
+      open.facts.push(input);
+      this.locations.set(text, location);
+    }
+    return location;
+  }
+
+  /** A pack that takes facts until the previous pack is written. */
+  private openPack(): IOpenPack {
+    const facts: TransformEvidenceInput[] = [];
+    const texts: string[] = [];
+    const written = this.writing.then(async () => {
+      this.open = undefined;
+      const digest = packDigest(texts);
+      try {
+        await this.store.set(Buffer.from(digest, "hex"), {
+          [TRANSFORM_FACTS_KEY]: facts,
+        });
+      } catch (error) {
+        for (const text of texts) this.locations.delete(text);
+        throw error;
+      }
+      pack.used = this.results;
+      pack.proof = { at: this.now(), held: Promise.resolve() };
+      // An equal pack that a read is loading holds an older place. If this
+      // result is refused for another pack, nothing else moves it from there,
+      // and the release would stop at it before the older packs behind it.
+      this.packs.delete(digest);
+      this.packs.set(digest, pack);
+      return digest;
+    });
+    const pack: IPack = {
+      digest: written,
+      facts: Promise.resolve(facts),
+      texts,
+      used: this.results,
+    };
+    this.writing = written.catch(() => undefined);
+    return { facts, pack };
+  }
+
+  /**
+   * The facts of a pack by its digest, loaded at most once while it can be
+   * used. A loaded pack also tells where its facts are stored.
+   */
+  private pack(digest: string): Promise<FactPack | undefined> {
+    const kept = this.use(digest);
+    if (kept !== undefined) return kept.facts;
+    const pack: IPack = {
+      digest: Promise.resolve(digest),
+      facts: this.load(digest).then((loaded) => {
+        // A pack cleared or released meanwhile answers this read alone.
+        if (this.packs.get(digest) !== pack) return loaded?.facts;
+        if (loaded === undefined) {
+          this.packs.delete(digest);
+          return undefined;
+        }
+        pack.texts = loaded.texts;
+        for (const [index, text] of loaded.texts.entries())
+          if (!this.locations.has(text))
+            this.locations.set(text, { index, pack });
+        return loaded.facts;
+      }),
+      texts: [],
+      used: this.results,
+    };
+    this.packs.set(digest, pack);
+    return pack.facts;
+  }
+
+  /** Read and verify one pack. */
+  private async load(
+    digest: string,
+  ): Promise<{ facts: FactPack; texts: string[] } | undefined> {
+    try {
+      const value = await this.store.get(Buffer.from(digest, "hex"));
+      if (!isRecord(value)) return undefined;
+      const facts = value[TRANSFORM_FACTS_KEY];
+      if (!Array.isArray(facts)) return undefined;
+      const texts = facts.map((fact) => JSON.stringify(fact));
+      return packDigest(texts) === digest ? { facts, texts } : undefined;
+    } catch {
+      // A store that cannot answer holds no usable pack.
+      return undefined;
+    }
+  }
+}
+
+/** Field of a stored pack that holds its facts. */
+const TRANSFORM_FACTS_KEY = "unstable_ttscMetroFacts";
+
+/** Evidence as an entry stores it: positions of its facts by pack digest. */
+interface StoredEvidence {
+  version: 2;
+  environment: Readonly<Record<string, string>>;
+  facts: Record<string, number[]>;
+}
+
+type FactPack = readonly TransformEvidenceInput[];
+
+interface IFactLocation {
+  index: number;
+  pack: IPack;
+}
+
+interface IPack {
+  /** Settled once the pack is written. */
+  digest: Promise<string>;
+  facts: Promise<FactPack | undefined>;
+
+  /** Encoded facts in their stored order, empty while the pack is loaded. */
+  texts: string[];
+
+  /** Number of the result that used the pack last. */
+  used: number;
+
+  /** Latest proof that the store holds the pack. */
+  proof?: IPackProof;
+}
+
+/**
+ * Results after which an unused pack is released. A release costs at most one
+ * load or one written fact, so it stays rare beside this many results.
+ */
+const RECENT_RESULTS = 4_096;
+
+/** How long one proof that the store holds a pack serves later writes. */
+const PROOF_MS = 1_000;
+
+interface IPackProof {
+  /** When the proof began. */
+  at: number;
+
+  /** Settles once the store holds the pack. */
+  held: Promise<void>;
+}
+
+interface IOpenPack {
+  facts: TransformEvidenceInput[];
+  pack: IPack;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Only an absent volatility marker permits reuse (samchon/ttsc#2184). */
+function isStoredEvidence(value: unknown): value is StoredEvidence {
+  return (
+    isRecord(value) &&
+    value.version === 2 &&
+    !("volatile" in value) &&
+    isRecord(value.environment) &&
+    isRecord(value.facts)
+  );
+}
+
+/** Digest of a pack's JSON text, from the texts of its facts. */
+function packDigest(texts: readonly string[]): string {
+  return createHash("sha256")
+    .update(`[${texts.join(",")}]`)
+    .digest("hex");
+}

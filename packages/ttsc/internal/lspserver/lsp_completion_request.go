@@ -3,7 +3,6 @@ package lspserver
 import (
   "encoding/json"
   "fmt"
-  "strings"
   "unicode/utf16"
 )
 
@@ -91,20 +90,25 @@ func (p *Proxy) completionItemsFor(env Envelope) pendingCompletionRequest {
   if len(env.Params) == 0 || json.Unmarshal(env.Params, &params) != nil {
     return pendingCompletionRequest{}
   }
+  linePrefix, ok := p.cachedLinePrefix(params.TextDocument.URI, lspPositionWire(params.Position))
+  if !ok {
+    return pendingCompletionRequest{}
+  }
+  if !anyCompletionHintCouldApply(hints, linePrefix) {
+    // Every hint is already refused on grounds the cursor's scope cannot
+    // rescue, so returning here skips cursorInJSDoc — which needs the whole
+    // text and scans it from byte zero, is the dominant cost of this request,
+    // and is pure waste on every keystroke that is not inside a trigger.
+    return pendingCompletionRequest{}
+  }
+  // The pump that edits the cached text also runs this handler, so the text is
+  // the one the prefix was taken from.
   text, ok := p.cachedDocumentText(params.TextDocument.URI)
   if !ok {
     return pendingCompletionRequest{}
   }
   offset, ok := offsetForPosition(text, params.Position.Line, params.Position.Character)
   if !ok {
-    return pendingCompletionRequest{}
-  }
-  linePrefix := linePrefixAt(text, offset)
-  if !anyCompletionHintCouldApply(hints, linePrefix) {
-    // Every hint is already refused on grounds the cursor's scope cannot
-    // rescue, so returning here skips cursorInJSDoc — which scans the document
-    // from byte zero, is the dominant cost of this request, and is pure waste
-    // on every keystroke that is not inside a trigger.
     return pendingCompletionRequest{}
   }
   items, filter := matchCompletionHints(
@@ -159,25 +163,6 @@ func utf16Length(text string) int {
 // and spends the position's UTF-16 budget as it goes.
 func offsetForPosition(text string, line int, character int) (int, bool) {
   return lspPositionToByteOffset(text, lspPositionWire{Line: line, Character: character})
-}
-
-// indexByteFrom returns the offset of the first target byte at or after from, or
-// -1, normalizing a negative start to zero and refusing starts at or past EOF.
-// The remaining substring search delegates to strings.IndexByte. This helper
-// is exercised directly by its unit; offsetForPosition currently delegates to
-// lspPositionToByteOffset instead, so this is not its active line scanner.
-func indexByteFrom(text string, from int, target byte) int {
-  if from < 0 {
-    from = 0
-  }
-  if from >= len(text) {
-    return -1
-  }
-  found := strings.IndexByte(text[from:], target)
-  if found < 0 {
-    return -1
-  }
-  return from + found
 }
 
 // mergeCompletionResponse appends the plugin's items to upstream's answer.

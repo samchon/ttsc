@@ -5,6 +5,7 @@ import { loadProjectPlugins } from "../../plugin/internal/load/loadProjectPlugin
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerContext } from "../../structures/ITtscCompilerContext";
 import { ResidentTransformProcess } from "./ResidentTransformProcess";
+import type { StartHostProcess } from "./StartHostProcess";
 import type { StartedResidentTransform } from "./StartedResidentTransform";
 import { NativePluginArguments } from "./build/NativePluginArguments";
 import { packagedLauncherPath } from "./packagedLauncherPath";
@@ -40,6 +41,8 @@ import { selectSharedHostPlugin } from "./sharedHost/selectSharedHostPlugin";
  * host rather than reusing a process built for the previous selection.
  *
  * @param context Project/plugin selection, environment and executable anchors.
+ * @param edges Stand-ins for the plugin load and the start of the host; the
+ *   real ones by default.
  * @returns A resident client and the project root passed to its native host.
  * @throws On synchronous setup failures or an unsupported plugin population.
  *   Asynchronous spawn, compilation and transport failures reach the client.
@@ -54,10 +57,14 @@ import { selectSharedHostPlugin } from "./sharedHost/selectSharedHostPlugin";
  */
 export function startResidentTransform(
   context: ITtscCompilerContext,
+  edges: {
+    plugins?: typeof loadProjectPlugins;
+    start?: StartHostProcess;
+  } = {},
 ): StartedResidentTransform {
   const cwd = path.resolve(context.cwd ?? process.cwd());
   const env = SidecarEnvironment.merge(process.env, context.env);
-  const loaded = loadProjectPlugins({
+  const loaded = (edges.plugins ?? loadProjectPlugins)({
     binary: resolveBinary({ env }) ?? "",
     cacheDir:
       context.cacheDir ??
@@ -91,23 +98,26 @@ export function startResidentTransform(
     cwd: project.root,
     env,
   }).binary;
-  const resident = new ResidentTransformProcess({
-    args: [
-      "serve",
-      `--tsconfig=${project.path}`,
-      `--plugins-json=${manifest.argv}`,
-      `--cwd=${project.root}`,
-    ],
-    binary: host.binary,
-    cwd: project.root,
-    env: residentEnv(
-      context,
-      project.root,
-      tsgoBinary,
-      manifest.linked,
-      loaded.identities,
-    ),
-  });
+  const resident = new ResidentTransformProcess(
+    {
+      args: [
+        "serve",
+        `--tsconfig=${project.path}`,
+        `--plugins-json=${manifest.argv}`,
+        `--cwd=${project.root}`,
+      ],
+      binary: host.binary,
+      cwd: project.root,
+      env: residentEnv(
+        context,
+        project.root,
+        tsgoBinary,
+        manifest.linked,
+        loaded.identities,
+      ),
+    },
+    edges.start,
+  );
   return { process: resident, projectRoot: project.root };
 }
 

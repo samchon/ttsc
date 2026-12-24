@@ -4,14 +4,20 @@ import path from "node:path";
 
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
- * Large native waves yield to host turns without dropping late conditions.
+ * Verifies large native waves yield to host turns without dropping conditions.
  *
- * The real final file changes under an alias-named event. During the first
- * yield a second event changes an already visited input, so a later wave must
- * recheck it. A separate observer is disposed in that yield and must emit no
- * late report, including when its retired poll callback is invoked.
+ * A wave that checked every input in one turn would block the host, and one
+ * that yields can lose what changes in between.
+ *
+ * 1. Change the last input under an alias-named event, and during the yield change
+ *    an input the wave already visited.
+ * 2. Require a host turn before the first report, and one report per wave.
+ * 3. Dispose another observer during its yield, call its retired poll callback,
+ *    and require no report.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual observer registrations and real changed bytes produce one callback per wave. A timer must run before the final condition reports, and an event during that timer must independently report its earlier condition; disposal cancels the unfinished wave.
  * @evidence contracts/testing.md#independent-expectations Authored first/last files and separate owner names define literal reload lists. A native timer's progress is observed independently of the observer, and no assertion depends on its chunk quota or elapsed speed.
@@ -19,21 +25,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit invokes createInputObserver over temporary native files through supported watch/poll capabilities. It creates no real native watcher, host, compiler or producer; finally awaits both disposals and joins its timer work.
  */
 export async function test_input_observer_yields_without_losing_conditions(): Promise<void> {
+  // More inputs than one turn checks, so the wave yields before the last one.
+  const names = Array.from({ length: 80 }, (_, i) => `input-${i}.ts`);
   const root = TestProject.createProject(
-    Object.fromEntries(
-      Array.from({ length: 200 }, (_, i) => [`input-${i}.ts`, "before"]),
-    ),
+    Object.fromEntries(names.map((name) => [name, "before"])),
   );
-  const files = Array.from({ length: 200 }, (_, i) =>
-    path.join(root, `input-${i}.ts`),
-  );
+  const files = names.map((name) => path.join(root, name));
   const reports: string[][] = [];
   let emit!: (event: string, file: string | null) => void;
   let yielded = false;
-  let finished!: () => void;
-  const done = new Promise<void>((resolve) => {
-    finished = resolve;
-  });
   const firstOwner = path.join(root, "first-owner");
   const lastOwner = path.join(root, "last-owner");
   const aliasOwner = path.join(root, "alias-owner");
@@ -52,7 +52,6 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
         "a host turn precedes the late condition's report",
       );
       reports.push([...reload]);
-      if (reports.length === 2) finished();
     },
     {
       caseSensitive: () => true,
@@ -63,7 +62,6 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
       },
     },
   );
-  let deadline: NodeJS.Timeout | undefined;
   try {
     observer.open(root, false);
     observer.replace(
@@ -96,19 +94,10 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
         resolve();
       }, 0),
     );
-    await Promise.race([
-      done,
-      new Promise<never>((_resolve, reject) => {
-        deadline = setTimeout(
-          () => reject(new Error("observer waves did not settle")),
-          3_000,
-        );
-      }),
-    ]);
+    await waitFor(() => reports.length === 2, "both waves report");
     await turn;
     assert.deepEqual(reports, [[lastOwner, aliasOwner], [firstOwner]]);
   } finally {
-    clearTimeout(deadline);
     await observer.dispose();
   }
 
@@ -148,7 +137,7 @@ export async function test_input_observer_yields_without_losing_conditions(): Pr
     );
     assert.ok(retiredPoll);
     retiredPoll();
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     assert.equal(
       disposedReports,
       0,

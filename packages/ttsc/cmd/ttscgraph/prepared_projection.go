@@ -1,7 +1,8 @@
 package main
 
 import (
-  "time"
+  "fmt"
+  "os"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
 )
@@ -15,47 +16,41 @@ type preparedDumpProjection struct {
 }
 
 // preparedShardProjection separates graph preparation from Git acquisition.
-// A fallback is another prepared graph, not a canned transaction: callers must
-// evaluate membership for that graph before completing it too.
+// The decision between a partial and a complete graph is made before either is
+// built, so one membership answer completes it. publish also takes whether the
+// receiver asked for a compact transaction.
 type preparedShardProjection struct {
   built   *graph.Graph
   change  *graphChange
-  publish func(map[string]bool) (*serveGraphSnapshot, *serveGraphStore, *preparedShardProjection, error)
+  publish func(ignored map[string]bool, compact bool) (*serveGraphSnapshot, *serveGraphStore, error)
 }
 
-// completeShardProjection applies already evaluated membership to an actual
-// prepared graph. Its returned continuation preserves partial/full fallback.
-func completeShardProjection(prepared *preparedShardProjection, ignored map[string]bool) (*serveGraphSnapshot, *serveGraphStore, *preparedShardProjection, error) {
-  return prepared.publish(ignored)
+// serveHost is what a resident server takes from outside its process: the Git
+// command that judges ignored sources, the variables that place its
+// configuration, and the name its snapshots carry. executable tells this build
+// from every other one; a host without it stores no answers.
+type serveHost struct {
+  git         graph.GitCommand
+  environment func(string) string
+  producer    graph.Producer
+  executable  string
 }
 
-// publishNativeShardProjection evaluates real Git membership for each exact
-// prepared graph, including a complete fallback that replaces a partial graph.
-// Synchronous Git acquisition joins its child before completing publication.
-func publishNativeShardProjection(prepared *preparedShardProjection, cwd string) (*serveGraphSnapshot, *serveGraphStore, error) {
-  for {
-    snapshot, store, fallback, err := completeShardProjection(prepared, graph.GitIgnoredFiles(cwd, prepared.built))
-    if err != nil || fallback == nil {
-      return snapshot, store, err
-    }
-    prepared = fallback
+func nativeServeHost() serveHost {
+  return serveHost{git: graph.RunGit, environment: os.Getenv, producer: serveProducer(), executable: executableIdentity(os.Executable())}
+}
+
+// executableIdentity tells the file of a build from the one that takes its
+// place, or is empty when it cannot. Package managers give every file of every
+// version one modification time, and two versions can have one size, so the
+// place on the disk and the time of its last change belong to it.
+func executableIdentity(path string, err error) string {
+  if err != nil {
+    return ""
   }
-}
-
-// serveSnapshotPublisher is the transport's declared publication port. The
-// resident compiler and request state remain real; only acquisition belongs to
-// the native adapter rather than the protocol/state operation.
-type serveSnapshotPublisher interface {
-  dump(*graphSession) (*graph.Dump, string, bool, error)
-  shards(*graphSession) (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error)
-}
-
-type nativeSnapshotPublisher struct{}
-
-func (nativeSnapshotPublisher) dump(session *graphSession) (*graph.Dump, string, bool, error) {
-  return session.Snapshot()
-}
-
-func (nativeSnapshotPublisher) shards(session *graphSession) (*serveGraphSnapshot, string, bool, time.Duration, time.Duration, error) {
-  return session.snapshotShardsWithTiming()
+  metadata := readDiskMetadata(path)
+  if metadata.status != diskFile {
+    return ""
+  }
+  return fmt.Sprintf("%s\x00%v", path, metadata)
 }

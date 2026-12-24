@@ -5,7 +5,7 @@ import (
   "io"
   "os"
   "testing"
-  "time"
+  "testing/synctest"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -24,50 +24,88 @@ func (in closingEditorInput) Close() error {
   return in.w.CloseWithError(os.ErrClosed)
 }
 
-// TestLSPServerEndsCleanlyWhenItsTeardownClosesTheEditorInput Verifies that RunLSPServer returns nil after shutdown and exit even when teardown closes input with os.ErrClosed.
+// TestLSPServerEndsCleanlyWhenItsTeardownClosesTheEditorInput Verifies that a
+// session ends without an error when the editor input ends with os.ErrClosed,
+// whichever side of the teardown ends first.
 //
-// Fifty sessions vary scheduling; success does not prove every teardown ordering occurred.
+// The upstream runner is held, so each order is forced rather than hoped for.
 //
-// 1. Provide the closed-file-error editor input and in-process shutdown/exit runner.
-// 2. Send shutdown then exit without closing editor input.
-// 3. Repeat fifty sessions and assert each server invocation returns nil.
+//  1. Send shutdown and exit, let the runner end first, and let the teardown
+//     close the editor input.
+//  2. Do it again with the editor input ending while the runner is held.
+//  3. End the editor input of a proxy alone, before its upstream ends.
+//  4. Require nil every time.
 //
-// @evidence contracts/testing.md#behavioral-verification RunLSPServer returns nil after shutdown and exit even when teardown closes input with os.ErrClosed.
+// @evidence contracts/testing.md#behavioral-verification RunLSPServer and Proxy.Run return nil after the editor input ends with os.ErrClosed.
 // @evidence contracts/testing.md#independent-expectations The custom reader reproduces closed-file input failure, which clean teardown must fold.
-// @evidence contracts/testing.md#distinguishing-cases Fifty sessions vary scheduling; success does not prove every teardown ordering occurred.
-// @evidence contracts/testing.md#execution-ownership An injected tsgoLikeUpstream runs in Go over pipes; no native LSP server starts. Go discovers TestLSPServerEndsCleanlyWhenItsTeardownClosesTheEditorInput under ./test/driver.
+// @evidence contracts/testing.md#distinguishing-cases The runner ends before the editor input and after it. The proxy alone shows its own fold, which the server's would hide.
+// @evidence contracts/testing.md#execution-ownership An injected runner around tsgoLikeUpstream runs in Go over pipes in a synctest bubble; no native LSP server starts. Go discovers TestLSPServerEndsCleanlyWhenItsTeardownClosesTheEditorInput under ./test/driver.
 func TestLSPServerEndsCleanlyWhenItsTeardownClosesTheEditorInput(t *testing.T) {
-  for session := 0; session < 50; session++ {
-    editorInR, editorInW := io.Pipe()
-    editorOutR, editorOutW := io.Pipe()
-    go func() { _, _ = io.Copy(io.Discard, editorOutR) }()
+  for _, order := range []struct {
+    name        string
+    editorFirst bool
+  }{
+    {"runner first", false},
+    {"editor input first", true},
+  } {
+    verify := func(t *testing.T) { verifyTeardownOrder(t, order.editorFirst) }
+    t.Run(order.name, func(t *testing.T) { synctest.Test(t, verify) })
+  }
+  t.Run("proxy alone", func(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) {
+      // The harness requires nil of Proxy.Run when the test ends.
+      h := newProxyHarness(t, nil)
+      _ = h.editorInW.CloseWithError(os.ErrClosed)
+      synctest.Wait()
+    })
+  })
+}
 
-    done := make(chan error, 1)
-    go func() {
-      done <- driver.RunLSPServer(context.Background(), driver.LSPServerOptions{
-        In:       closingEditorInput{r: editorInR, w: editorInW},
-        Out:      editorOutW,
-        Err:      io.Discard,
-        Cwd:      t.TempDir(),
-        Upstream: driver.LSPUpstream{Runner: tsgoLikeUpstream},
-      })
-    }()
-    for _, frame := range []string{
-      `{"jsonrpc":"2.0","id":1,"method":"shutdown"}`,
-      `{"jsonrpc":"2.0","method":"exit"}`,
-    } {
-      if err := driver.WriteFrame(editorInW, []byte(frame)); err != nil {
-        t.Fatal(err)
-      }
+func verifyTeardownOrder(t *testing.T, editorFirst bool) {
+  cwd := t.TempDir()
+  editorInR, editorInW := io.Pipe()
+  editorOutR, editorOutW := io.Pipe()
+  defer editorOutW.Close()
+  go func() { _, _ = io.Copy(io.Discard, editorOutR) }()
+
+  release := make(chan struct{})
+  runner := func(ctx context.Context, in io.Reader, out io.Writer, opts driver.LSPServerOptions) error {
+    err := tsgoLikeUpstream(ctx, in, out, opts)
+    <-release
+    return err
+  }
+  done := make(chan error, 1)
+  go func() {
+    done <- driver.RunLSPServer(context.Background(), driver.LSPServerOptions{
+      In:       closingEditorInput{r: editorInR, w: editorInW},
+      Out:      editorOutW,
+      Err:      io.Discard,
+      Cwd:      cwd,
+      Upstream: driver.LSPUpstream{Runner: runner},
+    })
+  }()
+  for _, frame := range []string{
+    `{"jsonrpc":"2.0","id":1,"method":"shutdown"}`,
+    `{"jsonrpc":"2.0","method":"exit"}`,
+  } {
+    if err := driver.WriteFrame(editorInW, []byte(frame)); err != nil {
+      t.Fatal(err)
     }
-    select {
-    case err := <-done:
-      if err != nil {
-        t.Fatalf("session %d: exit after shutdown must end cleanly, got %v", session, err)
-      }
-    case <-time.After(5 * time.Second):
-      t.Fatalf("session %d: RunLSPServer kept running after exit", session)
+  }
+  if editorFirst {
+    _ = editorInW.CloseWithError(os.ErrClosed)
+  }
+  synctest.Wait()
+  close(release)
+  synctest.Wait()
+  select {
+  case err := <-done:
+    if err != nil {
+      t.Fatalf("exit after shutdown must end cleanly, got %v", err)
     }
-    editorOutW.Close()
+  default:
+    // End the session, or the bubble cannot.
+    _ = editorInW.Close()
+    t.Fatal("RunLSPServer kept running after exit")
   }
 }

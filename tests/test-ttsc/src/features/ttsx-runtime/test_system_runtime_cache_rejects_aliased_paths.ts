@@ -2,29 +2,31 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 
 import { RuntimeTrash } from "../../../../../packages/ttsc/src/internal/RuntimeTrash";
 import { ProcessOwnedDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/ProcessOwnedDirectory";
 import { claimRuntimeProjectDirectory } from "../../../../../packages/ttsc/src/launcher/internal/runtime/claimRuntimeProjectDirectory";
-import { dependencyCacheRoot } from "../../../../../packages/ttsc/src/launcher/internal/runtime/dependencyCacheRoot";
+import { collectSystemRuntimeCaches } from "../../../../../packages/ttsc/src/launcher/internal/runtime/collectSystemRuntimeCaches";
 import {
   pinSystemRuntimeCachePath,
   systemRuntimeCachePath,
 } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeCachePath";
 import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/launcher/internal/runtime/systemRuntimeRunCanChange";
 import { withRuntimeDirectoryLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/withRuntimeDirectoryLock";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies the runtime fallback refuses aliases before creating a run or lock.
  *
  * 1. Select a missing cache under existing private temp without creating it.
- * 2. Redirect each cache and lock component to a visible source directory.
- * 3. Refuse project-owned and read-only cache children, then claim ordinary
- *    storage.
- * 4. Retire an abandoned run and preserve another that gained a project marker.
- * 5. Keep marked trash and its children while draining ordinary retired output.
- * 6. Keep a nested project inside a dead run and reclaim a proven emitted JSON.
+ * 2. Redirect each cache and lock component to a visible source directory. Refuse
+ *    project-owned and read-only cache children, then claim ordinary storage.
+ * 3. Retire an abandoned run and preserve another that gained a project marker.
+ *    Keep marked trash and its children while draining ordinary retired output.
+ *    Keep a nested project inside a dead run and reclaim a proven emitted
+ *    JSON.
+ * 4. Collect the caches of projects idle for a month, and none that was used, runs
+ *    or holds a project (samchon/ttsc#2862).
  *
  * @evidence contracts/testing.md#behavioral-verification Real fallback pinning rejects native aliases, including the run index. Each cache refuses deterministic children owned by a selected or marked project. The system run claim retires ordinary abandoned output. Native retirement and drain exercise project markers and payloads in trash at both the root and child level. A live claim preserves a nested project in an abandoned run and reclaims a run whose copied JSON has compiler output evidence. Non-root POSIX verifies native permission refusal.
  * @evidence contracts/testing.md#independent-expectations Literal sentinel bytes establish preservation and retirement. A native ESRCH query independently establishes the authored owner is dead before product classification.
@@ -75,7 +77,7 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
           );
         if (location.startsWith(`${fallback}.lock`))
           assert.throws(
-            () => withRuntimeDirectoryLock(fallback, assert.fail),
+            () => withRuntimeDirectoryLock(fallback, () => assert.fail()),
             /unsafe dependency lock directory/,
           );
         assert.deepEqual(fs.readdirSync(source), ["keep.ts"]);
@@ -221,9 +223,9 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       return canChange(directory);
     });
     try {
-      const deadline = Date.now() + 5000;
-      while (!markedRootChecked && Date.now() < deadline) await delay(10);
-      assert.equal(markedRootChecked, true);
+      await waitFor(() => markedRootChecked, "the drain asks for the root", {
+        turns: 300,
+      });
       assert.equal(fs.readFileSync(trashProject, "utf8"), "{}\n");
     } finally {
       stopMarkedDrain();
@@ -243,14 +245,11 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
       return canChange(directory);
     });
     try {
-      const deadline = Date.now() + 5000;
-      while (
-        (!markedChildChecked || fs.existsSync(ordinaryRetired)) &&
-        Date.now() < deadline
-      )
-        await delay(10);
-      assert.equal(markedChildChecked, true);
-      assert.equal(fs.existsSync(ordinaryRetired), false);
+      await waitFor(
+        () => markedChildChecked && !fs.existsSync(ordinaryRetired),
+        "the drain asks for the child and deletes the retired run",
+        { turns: 300 },
+      );
       assert.equal(fs.readFileSync(childMarker, "utf8"), "go 1.24.0\n");
       assert.equal(
         fs.readFileSync(childPayload, "utf8"),
@@ -259,57 +258,67 @@ export async function test_system_runtime_cache_rejects_aliased_paths(): Promise
     } finally {
       stopDrain();
     }
-    const dependencyParent = path.join(temporary, "ttsx-dep");
-    fs.mkdirSync(dependencyParent);
-    assert.equal(
-      dependencyCacheRoot.claimUnderTemporary(temporary, [dependencyParent]),
-      undefined,
-    );
-    const manifest = path.join(dependencyParent, "go.mod");
-    fs.writeFileSync(manifest, "module example.test/unrelated\n");
-    assert.equal(
-      dependencyCacheRoot.claimUnderTemporary(temporary, [source]),
-      undefined,
-    );
-    fs.unlinkSync(manifest);
-    fs.rmdirSync(dependencyParent);
-    fs.symlinkSync(source, dependencyParent, "junction");
-    try {
-      const alternateProcess =
-        dependencyCacheRoot.claimUnderTemporary(temporary, [source]) ??
-        dependencyCacheRoot.claimUnderTemporary(alternate, [source]);
-      assert.ok(alternateProcess);
-      assert.equal(
-        path.dirname(alternateProcess),
-        path.join(alternate, "ttsx-dep"),
-      );
-      assert.deepEqual(fs.readdirSync(source), ["keep.ts"]);
-    } finally {
-      if (process.platform === "win32") fs.rmdirSync(dependencyParent);
-      else fs.unlinkSync(dependencyParent);
+
+    // 4. A cache whose project no longer runs leaves with the daily pass.
+    const day = 24 * 60 * 60 * 1000;
+    const now = Date.now();
+    const own = pinSystemRuntimeCachePath(source, alternate, [source]);
+    assert.ok(own);
+    const caches = path.dirname(own);
+    const key = (digit: string): string => digit.repeat(16);
+    const age = (name: string): void => {
+      const old = new Date(now - 31 * day);
+      fs.utimesSync(path.join(caches, name), old, old);
+    };
+    for (const digit of ["a", "b", "c", "d"]) {
+      const run = path.join(caches, key(digit), "project", "run");
+      fs.mkdirSync(run, { recursive: true });
+      const owner = digit === "c" ? process.ppid : absentPid;
+      ProcessOwnedDirectory.admit(run, owner);
+      if (digit === "d") fs.writeFileSync(path.join(run, "go.work"), "go 1.24");
     }
-    fs.mkdirSync(dependencyParent);
-    if (exercisesPermission) {
-      fs.chmodSync(dependencyParent, 0o500);
-      try {
-        assert.throws(
-          () => dependencyCacheRoot.claimUnderTemporary(temporary, [source]),
-          permissionDenied,
-        );
-        assert.deepEqual(fs.readdirSync(dependencyParent), []);
-      } finally {
-        fs.chmodSync(dependencyParent, 0o700);
-      }
-    }
-    const processDirectory = dependencyCacheRoot.claimUnderTemporary(
-      temporary,
-      [source],
+    // One is a project itself, and a link stands where another one was.
+    fs.mkdirSync(path.join(caches, key("1")));
+    fs.writeFileSync(path.join(caches, key("1"), "go.work"), "go 1.24");
+    fs.symlinkSync(source, path.join(caches, key("2")), "junction");
+    for (const digit of ["1", "2", "a", "b", "c", "d", "e", "f"])
+      fs.mkdirSync(path.join(caches, `${key(digit)}.lock`));
+    fs.mkdirSync(path.join(caches, "unrelated"));
+    age("unrelated");
+    // A pass that was killed while it wrote its marker.
+    fs.writeFileSync(path.join(caches, "..gc-last-run.1-0.tmp"), "1");
+    age("..gc-last-run.1-0.tmp");
+    for (const digit of ["1", "2", "a", "c", "d", "e"])
+      age(`${key(digit)}.lock`);
+    const left = (): string[] =>
+      fs
+        .readdirSync(caches)
+        .filter((name) => !name.startsWith(path.basename(own)))
+        .sort();
+    const keptAfter = (...digits: string[]): string[] =>
+      [
+        ".gc-last-run",
+        "unrelated",
+        ...["1", "2", ...digits].map(key),
+        ...["1", "2", "a", "b", "c", "d", "f"].map(
+          (digit) => `${key(digit)}.lock`,
+        ),
+      ].sort();
+    collectSystemRuntimeCaches(own, [source], now);
+    // Recently locked, in use, and holding a project. The retired cache keeps
+    // its lock, which was just taken, and one that something else replaced
+    // keeps an idle one.
+    assert.deepEqual(left(), keptAfter("b", "c", "d"));
+    const [moved] = fs.readdirSync(path.join(own, RuntimeTrash.DIRNAME));
+    assert.deepEqual(
+      fs.readdirSync(path.join(own, RuntimeTrash.DIRNAME, moved!)),
+      ["project"],
     );
-    assert.ok(processDirectory);
-    assert.equal(path.dirname(processDirectory), dependencyParent);
-    assert.deepEqual(fs.readdirSync(processDirectory), [
-      `owner-${process.pid}.json`,
-    ]);
+    age(`${key("b")}.lock`);
+    collectSystemRuntimeCaches(own, [source], now + day / 2);
+    assert.deepEqual(left(), keptAfter("b", "c", "d"), "one pass a day");
+    collectSystemRuntimeCaches(own, [source], now + day);
+    assert.deepEqual(left(), keptAfter("c", "d"));
   } finally {
     fs.rmSync(root, { recursive: true });
   }

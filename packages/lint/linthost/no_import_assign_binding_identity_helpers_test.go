@@ -1,7 +1,6 @@
 package linthost
 
 import (
-  "path/filepath"
   "sort"
   "strings"
   "testing"
@@ -18,24 +17,28 @@ type noImportAssignExpectedFinding struct {
 
 func runNoImportAssignProject(t *testing.T, source string) []*Finding {
   t.Helper()
-  root := seedLintProjectFile(t, "main.ts", source)
-  writeFile(t, filepath.Join(root, "src", "dep.ts"), `
+  root := memoryProjectRoot(t)
+  files := map[string]string{
+    "tsconfig.json": lintProjectConfig(t, "main.ts"),
+    "src/main.ts":   source,
+    "src/dep.ts": `
 const defaultValue = { member: { deep: 0 } };
 export default defaultValue;
 export let value = 0;
 export let same = 0;
 export interface Model { member: number }
 export const member = { deep: 0 };
-`)
-  writeFile(t, filepath.Join(root, "src", "dep2.ts"), "export let same = 0;\n")
-  writeFile(t, filepath.Join(root, "src", "dep-default.ts"), "export default interface DefaultModel { member: number }\n")
+`,
+    "src/dep2.ts":        "export let same = 0;\n",
+    "src/dep-default.ts": "export default interface DefaultModel { member: number }\n",
+  }
 
   engine := NewEngine(RuleConfig{"no-import-assign": SeverityError})
   if !engine.NeedsTypeChecker() {
     t.Fatal("no-import-assign did not request the checker required for binding identity")
   }
   engine.SetCurrentDirectory(root)
-  program, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  program, diagnostics, err := loadMemoryProgram(t, root, files, loadProgramOptions{
     forceNoEmit:      true,
     needsRuleChecker: true,
   })

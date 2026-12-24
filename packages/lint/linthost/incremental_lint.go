@@ -189,7 +189,9 @@ func (g *residentProgramGraph) update(next programGeneration) affectedFileSet {
       declarationDetails(edit.file, withComments) == declarationDetails(node.file, withComments) {
       continue
     }
-    if edit.global || node.global {
+    // What the old file declared for every file has left with it. A new such
+    // declaration is found below, where the moved file is reached.
+    if edit.global {
       return allFilesAffected()
     }
     change.moved[node] = struct{}{}

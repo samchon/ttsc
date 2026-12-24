@@ -23,7 +23,7 @@ func TestResidentImportChangeResolvesNoKnownPath(t *testing.T) {
   main := filepath.Join(root, "src", "a.ts")
   writeFile(t, main, "export const a = 1;\n")
   writeFile(t, filepath.Join(root, "src", "b.ts"), "export const b = 1;\n")
-  p, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true})
+  p, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true})
   if err != nil || len(diagnostics) != 0 || p == nil {
     t.Fatalf("load: %v, diagnostics: %v", err, diagnostics)
   }

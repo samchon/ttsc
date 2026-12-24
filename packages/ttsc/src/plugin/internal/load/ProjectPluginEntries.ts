@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import path from "node:path";
 
+import type { ParsedTexts } from "../../../internal/ParsedTexts";
 import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectPluginConfig";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { PluginPackageResolution } from "./PluginPackageResolution";
@@ -94,6 +95,14 @@ export namespace ProjectPluginEntries {
     readonly projectManifest?: PluginPackageResolution.PackageManifest;
     /** Resolved project `package.json` path, or undefined when absent. */
     readonly projectPackageJson?: string;
+    /** The files the load reads once. */
+    readonly texts?: ParsedTexts;
+    /**
+     * Looks a specifier up from its base directory; defaults to
+     * `PluginPackageResolution.resolvePluginRequest`. A load supplies the
+     * lookup it also evaluates by, so discovery adds none.
+     */
+    readonly resolveRequest?: typeof PluginPackageResolution.resolvePluginRequest;
     /**
      * Optional resolver override for counting/testing; defaults to
      * `PluginPackageResolution.resolveDependencyPackageJson`.
@@ -118,6 +127,8 @@ export namespace ProjectPluginEntries {
    * The project's plugin entries in declaration order: `entries` when a caller
    * passed an explicit list, otherwise the tsconfig's `compilerOptions.plugins`
    * followed by the plugins its direct dependencies publish automatically.
+   * Language service plugins of the tsconfig are left out. An explicit list is
+   * written for ttsc, so each of its entries is kept.
    *
    * @evidence contracts/common.md#principled-implementation Explicit array selection bypasses automatic discovery; inherited relative entries use their declaring directories, while bare entries and automatic dependency lookup use the consuming project's package authority.
    * @evidence contracts/common.md#clear-and-simple-design One ordered entry operation delegates package lookup and contains the invocation's deduplication state, leaving descriptor evaluation to the loader.
@@ -125,7 +136,7 @@ export namespace ProjectPluginEntries {
    * @evidence contracts/common.md#meaningful-documentation Native JSDoc states explicit versus discovered ordering; private code comments explain inherited-base choice and invalid-marker diagnostics, with separate tags following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Shared relative detection and native dirname/shared resolver preserve OS-neutral consumer/declarer bases, including Windows relative config spelling.
    * @evidence contracts/performance.md#efficient-algorithms Explicit lists map directly; otherwise configured entries are mapped before a separate index pass. Automatic discovery includes native manifest/ancestor queries, dependency-name enumeration, selected target resolution and marker record copies. Set membership avoids duplicate cross products, while full name/path/manifest bytes and native query work remain part of cost.
-   * @evidence contracts/performance.md#reuse-equivalent-work Invocation-local transform identity indexes are reused across every automatic entry, and optional load-local bracketed discovery readings from collectProjectHostInputs avoid re-resolving every direct dependency's package.json within the same load. Nothing is retained across calls.
+   * @evidence contracts/performance.md#reuse-equivalent-work Invocation-local transform identity indexes are reused across every automatic entry, and optional load-local bracketed discovery readings from collectProjectHostInputs avoid re-resolving every direct dependency's package.json within the same load, reading it again and looking a specifier up twice. Nothing is retained across calls.
    *
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The output and Set indexes are invocation-owned and acquire no persistent resource or collection.
    */
@@ -142,7 +153,9 @@ export namespace ProjectPluginEntries {
         config,
       }));
     }
-    const configured = project.compilerOptions.plugins.map((config, index) => {
+    const configured: ProjectPluginEntry[] = [];
+    for (const [index, config] of project.compilerOptions.plugins.entries()) {
+      if (isLanguageServicePlugin(config)) continue;
       // A bare package specifier resolves from the consumer's dependencies,
       // not from the tsconfig that declared
       // it: an `extends`ed base config (a shared `tests/config/tsconfig.json`)
@@ -156,12 +169,27 @@ export namespace ProjectPluginEntries {
         declaringDir !== undefined
           ? declaringDir
           : consumerDir;
-      return { baseDir, config };
-    });
+      configured.push({ baseDir, config });
+    }
     return [
       ...configured,
       ...discoverPackagePluginEntries(consumerDir, configured, discovery),
     ];
+  }
+
+  /**
+   * Whether a tsconfig entry is for TypeScript's language service, which shares
+   * `compilerOptions.plugins` with ttsc and selects its plugins by `name`, as
+   * `{ "name": "next" }` does (samchon/ttsc#2871). An entry that states a
+   * `transform` is ttsc's whatever its value, and one with neither key is
+   * nobody's: both stay, so that the loader reports a malformed one.
+   */
+  function isLanguageServicePlugin(config: ITtscProjectPluginConfig): boolean {
+    return (
+      !Object.prototype.hasOwnProperty.call(config, "transform") &&
+      typeof config.name === "string" &&
+      config.name.length !== 0
+    );
   }
 
   function discoverPackagePluginEntries(
@@ -198,7 +226,12 @@ export namespace ProjectPluginEntries {
             path.join(projectRoot, "package.json"),
           )),
         ));
-    const configuredTransforms = createConfiguredTransformSet(configured);
+    const resolveRequest =
+      discovery?.resolveRequest ?? PluginPackageResolution.resolvePluginRequest;
+    const configuredTransforms = createConfiguredTransformSet(
+      configured,
+      resolveRequest,
+    );
     const out: ProjectPluginEntry[] = [];
     for (const name of PluginPackageResolution.directDependencyNames(
       projectManifest,
@@ -211,7 +244,10 @@ export namespace ProjectPluginEntries {
       if (packageJson === undefined) {
         continue;
       }
-      const manifest = PluginPackageResolution.readPackageManifest(packageJson);
+      const manifest = PluginPackageResolution.readPackageManifest(
+        packageJson,
+        discovery?.texts,
+      );
       const config = readPackagePluginConfig(name, manifest);
       if (config === undefined || config.enabled === false) {
         continue;
@@ -224,10 +260,7 @@ export namespace ProjectPluginEntries {
       const baseDir = isRelativePluginSpecifier(transform)
         ? packageRoot
         : projectPackageRoot;
-      const resolved = PluginPackageResolution.resolvePluginRequest(
-        transform,
-        baseDir,
-      );
+      const resolved = resolveRequest(transform, baseDir);
       if (hasConfiguredTransform(configuredTransforms, transform, resolved)) {
         continue;
       }
@@ -247,6 +280,7 @@ export namespace ProjectPluginEntries {
 
   function createConfiguredTransformSet(
     entries: readonly ProjectPluginEntry[],
+    resolveRequest: typeof PluginPackageResolution.resolvePluginRequest,
   ): ConfiguredTransformSet {
     const raw = new Set<string>();
     const resolved = new Set<string>();
@@ -259,12 +293,7 @@ export namespace ProjectPluginEntries {
         raw.add(transform);
       }
       try {
-        resolved.add(
-          PluginPackageResolution.resolvePluginRequest(
-            transform,
-            entry.baseDir,
-          ),
-        );
+        resolved.add(resolveRequest(transform, entry.baseDir));
       } catch {
         // Keep the normal plugin loading error path for invalid explicit entries.
       }

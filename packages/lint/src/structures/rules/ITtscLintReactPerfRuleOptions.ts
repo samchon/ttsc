@@ -17,8 +17,8 @@ export interface ITtscLintReactPerfRuleOptions {
    * Controls which intrinsic JSX element props are ignored.
    *
    * `"all"` ignores every prop on lowercase / native elements such as `div`. An
-   * array ignores only those prop names on native elements, for example
-   * `["style"]`. Custom components are still checked.
+   * array ignores only those prop names on native elements in any letter case,
+   * for example `["style"]`. Custom components are still checked.
    *
    * @default [ ] (native props are checked)
    */

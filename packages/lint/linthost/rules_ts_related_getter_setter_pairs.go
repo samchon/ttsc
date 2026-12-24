@@ -16,11 +16,9 @@
 //
 // The rule visits each `KindGetAccessor`. For every getter that
 // carries a return-type annotation and lives inside a class
-// declaration / expression, it locates the matching `set` accessor by
-// name (using the same `classMembers` + `classMemberName` helpers as
-// `class-literal-property-style`) and compares the annotated types
-// bidirectionally — both sides must describe the same set of values
-// for the accessor pair to round-trip safely.
+// declaration / expression, it locates the matching `set` accessor by its
+// key and compares the annotated types bidirectionally — both sides must
+// describe the same set of values for the accessor pair to round-trip safely.
 package linthost
 
 import (
@@ -50,11 +48,11 @@ func (relatedGetterSetterPairs) Check(ctx *Context, node *shimast.Node) {
     // No annotated return type — nothing to compare against.
     return
   }
-  name := classMemberName(node)
-  if name == "" {
+  name, known := staticPropertyName(node.Name())
+  if !known {
     return
   }
-  setter := findClassSetterFor(parent, name)
+  setter := findClassSetterFor(parent, name, hasModifier(node, shimast.KindStaticKeyword))
   if setter == nil {
     return
   }
@@ -79,13 +77,14 @@ func (relatedGetterSetterPairs) Check(ctx *Context, node *shimast.Node) {
 }
 
 // findClassSetterFor returns the `set` accessor declared on `class`
-// whose name matches `name`, or nil when no such setter exists.
-func findClassSetterFor(class *shimast.Node, name string) *shimast.Node {
+// whose name matches `name`, or nil when no such setter exists. A static
+// accessor and one of the instances are two fields.
+func findClassSetterFor(class *shimast.Node, name string, static bool) *shimast.Node {
   for _, member := range classMembers(class) {
     if member == nil || member.Kind != shimast.KindSetAccessor {
       continue
     }
-    if classMemberName(member) == name {
+    if namesKey(member.Name(), name) && hasModifier(member, shimast.KindStaticKeyword) == static {
       return member
     }
   }

@@ -139,10 +139,13 @@ export async function transformProject(props: {
   retainNotifications: boolean;
 
   /**
-   * The pooled host session's shared compile store, when the cache shares its
-   * compiles (samchon/ttsc#1390).
+   * The shared compile store, when the cache shares its compiles
+   * (samchon/ttsc#1390, samchon/ttsc#2666).
    */
   session?: string;
+
+  /** Whether the compile is answered before its publication is written. */
+  publishInBackground?: boolean;
 
   /** Whether a pre-compile membership tracker should witness the capture window. */
   trackProjectMembership: boolean;
@@ -164,10 +167,13 @@ export async function transformProject(props: {
   useCaseSensitiveFileNames?: boolean;
 
   /**
-   * The project's last accepted generation and the lease owner of a persistent
-   * cache; only the first attempt certifies the changes since it.
+   * The project's last accepted generation; only the first attempt certifies
+   * the changes since it.
    */
-  predecessor?: { cached: TtscCachedProjectTransform; lease?: object };
+  predecessor?: TtscCachedProjectTransform;
+
+  /** The owner that leases the resident host, for a session that goes on. */
+  lease?: object;
 }): Promise<TtscCachedProjectTransform> {
   const attemptTrace = traceInvocation();
   const attempts: TtscGenerationProofFailures[] = [];
@@ -182,7 +188,7 @@ export async function transformProject(props: {
       predecessor:
         props.predecessor === undefined
           ? undefined
-          : { ...props.predecessor, certify: attempt === 0 },
+          : { cached: props.predecessor, certify: attempt === 0 },
       compilerMembership,
       rejected,
       useCaseSensitiveFileNames,

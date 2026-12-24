@@ -13,7 +13,7 @@ import (
 // classified as external; the same unknown path without that classification
 // retains the conservative full-reload behavior.
 //
-//  1. Warm one checker-bearing Program and apply a declared external change.
+//  1. Warm one Program and apply a declared external change.
 //  2. Reacquire and assert the exact Program remains resident.
 //  3. Apply an undeclared unknown change and assert the cache is discarded.
 //
@@ -22,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The same unknown path docs/spec.md is applied twice: first with an external classification, which must leave the exact warm Program returned by the next acquisition, then without one, which must empty the cache. The classification is therefore the only variable between retention and discard; tracked TypeScript source changes are owned by other resident tests.
 // @evidence contracts/testing.md#execution-ownership Calls residentProgramCache.acquire, applyChanges and invalidate directly on one temporary project; Programs are loaded in process and no daemon is started.
 func TestResidentCacheRetainsProgramForDeclaredExternalChange(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "export const value = 1;\n")
   opts := &lspCommandOptions{
     cwd:      root,
@@ -30,7 +31,7 @@ func TestResidentCacheRetainsProgramForDeclaredExternalChange(t *testing.T) {
   cache := newResidentProgramCache()
   defer cache.invalidate()
 
-  warm, diags, _, err := cache.acquire(opts, true)
+  warm, diags, _, err := cache.acquire(opts)
   if err != nil || warm == nil || len(diags) > 0 {
     t.Fatalf(
       "warm acquire failed: err=%v prog=%v diags=%d",
@@ -46,7 +47,7 @@ func TestResidentCacheRetainsProgramForDeclaredExternalChange(t *testing.T) {
       canonicalProjectPath("", realProjectPath(external)): {},
     },
   )
-  retained, _, _, err := cache.acquire(opts, true)
+  retained, _, _, err := cache.acquire(opts)
   if err != nil {
     t.Fatal(err)
   }

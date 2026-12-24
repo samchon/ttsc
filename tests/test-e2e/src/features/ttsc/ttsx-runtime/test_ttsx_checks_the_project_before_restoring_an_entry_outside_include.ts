@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
+
 /**
  * Verifies an entry outside the project's `include` is restored from its own
  * stored build only after the whole project passed its check, as an uncached
@@ -48,7 +50,7 @@ export function test_ttsx_checks_the_project_before_restoring_an_entry_outside_i
   const library = (value: string): string =>
     `export const value: string = ${JSON.stringify(value)};\n`;
   const other = `export const other: number = 1;\n`;
-  const root = TestProject.createProject({
+  const root = ProjectFixtures.create({
     "package.json": JSON.stringify({ name: "outside-entry", private: true }),
     "tsconfig.json": config(["src"]),
     "src/lib.ts": library("v1"),

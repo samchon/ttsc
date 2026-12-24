@@ -6,10 +6,10 @@
 //
 // Conservative baseline: only the syntactically adjacent
 // ExpressionStatement / ExpressionStatement pair is inspected, and only
-// when both left-hand sides are bare identifiers with the same name. A
-// real dead-store analysis would track reads across branches and inside
-// the right-hand expression; the simpler textual match catches the
-// common copy-paste case without needing full control-flow.
+// when both left-hand sides are bare identifiers with the same name. A right
+// side that calls or waits counts as a read unless the variable stays inside the
+// function. A real dead-store analysis would track reads across branches; the
+// adjacent pair catches the common copy-paste case without control flow.
 package linthost
 
 import (
@@ -20,17 +20,16 @@ type noUselessAssignment struct{}
 
 func (noUselessAssignment) Name() string { return "no-useless-assignment" }
 func (noUselessAssignment) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindBlock}
+  return []shimast.Kind{
+    shimast.KindSourceFile,
+    shimast.KindBlock,
+    shimast.KindModuleBlock,
+    shimast.KindCaseClause,
+    shimast.KindDefaultClause,
+  }
 }
 func (noUselessAssignment) Check(ctx *Context, node *shimast.Node) {
-  block := node.AsBlock()
-  if block == nil || block.Statements == nil {
-    return
-  }
-  stmts := block.Statements.Nodes
-  if len(stmts) < 2 {
-    return
-  }
+  stmts := node.Statements()
   for i := 0; i+1 < len(stmts); i++ {
     firstName, firstAssign := plainAssignmentTarget(stmts[i])
     if firstName == "" {
@@ -42,7 +41,7 @@ func (noUselessAssignment) Check(ctx *Context, node *shimast.Node) {
     }
     // If the second statement's RHS reads the first target, the
     // first write is load-bearing — skip.
-    if assignmentRhsReadsIdent(stmts[i+1], firstName) {
+    if assignmentRhsReadsIdent(stmts[i+1], firstName) || otherCodeMayRead(stmts[i+1], firstName) {
       continue
     }
     ctx.Report(firstAssign, "Assignment to `"+firstName+"` is immediately overwritten without being read.")
@@ -102,7 +101,7 @@ func assignmentRhsReadsIdent(stmt *shimast.Node, name string) bool {
     if found || n == nil {
       return
     }
-    if n.Kind == shimast.KindIdentifier && identifierText(n) == name {
+    if identifierText(n) == name && isValueReferenceIdentifier(n) {
       found = true
       return
     }
@@ -113,6 +112,55 @@ func assignmentRhsReadsIdent(stmt *shimast.Node, name string) bool {
   }
   walk(bin.Right)
   return found
+}
+
+// otherCodeMayRead reports whether evaluating the second assignment can run code
+// that reads the first value. Its right side may call or wait. Then the value is
+// free only when the variable belongs to the same function, no nested function
+// names it, and no `try` around the pair can read it after a throw.
+func otherCodeMayRead(stmt *shimast.Node, name string) bool {
+  runs := false
+  walkFunctionBody(stmt, func(node *shimast.Node) {
+    switch node.Kind {
+    case shimast.KindCallExpression,
+      shimast.KindNewExpression,
+      shimast.KindTaggedTemplateExpression,
+      shimast.KindAwaitExpression,
+      shimast.KindYieldExpression:
+      runs = true
+    }
+  })
+  if !runs {
+    return false
+  }
+  function := stmt.Parent
+  for ; function != nil && !isFunctionLikeKind(function); function = function.Parent {
+    if function.Kind == shimast.KindTryStatement {
+      return true
+    }
+  }
+  if function == nil {
+    return true
+  }
+  local, captured := false, false
+  walkDescendants(function, func(node *shimast.Node) {
+    if captured || identifierText(node) != name || !isValueReferenceIdentifier(node) {
+      return
+    }
+    owner := node.Parent
+    for owner != nil && !isFunctionLikeKind(owner) {
+      owner = owner.Parent
+    }
+    if owner != function {
+      captured = true
+      return
+    }
+    switch node.Parent.Kind {
+    case shimast.KindVariableDeclaration, shimast.KindParameter, shimast.KindBindingElement:
+      local = local || node.Parent.Name() == node
+    }
+  })
+  return captured || !local
 }
 
 func init() {

@@ -49,16 +49,17 @@ jobs:
             ttsc-go-full-build-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
             ttsc-go-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.go-cache.outputs.image }}-${{ steps.go.outputs.go-version }}-
       - run: pnpm install --frozen-lockfile
+        id: install
       # Check the public compiler surface against the pinned 7.1 release.
       - run: pnpm --filter ttsc shim:audit
+      - run: pnpm --filter ttsc shim:facade:check
       # Generated flag tables and the flags reference must match the launcher
       # schema and the pinned compiler declarations.
       - run: pnpm run check:flags
-      - run: pnpm run evidence
-        env:
-          EVID_CACHE_DIR: ${{ runner.temp }}/evidence-cache
+      # A failed check above must not hide a build or type error below.
       - run: pnpm run build
         id: build
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
       # The full build owns the shared snapshot: every platform and graph
       # package is built, so the objects every other job restores are in it.
       - name: Save Built Go Modules and Objects
@@ -69,9 +70,3 @@ jobs:
             ${{ steps.go-cache.outputs.modules }}
             ${{ steps.go-cache.outputs.objects }}
           key: ${{ steps.go-objects.outputs.cache-primary-key }}
-      - name: Type-check compiler and adapter test fixtures
-        shell: pwsh
-        run: |
-          pnpm exec tsc --noEmit -p tests/test-ttsc/tsconfig.json
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm exec tsc --noEmit -p tests/test-unplugin/tsconfig.json

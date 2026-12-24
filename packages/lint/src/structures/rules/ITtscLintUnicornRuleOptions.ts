@@ -480,6 +480,41 @@ export interface ITtscLintUnicornNoUnnecessaryPolyfillsRuleOptions {
 }
 
 /**
+ * Options for `unicorn/no-array-reduce`.
+ *
+ * @evidence contracts/common.md#principled-implementation The boolean decides whether a reducer that only returns one operation is reported.
+ * @evidence contracts/common.md#clear-and-simple-design One optional flag exposes the one exemption that the upstream rule offers.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The syntax of the callback decides the exemption rather than a list of known reducers.
+ * @evidence contracts/common.md#meaningful-documentation The member shows an exempt callback and names its default.
+ */
+export interface ITtscLintUnicornNoArrayReduceRuleOptions {
+  /**
+   * Accept a callback that only returns one operation, such as `(a, b) => a +
+   * b`.
+   *
+   * @default true
+   */
+  allowSimpleOperations?: boolean;
+}
+
+/**
+ * Options for `unicorn/no-null`.
+ *
+ * @evidence contracts/common.md#principled-implementation The boolean decides whether strict comparisons with null join the check.
+ * @evidence contracts/common.md#clear-and-simple-design One optional flag exposes the one exemption that the upstream rule offers.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The comparison operator decides the exemption rather than the compared expression.
+ * @evidence contracts/common.md#meaningful-documentation The member names both operators and its default.
+ */
+export interface ITtscLintUnicornNoNullRuleOptions {
+  /**
+   * Also report `null` in `===` and `!==` comparisons.
+   *
+   * @default false
+   */
+  checkStrictEquality?: boolean;
+}
+
+/**
  * Options for `unicorn/no-typeof-undefined`.
  *
  * @evidence contracts/common.md#principled-implementation The boolean determines whether unresolved identifiers and bindings declared outside the linted file join the typeof-undefined comparison check.

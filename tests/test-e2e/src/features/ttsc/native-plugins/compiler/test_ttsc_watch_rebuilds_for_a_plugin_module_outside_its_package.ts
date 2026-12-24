@@ -108,7 +108,7 @@ export const test_ttsc_watch_rebuilds_for_a_plugin_module_outside_its_package =
         const metadata = await observe();
         assert.match(
           metadata,
-          /reading go\.mod for plugin "go-source-plugin" failed/,
+          /setting the Go workspace version for plugin "go-source-plugin" failed/,
         );
         assert.match(metadata, /ttsc-invalid-go-option/);
         assert.match(metadata, /\[ttsc\] watch build failed/);

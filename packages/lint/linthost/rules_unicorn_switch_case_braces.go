@@ -5,10 +5,9 @@
 // scopes declarations and visually delimits clause bodies.
 //
 // AST-only: visit each `CaseClause` and `DefaultClause` and report when
-// the clause's statements list is anything other than exactly one
+// the clause has statements and they are anything other than exactly one
 // `Block`. Empty fall-through clauses (`case "a":` with no statements)
-// also fire — the rule's "always" mode wants the brace pair even when
-// the body is empty.
+// have no body to wrap and do not fire.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/switch-case-braces.md
 package linthost
 

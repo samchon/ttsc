@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule over src/spec/rates.ts (`alpha = 1,` then a documented `beta = 2;`) and a claim file citing only alpha through a TypeScript reference with symbol property; assertReported requires exactly one diagnostic, containing `'beta' at src/spec/rates.ts:3`.
  * @evidence contracts/testing.md#independent-expectations Line 3 is where `beta = 2;` sits in the authored fixture, so the expected location is read off the source text rather than from unit.Line; the diagnostic message is the surface an author acts on.
  * @evidence contracts/testing.md#distinguishing-cases The cited alpha declarator starts at line 1 and the uncited beta at line 3 of the same statement, so a diagnostic carrying the statement's first line would fail; the exactly-one check also shows alpha is not reported. Other declaration forms are not covered here.
- * @evidence contracts/testing.md#execution-ownership TestADiagnosticNamesTheDeclaratorsOwnLine is a Go unit entry in the native test process; runIndexRule writes the fixture to a temp directory, parses it and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestADiagnosticNamesTheDeclaratorsOwnLine is a Go unit entry in the native test process; runIndexRule holds the fixture in memory, parses it and calls the graph rule directly, with no consumer install or product host.
  */
 func TestADiagnosticNamesTheDeclaratorsOwnLine(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

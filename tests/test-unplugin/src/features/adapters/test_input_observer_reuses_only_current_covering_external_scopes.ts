@@ -36,8 +36,13 @@ export async function test_input_observer_reuses_only_current_covering_external_
     );
     const root = path.join(base, "project");
     const external = path.join(base, "external");
-    fs.mkdirSync(root);
-    fs.mkdirSync(external);
+    // A name of its own answers a directory's case policy without a process.
+    const create = (directory: string): void => {
+      fs.mkdirSync(directory);
+      fs.writeFileSync(path.join(directory, "kept.txt"), "");
+    };
+    create(root);
+    create(external);
     const handles: Array<{
       root: string;
       closed: number;
@@ -103,7 +108,7 @@ export async function test_input_observer_reuses_only_current_covering_external_
       if (scenario === "shared") {
         const children = Array.from({ length: 20 }, (_, index) => {
           const directory = path.join(external, `child${index}`);
-          fs.mkdirSync(directory);
+          create(directory);
           return missing(path.join(directory, "input.d.ts"));
         });
         const childOwner = path.join(root, "children.ts");
@@ -117,7 +122,7 @@ export async function test_input_observer_reuses_only_current_covering_external_
         assert.equal(parent.admit?.(path.dirname(children[0]!.file)), true);
         for (let index = 0; index < 15; index++) {
           const sibling = path.join(base, `external-sibling${index}`);
-          fs.mkdirSync(sibling);
+          create(sibling);
           observer.replace(path.join(root, `sibling${index}.ts`), [
             missing(path.join(sibling, "input.d.ts")),
           ]);
@@ -128,7 +133,7 @@ export async function test_input_observer_reuses_only_current_covering_external_
           "prefix siblings need independent scopes",
         );
         const afterCap = path.join(external, "after-cap");
-        fs.mkdirSync(afterCap);
+        create(afterCap);
         observer.replace(path.join(root, "after-cap.ts"), [
           missing(path.join(afterCap, "input.d.ts")),
         ]);
@@ -174,17 +179,17 @@ export async function test_input_observer_reuses_only_current_covering_external_
         if (scenario === "failed") parent.fail();
         if (scenario === "replaced") {
           await TestProject.rename(external, `${external}-old`);
-          fs.mkdirSync(external);
+          create(external);
         }
         if (scenario === "escaping") {
           const target = path.join(base, "outside");
-          fs.mkdirSync(target);
+          create(target);
           fs.symlinkSync(
             target,
             child,
             process.platform === "win32" ? "junction" : "dir",
           );
-        } else fs.mkdirSync(child);
+        } else create(child);
         const startedAt = observer.begin();
         if (scenario === "race")
           fs.writeFileSync(path.join(child, "input.d.ts"), "export {};\n");

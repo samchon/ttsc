@@ -93,6 +93,21 @@ func TestLSPReloadDirectoriesSeparateGlobTerritory(t *testing.T) {
     if !source.ProjectInputReloadMatchesChange(uri(root), &changed) {
       t.Fatal("reload-directory identity event depended on its change type")
     }
+
+    // A name that only begins like the glob root lies outside of it.
+    source.projectInputs = snapshot(
+      t,
+      root,
+      []string{filepath.Join(globRoot, "**", "*.json")},
+      nil,
+    )
+    sibling := globRoot + "-other"
+    if err := os.Mkdir(sibling, 0o755); err != nil {
+      t.Fatal(err)
+    }
+    if !source.ProjectInputReloadMatchesChange(uri(sibling), &created) {
+      t.Fatal("a sibling of the glob root was exempted as its data")
+    }
   })
 
   t.Run("exact file is never data", func(t *testing.T) {

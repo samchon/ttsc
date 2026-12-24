@@ -36,6 +36,15 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
   if len(args) > 0 && args[0] == "--inner" {
     return runInner(args[1:], in, out, stderr)
   }
+  return serve(args, in, out, stderr, runCommand)
+}
+
+// commandOwner runs one command until its process boundary is retired, or until
+// cancel closes.
+type commandOwner func(req request, protocolDir string, cancel <-chan struct{}, out, stderr io.Writer) result
+
+// serve answers one protocol session, whose command own runs.
+func serve(args []string, in io.Reader, out, stderr io.Writer, own commandOwner) int {
   if len(args) != 2 || args[0] != "--result" || !filepath.IsAbs(args[1]) {
     fmt.Fprintln(stderr, "ttsc: source process requires --result and an absolute private result path")
     return 2
@@ -55,7 +64,7 @@ func Run(args []string, in io.Reader, out, stderr io.Writer) int {
       _, _ = io.Copy(io.Discard, reader)
       close(cancel)
     }()
-    completed = runCommand(req, filepath.Dir(args[1]), cancel, out, stderr)
+    completed = own(req, filepath.Dir(args[1]), cancel, out, stderr)
   }
   if err := writeResult(args[1], completed); err != nil {
     fmt.Fprintf(stderr, "ttsc: source process completion publication failed: %v\n", err)
@@ -169,21 +178,22 @@ func failure(code, message string) result {
   return result{Version: 1, Error: &processError{Code: code, Message: message}}
 }
 
-func commandResult(cmd *exec.Cmd, err error) result {
-  value := result{Version: 1}
-  if cmd.Process != nil {
-    value.Pid = cmd.Process.Pid
-  }
-  if cmd.ProcessState != nil {
+// commandExit is how a joined process ended: with a status or by a signal.
+type commandExit struct {
+  status *int
+  signal *string
+}
+
+// commandResult describes a command by its pid, the exit that was joined and the
+// error of its start or wait. A nil exit leaves the child unjoined.
+func commandResult(pid int, exit *commandExit, err error) result {
+  value := result{Version: 1, Pid: pid}
+  if exit != nil {
     value.Cleanup.DirectChildJoined = true
-    code := cmd.ProcessState.ExitCode()
-    if code >= 0 {
-      value.Status = &code
-    }
-    value.Signal = commandSignal(cmd.ProcessState)
+    value.Status, value.Signal = exit.status, exit.signal
   }
-  var exit *exec.ExitError
-  if err != nil && !errors.As(err, &exit) {
+  var ended *exec.ExitError
+  if err != nil && !errors.As(err, &ended) {
     value.Error = &processError{Code: "EIO", Message: err.Error()}
     if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
       value.Error.Code = "ENOENT"
@@ -214,4 +224,18 @@ func writeResult(location string, value result) error {
     return err
   }
   return os.Rename(temporary, location)
+}
+
+// readResult reads a complete result record; value is unchanged on an error.
+func readResult(location string, value *result) error {
+  data, err := os.ReadFile(location)
+  if err != nil {
+    return err
+  }
+  var decoded result
+  if err := json.Unmarshal(data, &decoded); err != nil {
+    return err
+  }
+  *value = decoded
+  return nil
 }

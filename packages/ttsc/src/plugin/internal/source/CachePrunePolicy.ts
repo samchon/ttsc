@@ -19,9 +19,9 @@
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The durations, byte budgets and marker spelling are product retention policy, not consumer-specific answers.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes thresholds from hard bounds and explains retry behavior; documented constants are separated by blank lines under the documentation guidance.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This namespace defines eligibility thresholds and retry pacing but owns no cache storage or eviction task; the collectors own protection, failed deletion and historical coordination-state lifetimes, with no guaranteed size or age bound.
- * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace holds constants and implements no algorithm.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work The namespace holds constants only, so it has no computation to share.
- * @evidenceExclude contracts/portability.md#os-neutral-implementation Defines durations, byte budgets and a marker file name only; no path is built or resolved in this namespace.
+ * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace holds constants and one comparison of two times.
+ * @evidence contracts/performance.md#reuse-equivalent-work A recorded use answers for every use within the interval, so repeated loads do not write it again.
+ * @evidenceExclude contracts/portability.md#os-neutral-implementation Defines durations, byte budgets, a time comparison and a marker file name only; no path is built or resolved in this namespace.
  */
 export namespace CachePrunePolicy {
   /**
@@ -41,6 +41,33 @@ export namespace CachePrunePolicy {
 
   /** Recent-use window considered by each collector's protection policy. */
   export const PROTECTED_AGE_MS = 60 * 60 * 1000;
+
+  /**
+   * How long a recorded use stands for later ones. No collector tells apart
+   * uses this close together, and an unchanged load otherwise wrote the use of
+   * some fifty records each time.
+   */
+  export const USE_INTERVAL_MS = 10 * 60 * 1000;
+
+  /**
+   * Whether a use at `now` must be recorded over the one at `recorded`. A time
+   * in the future, which a moved clock leaves, is always corrected.
+   *
+   * @param recorded Time of the recorded use, in milliseconds.
+   * @param now Time of the use in question, in milliseconds.
+   * @returns Whether the caller must record it.
+   * @evidence contracts/common.md#principled-implementation The answer follows from what the collectors can tell apart, and a time that cannot be true is never kept.
+   * @evidence contracts/common.md#clear-and-simple-design One comparison serves every recorder of a use.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No recorder has an exception of its own, and a moved clock is corrected instead of trusted.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the answer for a time in the future, which the signature cannot.
+   * @evidence contracts/performance.md#reuse-equivalent-work A use inside the interval is served by the recorded one, so the caller writes nothing.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Two numbers are compared; no algorithm is chosen.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained or acquired.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Only two numbers are compared; no system interface is used.
+   */
+  export function isUseDue(recorded: number, now: number): boolean {
+    return recorded > now || now - recorded >= USE_INTERVAL_MS;
+  }
 
   /** Name of the file recording when a part was last collected. */
   export const GC_MARKER_FILE = ".gc-last-run";

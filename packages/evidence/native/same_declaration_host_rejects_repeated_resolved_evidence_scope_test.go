@@ -16,7 +16,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule repeats an evidence target in one block, separate blocks, and two import aliases; assertSingleEvidenceDuplicate requires one canonical duplicate with retained coverage.
  * @evidence contracts/testing.md#independent-expectations Duplicate identity follows one physical declaration host and resolved scope, so aliases of get are not distinct evidence edges.
  * @evidence contracts/testing.md#distinguishing-cases Block boundaries and spelling differences challenge text-based deduplication while different positive hosts remain legal in EvidenceAcrossDeclarationHostsMayShareOrOverlapScopes.
- * @evidence contracts/testing.md#execution-ownership TestSameDeclarationHostRejectsRepeatedResolvedEvidenceScope is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestSameDeclarationHostRejectsRepeatedResolvedEvidenceScope is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestSameDeclarationHostRejectsRepeatedResolvedEvidenceScope(t *testing.T) {
   t.Run("one JSDoc block", func(t *testing.T) {

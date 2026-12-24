@@ -8,7 +8,8 @@
 // Type-aware. The rule visits the three syntactic invocation shapes —
 // `f(...)`, `new F(...)`, and the tagged-template form `f` + “"x"“ —
 // and reports when the callee resolves to a type whose flags include
-// `TypeFlagsAny`. `unknown` is intentionally not flagged: it requires a
+// `TypeFlagsAny`, or to the library's `Function`, which accepts any argument
+// and returns `any`. `unknown` is intentionally not flagged: it requires a
 // narrowing assertion before the call, which is the explicit ergonomics
 // the upstream rule pushes toward. `never` is also skipped — a never
 // callee means the code is unreachable, which is a different rule's
@@ -34,47 +35,54 @@ func (noUnsafeCall) Visits() []shimast.Kind {
   }
 }
 func (noUnsafeCall) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   var callee *shimast.Node
-  switch node.Kind {
-  case shimast.KindCallExpression:
-    if call := node.AsCallExpression(); call != nil {
-      callee = call.Expression
-    }
-  case shimast.KindNewExpression:
-    if ne := node.AsNewExpression(); ne != nil {
-      callee = ne.Expression
-    }
-  case shimast.KindTaggedTemplateExpression:
-    if tag := node.AsTaggedTemplateExpression(); tag != nil {
-      callee = tag.Tag
-    }
+  if node.Kind == shimast.KindTaggedTemplateExpression {
+    callee = node.AsTaggedTemplateExpression().Tag
+  } else {
+    callee = node.Expression()
   }
-  if callee == nil {
+  if callee.Kind == shimast.KindImportKeyword {
+    // The keyword of `import(…)` has no type of its own.
     return
   }
   t := ctx.Checker.GetTypeAtLocation(callee)
-  if !typeIsUnsafeAny(t) {
-    return
+  switch {
+  case typeIsUnsafeAny(t):
+    ctx.Report(callee, noUnsafeCallMessage)
+  case noUnsafeCallIsUntypedFunction(ctx.Checker, t, node.Kind == shimast.KindNewExpression):
+    ctx.Report(callee, noUnsafeCallFunctionMessage)
   }
-  ctx.Report(callee, noUnsafeCallMessage)
 }
 
 const noUnsafeCallMessage = "Unsafe call of a value typed as `any`. Narrow the callee to a concrete signature before invoking it."
 
+const noUnsafeCallFunctionMessage = "Unsafe call of a value typed as `Function`, which checks no argument and returns `any`. Declare a concrete signature instead."
+
+// noUnsafeCallIsUntypedFunction reports whether t is the library's `Function`,
+// or a type that extends it, without a signature that fits the call. `new` also
+// accepts a function, unless it returns nothing.
+func noUnsafeCallIsUntypedFunction(checker *shimchecker.Checker, t *shimchecker.Type, construct bool) bool {
+  t = typeBehindParameter(checker, t)
+  isFunction := func(part *shimchecker.Type) bool { return typeIsLibraryInstance(checker, part, "Function") }
+  if !typeDescends(checker, t, isFunction) ||
+    len(checker.GetSignaturesOfType(t, shimchecker.SignatureKindConstruct)) != 0 {
+    return false
+  }
+  for _, signature := range checker.GetSignaturesOfType(t, shimchecker.SignatureKindCall) {
+    if !construct || checker.GetReturnTypeOfSignature(signature).Flags()&shimchecker.TypeFlagsVoid == 0 {
+      return false
+    }
+  }
+  return true
+}
+
 // typeIsUnsafeAny reports whether `t` carries the `any` flag — the only
 // shape these unsafe-* rules flag. `unknown` is intentionally NOT
 // included: it forces a narrowing assertion at the use site, which is
-// the safer ergonomic the upstream rules push toward. Returns false on
-// nil so an absent type silently bypasses the rule rather than firing
-// on every unanalysable expression.
+// the safer ergonomic the upstream rules push toward. A nil t, as of the
+// elements of a type that is no array, is not `any`.
 func typeIsUnsafeAny(t *shimchecker.Type) bool {
-  if t == nil {
-    return false
-  }
-  return t.Flags()&shimchecker.TypeFlagsAny != 0
+  return t != nil && t.Flags()&shimchecker.TypeFlagsAny != 0
 }
 
 func init() {

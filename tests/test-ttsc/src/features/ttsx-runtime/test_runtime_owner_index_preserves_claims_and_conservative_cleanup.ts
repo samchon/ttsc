@@ -143,9 +143,12 @@ export function test_runtime_owner_index_preserves_claims_and_conservative_clean
       assert.equal(claimed, path.join(fs.realpathSync.native(runs), key));
       assert.notEqual(claimed, remote);
       assert.equal(ProcessOwnedDirectory.ownership(claimed), "live");
+      const own = JSON.parse(
+        fs.readFileSync(path.join(claimed, record), "utf8"),
+      ) as { hostname: string; pid: number; renewed: boolean };
       assert.deepEqual(
-        JSON.parse(fs.readFileSync(path.join(claimed, record), "utf8")),
-        { hostname: os.hostname(), pid },
+        { hostname: own.hostname, pid: own.pid, renewed: own.renewed },
+        { hostname: os.hostname(), pid, renewed: true },
       );
     });
     withRuntimeDirectoryLock(runtime, () => ProcessOwnedDirectory.sweep(runs));

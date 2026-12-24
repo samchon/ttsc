@@ -21,6 +21,7 @@ import (
 //     a cold EmitIncremental pass, capturing emitted JS files and build info.
 //  2. Edit a private implementation in one leaf file and run EmitIncremental
 //     seeded with the saved build info; require only 1 checked file and 1 JS emit.
+//     Require every file again when a plugin may change trees.
 //  3. Corrupt the build info bytes and confirm EmitIncremental falls back to
 //     checking and emitting every file.
 //
@@ -42,15 +43,16 @@ func TestEmitIncrementalReusesUnaffectedFiles(t *testing.T) {
       t.Fatal(err)
     }
   }
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"target":"es2022","module":"commonjs","rootDir":"src","types":[]},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"es2022","module":"commonjs","rootDir":"src","types":[]},"include":["src"]}`)
   write("src/model.ts", "export const enum Kind { A = 1 }\nexport interface Shape { value: number; }\n")
   write("src/consumer.ts", "import { Kind, type Shape } from './model';\nimport { leaf } from './leaf';\nexport const item: Shape = { value: Kind.A };\nexport const leafValue = leaf();\n")
   write("src/leaf.ts", "export function leaf(): number { return 1; }\n")
 
-  run := func(step string, seed []byte) (jsFiles []string, checked int, nextBuildInfo []byte, diags []driver.Diagnostic) {
+  run := func(step string, seed []byte, plugins ...any) (jsFiles []string, checked int, nextBuildInfo []byte, diags []driver.Diagnostic) {
     t.Helper()
     prog, parseDiags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{
-      ForceEmit: true,
+      ForceEmit:     true,
+      LinkedPlugins: linkedPlugins(plugins...),
       TsgoArgs: []string{
         "--incremental", "true",
         "--outDir", outDir,
@@ -100,6 +102,12 @@ func TestEmitIncrementalReusesUnaffectedFiles(t *testing.T) {
   }
   if len(bi2) == 0 {
     t.Fatal("leaf edit produced no updated buildInfo")
+  }
+
+  // A plugin that may change trees makes the record of the source text useless.
+  changedJS, changedChecked, _, diags := run("changing plugin", bi2, sharedFilesMutatingProbe{})
+  if len(diags) != 0 || len(changedJS) != 3 || changedChecked != coldChecked {
+    t.Fatalf("a tree-changing plugin expected 3 JS files & checked=%d, got js=%v checked=%d diagnostics=%v", coldChecked, changedJS, changedChecked, diags)
   }
 
   // 3. Exported const enum change in model.ts re-emits model.js and consumer.js (not leaf.js).

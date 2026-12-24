@@ -67,15 +67,20 @@ func preparePacks(ctx context.Context, store *artifactStore, manifest packageart
     decoded += pack.DecodedBytes
     selected = append(selected, pack)
   }
+  swept := false
   for _, pack := range selected {
     if admittedPack(store, pack, manifest.Actions) {
       continue
+    }
+    if !swept {
+      sweepStaging(store)
+      swept = true
     }
     accounting, err := accountArtifactStore(store)
     if err != nil {
       return receipt, fmt.Errorf("accounting for artifact admission: %w", err)
     }
-    if accounting.BaseBytes > maxRetainedBaseBytes-pack.DecodedBytes || accounting.StagingBytes > maxRetainedStagingBytes-pack.DecodedBytes-pack.Length {
+    if exceedsRetainedBytes(accounting, pack) {
       return receipt, errors.New("artifact storage exceeds preparation byte policy")
     }
     downloaded, err := prepareSelectedPack(ctx, store, pack, manifest.Actions, &receipt)
@@ -95,17 +100,22 @@ func preparePacks(ctx context.Context, store *artifactStore, manifest packageart
   return receipt, nil
 }
 
+// exceedsRetainedBytes reports whether admitting pack would take the store over
+// its limit of admitted bytes, or of bytes in preparation.
+func exceedsRetainedBytes(accounting artifactAccounting, pack packageartifacts.Pack) bool {
+  return accounting.BaseBytes > maxRetainedBaseBytes-pack.DecodedBytes ||
+    accounting.StagingBytes > maxRetainedStagingBytes-pack.DecodedBytes-pack.Length
+}
+
 func prepareSelectedPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt) (bool, error) {
-  lock := filepath.ToSlash(filepath.Join("base", "staging", pack.Name+"-"+pack.SHA256+".lock"))
   deadline := time.Now().Add(120 * time.Second)
   for {
     if err := ctx.Err(); err != nil {
       return false, err
     }
-    file, err := store.root.OpenFile(lock, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+    guard, err := holdPreparation(store, pack.Name+"-"+pack.SHA256)
     if err == nil {
-      defer store.root.Remove(lock)
-      defer file.Close()
+      defer guard.Close()
       if admittedPack(store, pack, actions) {
         return false, nil
       }
@@ -114,17 +124,9 @@ func prepareSelectedPack(ctx context.Context, store *artifactStore, pack package
       }
       return true, nil
     }
-    if errors.Is(err, os.ErrExist) {
-      info, err := store.root.Lstat(lock)
-      if err != nil && !artifactEntryRemoved(store.root, nil, lock, err) {
-        return false, err
-      }
-      if err == nil && !info.Mode().IsRegular() {
-        return false, errors.New("artifact preparation lock is not an ordinary file")
-      }
-    } else if !artifactEntryDeletePending(store.root, lock, err) {
-      // Waiting clears only a former lock's pending deletion; a directory
-      // that refuses the create keeps refusing it.
+    if !errors.Is(err, errPreparationHeld) {
+      // Waiting clears only another holder; a directory that refuses the
+      // guard keeps refusing it.
       return false, err
     }
     if admittedPack(store, pack, actions) {
@@ -165,8 +167,13 @@ func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []pa
   return len(seen) == pack.FileCount
 }
 
+// downloadAndAdmitPack requires the pack's guard. The guard makes the staging
+// folder's fixed name safe, so what a killed holder left is replaced here.
 func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, receipt *preparationReceipt) error {
-  stage := filepath.ToSlash(filepath.Join("base", "staging", randomName()))
+  stage := filepath.ToSlash(filepath.Join("base", "staging", pack.Name+"-"+pack.SHA256+preparationStageSuffix))
+  if err := store.root.RemoveAll(stage); err != nil {
+    return err
+  }
   if err := store.root.Mkdir(stage, 0700); err != nil {
     return err
   }
@@ -205,10 +212,51 @@ func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packag
     if admittedPack(store, pack, actions) {
       return nil
     }
-    return fmt.Errorf("admitting artifact pack %s: %w", pack.Name, err)
+    if repairErr := repairPack(store, pack, actions, stage, final); repairErr != nil {
+      return fmt.Errorf("admitting artifact pack %s: %w", pack.Name, errors.Join(err, repairErr))
+    }
   }
   receipt.AdmissionMillis += time.Since(started).Milliseconds()
   return nil
+}
+
+// repairPack moves the verified files of stage into the folder of a pack that
+// was damaged after its admission. Another build may be reading the bodies that
+// are intact, so they keep their place. The marker comes last: a repair that is
+// killed leaves a pack the next preparation repairs again.
+func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action, stage, final string) error {
+  for _, directory := range []string{final, final + "/bodies"} {
+    if info, err := store.root.Lstat(directory); err == nil && !info.IsDir() {
+      if err := store.root.Remove(directory); err != nil {
+        return err
+      }
+    }
+    if err := store.root.Mkdir(directory, 0700); err != nil && !errors.Is(err, os.ErrExist) {
+      return err
+    }
+  }
+  place := func(name string) error {
+    target := final + "/" + name
+    if info, err := store.root.Lstat(target); err == nil && info.IsDir() {
+      if err := store.root.RemoveAll(target); err != nil {
+        return err
+      }
+    }
+    return store.root.Rename(stage+"/"+name, target)
+  }
+  for _, action := range actions {
+    if action.Pack != pack.Name {
+      continue
+    }
+    name := "bodies/" + action.OutputID
+    if info, err := store.root.Lstat(final + "/" + name); err == nil && info.Mode().IsRegular() && info.Size() == action.BodyLength {
+      continue
+    }
+    if err := place(name); err != nil {
+      return err
+    }
+  }
+  return place(".complete")
 }
 
 func downloadPack(ctx context.Context, store *artifactStore, pack packageartifacts.Pack, destination string, receipt *preparationReceipt) error {

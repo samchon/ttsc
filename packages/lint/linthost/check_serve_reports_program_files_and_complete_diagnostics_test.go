@@ -18,13 +18,16 @@ import (
 //  1. Run a failing no-var cycle and require the acknowledgement with status 2
 //     and a file list naming the project source.
 //  2. Add an import of a new file and require the next reply's list to name it.
-//  3. Break the lint config and require a reply with neither field.
+//  3. Edit within the same files, and require one field in place of the list the
+//     client holds, but the list for a client that holds none (#2771).
+//  4. Break the lint config and require a reply without the acknowledgement.
 //
-// @evidence contracts/testing.md#behavioral-verification Real residentCheckState cycles must report the checked Program's files and the acknowledgement on passing and failing reports, extend the list when an import adds a member, and omit both when rule loading fails before any Program report.
+// @evidence contracts/testing.md#behavioral-verification Real residentCheckState cycles must report the checked Program's files and the acknowledgement on passing and failing reports, extend the list when an import adds a member, leave out a list the client holds, and omit the acknowledgement when rule loading fails before any Program report.
 // @evidence contracts/testing.md#independent-expectations Expected members are the files the test wrote and imported; the acknowledgement follows from a formatted Program report, and its absence from the config failure the test introduces.
 // @evidence contracts/testing.md#distinguishing-cases Owns the new reply fields across a failing report, a membership change and a pre-report failure; TestCheckServeReusesProgramAndMatchesColdCycles owns reuse telemetry and cold equivalence.
 // @evidence contracts/testing.md#execution-ownership Drives residentCheckState in the Go test process against a temporary project; no daemon process or built binary is started.
 func TestCheckServeReportsProgramFilesAndCompleteDiagnostics(t *testing.T) {
+  runBesideOthers(t)
   root := seedLintProject(t, "var legacy = 1;\nJSON.stringify(legacy);\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
   base, err := parseSubcommandFlagsWithIO(
@@ -41,7 +44,8 @@ func TestCheckServeReportsProgramFilesAndCompleteDiagnostics(t *testing.T) {
   defer state.close()
 
   source := filepath.Join(root, "src", "main.ts")
-  first := state.run(base, false)
+  // No list was sent yet, whatever the client claims.
+  first := state.cycle(base, serveCheckRequest{ProgramFilesHeld: true})
   if first.Status != 2 || !first.TypeScriptDiagnosticsReported {
     t.Fatalf("failing cycle must acknowledge its report: %#v", first)
   }
@@ -56,12 +60,18 @@ func TestCheckServeReportsProgramFilesAndCompleteDiagnostics(t *testing.T) {
     source,
     "import { added } from \"./added\";\nvar legacy = added;\nJSON.stringify(legacy);\n",
   )
-  second := state.run(
-    base,
-    state.apply(serveCheckRequest{Changed: []string{source}}),
-  )
-  if !second.TypeScriptDiagnosticsReported || !containsFile(second.ProgramFiles, added) {
+  held := serveCheckRequest{Changed: []string{source}, ProgramFilesHeld: true}
+  second := state.cycle(base, held)
+  if !second.TypeScriptDiagnosticsReported || second.ProgramFilesUnchanged || !containsFile(second.ProgramFiles, added) {
     t.Fatalf("membership change not reported: %#v", second)
+  }
+
+  writeFile(t, source, "import { added } from \"./added\";\nJSON.stringify(added);\n")
+  if same := state.cycle(base, held); same.ProgramFiles != nil || !same.ProgramFilesUnchanged {
+    t.Fatalf("the held file list was named again: %#v", same)
+  }
+  if lost := state.cycle(base, serveCheckRequest{}); lost.ProgramFilesUnchanged || !slices.Equal(lost.ProgramFiles, second.ProgramFiles) {
+    t.Fatalf("a client without the list must get it: %#v", lost)
   }
 
   writeFile(t, filepath.Join(root, "lint.config.json"), "{ not json")

@@ -25,7 +25,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestOneDirectoryDeclaredTwoWaysKeepsTheFirstSpelling is a Go unit entry beside the owning evidence package. The repository Go runner executes it in the native test process; fixtures and direct rule calls exercise portable operations without installing a consumer or building a producer.
  */
 func TestOneDirectoryDeclaredTwoWaysKeepsTheFirstSpelling(t *testing.T) {
-  workspace := t.TempDir()
+  workspace := newMemoryProject("", nil).root
   root := filepath.Join(workspace, "project")
   absolute := filepath.ToSlash(filepath.Join(workspace, "shared"))
   claimOf := func(declared string) claimSpec {

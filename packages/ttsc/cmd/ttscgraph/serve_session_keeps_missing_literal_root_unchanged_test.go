@@ -25,7 +25,7 @@ import (
 func TestServeSessionKeepsMissingLiteralRootUnchanged(t *testing.T) {
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs" },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs" },
   "files": ["src/index.ts", "src/generated.ts"]
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "export class Present {}\n")

@@ -13,6 +13,18 @@ import (
   "golang.org/x/tools/go/packages"
 )
 
+// bridgeLoader returns the type-checked package of one bridge module with its
+// dependencies.
+type bridgeLoader func(dir string) ([]*packages.Package, error)
+
+// loadBridge loads a bridge through the go command.
+func loadBridge(dir string) ([]*packages.Package, error) {
+  return packages.Load(&packages.Config{
+    Dir:  dir,
+    Mode: packages.NeedName | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps,
+  }, ".")
+}
+
 // checkLinknameSignatures fails when a bodyless //go:linkname declaration in a
 // shim disagrees with the signature of the compiler function it names, a
 // method's receiver counting as the first parameter. The Go toolchain links
@@ -22,7 +34,7 @@ import (
 // dependencies, so the target is checked against the pinned compiler's types.
 //
 // Adapted from Danny Wilson's TypeScript 7.1 port (#1727).
-func checkLinknameSignatures(shimRoot string) error {
+func checkLinknameSignatures(shimRoot string, load bridgeLoader) error {
   var dirs []string
   err := filepath.WalkDir(shimRoot, func(path string, entry fs.DirEntry, err error) error {
     if err != nil {
@@ -39,7 +51,7 @@ func checkLinknameSignatures(shimRoot string) error {
   sort.Strings(dirs)
   var problems []string
   for _, dir := range dirs {
-    found, err := linknameSignatureProblems(dir)
+    found, err := linknameSignatureProblems(dir, load)
     if err != nil {
       return err
     }
@@ -53,11 +65,8 @@ func checkLinknameSignatures(shimRoot string) error {
 
 // linknameSignatureProblems reports every mismatched bodyless linkname
 // declaration of the package rooted at dir.
-func linknameSignatureProblems(dir string) ([]string, error) {
-  loaded, err := packages.Load(&packages.Config{
-    Dir:  dir,
-    Mode: packages.NeedName | packages.NeedSyntax | packages.NeedTypes | packages.NeedTypesInfo | packages.NeedImports | packages.NeedDeps,
-  }, ".")
+func linknameSignatureProblems(dir string, load bridgeLoader) ([]string, error) {
+  loaded, err := load(dir)
   if err != nil {
     return nil, fmt.Errorf("load %s: %w", dir, err)
   }

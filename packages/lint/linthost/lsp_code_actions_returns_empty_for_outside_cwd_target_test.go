@@ -26,6 +26,7 @@ func TestLSPCodeActionsReturnsEmptyForOutsideCwdTarget(t *testing.T) {
   root := filepath.Join(parent, "project")
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true

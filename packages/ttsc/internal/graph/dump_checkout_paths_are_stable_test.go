@@ -11,6 +11,8 @@ import (
 
 const portableDumpTSConfig = `{
   "compilerOptions": {
+    "lib": ["es5"],
+    "skipLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,

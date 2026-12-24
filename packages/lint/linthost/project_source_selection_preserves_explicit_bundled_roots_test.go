@@ -32,7 +32,7 @@ func TestProjectSourceSelectionPreservesExplicitBundledRoots(t *testing.T) {
   }
   writeFile(t, filepath.Join(root, "tsconfig.json"), string(config))
   writeFile(t, filepath.Join(root, "main.ts"), "export const owned = 1;\n")
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{})
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{})
   if err != nil || len(diags) != 0 {
     t.Fatalf("load: err=%v diagnostics=%v", err, diags)
   }

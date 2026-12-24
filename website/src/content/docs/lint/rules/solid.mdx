@@ -6,6 +6,10 @@ Solid components compile to fine-grained reactivity, so patterns that look corre
 
 This family captures the common Solid-only pitfalls.
 
+The rules judge only a file that imports from `solid-js`, `@solidjs/web` or `@solidjs/signals`, because other JSX frameworks read the same props in another way. They read neither the options of upstream nor its `settings.solid`, and behave as upstream does without them, but for the differences each rule states.
+
+Where a rule reads a value, it looks through parentheses, type assertions and the variables that nothing writes to again, and joins strings. Unlike upstream, it evaluates no call, member, condition or other arithmetic, so such a value is unknown. Only `imports` and `no-react-specific-props` offer a fix.
+
 Source: [`eslint-plugin-solid`](https://github.com/solidjs-community/eslint-plugin-solid) (MIT).
 
 ## Rule index
@@ -15,24 +19,24 @@ Each rule name links to the detailed section below.
 Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tree/master/tests/test-lint/src/cases) or package-level rule tests when project layout matters.
 
 - [`solid/components-return-once`](#rule-solid-components-return-once): Reject early and conditional `return` from a Solid component.
-- [`solid/event-handlers`](#rule-solid-event-handlers): Require DOM event handler props to use canonical Solid casing.
+- [`solid/event-handlers`](#rule-solid-event-handlers): Require DOM event handlers to have the name Solid uses and a value it can call.
 - [`solid/imports`](#rule-solid-imports): Route each Solid export to the correct entry point, relocating a misrouted one and joining an existing import from that entry.
 - [`solid/jsx-no-duplicate-props`](#rule-solid-jsx-no-duplicate-props): Reject duplicate JSX props on the same Solid element.
 - [`solid/jsx-no-script-url`](#rule-solid-jsx-no-script-url): Reject `javascript:` URLs in Solid JSX attributes (`href`, `src`, ...).
-- [`solid/jsx-no-undef`](#rule-solid-jsx-no-undef): Reject Solid JSX component names that are not declared or imported in scope.
+- [`solid/jsx-no-undef`](#rule-solid-jsx-no-undef): Reject Solid JSX components and directives that are not declared or imported in scope.
 - [`solid/no-array-handlers`](#rule-solid-no-array-handlers): Reject array values passed as Solid event handlers.
 - [`solid/no-destructure`](#rule-solid-no-destructure): Reject destructured Solid component props, destructuring breaks reactivity by reading the property eagerly.
-- [`solid/no-innerhtml`](#rule-solid-no-innerhtml): Reject `innerHTML` JSX attributes because they bypass sanitization and are a common XSS sink.
+- [`solid/no-innerhtml`](#rule-solid-no-innerhtml): Reject `innerHTML` with a value that is no constant HTML, because it bypasses sanitization and is a common XSS sink.
 - [`solid/no-proxy-apis`](#rule-solid-no-proxy-apis): Reject Solid APIs that rely on ES6 `Proxy`.
 - [`solid/no-react-deps`](#rule-solid-no-react-deps): Reject React-style dependency arrays in Solid tracked scopes.
 - [`solid/no-react-specific-props`](#rule-solid-no-react-specific-props): Reject React-specific JSX props such as `className` and `htmlFor`.
 - [`solid/no-unknown-namespaces`](#rule-solid-no-unknown-namespaces): Restrict namespaced JSX attributes to the built-in Solid namespaces.
-- [`solid/prefer-classlist`](#rule-solid-prefer-classlist): Rewrite `class={cn({ ... })}` / `clsx(...)` / `classnames(...)` calls to the reactive `classlist={{ ... }}` prop.
+- [`solid/prefer-classlist`](#rule-solid-prefer-classlist): Prefer the reactive `classList={{ ... }}` prop over `class={cn({ ... })}` / `clsx(...)` / `classnames(...)`.
 - [`solid/prefer-for`](#rule-solid-prefer-for): Replace inline `array.map(item => <JSX />)` with Solid's `<For>` component so the iteration stays keyed and reactive.
-- [`solid/prefer-show`](#rule-solid-prefer-show): Rewrite `{cond && <JSX />}` short-circuits in JSX to `<Show when={cond}>...</Show>`.
-- [`solid/reactivity`](#rule-solid-reactivity): Reject common Solid reactivity breakages, reading a signal outside a tracking scope, destructuring a `Store`, etc.
+- [`solid/prefer-show`](#rule-solid-prefer-show): Prefer `<Show when={cond}>...</Show>` over a conditional child such as `{cond && <JSX />}`.
+- [`solid/reactivity`](#rule-solid-reactivity): Reject async functions where Solid tracks a synchronous one, signals that JSX renders without a call, and destructured props or stores.
 - [`solid/self-closing-comp`](#rule-solid-self-closing-comp): Collapse JSX elements with no children to the self-closing form.
-- [`solid/style-prop`](#rule-solid-style-prop): Require `style={{...}}` keys to be valid kebab-case CSS properties and dimensioned values to be strings.
+- [`solid/style-prop`](#rule-solid-style-prop): Require `style` to be an object with kebab-case keys and units on dimensioned values.
 - [`solid/validate-jsx-nesting`](#rule-solid-validate-jsx-nesting): Reject JSX nestings that the HTML parser would silently restructure at runtime.
 
 ## Rules
@@ -41,7 +45,9 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 ### `solid/components-return-once`
 
-Reject early and conditional `return` from a Solid component, Solid components must return exactly once at the top level.
+Reject early and conditional `return` from a Solid component, Solid components must return exactly once at the top level. Every return but the one that ends the component is reported, and so is a condition in that last one.
+
+A component is a function that holds JSX, unless its name starts in lowercase, it stands in a JSX container, or it is passed to a call whose name does not start in uppercase.
 
 Example:
 
@@ -59,9 +65,9 @@ const App: Component<{ name: string }> = (props) => {
 
 ### `solid/event-handlers`
 
-Require DOM event handler props to use canonical Solid casing (`onClick`, not `onclick` / `onClIcK`) so the compiler recognizes them as events.
+Require DOM event handler props to use canonical Solid casing (`onClick`, not `onclick`) so the compiler recognizes them as events. `onDoubleClick` is reported too: Solid's name is `onDblClick`.
 
-Also flags `on*`-named props bound to non-function values, which look like handlers but are not.
+A handler whose value is a string, a number or missing is reported, because Solid renders it as an attribute. Name it `attr:onclick` if that is meant.
 
 Example:
 
@@ -79,6 +85,8 @@ const tree = <button onclick="save">save</button>;
 ### `solid/imports`
 
 Route each Solid export to the correct entry point (`solid-js`, `solid-js/web`, or `solid-js/store`).
+
+A type-only import is judged by the types that Solid exports. `solid-js` is right for `createStore`, `reconcile` and their types too, because Solid 2 exports them there. `SplitProps` is recognized, which upstream's table misspells.
 
 Autofixable. A specifier that stands alone has its declaration's module specifier rewritten; one with siblings is cut out and either appended to an existing import from the correct entry or given a synthesized one.
 
@@ -99,6 +107,8 @@ import { createStore } from "solid-js/web";
 
 Reject duplicate JSX props on the same Solid element. Unlike React, Solid silently keeps the first value, so the duplicate is dead code and almost always a typo.
 
+The names of events match in any casing, and `on:click` is `onClick`. An element that takes its content in two ways (JSX children, `children`, `innerHTML`, `textContent`) is reported too. In a spread object, the key `[a]` is unknown, where upstream takes it for `a`.
+
 Example:
 
 ```tsx
@@ -114,7 +124,7 @@ const tree = <div id="a" id="b" />;
 
 ### `solid/jsx-no-script-url`
 
-Reject `javascript:` URLs in Solid JSX attributes (`href`, `src`, ...), they evaluate the suffix as code in the page context and are a long-standing XSS vector.
+Reject `javascript:` URLs in the JSX attributes without a namespace (`href`, `src`, ...), they evaluate the suffix as code in the page context and are a long-standing XSS vector.
 
 Example:
 
@@ -131,7 +141,9 @@ const tree = <a href="javascript:alert(1)">click</a>;
 
 ### `solid/jsx-no-undef`
 
-Reject Solid JSX component names that are not declared or imported in scope.
+Reject a component, the first name of a member tag such as `<A.B>`, and the directive of `use:name` when nothing in scope declares them.
+
+A name that stands only for a type is undefined here, unlike upstream, because rendering it throws at run time. So is a name that another function declares, where upstream takes the names of the first scope in the file for visible everywhere.
 
 Example:
 
@@ -148,7 +160,7 @@ const tree = <Missing />;
 
 ### `solid/no-array-handlers`
 
-Reject array values passed as Solid event handlers, Solid does not unwrap the array form React supports.
+Reject an array passed as the event handler of a DOM element. Solid calls the first item with the second, but no type ties the two together.
 
 Example:
 
@@ -167,6 +179,8 @@ const tree = <button onClick={[enabled, () => enabled()]}>x</button>;
 
 Reject destructured Solid component props, destructuring breaks reactivity by reading the property eagerly.
 
+A component is what [`solid/components-return-once`](#rule-solid-components-return-once) takes for one, with a single parameter. A default value for the whole parameter is not reported.
+
 Example:
 
 ```tsx
@@ -180,7 +194,11 @@ const Hello: Component<{ name: string }> = ({ name }) => <span>{name}</span>;
 
 ### `solid/no-innerhtml`
 
-Reject `innerHTML` JSX attributes because they bypass sanitization and are a common XSS sink. A static string literal is still allowed by default; flip `allowStatic` off to ban that form too.
+Reject `innerHTML` unless its value is a constant string of HTML, because it bypasses sanitization and is a common XSS sink. `dangerouslySetInnerHTML` is reported too, since Solid does not have it.
+
+A constant string without a tag should be `innerText`, and one beside JSX children overwrites them. Any tag makes a string HTML.
+
+Upstream knows the tags by name, and custom elements only by the prefix `x-`, so it rejects a string of other ones. It also rejects a name for a constant string, which is as safe as the string itself and is accepted here.
 
 Example:
 
@@ -210,7 +228,9 @@ const tree = <div innerHTML={html()} />;
 
 ### `solid/no-proxy-apis`
 
-Reject Solid APIs that rely on ES6 `Proxy` (including `new Proxy`, `Proxy.revocable`, imports from `solid-js/store`, and dynamic spread shapes through `mergeProps`).
+Reject Solid APIs that rely on ES6 `Proxy`: `new Proxy`, `Proxy.revocable`, imports from `solid-js/store`, a call or a member in a JSX spread, and the `mergeProps` arguments that need one. Such an argument is a function, a spread, or a value of unknown origin whose name has no `props` in it.
+
+Unlike upstream, the rule also reads `globalThis.Proxy` and the `mergeProps` of a namespace import, which are the same functions, and leaves alone a `Proxy` that the file declares itself.
 
 For shipping to runtimes without `Proxy` support; off by default.
 
@@ -231,9 +251,9 @@ const handler = new Proxy({}, {});
 
 Reject React-style dependency arrays in Solid tracked scopes (`createEffect(() => ..., [deps])`).
 
-Type-aware via the Checker. The tag below claims the array is dead, so the callee has to be the Solid primitive itself rather than a same-named local helper or a shadowing parameter, and only symbol resolution can say that. Enabling this rule puts the whole run on the checker path.
+Type-aware via the Checker: the callee has to be the Solid primitive itself rather than a same-named local helper or a shadowing parameter, and only symbol resolution can say that. Enabling this rule puts the whole run on the checker path.
 
-The finding is tagged `Unnecessary`, so an editor greys the array out: Solid tracks dependencies automatically, the array is inert, and the reported range is the array literal alone. Deleting exactly what is faded is the whole resolution.
+A callback with a parameter is not reported, because the second argument then seeds the value it receives. Unlike upstream, the primitives of a namespace import count too. The finding covers the second argument alone and carries no `Unnecessary` tag, since evaluating the array can have effects.
 
 Example:
 
@@ -248,9 +268,11 @@ createEffect(() => {}, []);
 
 ### `solid/no-react-specific-props`
 
-Reject React-specific JSX props such as `className` and `htmlFor`, Solid uses `class` and `for`.
+Reject React-specific JSX props such as `className` and `htmlFor` on DOM elements, Solid uses `class` and `for`.
 
-`className` and `htmlFor` are autofixed: the rename is 1:1 and only the name token is rewritten, so the value survives untouched. A string, an expression container, or no value at all stays intact. The `key` arm stays diagnostic-only. A Solid DOM element does not consume `key`, so its resolution is a deletion rather than a rename, and the deletion has to take the surrounding whitespace with it to leave valid JSX.
+Upstream reports them on components too. This rule leaves components alone, because a component may declare a `className` of its own, which the rename would break. Where an element repeats such a prop, each one is reported, and upstream reports the first.
+
+`className` and `htmlFor` are autofixed: the rename is 1:1 and only the name token is rewritten, so the value survives untouched. A string, an expression container, or no value at all stays intact. An element that already has the new name gets no fix. The `key` arm stays diagnostic-only. A Solid DOM element does not consume `key`, so its resolution is a deletion rather than a rename, and the deletion has to take the surrounding whitespace with it to leave valid JSX.
 
 That split is also why the rule carries no diagnostic tag. `Unnecessary` is read once per rule, so tagging it for the `key` arm would fade the two findings that only need renaming.
 
@@ -269,9 +291,9 @@ const tree = <label className="primary" htmlFor="field" key="save" />;
 
 ### `solid/no-unknown-namespaces`
 
-Restrict namespaced JSX attributes (`ns:name={...}`) to the built-in Solid namespaces (`on:`, `oncapture:`, `use:`, `prop:`, `attr:`, `bool:`, `style:`, `class:`).
+Restrict namespaced JSX attributes (`ns:name={...}`) to the built-in Solid namespaces (`on:`, `oncapture:`, `use:`, `prop:`, `attr:`, `bool:`) and to `xmlns:` and `xlink:`.
 
-Extra names can be allowed through the `allowedNamespaces` option.
+A namespaced prop on a component is reported too, because it has no effect there. `style:` and `class:` are reported: use the `style` and `classList` props.
 
 Example:
 
@@ -288,7 +310,9 @@ const tree = <div custom:active="true" />;
 
 ### `solid/prefer-classlist`
 
-Rewrite `class={cn({ ... })}` / `clsx(...)` / `classnames(...)` calls to the reactive `classlist={{ ... }}` prop.
+Report `class={cn({ ... })}` / `clsx(...)` / `classnames(...)` calls, which the reactive `classList={{ ... }}` prop can replace.
+
+An element that already has `classList` is left alone. Upstream looks for `classlist` there, a name that Solid does not have.
 
 Deprecated and off by default upstream.
 
@@ -311,6 +335,8 @@ const tree = <div class={clsx({ active: enabled() })} />;
 
 Replace inline `array.map(item => <JSX />)` with Solid's `<For>` component so the iteration stays keyed and reactive instead of re-creating every child on each update.
 
+Only a `.map()` that is itself the child is reported. One in an attribute, inside another call or in an arm of a condition is not.
+
 Example:
 
 ```tsx
@@ -332,7 +358,11 @@ const tree = (
 
 ### `solid/prefer-show`
 
-Rewrite `{cond && <JSX />}` short-circuits in JSX to `<Show when={cond}>...</Show>`. Stylistic only, Solid's compiler already handles the boolean form, so it is off by default.
+Report a child of an element that a condition shows, and recommend `<Show when={cond}>...</Show>`. This covers `{cond && <JSX />}` and `{cond ? <JSX /> : other}`, where an arm is an element or a name.
+
+An attribute value and a fallback such as `{content || <JSX />}` are not reported. Stylistic only: Solid's compiler already handles these forms.
+
+An `undefined` arm does not count, unlike upstream, because it shows nothing.
 
 Example:
 
@@ -349,7 +379,15 @@ const tree = <section>{enabled() && <strong>Ready</strong>}</section>;
 
 ### `solid/reactivity`
 
-Reject common Solid reactivity breakages, reading a signal outside a tracking scope, destructuring a `Store`, etc.
+Reject three ways to lose an update:
+
+- An async function where Solid tracks a synchronous one, as in `createEffect(async () => ...)` or a function that is a child of an element. `createMemo` may take one, because Solid 2 allows it.
+- A signal or memo that JSX renders without calling it, as a child or as an attribute of a DOM element. An event handler and the prop of a component may take the function itself. The index of a `<For>` row and the item of an `<Index>` row are signals too.
+- `const { a } = props`, or the same with a store, in the function that declares it. In JSX or in another function, such as an effect, something else tracks the read.
+
+Props are the only parameter of a function, with `props` or `Props` in its name or belonging to a component, and the results of `mergeProps` and `splitProps`. Only what a Solid module exports counts, so `createEffect` of another library is left alone. Unlike upstream, so is a parameter that has the name of an import, while the members of a namespace import and the signals of a `mapArray` or `indexArray` whose result is returned count.
+
+These are the parts of the upstream rule that one place decides. It also follows each read of a signal, a store and props through derived functions to a tracked scope, and reports untracked reads, writes, results that are not captured, another name for props as in `const d = props`, and an async function in an attribute, in `runWithOwner` and in the function that `createReaction` returns. None of that is reported here. Everything in JSX counts as tracked, where upstream leaves out what Solid reads once: an event handler, the `value` of a provider and a `static*` prop of a component.
 
 Example:
 
@@ -381,7 +419,7 @@ function App() {
 
 ### `solid/self-closing-comp`
 
-Collapse JSX elements with no children to the self-closing form (`<Foo></Foo>` to `<Foo />`). Configurable per component vs HTML element, including a `"void"` mode that only enforces it for void tags.
+Report JSX elements with no children, which can take the self-closing form (`<Foo></Foo>` to `<Foo />`). A space on one line, as in `<b> </b>`, is a child, because JSX renders it.
 
 Example:
 
@@ -398,7 +436,15 @@ const tree = <Icon></Icon>;
 
 ### `solid/style-prop`
 
-Require `style={{...}}` keys to be valid kebab-case CSS properties (`"font-size"`, not React's `fontSize`) and dimensioned values to be strings, Solid does not append implicit `px`.
+Require `style` to be an object, its keys to be in kebab-case (`"font-size"`, not React's `fontSize`) and its dimensioned values to have a unit, since Solid does not append an implicit `px`.
+
+A custom property such as `"--myWidth"` keeps the case of its name.
+
+Upstream also rejects names that CSS does not know. The type of Solid's `style` prop lists the known ones, so the compiler does that here.
+
+Both rules tell a property that needs a unit by its name. Upstream so asks for one on `line-height`, `font-size-adjust`, `stroke-width`, `border-image-width` and `mask-border-width` too, whose syntax in CSS has a bare number, and which are left alone here.
+
+A number behind a name is reported as one written there, which upstream does not look for. A number under a computed key that cannot be read is not reported, while upstream asks for a unit there whatever the key is.
 
 Example:
 
@@ -415,11 +461,19 @@ const tree = <span style={{ fontSize: "12px" }} />;
 
 ### `solid/validate-jsx-nesting`
 
-Reject JSX nestings that the HTML parser would silently restructure at runtime, `<p>` cannot contain block-level children, `<a>` cannot contain another `<a>`, and `<button>` cannot contain other interactive elements.
+Reject an element right inside another one that the HTML parser does not keep there: a block in `<p>`, `<a>` in `<a>`, `<button>` in `<button>`, or a `<tr>` without a `<tbody>`. The DOM then differs from the JSX.
+
+A pair that the parser keeps is no finding even where HTML forbids it, as `<input>` in `<button>`. A capitalized tag names a component, so `<P>` is not a paragraph.
+
+A stray child of `<html>`, and `<big>`, `<center>`, `<listing>`, `<nobr>`, `<strike>` and `<tt>` in `<svg>`, are reported although upstream misses them: it asks the parser only about pairs that its table of HTML's content model rejects, and the table has no entry for these.
 
 Example:
 
 ```tsx
+import { createSignal } from "solid-js";
+
+createSignal(0);
+
 const a = (
   <p>
     {/* reports: solid/validate-jsx-nesting (error) */}

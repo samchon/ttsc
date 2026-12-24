@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { WatchSettleReceipt } from "../../../../utils/src/WatchSettleReceipt";
 
 /**
@@ -26,6 +27,7 @@ export function test_watch_settle_receipt_correlates_counts_and_nonces(): void {
   const first = receipt.request(0);
   assert.equal(first.type, "ttsc.watch.settle");
   assert.ok(first.id.length > 0);
+  const ledger = new TestFailureLedger();
   for (const foreign of [
     null,
     undefined,
@@ -33,10 +35,11 @@ export function test_watch_settle_receipt_correlates_counts_and_nonces(): void {
     {},
     { type: "ttsc.watch.stopped", id: first.id, builds: 0 },
     { type: "ttsc.watch.settled", id: "another-request", builds: "invalid" },
-  ]) {
-    assert.equal(receipt.accept(foreign), false);
-    assert.equal(receipt.evaluate(0), "pending");
-  }
+  ])
+    ledger.row(`message ${JSON.stringify(foreign)}`, () => {
+      assert.equal(receipt.accept(foreign), false);
+      assert.equal(receipt.evaluate(0), "pending");
+    });
   for (const builds of [
     undefined,
     null,
@@ -46,14 +49,16 @@ export function test_watch_settle_receipt_correlates_counts_and_nonces(): void {
     Infinity,
     NaN,
     Number.MAX_SAFE_INTEGER + 1,
-  ]) {
-    assert.throws(
-      () =>
-        receipt.accept({ type: "ttsc.watch.settled", id: first.id, builds }),
-      /invalid settled build count/,
-    );
-    assert.equal(receipt.evaluate(0), "pending");
-  }
+  ])
+    ledger.row(`count ${builds} of type ${typeof builds}`, () => {
+      assert.throws(
+        () =>
+          receipt.accept({ type: "ttsc.watch.settled", id: first.id, builds }),
+        /invalid settled build count/,
+      );
+      assert.equal(receipt.evaluate(0), "pending");
+    });
+  ledger.throwIfFailed("a message that settles nothing was accepted");
   assert.equal(
     receipt.accept({ type: "ttsc.watch.settled", id: first.id, builds: 0 }),
     true,

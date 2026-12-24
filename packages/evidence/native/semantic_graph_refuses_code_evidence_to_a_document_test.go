@@ -16,7 +16,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check refuses the Markdown citation naming bare ISale because an unqualified TypeScript target has no module identity.
  * @evidence contracts/testing.md#independent-expectations The literal bare-symbol fixture independently requires the module-identity error and @link guidance; the test does not claim all code references from documents are illegal.
  * @evidence contracts/testing.md#distinguishing-cases A Markdown file host pointing at an unqualified type exercises the identity boundary rather than a missing Markdown heading or no selected source.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphRefusesCodeEvidenceToADocument owns these assertions. runIndexRule loads the temporary document and parsed ISale population, then calls graphRule.Check with a TypeScript reference.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphRefusesCodeEvidenceToADocument owns these assertions. runIndexRule loads the in-memory document and parsed ISale population, then calls graphRule.Check with a TypeScript reference.
  */
 func TestEvidenceSemanticGraphRefusesCodeEvidenceToADocument(t *testing.T) {
   files := map[string]string{

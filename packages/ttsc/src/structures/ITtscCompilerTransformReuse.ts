@@ -26,9 +26,10 @@ export interface ITtscCompilerTransformReuse {
    * `sourceMaps` and `dependencies` records are what the next answer joins to,
    * so they must still hold what was returned. An entry may have become a
    * getter that returns the same value, which the joined result keeps without
-   * calling it.
+   * calling it. A caller that holds no result yet, such as a watch at its first
+   * compile, leaves it out and can still take the {@link lease}.
    */
-  previous: ITtscCompilerTransformation;
+  previous?: ITtscCompilerTransformation;
 
   /** The host generation published with an adopted previous result. */
   programGeneration?: string;

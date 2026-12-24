@@ -41,6 +41,17 @@ export class CapabilityPluginResolver {
   private readonly exits = new Map<Worker, Promise<void>>();
 
   /**
+   * @param edge What the owner takes from its process: the environment of each
+   *   request, the start of a native command and the thread that answers.
+   */
+  public constructor(
+    private readonly edge: ICapabilityEdge = {
+      env: () => process.env,
+      execute: OwnedNativeProcess.run,
+    },
+  ) {}
+
+  /**
    * Resolve through the SDK owner, retaining this exact answer's opaque proof.
    *
    * @evidence contracts/common.md#principled-implementation The original resolver creates the answer and closure; worker-generation-qualified handles prevent a restarted worker from reinterpreting an earlier proof number.
@@ -121,7 +132,7 @@ export class CapabilityPluginResolver {
     const abort = () => controller.abort(request.signal?.reason);
     request.signal?.addEventListener("abort", abort, { once: true });
     if (request.signal?.aborted) abort();
-    const operation = OwnedNativeProcess.run(
+    const operation = this.edge.execute(
       command,
       args,
       options,
@@ -289,53 +300,58 @@ export class CapabilityPluginResolver {
             }
             let retirement: "joined" | "not-started" | "unknown" =
               "not-started";
-            const operation = OwnedNativeProcess.run(
-              reply.command,
-              reply.args,
-              reply.options,
-              nativeController.signal,
-              (state, _reason, observation) => {
-                retirement = state;
-                if (state === "unknown") this.closed = true;
-                if (process.env.TTSC_E2E_TRACE) {
-                  E2ETrace.capabilityResolution("native-command-retired", {
-                    taskToken,
-                    boundary: reply.boundary,
-                    retirement: state,
-                    ...observation,
+            const operation = this.edge
+              .execute(
+                reply.command,
+                reply.args,
+                reply.options,
+                nativeController.signal,
+                (state, _reason, observation) => {
+                  retirement = state;
+                  if (state === "unknown") this.closed = true;
+                  if (process.env.TTSC_E2E_TRACE) {
+                    E2ETrace.capabilityResolution("native-command-retired", {
+                      taskToken,
+                      boundary: reply.boundary,
+                      retirement: state,
+                      ...observation,
+                    });
+                  }
+                },
+              )
+              .then(
+                (result) =>
+                  publishCommandReply(reply, {
+                    retirement,
+                    result: {
+                      ...result,
+                      ...(result.error === undefined
+                        ? {}
+                        : { error: serializeCompilerError(result.error) }),
+                    },
+                  }),
+                (error: unknown) => {
+                  const cancelled =
+                    nativeController.signal.aborted &&
+                    error === nativeController.signal.reason;
+                  if (!cancelled) this.rememberFailure(error);
+                  // The worker needs a cancellation classification, while the
+                  // caller's arbitrary reason stays on its original main thread.
+                  publishCommandReply(reply, {
+                    retirement,
+                    thrown: serializeCompilerError(
+                      cancelled
+                        ? Object.assign(
+                            new Error("ttsc: operation cancelled"),
+                            {
+                              name: "AbortError",
+                            },
+                          )
+                        : error,
+                    ),
                   });
-                }
-              },
-            ).then(
-              (result) =>
-                publishCommandReply(reply, {
-                  retirement,
-                  result: {
-                    ...result,
-                    ...(result.error === undefined
-                      ? {}
-                      : { error: serializeCompilerError(result.error) }),
-                  },
-                }),
-              (error: unknown) => {
-                const cancelled =
-                  nativeController.signal.aborted &&
-                  error === nativeController.signal.reason;
-                if (!cancelled) this.rememberFailure(error);
-                // The worker needs a cancellation classification, while the
-                // caller's arbitrary reason stays on its original main thread.
-                publishCommandReply(reply, {
-                  retirement,
-                  thrown: serializeCompilerError(
-                    cancelled
-                      ? Object.assign(new Error("ttsc: operation cancelled"), {
-                          name: "AbortError",
-                        })
-                      : error,
-                  ),
-                });
-              },
-            );
+                },
+              );
             commands.add(operation);
             this.native.add(operation);
             // Keep every command in this request until its final join, including
@@ -393,10 +409,12 @@ export class CapabilityPluginResolver {
             id,
             cancel,
             taskToken,
-            env: { ...process.env },
+            env: { ...this.edge.env() },
           });
         } catch (error) {
-          failed(error instanceof Error ? error : new Error(String(error)));
+          // Nothing reached the thread, which lives on for the next request.
+          clear();
+          reject(error);
         }
       });
     } finally {
@@ -409,15 +427,7 @@ export class CapabilityPluginResolver {
 
   /** Keep idle worker failures observed and prevent reuse of a retired thread. */
   private createWorker(): Worker {
-    const worker = new Worker(
-      workerModuleUrl(
-        path.join(
-          __dirname,
-          "internal",
-          `capabilityPluginWorker${path.extname(__filename)}`,
-        ),
-      ),
-    );
+    const worker = (this.edge.start ?? startWorker)();
     const retire = () => {
       if (this.worker === worker) this.worker = undefined;
     };
@@ -514,6 +524,30 @@ export namespace CapabilityPluginResolver {
      */
     readonly release: () => Promise<void>;
   }
+}
+
+/** Where a resolver meets its process. */
+interface ICapabilityEdge {
+  /** Environment of the next request, read once per request. */
+  env: () => NodeJS.ProcessEnv;
+
+  /** Runs one command and reports how its native boundary ended. */
+  execute: typeof OwnedNativeProcess.run;
+
+  /** Starts the thread that answers the requests; the resolver's by default. */
+  start?: () => Worker;
+}
+
+function startWorker(): Worker {
+  return new Worker(
+    workerModuleUrl(
+      path.join(
+        __dirname,
+        "internal",
+        `capabilityPluginWorker${path.extname(__filename)}`,
+      ),
+    ),
+  );
 }
 
 interface WorkerReply {

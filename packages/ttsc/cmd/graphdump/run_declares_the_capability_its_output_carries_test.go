@@ -35,7 +35,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Exercises actual preparation and encoding with empty ignore membership, checking the fixed two-capability declarations, representative tag and checker-digest output, and absence of the docTags key for an untagged project. It does not exercise Git-filtered command execution or certify all source digests.
 // @evidence contracts/testing.md#independent-expectations The fixed expected set chooses graph.CapabilityDocTags and graph.CapabilitySourceDigests from the supported wire contract, independently of the producer's assembled list. Literal tag text, docTags key presence or absence, and at least one non-empty checker digest provide separate output expectations. A wrong non-empty digest or omitted additional source can remain indistinguishable here; neither digest contents nor complete coverage is asserted.
 // @evidence contracts/testing.md#distinguishing-cases Tagged and untagged projects both require the exact two-capability set and at least one non-empty checker digest. Only the tagged project requires the literal documentation tag and docTags key; the untagged project rejects that key anywhere in the dump.
-// @evidence contracts/testing.md#execution-ownership TestRunDeclaresTheCapabilityItsOutputCarries is a Go source-unit entry. runSourceProjection exercises the real sibling prepareCommand and encode operations with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary.
+// @evidence contracts/testing.md#execution-ownership TestRunDeclaresTheCapabilityItsOutputCarries is a Go source-unit entry. The command runs whole; only the Git answer is supplied, and it ignores nothing. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary.
 func TestRunDeclaresTheCapabilityItsOutputCarries(t *testing.T) {
   tagged := runGraphdump(t, `/** @evidence docs/a.md#x Cited. */
 export function subject(): void {}
@@ -107,6 +107,8 @@ func runGraphdump(t *testing.T, source string) string {
   root := t.TempDir()
   writeGraphdumpFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "lib": ["es5"],
+    "skipLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,
@@ -123,7 +125,7 @@ func runGraphdump(t *testing.T, source string) string {
   stdout, stderr = &out, &errOut
   defer func() { stdout, stderr = restoreStdout, restoreStderr }()
 
-  if code := runSourceProjection([]string{"--cwd", root, "--tsconfig", "tsconfig.json"}); code != 0 {
+  if code := run([]string{"--cwd", root, "--tsconfig", "tsconfig.json"}, noGit); code != 0 {
     t.Fatalf("graphdump exited %d: %s", code, errOut.String())
   }
   return out.String()
@@ -139,13 +141,5 @@ func writeGraphdumpFile(t *testing.T, path, content string) {
   }
 }
 
-// runSourceProjection consumes the same real command preparation and encoder
-// over the fixture's explicit empty ignore membership, without acquiring Git.
-func runSourceProjection(args []string) int {
-  prepared, code := prepareCommand(args)
-  if prepared == nil {
-    return code
-  }
-  defer func() { _ = prepared.program.Close() }()
-  return prepared.encode(nil)
-}
+// noGit answers for a repository that ignores nothing.
+func noGit([]string, string) ([]byte, error) { return nil, nil }

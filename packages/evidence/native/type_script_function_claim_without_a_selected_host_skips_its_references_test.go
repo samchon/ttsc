@@ -17,10 +17,10 @@ import (
  *  2. Require a clean whole-rule result despite its missing Markdown root.
  *  3. Add one exported function and require that exact missing root to fail.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual graphRule.Check path receives the same claim and src/claim.ts through runIndexRuleAtSeverity; data-only input has no messages and failed=false, while adding a function sets failed=true and names missing-typescript-docs.
+ * @evidence contracts/testing.md#behavioral-verification The actual graphRule.Check path receives the same claim and src/claim.ts through runIndexRuleInMemory; data-only input has no messages and failed=false, while adding a function sets failed=true and names missing-typescript-docs.
  * @evidence contracts/testing.md#independent-expectations A variable with a numeric initializer is not a function; an exported function activates its configured reference. Literal clean and named missing-root expectations distinguish activation from silence rather than copying a previous result.
- * @evidence contracts/testing.md#distinguishing-cases The exact value-only consumer input and its one-function contrast share file selection and reference configuration; both captured failure state and diagnostic content are asserted. Artifact-host activation belongs to the existing real Prisma bridge cases.
- * @evidence contracts/testing.md#execution-ownership A selectable native Go unit calls the owning project rule with actual parsed TypeScript and temporary resolver files. No consumer installation, native artifact, Node bridge or product host runs.
+ * @evidence contracts/testing.md#distinguishing-cases The exact value-only consumer input and its one-function contrast share file selection and reference configuration; both captured failure state and diagnostic content are asserted. TestGraphActivatesEachSelectedHostKind owns the activation of artifact hosts.
+ * @evidence contracts/testing.md#execution-ownership A selectable native Go unit calls the owning project rule with actual parsed TypeScript and in-memory resolver files. No consumer installation, native artifact, Node bridge or product host runs.
  */
 func TestTypeScriptFunctionClaimWithoutASelectedHostSkipsItsReferences(t *testing.T) {
   const config = `{"claims":[{
@@ -38,7 +38,7 @@ func TestTypeScriptFunctionClaimWithoutASelectedHostSkipsItsReferences(t *testin
     {"function-added", "export const value = 1;\nexport function selected(): void {}\n", true},
   } {
     t.Run(scenario.name, func(t *testing.T) {
-      result := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+      result := runIndexRuleInMemory(t, map[string]string{
         "src/claim.ts": scenario.source,
       }, config, rule.SeverityError)
       if result.failed != scenario.active {

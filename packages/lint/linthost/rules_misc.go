@@ -2,6 +2,7 @@ package linthost
 
 import (
   "math"
+  "slices"
   "strconv"
   "strings"
 
@@ -22,41 +23,39 @@ func (radix) Check(ctx *Context, node *shimast.Node) {
   if call == nil {
     return
   }
-  name := callCalleeName(call)
-  if name != "parseInt" && name != "Number.parseInt" && !isMatchingPropertyAccess(call.Expression, "Number", "parseInt") {
+  if !readsParseInt(ctx, call.Expression) {
     return
   }
-  args := 0
-  if call.Arguments != nil {
-    args = len(call.Arguments.Nodes)
-  }
-  if args == 0 {
+  args := node.Arguments()
+  // A spread in front of the radix or in its place may pass it.
+  if slices.ContainsFunc(args[:min(len(args), 2)], func(arg *shimast.Node) bool {
+    return arg.Kind == shimast.KindSpreadElement
+  }) {
     return
   }
-  if args == 1 {
+  if len(args) < 2 {
     ctx.Report(node, "Missing radix parameter.")
     return
   }
-  radixArg := call.Arguments.Nodes[1]
-  radixArg = stripParens(radixArg)
-  if radixArg == nil {
-    ctx.Report(node, "Missing radix parameter.")
-    return
-  }
+  radixArg := stripParens(args[1])
   // Only a radix whose value is known is judged: a number outside the integers
   // 2 through 36, a string, a boolean, `null` or `undefined` is invalid, while a
-  // variable or call result cannot be checked statically.
-  switch radixArg.Kind {
-  case shimast.KindNumericLiteral:
-    if !radixLiteralIsValid(numericLiteralText(radixArg)) {
+  // variable or call result cannot be checked statically. No negative number is
+  // valid.
+  if number := unsignedOperand(radixArg, shimast.KindPlusToken, shimast.KindMinusToken); number.Kind == shimast.KindNumericLiteral {
+    negative := number != radixArg && radixArg.AsPrefixUnaryExpression().Operator == shimast.KindMinusToken
+    if negative || !radixLiteralIsValid(numericLiteralText(number)) {
       ctx.Report(radixArg, "Invalid radix parameter.")
     }
+    return
+  }
+  switch radixArg.Kind {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral,
     shimast.KindTrueKeyword, shimast.KindFalseKeyword, shimast.KindNullKeyword,
     shimast.KindUndefinedKeyword:
     ctx.Report(radixArg, "Invalid radix parameter.")
   case shimast.KindIdentifier:
-    if identifierText(radixArg) == "undefined" {
+    if readsUndefined(radixArg) {
       ctx.Report(radixArg, "Invalid radix parameter.")
     }
   }
@@ -85,13 +84,8 @@ type noNewWrappers struct{}
 func (noNewWrappers) Name() string           { return "no-new-wrappers" }
 func (noNewWrappers) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindNewExpression} }
 func (noNewWrappers) Check(ctx *Context, node *shimast.Node) {
-  ne := node.AsNewExpression()
-  if ne == nil {
-    return
-  }
-  switch identifierText(ne.Expression) {
-  case "String", "Number", "Boolean":
-    ctx.Report(node, "Do not use "+identifierText(ne.Expression)+" as a constructor.")
+  if name := readsGlobal(ctx, node.Expression(), "String", "Number", "Boolean"); name != "" {
+    ctx.Report(node, "Do not use "+name+" as a constructor.")
   }
 }
 

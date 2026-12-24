@@ -50,7 +50,7 @@ type listShape struct {
   OpenTok  string
   CloseTok string
   Items    []Doc
-  Space    bool // emit a space after OPEN / before CLOSE in flat mode
+  Space    bool // emit a space after OPEN / before CLOSE in flat mode, unless braces are tight
   AddComma bool // emit a trailing comma in broken mode
   // HugLast keeps the final item attached to OPEN instead of exploding the
   // whole list. Ordinarily it also stays against CLOSE, so a multi-line
@@ -128,7 +128,9 @@ func blankBeforeItems(src string, elems []*shimast.Node) []bool {
   }
   out := make([]bool, len(elems))
   for i := 1; i < len(elems); i++ {
-    if elems[i-1] == nil || elems[i] == nil {
+    // A hole ends before its own comma, so the line break in front of that comma
+    // would count for a blank line behind it. Prettier keeps none there.
+    if elems[i-1] == nil || elems[i] == nil || elems[i-1].Kind == shimast.KindOmittedExpression {
       continue
     }
     out[i] = blankLineBetweenStatements(src, elems[i-1].End(), elems[i].Pos())
@@ -197,7 +199,7 @@ func printListPlain(ctx *PrintContext, shape listShape) Doc {
   sep := Concat(Text(","), Line())
 
   flatPad := Doc{Kind: docNil}
-  if shape.Space {
+  if shape.Space && !ctx.Opts.TightBraces {
     flatPad = Text(" ")
   }
 

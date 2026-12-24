@@ -410,27 +410,6 @@ export function test_native_check_arguments_gate_threading_without_name_shortcut
     capabilities: { projectContextArgs: true, emitProvenance: true },
   };
   const plugins = [linked, transform];
-  const shareable = {
-    ...selected,
-    nativePlugins: [{ ...plugin, linkedCheck: true as const }, linked],
-  };
-  const shared = BuildExecution.planSharedNativeCheck(
-    { emit: false },
-    shareable,
-  );
-  assert.equal(shared?.host, linked);
-  assert.equal(shared?.args[0], "check");
-  assert.equal(shared?.options.env.TTSC_LINKED_CHECK_DIAGNOSTICS, "1");
-  for (const flag of ["--diagnostics", "--extendedDiagnostics"]) {
-    assert.equal(
-      BuildExecution.planSharedNativeCheck(
-        { emit: false, passthrough: [flag] },
-        shareable,
-      ),
-      undefined,
-      flag + " retains separate lint timing",
-    );
-  }
   const projected =
     '--plugins-json=[{"config":{"transform":"@unit/linked","enabled":true},"name":"linked-before","stage":"transform"},{"config":{"transform":"@unit/host","configFile":"native.config.json"},"name":"owner","stage":"transform"}]';
   const core = [

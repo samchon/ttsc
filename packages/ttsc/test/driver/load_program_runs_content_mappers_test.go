@@ -6,7 +6,11 @@ import (
   "strings"
   "testing"
 
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/test/contentmapper"
 )
 
 // TestLoadProgramRunsContentMappersUnderRunExternalCode verifies that on the
@@ -15,21 +19,26 @@ import (
 // that mapper across a resident session's edit of the mapped file, and stops
 // it on Close.
 //
-// The mapper is a real Node process speaking the compiler's mapper protocol,
-// so the test crosses the same process boundary a project's mapper does.
+// The mapper speaks the compiler's mapper protocol inside the test process; the
+// end-to-end suite runs a mapper as the process a project declares.
 //
 //  1. Load the project with `--runExternalCode` and require the mapped module's
 //     `query.name` to type-check.
 //  2. Edit query.sql in a session and require the remapped column to replace
 //     `name`, which index.ts then fails to read.
-//  3. Close the session and require the mapper to have received closeProject.
+//     Close the session and require one closeProject for each opened project.
+//  3. Load twice with a donor and a shared cache while the mapper answers first
+//     with the file's own bytes and then with another column. Require the second.
+//  4. Load for source output under a projecting plugin and a snapshot document,
+//     and require the mapped text again.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls LoadProgram and NewSession with forwarded `--runExternalCode`, requiring zero diagnostics and `name: string` in the mapped text, then TS2339 and `label: string` after Session.Apply of query.sql, then a closeProject request in the mapper's log after Close.
+// @evidence contracts/testing.md#behavioral-verification Calls LoadProgram and NewSession with forwarded `--runExternalCode`, requiring zero diagnostics and `name: string` in the mapped text, then TS2339 and `label: string` after Session.Apply of query.sql, then one closeProject request per opened project after Close.
 // @evidence contracts/testing.md#independent-expectations The mapper's output is a fixed function of the fixture's column name, so `name: string`, `label: string` and the TS2339 read of `name` follow from the fixture rather than from compiler output.
-// @evidence contracts/testing.md#distinguishing-cases A host without the mapper project loads query.sql empty and fails step 1; a session host that drops the project fails the remap in step 2; a Close that keeps the mapper fails step 3.
-// @evidence contracts/testing.md#execution-ownership The owning driver unit loads in-process Programs over a private temporary project and starts its own Node mapper; it closes every Program and Session it opens.
+// @evidence contracts/testing.md#distinguishing-cases A host without the mapper project loads query.sql empty and fails step 1; a session host that drops the project fails the remap in step 2; a Close that keeps the mapper fails the closing count of step 2; a mapped file taken from another Program fails step 3; a projection admitted beside a mapper reads query.sql unmapped and fails step 4.
+// @evidence contracts/testing.md#execution-ownership The owning driver unit loads in-process Programs over a private temporary project and answers for its own mapper; it closes every Program and Session it opens.
 func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   root := writeContentMapperProject(t)
+  log := serveContentMapper(t)
   options := driver.LoadProgramOptions{ForceEmit: true, TsgoArgs: []string{"--runExternalCode"}}
 
   program, diags, err := driver.LoadProgram(root, "tsconfig.json", options)
@@ -72,6 +81,9 @@ func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
   if file := program.SourceFile(filepath.Join(root, "query.sql")); file == nil || !strings.Contains(file.Text(), "name: string") {
     t.Fatalf("query.sql was not mapped: %#v", file)
   }
+  if failure := driver.NewTransformGraph(program, root).InputProofFailures["index.ts"]; failure != "" {
+    t.Errorf("the unchanged import of query.sql was resolved differently: %s", failure)
+  }
   if err := program.Close(); err != nil {
     t.Fatal(err)
   }
@@ -106,11 +118,54 @@ func TestLoadProgramRunsContentMappersUnderRunExternalCode(t *testing.T) {
     t.Fatal(err)
   }
 
-  log, err := os.ReadFile(filepath.Join(root, "node_modules", "sql-mapper", "mapper.log"))
-  if err != nil {
+  // One mapper process each for the Program and the session, started as the
+  // package declares it and in the package's own directory.
+  starts := log.Starts()
+  if len(starts) != 2 || starts[0] != starts[1] || !strings.HasSuffix(filepath.ToSlash(starts[0]), "/node_modules/sql-mapper: mapper") {
+    t.Fatalf("mapper processes started: %q", starts)
+  }
+  if opened, closed := log.Count("openProject"), log.Count("closeProject"); opened != 2 || closed != opened {
+    t.Fatalf("the Program and the session opened %d mapper projects and closed %d, want 2 of each: %s", opened, closed, log.Methods())
+  }
+
+  // Both ways to take a parsed file compare its text with the file on disk. A
+  // mapper that answers with that very text has still answered for one load only.
+  writeProjectFile(t, root, "query.sql", contentmapper.Query("name", "string"))
+  column := "name"
+  contentmapper.Serve(t, contentmapper.Mapper{Transform: func(string, string) string {
+    return contentmapper.Query(column, "string")
+  }})
+  borrowing := options
+  borrowing.ParsedFiles = shimcompiler.NewParsedFileCache()
+  for _, next := range []string{"name", "label"} {
+    column = next
+    mapped, diags, err := driver.LoadProgram(root, "tsconfig.json", borrowing)
+    if err != nil || len(diags) != 0 {
+      t.Fatalf("load of column %s: %v %#v", next, err, diags)
+    }
+    defer mapped.Close()
+    if file := mapped.SourceFile(filepath.Join(root, "query.sql")); file == nil || !strings.Contains(file.Text(), next+": string") {
+      t.Fatalf("a later load took an earlier mapper's answer for %s: %#v", next, file)
+    }
+    borrowing.LendFrom = mapped
+  }
+  writeProjectFile(t, root, "query.sql", "name\n")
+  serveContentMapper(t)
+
+  // A source projection reads through a host of its own, which maps nothing.
+  snapshot := filepath.Join(t.TempDir(), "inputs.json")
+  if err := os.WriteFile(snapshot, []byte(`{"version":1,"id":"mapper","reads":{},"files":{},"directories":{},"entries":{},"realpaths":{},"stats":{}}`), 0o644); err != nil {
     t.Fatal(err)
   }
-  if !strings.Contains(string(log), "closeProject") {
-    t.Fatalf("Close did not close the mapper project:\n%s", log)
+  t.Setenv("TTSC_COMPILATION_SNAPSHOT", snapshot)
+  options.SourceOutput = true
+  options.LinkedPlugins = linkedPlugins(exportProjectionPlugin{func(*shimast.SourceFile) {}})
+  projected, diags, err := driver.LoadProgram(root, "tsconfig.json", options)
+  if err != nil || len(diags) != 0 {
+    t.Fatalf("load under a projecting plugin: %v %#v", err, diags)
+  }
+  defer projected.Close()
+  if file := projected.SourceFile(filepath.Join(root, "query.sql")); file == nil || !strings.Contains(file.Text(), "name: string") {
+    t.Fatalf("a projecting plugin turned the mapper off: %#v", file)
   }
 }

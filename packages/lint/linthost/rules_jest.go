@@ -2,6 +2,7 @@ package linthost
 
 import (
   "fmt"
+  "regexp"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -18,47 +19,6 @@ func (r jestRule) Check(ctx *Context, node *shimast.Node) {
   if r.run != nil {
     r.run(ctx, node)
   }
-}
-
-func jestCallChain(node *shimast.Node) []string {
-  node = stripParens(node)
-  if node == nil {
-    return nil
-  }
-  if name := identifierText(node); name != "" {
-    return []string{name}
-  }
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return nil
-    }
-    chain := jestCallChain(access.Expression)
-    if len(chain) == 0 {
-      return nil
-    }
-    return append(chain, identifierText(access.Name()))
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
-      return nil
-    }
-    return jestCallChain(call.Expression)
-  }
-  return nil
-}
-
-func jestCalledName(call *shimast.CallExpression) string {
-  chain := jestCallChain(call.Expression)
-  if len(chain) == 0 {
-    return ""
-  }
-  return chain[len(chain)-1]
-}
-
-func jestChainText(chain []string) string {
-  return strings.Join(chain, ".")
 }
 
 func isJestTestCall(chain []string) bool {
@@ -99,16 +59,23 @@ func isJestTestLikeCall(chain []string) bool {
   return isJestTestCall(chain) || isJestDescribeCall(chain)
 }
 
-func isJestExpectHead(chain []string) bool {
-  return len(chain) > 0 && chain[0] == "expect"
+// jestBlockOf names the block a call of Jest opens.
+func jestBlockOf(call *shimast.CallExpression) testBlock {
+  chain := callChain(call.Expression)
+  switch {
+  case isJestTestCall(chain):
+    return testBlockTest
+  case isJestDescribeCall(chain):
+    return testBlockDescribe
+  case isJestHookCall(chain):
+    return testBlockHook
+  }
+  return testBlockNone
 }
 
 func isJestExpectCallNode(node *shimast.Node) bool {
-  if node == nil || node.Kind != shimast.KindCallExpression {
-    return false
-  }
-  call := node.AsCallExpression()
-  return call != nil && jestCalledName(call) == "expect"
+  return node != nil && node.Kind == shimast.KindCallExpression &&
+    identifierText(stripParens(node.AsCallExpression().Expression)) == "expect"
 }
 
 func jestCallArgument(call *shimast.CallExpression, index int) *shimast.Node {
@@ -131,29 +98,10 @@ func jestCallbackArg(call *shimast.CallExpression) *shimast.Node {
   return nil
 }
 
-func jestTitleArg(call *shimast.CallExpression) *shimast.Node {
-  if call == nil || call.Arguments == nil {
-    return nil
-  }
-  for _, arg := range call.Arguments.Nodes {
-    arg = stripParens(arg)
-    if arg == nil {
-      continue
-    }
-    switch arg.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      return arg
-    }
-  }
-  return nil
-}
-
-func jestTitleText(call *shimast.CallExpression) (string, bool) {
-  title := jestTitleArg(call)
-  if title == nil {
-    return "", false
-  }
-  return stringLiteralText(title), true
+// jestTitleText returns the title of a test or suite, or "" when the source does
+// not tell it.
+func jestTitleText(call *shimast.CallExpression) string {
+  return stringLiteralText(jestCallArgument(call, 0))
 }
 
 func walkJestBody(root *shimast.Node, visit func(*shimast.Node)) {
@@ -177,46 +125,23 @@ func walkJestBody(root *shimast.Node, visit func(*shimast.Node)) {
   walk(root)
 }
 
-func functionBodyContainsJestExpect(root *shimast.Node) bool {
-  found := false
-  walkJestBody(root, func(child *shimast.Node) {
-    if found || child == root {
-      return
-    }
-    if child.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := child.AsCallExpression()
-    if call != nil && isJestExpectHead(jestCallChain(call.Expression)) {
-      found = true
-    }
-  })
-  return found
-}
-
-func forEachJestCall(root *shimast.Node, match func([]string) bool, visit func(*shimast.Node, *shimast.CallExpression, []string)) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    chain := jestCallChain(call.Expression)
-    if match(chain) {
+// forEachJestCall visits the calls whose chain matches. `test.each(table)` only
+// makes the function that declares the tests, so it counts for nothing until
+// that function is called.
+func forEachJestCall(ctx *Context, match func([]string) bool, visit func(*shimast.Node, *shimast.CallExpression, []string)) {
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    callee := stripParens(call.Expression)
+    takesTable := callee.Kind == shimast.KindPropertyAccessExpression && identifierText(callee.Name()) == "each"
+    if match(chain) && !takesTable {
       visit(node, call, chain)
     }
   })
 }
 
-func hasJestAncestorBefore(node, limit *shimast.Node, kinds ...shimast.Kind) bool {
-  wanted := map[shimast.Kind]bool{}
-  for _, kind := range kinds {
-    wanted[kind] = true
-  }
-  for cur := node.Parent; cur != nil && cur != limit; cur = cur.Parent {
-    if wanted[cur.Kind] {
+// jestChainHas reports whether a modifier follows the first name of the chain.
+func jestChainHas(chain []string, modifier string) bool {
+  for _, name := range chain[1:] {
+    if name == modifier {
       return true
     }
   }
@@ -229,7 +154,7 @@ func nearestJestDescribeAncestor(node *shimast.Node) *shimast.Node {
       continue
     }
     call := cur.AsCallExpression()
-    if call != nil && isJestDescribeCall(jestCallChain(call.Expression)) {
+    if call != nil && isJestDescribeCall(callChain(call.Expression)) {
       return cur
     }
   }
@@ -241,33 +166,6 @@ func jestSuiteKey(node *shimast.Node) string {
     return "root"
   }
   return fmt.Sprintf("%d:%d", node.Pos(), node.End())
-}
-
-func jestCallContainingArgument(arg *shimast.Node) *shimast.CallExpression {
-  for cur := arg.Parent; cur != nil; cur = cur.Parent {
-    if cur.Kind != shimast.KindCallExpression {
-      continue
-    }
-    call := cur.AsCallExpression()
-    if call == nil || call.Arguments == nil {
-      continue
-    }
-    for _, candidate := range call.Arguments.Nodes {
-      if stripParens(candidate) == arg {
-        return call
-      }
-    }
-  }
-  return nil
-}
-
-func nearestFunctionAncestor(node *shimast.Node) *shimast.Node {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) {
-      return cur
-    }
-  }
-  return nil
 }
 
 func jestParameterName(param *shimast.Node) string {
@@ -290,51 +188,24 @@ func isJestLengthAccess(node *shimast.Node) bool {
   return access != nil && identifierText(access.Name()) == "length"
 }
 
-func jestExpectCallFromMatcher(expr *shimast.Node) *shimast.CallExpression {
-  expr = stripParens(expr)
-  if expr == nil || expr.Kind != shimast.KindPropertyAccessExpression {
-    return nil
-  }
-  access := expr.AsPropertyAccessExpression()
-  if access == nil {
-    return nil
-  }
-  receiver := stripParens(access.Expression)
-  for receiver != nil && receiver.Kind == shimast.KindPropertyAccessExpression {
-    inner := receiver.AsPropertyAccessExpression()
-    if inner == nil {
-      return nil
-    }
-    receiver = stripParens(inner.Expression)
-  }
-  if receiver == nil || receiver.Kind != shimast.KindCallExpression {
-    return nil
-  }
-  call := receiver.AsCallExpression()
-  if call != nil && jestCalledName(call) == "expect" {
-    return call
-  }
-  return nil
-}
-
 func runJestFocusedTests(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, func(chain []string) bool {
-    return len(chain) > 0 && (chain[0] == "fit" || chain[0] == "fdescribe" || chain[len(chain)-1] == "only") && isJestTestLikeCall(chain)
+  forEachJestCall(ctx, func(chain []string) bool {
+    return isJestTestLikeCall(chain) && (chain[0] == "fit" || chain[0] == "fdescribe" || jestChainHas(chain, "only"))
   }, func(node *shimast.Node, _ *shimast.CallExpression, _ []string) {
     ctx.Report(node, "Unexpected focused Jest test.")
   })
 }
 
 func runJestDisabledTests(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, func(chain []string) bool {
-    return len(chain) > 0 && (chain[0] == "xit" || chain[0] == "xtest" || chain[0] == "xdescribe" || chain[len(chain)-1] == "skip") && isJestTestLikeCall(chain)
+  forEachJestCall(ctx, func(chain []string) bool {
+    return isJestTestLikeCall(chain) && (chain[0] == "xit" || chain[0] == "xtest" || chain[0] == "xdescribe" || jestChainHas(chain, "skip"))
   }, func(node *shimast.Node, _ *shimast.CallExpression, _ []string) {
     ctx.Report(node, "Unexpected disabled Jest test.")
   })
 }
 
 func runJestNoTestPrefixes(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, func(chain []string) bool {
+  forEachJestCall(ctx, func(chain []string) bool {
     return len(chain) > 0 && (chain[0] == "fit" || chain[0] == "fdescribe" || chain[0] == "xit" || chain[0] == "xtest" || chain[0] == "xdescribe")
   }, func(node *shimast.Node, _ *shimast.CallExpression, _ []string) {
     ctx.Report(node, "Unexpected Jest test prefix alias.")
@@ -342,7 +213,7 @@ func runJestNoTestPrefixes(ctx *Context, root *shimast.Node) {
 }
 
 func runJestExpectExpect(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, isJestTestCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
+  forEachJestCall(ctx, isJestTestCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
     callback := jestCallbackArg(call)
     if callback == nil {
       return
@@ -351,84 +222,121 @@ func runJestExpectExpect(ctx *Context, root *shimast.Node) {
     if body == nil {
       return
     }
-    if !functionBodyContainsJestExpect(body) {
+    if !containsCall(body, func(call *shimast.CallExpression) bool {
+      chain := callChain(call.Expression)
+      return len(chain) > 0 && chain[0] == "expect"
+    }) {
       ctx.Report(node, "Jest test has no assertion.")
     }
   })
 }
 
 func runJestNoConditionalExpect(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, isJestTestCall, func(_ *shimast.Node, call *shimast.CallExpression, _ []string) {
-    callback := jestCallbackArg(call)
-    if callback == nil || callback.Body() == nil {
-      return
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
+    if isJestExpectCallNode(node) && enclosingTestBlock(node, jestBlockOf) == testBlockTest && runsConditionally(node, jestBlockOf) {
+      ctx.Report(node, "Avoid conditional Jest expect calls.")
     }
-    body := callback.Body()
-    walkJestBody(body, func(child *shimast.Node) {
-      if isJestExpectCallNode(child) && hasJestAncestorBefore(child, body, shimast.KindIfStatement, shimast.KindConditionalExpression, shimast.KindSwitchStatement) {
-        ctx.Report(child, "Avoid conditional Jest expect calls.")
-      }
-    })
   })
 }
 
 func runJestNoConditionalInTest(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, isJestTestCall, func(_ *shimast.Node, call *shimast.CallExpression, _ []string) {
-    callback := jestCallbackArg(call)
-    if callback == nil || callback.Body() == nil {
-      return
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindIfStatement,
+    shimast.KindConditionalExpression,
+    shimast.KindSwitchStatement,
+  }, func(node *shimast.Node) {
+    if enclosingTestBlock(node, jestBlockOf) == testBlockTest {
+      ctx.Report(node, "Avoid conditional logic in Jest tests.")
     }
-    walkJestBody(callback.Body(), func(child *shimast.Node) {
-      switch child.Kind {
-      case shimast.KindIfStatement, shimast.KindConditionalExpression, shimast.KindSwitchStatement:
-        ctx.Report(child, "Avoid conditional logic in Jest tests.")
-      }
-    })
   })
 }
 
 func runJestNoStandaloneExpect(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if !isJestExpectCallNode(node) {
-      return
-    }
-    fn := nearestFunctionAncestor(node)
-    if fn == nil {
-      ctx.Report(node, "Unexpected Jest expect outside a test block.")
-      return
-    }
-    owner := jestCallContainingArgument(fn)
-    if owner == nil {
-      return
-    }
-    if !isJestTestCall(jestCallChain(owner.Expression)) {
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
+    if isJestExpectCallNode(node) && runsWithoutTest(node, jestBlockOf) {
       ctx.Report(node, "Unexpected Jest expect outside a test block.")
     }
   })
 }
 
 func runJestNoDoneCallback(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, func(chain []string) bool {
+  forEachJestCall(ctx, func(chain []string) bool {
     return isJestTestCall(chain) || isJestHookCall(chain)
-  }, func(_ *shimast.Node, call *shimast.CallExpression, _ []string) {
-    callback := jestCallbackArg(call)
-    if callback == nil {
+  }, func(_ *shimast.Node, call *shimast.CallExpression, chain []string) {
+    // Jest counts the parameters, whatever their names are. A row of a table
+    // comes before the callback.
+    argument, row := 1, 0
+    if isJestHookCall(chain) {
+      argument = 0
+    } else if jestChainHas(chain, "each") {
+      // A template gives its row as one object. An array gives each column a
+      // parameter, so the source does not tell the callback of Jest from one.
+      if stripParens(call.Expression).Kind != shimast.KindTaggedTemplateExpression {
+        return
+      }
+      row = 1
+    }
+    callback := jestCallArgument(call, argument)
+    if callback == nil || !isFunctionLikeKind(callback) {
       return
     }
-    for _, param := range callback.Parameters() {
-      if jestParameterName(param) == "done" {
-        ctx.Report(param, "Avoid Jest done callbacks. Return a promise or use async/await.")
-      }
+    parameters := callback.Parameters()
+    // `this` only types the function.
+    if len(parameters) != 0 && jestParameterName(parameters[0]) == "this" {
+      parameters = parameters[1:]
+    }
+    if len(parameters) == row+1 {
+      ctx.Report(parameters[row], "Avoid Jest done callbacks. Return a promise or use async/await.")
     }
   })
 }
 
+// isCommonJSExport reports whether an assignment sets `module.exports` or a
+// member of the exports. A variable of the file can have either name.
+func isCommonJSExport(ctx *Context, assignment *shimast.BinaryExpression) bool {
+  if assignment.OperatorToken == nil || assignment.OperatorToken.Kind != shimast.KindEqualsToken {
+    return false
+  }
+  target := stripParens(assignment.Left)
+  for target != nil && target.Kind == shimast.KindPropertyAccessExpression {
+    object := stripParens(target.Expression())
+    if identifierText(object) == "exports" ||
+      identifierText(object) == "module" && identifierText(target.Name()) == "exports" {
+      return lexicalScopesOf(ctx, object).bindingOf(object) == nil
+    }
+    target = object
+  }
+  return false
+}
+
 func runJestNoExport(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
+  declaresTest := false
+  forEachJestCall(ctx, isJestTestCall, func(*shimast.Node, *shimast.CallExpression, []string) {
+    declaresTest = true
+  })
+  if !declaresTest {
+    // A module without a test is a helper that tests import.
+    return
+  }
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindBinaryExpression,
+    shimast.KindExportDeclaration,
+    shimast.KindExportAssignment,
+    shimast.KindVariableStatement,
+    shimast.KindFunctionDeclaration,
+    shimast.KindClassDeclaration,
+    shimast.KindInterfaceDeclaration,
+    shimast.KindTypeAliasDeclaration,
+    shimast.KindEnumDeclaration,
+  }, func(node *shimast.Node) {
     switch node.Kind {
+    case shimast.KindBinaryExpression:
+      if isCommonJSExport(ctx, node.AsBinaryExpression()) {
+        ctx.Report(node, "Unexpected export from Jest test file.")
+      }
     case shimast.KindExportDeclaration, shimast.KindExportAssignment:
       ctx.Report(node, "Unexpected export from Jest test file.")
-    case shimast.KindVariableStatement, shimast.KindFunctionDeclaration, shimast.KindClassDeclaration, shimast.KindInterfaceDeclaration, shimast.KindTypeAliasDeclaration, shimast.KindEnumDeclaration:
+    default:
       if hasModifier(node, shimast.KindExportKeyword) {
         ctx.Report(node, "Unexpected export from Jest test file.")
       }
@@ -438,9 +346,10 @@ func runJestNoExport(ctx *Context, root *shimast.Node) {
 
 func runJestNoIdenticalTitle(ctx *Context, root *shimast.Node) {
   seen := map[string]*shimast.Node{}
-  forEachJestCall(root, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    title, ok := jestTitleText(call)
-    if !ok || title == "" {
+  forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    title := jestTitleText(call)
+    if title == "" || jestChainHas(chain, "each") {
+      // The row of a table completes the title.
       return
     }
     group := "test"
@@ -458,7 +367,7 @@ func runJestNoIdenticalTitle(ctx *Context, root *shimast.Node) {
 }
 
 func runJestValidExpect(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
     if !isJestExpectCallNode(node) {
       return
     }
@@ -471,23 +380,20 @@ func runJestValidExpect(ctx *Context, root *shimast.Node) {
       ctx.Report(node, "Expect must have exactly one argument.")
       return
     }
-    parent := node.Parent
-    if parent == nil || parent.Kind != shimast.KindPropertyAccessExpression {
-      ctx.Report(node, "Expect must call a matcher.")
-      return
-    }
-    cur := parent
-    for cur.Parent != nil && cur.Parent.Kind == shimast.KindPropertyAccessExpression {
-      cur = cur.Parent
-    }
-    if cur.Parent == nil || cur.Parent.Kind != shimast.KindCallExpression {
-      ctx.Report(cur, "Expect matcher must be called.")
+    use := expectUseOf(node)
+    switch {
+    case use.matcher == "":
+      ctx.Report(use.last, "Expect must call a matcher.")
+    case use.call == nil:
+      ctx.Report(use.last, "Expect matcher must be called.")
+    case (use.promised || use.matcher == "toResolve" || use.matcher == "toReject") && !isAssertionHandled(ctx, use.call):
+      ctx.Report(use.call, "Await or return the promise of this Jest assertion.")
     }
   })
 }
 
 func runJestPreferToHaveLength(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, func(chain []string) bool {
+  forEachJestCall(ctx, func(chain []string) bool {
     if len(chain) == 0 {
       return false
     }
@@ -497,7 +403,7 @@ func runJestPreferToHaveLength(ctx *Context, root *shimast.Node) {
     }
     return false
   }, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    expectCall := jestExpectCallFromMatcher(call.Expression)
+    expectCall := matchedExpectCall(call.Expression, isJestExpectCallNode)
     if expectCall == nil || !isJestLengthAccess(jestCallArgument(expectCall, 0)) {
       return
     }
@@ -506,30 +412,40 @@ func runJestPreferToHaveLength(ctx *Context, root *shimast.Node) {
 }
 
 func runJestValidDescribeCallback(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, isJestDescribeCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
+  forEachJestCall(ctx, isJestDescribeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     callback := jestCallbackArg(call)
     if callback == nil {
       ctx.Report(node, "Jest describe must have a callback.")
       return
     }
-    if hasAsyncModifier(callback) {
-      ctx.Report(callback, "Jest describe callback must not be async.")
-    }
+    reportDescribeCallback(ctx, callback, jestChainHas(chain, "each"), "Jest")
   })
 }
 
 func runJestValidTitle(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    title, ok := jestTitleText(call)
-    if !ok || strings.TrimSpace(title) == "" {
-      ctx.Report(node, "Jest test title must be a non-empty string.")
+  forEachJestCall(ctx, isJestTestLikeCall, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    title := jestCallArgument(call, 0)
+    if title == nil {
+      return
+    }
+    reportTestTitle(ctx, node, title, "Jest", chain[0])
+    // Only the rows of an array fill in specifiers. A tagged table has names.
+    if jestChainHas(chain, "each") && stripParens(call.Expression).Kind == shimast.KindCallExpression {
+      text := strings.ReplaceAll(stringLiteralText(title), "%%", "")
+      if specifier := jestUnknownSpecifier.FindString(text); specifier != "" {
+        ctx.Report(title, "Jest knows no format specifier `"+specifier+"`.")
+      }
     }
   })
 }
 
+// jestUnknownSpecifier matches a format specifier that the title of
+// `test.each(rows)` does not support.
+var jestUnknownSpecifier = regexp.MustCompile(`%[^psdifjo#$%]`)
+
 func runJestNoDuplicateHooks(ctx *Context, root *shimast.Node) {
   seen := map[string]*shimast.Node{}
-  forEachJestCall(root, isJestHookCall, func(node *shimast.Node, _ *shimast.CallExpression, chain []string) {
+  forEachJestCall(ctx, isJestHookCall, func(node *shimast.Node, _ *shimast.CallExpression, chain []string) {
     parentSuite := nearestJestDescribeAncestor(node)
     key := jestSuiteKey(parentSuite) + ":" + chain[0]
     if seen[key] != nil {
@@ -541,19 +457,19 @@ func runJestNoDuplicateHooks(ctx *Context, root *shimast.Node) {
 }
 
 func runJestNoHooks(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, isJestHookCall, func(node *shimast.Node, _ *shimast.CallExpression, _ []string) {
+  forEachJestCall(ctx, isJestHookCall, func(node *shimast.Node, _ *shimast.CallExpression, _ []string) {
     ctx.Report(node, "Unexpected Jest hook.")
   })
 }
 
 func runJestNoTestReturnStatement(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, isJestTestCall, func(_ *shimast.Node, call *shimast.CallExpression, _ []string) {
+  forEachJestCall(ctx, isJestTestCall, func(_ *shimast.Node, call *shimast.CallExpression, _ []string) {
     callback := jestCallbackArg(call)
     if callback == nil || callback.Body() == nil {
       return
     }
     walkJestBody(callback.Body(), func(child *shimast.Node) {
-      if child.Kind == shimast.KindReturnStatement {
+      if child.Kind == shimast.KindReturnStatement && child.AsReturnStatement().Expression != nil {
         ctx.Report(child, "Unexpected return statement in Jest test.")
       }
     })
@@ -561,14 +477,14 @@ func runJestNoTestReturnStatement(ctx *Context, root *shimast.Node) {
 }
 
 func runJestRequireToThrowMessage(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, func(chain []string) bool {
+  forEachJestCall(ctx, func(chain []string) bool {
     if len(chain) == 0 {
       return false
     }
     last := chain[len(chain)-1]
-    return last == "toThrow" || last == "toThrowError"
+    return (last == "toThrow" || last == "toThrowError") && !expectsNoThrow(chain)
   }, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
-    if jestExpectCallFromMatcher(call.Expression) == nil {
+    if matchedExpectCall(call.Expression, isJestExpectCallNode) == nil {
       return
     }
     if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
@@ -578,13 +494,13 @@ func runJestRequireToThrowMessage(ctx *Context, root *shimast.Node) {
 }
 
 func runJestMaxExpects(ctx *Context, root *shimast.Node) {
-  forEachJestCall(root, isJestTestCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
+  forEachJestCall(ctx, isJestTestCall, func(node *shimast.Node, call *shimast.CallExpression, _ []string) {
     callback := jestCallbackArg(call)
     if callback == nil || callback.Body() == nil {
       return
     }
     count := 0
-    walkJestBody(callback.Body(), func(child *shimast.Node) {
+    walkDescendants(callback.Body(), func(child *shimast.Node) {
       if isJestExpectCallNode(child) {
         count++
       }

@@ -4,10 +4,9 @@
 // like `[2027-01-01]` or `[npm:foo@>=2]` so that the lint will start
 // failing once the condition is met.
 //
-// File-level dispatch: visit `KindSourceFile` once per file, scan the
-// raw source with the tsgo scanner so embedded `/* */` and `//` tokens
-// inside template substitutions and string literals are not mistaken
-// for real comments, strip the comment delimiters via
+// File-level dispatch: visit `KindSourceFile` once per file, read the
+// comments the parser separates from strings, templates, regular
+// expressions and JSX text, strip the comment delimiters via
 // `stripCommentDelimiters`, then for each stripped body locate a
 // TODO-family marker. Go's RE2 has no negative lookahead, so the
 // "no `[` annotation block follows" half of the rule is checked
@@ -22,7 +21,6 @@ import (
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
-  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // unicornExpiringTodoCommentsKeywordPattern matches a TODO-family
@@ -45,32 +43,14 @@ func (unicornExpiringTodoComments) Check(ctx *Context, node *shimast.Node) {
     return
   }
   src := ctx.File.Text()
-  scanner := shimscanner.NewScanner()
-  scanner.SetText(src)
-  scanner.SetSkipTrivia(false)
-  for {
-    kind := scanner.Scan()
-    if kind == shimast.KindEndOfFile {
-      break
-    }
-    if kind != shimast.KindSingleLineCommentTrivia && kind != shimast.KindMultiLineCommentTrivia {
-      continue
-    }
-    start := scanner.TokenStart()
-    end := scanner.TokenEnd()
-    if start < 0 || end > len(src) || end <= start {
-      continue
-    }
+  forEachFileComment(ctx, func(_ shimast.Kind, start, end int) {
     body := stripCommentDelimiters(src[start:end])
     match := unicornExpiringTodoCommentsKeywordPattern.FindStringIndex(body)
-    if match == nil {
-      continue
-    }
-    if strings.Contains(body[match[1]:], "[") {
-      continue
+    if match == nil || strings.Contains(body[match[1]:], "[") {
+      return
     }
     ctx.ReportRange(start, end, "Add an expiration condition to this TODO (e.g., `[2027-01-01]` or `[npm:foo@>=2]`).")
-  }
+  })
 }
 
 func init() {

@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { createTransformScratchDirectory } from "../../../../../packages/unplugin/src/core/transform/tsconfig/createTransformScratchDirectory";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { abandonTempDirectory } from "../../../../utils/src/abandonTempDirectory";
 import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
 
 /**
@@ -19,6 +20,7 @@ import { withoutSystemTemp } from "../../../../utils/src/withoutSystemTemp";
  * 1. Create scratch for a git work tree with an installation and find it below
  *    `node_modules/.cache/ttsc/temp`, in its physical spelling.
  * 2. Leave the work tree's own directories untouched.
+ * 3. Find the scratch a killed bundler left there removed.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production allocator inside the SDK's project-root scope and asserts the created scratch's parent, spelling and the untouched project.
  * @evidence contracts/testing.md#independent-expectations The documented `node_modules/.cache/ttsc/temp` layout below the fixture's installation defines the expected parent.
@@ -32,16 +34,23 @@ export function test_createtransformscratchdirectory_falls_back_to_the_installat
   const project = path.join(root, "project");
   fs.mkdirSync(path.join(project, "node_modules"), { recursive: true });
   fs.mkdirSync(path.join(project, ".git"));
+  const temporary = path.join(
+    project,
+    "node_modules",
+    ".cache",
+    "ttsc",
+    "temp",
+  );
+  fs.mkdirSync(temporary, { recursive: true });
+  abandonTempDirectory("ttsc-unplugin-", temporary);
   const before = fs.readdirSync(project).sort();
   const scratch = withoutSystemTemp(() =>
     createTransformScratchDirectory(project),
   );
   try {
-    assert.equal(
-      path.dirname(scratch),
-      path.join(project, "node_modules", ".cache", "ttsc", "temp"),
-    );
+    assert.equal(path.dirname(scratch), temporary);
     assert.equal(fs.realpathSync.native(scratch), scratch);
+    assert.deepEqual(fs.readdirSync(temporary), [path.basename(scratch)]);
     assert.deepEqual(fs.readdirSync(project).sort(), before);
   } finally {
     fs.rmdirSync(scratch);

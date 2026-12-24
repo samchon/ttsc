@@ -18,6 +18,8 @@ type borrowFileChecker func(*shimast.SourceFile) (*shimchecker.Checker, func())
 type fileCheckers struct {
   // shared is the one checker of every file when borrow is nil.
   shared *shimchecker.Checker
+  // standalone supplies shared once a file needs types; nil keeps shared.
+  standalone func() *shimchecker.Checker
   // borrow leases the Program's checker of one file.
   borrow borrowFileChecker
   // owner names that checker without a lease, to queue files that share it.
@@ -98,17 +100,23 @@ func (f passFinding) before(other passFinding) bool {
 
 // filePass is one walk of one file.
 type filePass struct {
-  visit  int32
-  rule   *boundRule
-  found  []passFinding
-  scopes ruleScopes
-  failed bool
+  visit int32
+  rule  *boundRule
+  // binding holds the tables of the walk while it runs.
+  binding *ruleBinding
+  found   []passFinding
+  scopes  ruleScopes
+  failed  bool
+  // grafted holds while the walk is inside a subtree the parser copied out of a
+  // JSDoc comment, or at the assertion it made of one. See isJSDocGraft and
+  // isJSDocCast.
+  grafted bool
   // external records what the observed rules of this walk read.
   external externalReads
 }
 
 func (p *filePass) collect(finding *Finding) {
-  if finding != nil && finding.engineFailure {
+  if finding.engineFailure {
     p.failed = true
   }
   p.found = append(p.found, passFinding{visit: p.visit, order: p.rule.order, scope: p.rule.scope, finding: finding})
@@ -118,13 +126,21 @@ func (p *filePass) collect(finding *Finding) {
 // file. Context is shared by every kind bucket for the same file/rule pair, so
 // the quarantine covers later nodes and later registered kinds without leaking
 // into the next source file.
+//
+// The tokens of a graft are text inside a comment. A format rule lays out the
+// tokens of the code, and a built-in lint rule judges what the code spells, so
+// neither sees one.
 func (p *filePass) check(bound *boundRule, node *shimast.Node) {
-  if bound.ctx.quarantined {
+  if p.grafted && bound.authoredOnly {
+    return
+  }
+  ctx := p.binding.context(bound)
+  if ctx.quarantined {
     return
   }
   p.rule = bound
-  if runRuleCheck(bound.rule, bound.ctx, node, bound.ctx.collect) {
-    bound.ctx.quarantined = true
+  if runRuleCheck(bound.rule, ctx, node, ctx.collect) {
+    ctx.quarantined = true
   }
 }
 
@@ -141,7 +157,9 @@ type fileLint struct {
   pending atomic.Int32
 
   syntax, typed filePass
-  findings      []*Finding
+  // shared lasts until the last pass ends.
+  shared   sharedFile
+  findings []*Finding
 }
 
 // prepare decides which rules the file still needs. It reuses cached findings,
@@ -185,7 +203,7 @@ func (f *fileLint) prepare() {
           f.entry.astCache = &fileASTCache{}
         }
         if f.entry.directives == nil || f.entry.directives.summaryOnly {
-          f.entry.directives = parseLintInlineDirectives(f.file)
+          f.entry.directives = parseLintInlineDirectives(f.file, &f.shared.comments)
         }
       }
       f.complete(0)
@@ -273,22 +291,24 @@ func (f *fileLint) run(passes rulePasses) {
     pass = &f.typed
   }
   if passes&syntaxPass != 0 && !f.cached {
-    f.entry.directives = parseLintInlineDirectives(f.file)
+    f.entry.directives = parseLintInlineDirectives(f.file, &f.shared.comments)
     f.lint.engine.collectUnknownDirectiveRules(f.entry.directives)
   }
   binding := f.lint.engine.bindFileRules(f, pass, passes)
   pass.scopes = binding.scopes
-  if binding.bound != 0 {
+  if len(binding.rules) != 0 {
     pass.walk(f, binding)
   }
   f.complete(1)
 }
 
-func (p *filePass) walk(f *fileLint, binding fileRuleBinding) {
-  if release := attachFileChecker(f.file, f.lint.checkers, binding.checkerContexts); release != nil {
+func (p *filePass) walk(f *fileLint, binding *ruleBinding) {
+  if release := binding.lease(); release != nil {
     defer release()
   }
-  walkBoundFileRules(f.file, p, binding)
+  p.binding = binding
+  walkBoundFileRules(f.file, p, binding.ruleTable)
+  p.binding = nil
 }
 
 // complete records ended passes and assembles the findings after the last one.
@@ -296,6 +316,7 @@ func (f *fileLint) complete(ended int32) {
   if f.pending.Add(-ended) != 0 || (ended == 0 && f.passes != 0) {
     return
   }
+  f.shared.release()
   found := mergePassFindings(f.syntax.found, f.typed.found)
   failed := f.syntax.failed || f.typed.failed
   cache, directives := f.lint.cache, f.entry.directives
@@ -325,6 +346,12 @@ func (f *fileLint) complete(ended int32) {
     }
     if f.scopes&uncacheableScope != 0 {
       uncacheable = bucket(uncacheableScope)
+    }
+    // The entry still holds the findings this walk was to replace. The next
+    // reader, in this process or from the persisted state, must not take them
+    // for current ones.
+    if failed && f.scopes&(typeScope|observedScope) != 0 {
+      cache.drop(f.file)
     }
     f.findings = mergeFindingBuckets(f.entry.astFindings, types, observed, uncacheable)
     return
@@ -406,6 +433,12 @@ func lintPackages(packages []*packageLint, workers int) [][]*Finding {
     workers = 1
   }
   runWorkers(workers, len(all), func(i int) { all[i].prepare() })
+  // The walks read the checker at the same time, so it is there before them.
+  for _, f := range all {
+    if checkers := &f.lint.checkers; f.passes&typedPass != 0 && checkers.borrow == nil && checkers.standalone != nil {
+      checkers.shared, checkers.standalone = checkers.standalone(), nil
+    }
+  }
 
   lanes := map[*shimchecker.Checker]int{}
   var steps [][]laneStep

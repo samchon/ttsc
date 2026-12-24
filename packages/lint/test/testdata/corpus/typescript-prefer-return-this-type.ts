@@ -33,6 +33,17 @@ class Chainable {
     return new Chainable();
   }
 
+  // Positive: the class in a union is `this` as well.
+  // expect: typescript/prefer-return-this-type error
+  maybe(flag: boolean): Chainable | undefined {
+    return flag ? this : undefined;
+  }
+
+  // Negative: the annotation does not name the class.
+  ok4(): unknown {
+    return this;
+  }
+
   // Negative: explicit void return — no value to widen.
   ok3(): void {
     sideEffect(this);

@@ -183,7 +183,7 @@ function verifyInstallation() {
       throw new Error(`installed @ttsc/lint is not the candidate: ${lintRoot}`);
     if (!same(path.join(evidenceRoot, "native/graph_cache.go"), "packages/evidence/native/graph_cache.go"))
       throw new Error(`installed @ttsc/evidence is not the candidate: ${evidenceRoot}`);
-    if (profiling && !same(path.join(lintRoot, "plugin/watch_profile_linux.go"), "packages/lint/plugin/watch_profile_linux.go"))
+    if (profiling && !same(path.join(lintRoot, "internal/heapprofile/watch_linux.go"), "packages/lint/internal/heapprofile/watch_linux.go"))
       throw new Error(`installed @ttsc/lint does not have the candidate heap profiler: ${lintRoot}`);
     revision = gitObject(producerRoot, "HEAD");
   }

@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
+import { filesystemPathIdentityKey } from "../../internal/pathIdentity/filesystemPathIdentityKey";
 import { RuntimeEmitBundle } from "./build/RuntimeEmitBundle";
 import { isOutsideRelativePath } from "./isOutsideRelativePath";
 
@@ -104,7 +105,7 @@ export class EmitOwnershipIndex {
       const location = this.emitDir + output.slice(inputRoot.length);
       return {
         path: location,
-        key: volumeKey(location),
+        key: filesystemPathIdentityKey(location),
         name: output.slice(inputPrefix.length),
       };
     };
@@ -124,7 +125,11 @@ export class EmitOwnershipIndex {
       const located = this.bundle.locate(output);
       if (located === null)
         throw new Error("ttsc: bundled output escapes its admitted root");
-      return { path: located[0], key: volumeKey(located[0]), name: located[1] };
+      return {
+        path: located[0],
+        key: filesystemPathIdentityKey(located[0]),
+        name: located[1],
+      };
     };
     if (
       props.emittedSources !== undefined &&
@@ -177,7 +182,7 @@ export class EmitOwnershipIndex {
             "ttsc: invalid physical source in emitted-source provenance",
           );
         }
-        keys.add(physicalSourceKey(source));
+        keys.add(filesystemPathIdentityKey(path.normalize(source)));
       }
       const previousOwners = ownersByOutput.get(identity.key);
       if (previousOwners === undefined) {
@@ -322,7 +327,9 @@ export class EmitOwnershipIndex {
    */
   public findPhysical(physical: string): string | null {
     this.assertAvailable(physical);
-    const outputs = this.bySource.get(physicalSourceKey(physical));
+    const outputs = this.bySource.get(
+      filesystemPathIdentityKey(path.normalize(physical)),
+    );
     if (outputs === undefined) return null;
     if (outputs.size !== 1) {
       throw new Error(
@@ -357,28 +364,4 @@ interface OutputCoordinate {
   path: string;
   key: string;
   name?: string;
-}
-
-/**
- * Key an already physical coordinate without revisiting its alias or folding
- * directory-sensitive names. Only Windows volume-root spelling is normalized,
- * matching the native identity resolver's root convention.
- */
-function physicalSourceKey(file: string): string {
-  return volumeKey(path.normalize(file));
-}
-
-/**
- * {@link physicalSourceKey} of a path that is already normalized. A drive path's
- * root is its first three characters, so only the drive letter can change;
- * other roots, such as UNC shares, are parsed.
- */
-function volumeKey(location: string): string {
-  if (process.platform !== "win32") return location;
-  if (location[1] === ":" && location[2] === "\\") {
-    const drive = location[0]!.toLowerCase();
-    return drive === location[0] ? location : drive + location.slice(1);
-  }
-  const root = path.parse(location).root;
-  return root.toLowerCase() + location.slice(root.length);
 }

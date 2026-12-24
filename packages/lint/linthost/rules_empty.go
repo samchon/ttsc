@@ -231,26 +231,45 @@ func emptyBracedBodyHasComment(file *shimast.SourceFile, body *shimast.Node) boo
 }
 
 // noEmptyPattern: `({}) => x` or `function ({}) {}` — destructuring
-// patterns with no bindings are usually a bug.
+// patterns with no bindings are usually a bug. An assignment spells the same
+// pattern as a literal: `({ a: {} } = b)`.
 // https://eslint.org/docs/latest/rules/no-empty-pattern
 type noEmptyPattern struct{}
 
 func (noEmptyPattern) Name() string { return "no-empty-pattern" }
 func (noEmptyPattern) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindObjectBindingPattern, shimast.KindArrayBindingPattern}
+  return []shimast.Kind{
+    shimast.KindObjectBindingPattern,
+    shimast.KindArrayBindingPattern,
+    shimast.KindObjectLiteralExpression,
+    shimast.KindArrayLiteralExpression,
+  }
 }
 func (noEmptyPattern) Check(ctx *Context, node *shimast.Node) {
-  pattern := node.AsBindingPattern()
-  if pattern == nil || pattern.Elements == nil {
+  shape := "object"
+  var parts *shimast.NodeList
+  switch node.Kind {
+  case shimast.KindArrayBindingPattern:
+    shape = "array"
+    parts = node.AsBindingPattern().Elements
+  case shimast.KindObjectBindingPattern:
+    parts = node.AsBindingPattern().Elements
+  case shimast.KindArrayLiteralExpression:
+    shape = "array"
+    parts = node.AsArrayLiteralExpression().Elements
+  case shimast.KindObjectLiteralExpression:
+    parts = node.AsObjectLiteralExpression().Properties
+  }
+  if parts == nil || len(parts.Nodes) != 0 {
     return
   }
-  if len(pattern.Elements.Nodes) == 0 {
-    shape := "object"
-    if node.Kind == shimast.KindArrayBindingPattern {
-      shape = "array"
+  switch node.Kind {
+  case shimast.KindObjectLiteralExpression, shimast.KindArrayLiteralExpression:
+    if !isDestructuringAssignmentTarget(node) {
+      return
     }
-    ctx.Report(node, "Unexpected empty "+shape+" pattern.")
   }
+  ctx.Report(node, "Unexpected empty "+shape+" pattern.")
 }
 
 // isFunctionLikeKind reports whether n represents a function-like AST node

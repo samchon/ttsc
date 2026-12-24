@@ -1,15 +1,12 @@
-// unicorn/no-unreadable-iife: an IIFE whose body is itself another
-// call expression — `(() => f())()` — reads as two layers of
-// invocation for one effective call. The shape obscures the actual
-// computation and the rule asks authors to extract the call site so
-// the inner function name appears at the top level instead of being
-// hidden behind an anonymous arrow.
+// unicorn/no-unreadable-iife: an IIFE whose arrow has a body in parentheses,
+// `(bar => (bar ? bar.baz : baz))(getBar())`, puts three pairs of
+// parentheses side by side that mean the function, its value and its call.
+// The rule asks authors to give the arrow a block body or a name.
 //
 // AST-only: visit `KindCallExpression`, accept when the callee is a
-// `KindParenthesizedExpression` wrapping a `KindArrowFunction` whose
-// body is a `KindCallExpression`. Block-bodied arrows and arrows that
-// return a non-call expression don't match — only the arrow → call
-// shape is "unreadable" in the upstream sense.
+// `KindParenthesizedExpression` wrapping a `KindArrowFunction` whose body is a
+// `KindParenthesizedExpression`, and report that body. An arrow with a block
+// or any other concise body, such as `(() => f())()`, reads in one pass.
 //
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-unreadable-iife.md
 package linthost
@@ -23,26 +20,12 @@ func (unicornNoUnreadableIIFE) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornNoUnreadableIIFE) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
+  callee := stripParens(node.Expression())
+  if callee.Kind != shimast.KindArrowFunction || callee.Body() == nil ||
+    callee.Body().Kind != shimast.KindParenthesizedExpression {
     return
   }
-  if call.Expression.Kind != shimast.KindParenthesizedExpression {
-    return
-  }
-  paren := call.Expression.AsParenthesizedExpression()
-  if paren == nil || paren.Expression == nil ||
-    paren.Expression.Kind != shimast.KindArrowFunction {
-    return
-  }
-  arrow := paren.Expression.AsArrowFunction()
-  if arrow == nil || arrow.Body == nil {
-    return
-  }
-  if arrow.Body.Kind != shimast.KindCallExpression {
-    return
-  }
-  ctx.Report(node, "Avoid unreadable IIFEs — extract the function.")
+  ctx.Report(callee.Body(), "Avoid an IIFE whose arrow has a body in parentheses — use a block body or name the function.")
 }
 
 func init() {

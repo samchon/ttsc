@@ -28,7 +28,7 @@
  *   ```
  */
 import { openTtscTransformSession } from "@ttsc/unplugin/api";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -85,11 +85,14 @@ interface MetroConfigLike {
  * is installed by exactly that assignment, and replacing it silently sent every
  * `.svg` to the auto-detected Expo default instead, with the build still
  * succeeding (samchon/ttsc#1321). An explicit `upstreamTransformer` option
- * still wins, since that is the caller saying it outright.
+ * still wins, since that is the caller saying it outright. The returned config
+ * keeps whichever of the two was chosen, so wrapping it again still delegates
+ * there (samchon/ttsc#2387). The other options belong to one call, and the last
+ * call's options are the published ones.
  *
  * The call also has side effects beyond the returned config, all before Metro
  * forks its workers. It prepares the cache-key snapshot under
- * `<projectRoot>/node_modules/.cache/ttsc-metro` (creating it, merging the
+ * `<projectRoot>/node_modules/.cache/ttsc/metro` (creating it, merging the
  * previous workers' records into it under a lock, and sweeping stale files),
  * and it opens the shared compile session whose path the workers inherit
  * through the environment. A snapshot that cannot be prepared never fails the
@@ -143,6 +146,17 @@ interface MetroConfigLike {
 export function withTtsc<T extends MetroConfigLike>(
   config: T,
   options: TtscMetroOptions = {},
+  /** What the forked workers inherit; this process's own when omitted. */
+  host: {
+    /** Environment that carries the published options. */
+    environment: NodeJS.ProcessEnv;
+
+    /** Opens the compile session the workers share. */
+    openSession: () => unknown;
+  } = {
+    environment: process.env,
+    openSession: openTtscTransformSession,
+  },
 ): T {
   // Prepare the reference-graph snapshot backing the transformer's cache-key
   // fingerprint (see `core/fingerprint.ts`). This runs in the single Metro
@@ -151,13 +165,14 @@ export function withTtsc<T extends MetroConfigLike>(
   const snapshotRunId = prepareSnapshot(
     typeof config.projectRoot === "string" ? config.projectRoot : undefined,
   );
-  process.env[ENV_KEY] = serializeOptions(
-    inheritConfiguredTransformer(config, options),
+  const chosenTransformer = chosenTransformerPath(config, options);
+  host.environment[ENV_KEY] = serializeOptions(
+    selectUpstreamTransformer(config, options, chosenTransformer),
     snapshotRunId,
   );
   // The workers Metro forks next inherit the session, so the pool compiles
   // each generation once between them (samchon/ttsc#1390).
-  openTtscTransformSession();
+  host.openSession();
   const projectRoot =
     typeof config.projectRoot === "string" && config.projectRoot.length !== 0
       ? config.projectRoot
@@ -183,11 +198,16 @@ export function withTtsc<T extends MetroConfigLike>(
         ? existingTransformerPath
         : transformerModulePath(),
       [ORIGINAL_WORKER_TRANSFORMER_KEY]: originalTransformerPath,
+      ...(chosenTransformer === undefined
+        ? {}
+        : { [CHOSEN_TRANSFORMER_KEY]: chosenTransformer }),
     },
     cacheStores: wrapCacheStores(
       config.cacheStores,
       projectRoot,
       options.runExternalCode,
+      undefined,
+      host.environment,
     ),
   } as T;
 }
@@ -242,56 +262,66 @@ function isOwnWorkerTransformer(declared: string | undefined): boolean {
 }
 
 /**
- * Adopt the config's own `babelTransformerPath` as the upstream to delegate to.
- *
- * The value `withTtsc` overwrites is precisely the transformer that should run
- * after the ttsc pass, so taking it as the default `upstreamTransformer` is
- * what makes the wrapper additive in the one field it sets. Everything else in
- * the config was already spread through untouched, which is what made the loss
- * hard to see (samchon/ttsc#1321).
- *
- * An explicit option wins, and this package's own transformer is never adopted:
- * a config wrapped twice would otherwise name this module as its own upstream
- * and delegate into itself.
+ * Config field that keeps the transformer a wrap was told to delegate to, for a
+ * later wrap. The worker reads its upstream from the options instead.
  */
-function inheritConfiguredTransformer(
+const CHOSEN_TRANSFORMER_KEY = "__ttscMetroChosenTransformerPath";
+
+/**
+ * The transformer the caller chose to delegate to, resolved from the project,
+ * or `undefined` when nobody named one and detection decides.
+ *
+ * An explicit option is the caller's module and wins. An empty one makes no
+ * choice. The config's own `babelTransformerPath` follows, unless it is this
+ * package's transformer, because delegating to that would recurse. A config
+ * that names it was wrapped before, and the earlier wrap kept its choice.
+ */
+function chosenTransformerPath(
   config: MetroConfigLike,
   options: TtscMetroOptions,
-): TtscMetroOptions {
-  // An explicit option is the caller's module, so it resolves from the project
-  // as a declared `babelTransformerPath` does; an empty one asks for detection.
+): string | undefined {
   if (
     options.upstreamTransformer !== undefined &&
     options.upstreamTransformer.length !== 0
-  ) {
-    return {
-      ...options,
-      upstreamTransformer: resolveFromProject(
-        options.upstreamTransformer,
-        config,
-      ),
-    };
-  }
+  )
+    return resolveFromProject(options.upstreamTransformer, config);
   const declared = config.transformer?.babelTransformerPath;
-  if (typeof declared !== "string" || declared.length === 0) {
-    // Automatic detection belongs here too: the candidates are the app's
-    // packages, and only this process knows the project to look in. Nothing
-    // found leaves the worker's own probe to report it.
-    const located = locateProjectUpstreamTransformer((specifier) =>
+  if (typeof declared === "string" && declared.length !== 0) {
+    // Resolve before judging. Ownership is a property of the module, not of
+    // the string, and every spelling has to become one absolute path before
+    // either question can be answered honestly.
+    const resolved = resolveFromProject(declared, config);
+    if (!isOwnTransformer(resolved)) return resolved;
+  }
+  const kept = config.transformer?.[CHOSEN_TRANSFORMER_KEY];
+  return typeof kept === "string" ? kept : undefined;
+}
+
+/**
+ * Publish the upstream to delegate to as the `upstreamTransformer` option.
+ *
+ * The value `withTtsc` overwrites is precisely the transformer that should run
+ * after the ttsc pass, so taking it as the default is what makes the wrapper
+ * additive in the one field it sets. Everything else in the config was already
+ * spread through untouched, which is what made the loss hard to see
+ * (samchon/ttsc#1321).
+ */
+function selectUpstreamTransformer(
+  config: MetroConfigLike,
+  options: TtscMetroOptions,
+  chosen: string | undefined,
+): TtscMetroOptions {
+  // Automatic detection belongs here too: the candidates are the app's
+  // packages, and only this process knows the project to look in. Nothing
+  // found leaves the worker's own probe to report it.
+  const upstream =
+    chosen ??
+    locateProjectUpstreamTransformer((specifier) =>
       projectRequire(config).resolve(specifier),
     );
-    return located === undefined
-      ? options
-      : { ...options, upstreamTransformer: located };
-  }
-  // Resolve before judging. Ownership is a property of the module, not of the
-  // string, and every spelling has to become one absolute path before either
-  // question can be answered honestly.
-  const resolved = resolveFromProject(declared, config);
-  if (isOwnTransformer(resolved)) {
-    return options;
-  }
-  return { ...options, upstreamTransformer: resolved };
+  return upstream === undefined
+    ? options
+    : { ...options, upstreamTransformer: upstream };
 }
 
 /**

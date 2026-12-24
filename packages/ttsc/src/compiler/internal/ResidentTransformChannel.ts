@@ -8,6 +8,7 @@ import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdent
 import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
 import type { ResidentTransformServeHost } from "./ResidentTransformServeHost";
 import { ResidentTransformServeHosts } from "./ResidentTransformServeHosts";
+import type { StartHostProcess } from "./StartHostProcess";
 
 /**
  * The synchronous line from a transform worker to the resident hosts of the
@@ -88,6 +89,7 @@ export namespace ResidentTransformChannel {
    * Serve one request's calls on the calling thread.
    *
    * @param reuse What the caller holds; it joins the request's calls.
+   * @param start Starts a host of this thread.
    * @returns The worker's end, to transfer with the request, the function that
    *   closes the line once the request settles, and the name the host gave its
    *   last answer, if it gave one.
@@ -100,7 +102,10 @@ export namespace ResidentTransformChannel {
    * @evidence contracts/performance.md#reuse-equivalent-work Calls share this process's hosts.
    * @evidence contracts/performance.md#bound-retention-and-release-resources close removes the listener and closes both ends.
    */
-  export function open(reuse?: IReuse): {
+  export function open(
+    reuse?: IReuse,
+    start?: StartHostProcess,
+  ): {
     end: IEnd;
     close(): void;
     generation(): string | undefined;
@@ -121,6 +126,7 @@ export namespace ResidentTransformChannel {
               // The worker joins the graph with other stages' graphs.
               wholeGraph: true,
             },
+        start,
       )
         .catch(() => undefined)
         .then((answer) => {

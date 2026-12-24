@@ -2,19 +2,18 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProjectInputWatchRules } from "../../../../../packages/ttsc/src/launcher/internal/watch/ProjectInputWatchRules";
 import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { literalGlobRoot } from "../../../../../packages/ttsc/src/launcher/internal/watch/literalGlobRoot";
 import { projectInputActiveWatchDirectories } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputActiveWatchDirectories";
 import { projectInputEventShouldNotify } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputEventShouldNotify";
-import { projectInputWatchDirectories } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputWatchDirectories";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies missing project members and ancestor subscriptions stay semantically
@@ -117,24 +116,25 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
       });
       fs.mkdirSync(path.dirname(stagedDescendantFile), { recursive: true });
       write(stagedDescendantFile, "initial\n", "utf8");
-      await delay();
+      await topology.whenIdle();
       topology.setProjectInputs({
         root,
         files: [stagedAncestorFile, stagedDescendantFile],
         globs: [],
       });
-      const stagedAncestorRoots = projectInputWatchDirectories(
-        path.dirname(stagedAncestorFile),
-        root,
-      );
-      const stagedDescendantRoots = projectInputWatchDirectories(
-        path.dirname(stagedDescendantFile),
-        root,
-      );
+      const watchRoot = (location: string): string => {
+        const found = ProjectInputWatchRules.projectInputRecursiveWatchRoot(
+          path.dirname(location),
+          root,
+        );
+        assert.ok(found, `${location} has a watch root`);
+        return found;
+      };
+      const stagedDescendantRoot = watchRoot(stagedDescendantFile);
       assert.deepEqual(
         projectInputActiveWatchDirectories([
-          ...stagedAncestorRoots,
-          ...stagedDescendantRoots,
+          watchRoot(stagedAncestorFile),
+          stagedDescendantRoot,
         ]),
         [stagedRoot],
         "a recursive ancestor must cover its retained descendant root",
@@ -144,10 +144,11 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
         [realpath(stagedRoot)],
         "the live watcher map must contain only the covering ancestor",
       );
-      await delay();
+      await topology.whenIdle();
       let previousProjectChanges = projectChangeCount(changes);
       write(stagedDescendantFile, "covered edit\n", "utf8");
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
@@ -163,14 +164,15 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
         "the live watcher map must promote the retained child",
       );
       assert.deepEqual(
-        projectInputActiveWatchDirectories(stagedDescendantRoots),
+        projectInputActiveWatchDirectories([stagedDescendantRoot]),
         [path.join(stagedRoot, "a")],
         "the retained descendant root must become active on its own",
       );
-      await delay();
+      await topology.whenIdle();
       previousProjectChanges = projectChangeCount(changes);
       write(stagedDescendantFile, "promoted edit\n", "utf8");
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
@@ -197,17 +199,14 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
           path.join(root, "dist", "**", "*.json"),
         ],
       });
-      assert.deepEqual(
-        projectInputWatchDirectories(
-          path.dirname(path.join(root, "docs", "nested", "missing.md")),
-          root,
-        ),
-        [root],
+      assert.equal(
+        watchRoot(path.join(root, "docs", "nested", "missing.md")),
+        root,
         "an internal declaration must use one stable project-root handle",
       );
-      assert.deepEqual(
-        projectInputWatchDirectories(path.dirname(externalFile), root),
-        [externalRoot],
+      assert.equal(
+        watchRoot(externalFile),
+        externalRoot,
         "a missing external tree must use one nearest-ancestor handle",
       );
 
@@ -223,6 +222,7 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
       fs.mkdirSync(path.dirname(externalFile), { recursive: true });
       write(externalFile, "external\n", "utf8");
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
@@ -230,7 +230,7 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
 
       const beforeReadme = changes.length;
       write(path.join(root, "README.md"), "unrelated\n", "utf8");
-      await waitForQuiet(changes, beforeReadme);
+      await waitForQuiet(topology, changes, beforeReadme);
 
       assert.equal(
         projectInputEventShouldNotify({
@@ -261,7 +261,7 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
       );
 
       fs.mkdirSync(path.join(root, "docs", "nested"), { recursive: true });
-      await delay();
+      await topology.whenIdle();
       previousProjectChanges = projectChangeCount(changes);
       write(
         path.join(root, "docs", "nested", "missing.md"),
@@ -269,16 +269,18 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
         "utf8",
       );
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
       );
 
       fs.mkdirSync(path.join(root, "api", "v1"), { recursive: true });
-      await delay();
+      await topology.whenIdle();
       previousProjectChanges = projectChangeCount(changes);
       write(path.join(root, "api", "v1", "openapi.json"), "{}\n");
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
@@ -286,10 +288,11 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
 
       const beforeUnrelated = changes.length;
       write(path.join(root, "unrelated.tmp"), "unrelated\n");
-      await waitForQuiet(changes, beforeUnrelated);
+      await waitForQuiet(topology, changes, beforeUnrelated);
       previousProjectChanges = projectChangeCount(changes);
       write(path.join(root, "api", "v1", "openapi.json"), '{"changed":true}\n');
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
@@ -304,11 +307,12 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
         "replacement\n",
         "utf8",
       );
-      await waitForQuiet(changes, beforeReplacementPreparation);
+      await waitForQuiet(topology, changes, beforeReplacementPreparation);
       previousProjectChanges = projectChangeCount(changes);
       await rename(path.join(root, "docs"), movedDocs);
       await rename(replacementDocs, path.join(root, "docs"));
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
@@ -320,18 +324,18 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
         "utf8",
       );
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
       );
-      await delay();
       const afterReplacement = projectChangeCount(changes);
       write(
         path.join(movedDocs, "nested", "missing.md"),
         "orphaned watcher\n",
         "utf8",
       );
-      await delay();
+      await topology.whenIdle();
       assert.equal(
         projectChangeCount(changes),
         afterReplacement,
@@ -342,15 +346,17 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
       previousProjectChanges = projectChangeCount(changes);
       await rename(path.join(root, "api"), movedApi);
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
       );
       fs.mkdirSync(path.join(root, "api", "v1"), { recursive: true });
-      await delay();
+      await topology.whenIdle();
       previousProjectChanges = projectChangeCount(changes);
       write(path.join(root, "api", "v1", "replacement.json"), "{}\n");
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
@@ -359,7 +365,7 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
       fs.mkdirSync(path.join(root, "dist", "src"), { recursive: true });
       const beforeProduct = changes.length;
       write(path.join(root, "dist", "src", "main.js"), "export {};\n");
-      await waitForQuiet(changes, beforeProduct);
+      await waitForQuiet(topology, changes, beforeProduct);
 
       topology.setProjectInputs({
         root,
@@ -372,10 +378,11 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
         "removed\n",
         "utf8",
       );
-      await waitForQuiet(changes, beforeRemoved);
+      await waitForQuiet(topology, changes, beforeRemoved);
       previousProjectChanges = projectChangeCount(changes);
       write(path.join(root, "docs", "nested", "next.md"), "next\n", "utf8");
       await waitForNextProjectChange(
+        topology,
         changes,
         previousProjectChanges,
         watchFailures,
@@ -399,21 +406,15 @@ export const test_watch_topology_tracks_declared_missing_files_and_empty_globs =
   };
 
 async function waitForNextProjectChange(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   previous: number,
   failures: readonly unknown[],
 ): Promise<void> {
-  await waitFor(
-    () => projectChangeCount(changes) > previous,
-    "actual project change",
-    {
-      check: () => {
-        if (failures.length !== 0)
-          throw new AggregateError(failures, "source watch operation failed");
-      },
-    },
-  );
-  await delay();
+  await topology.whenIdle();
+  if (failures.length !== 0)
+    throw new AggregateError(failures, "source watch operation failed");
+  assert.ok(projectChangeCount(changes) > previous, "actual project change");
 }
 
 function projectChangeCount(changes: readonly WatchInputChange[]): number {
@@ -421,21 +422,18 @@ function projectChangeCount(changes: readonly WatchInputChange[]): number {
 }
 
 async function waitForQuiet(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   previous: number,
 ): Promise<void> {
   const count = changes.length;
-  await delay();
+  await topology.whenIdle();
   assert.equal(changes.length, count, JSON.stringify(changes.slice(count)));
   assert.equal(
     changes.length,
     previous,
     JSON.stringify(changes.slice(previous)),
   );
-}
-
-function delay(milliseconds = 250): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
 function realpath(location: string): string {

@@ -25,9 +25,9 @@ import (
 // @evidence contracts/testing.md#execution-ownership Unit entry TestTypeAliasReferenceNodeUsesBorrowedBuilderContext runs one loadProgram and creates its dedicated checker with the actual returned mutex over a temporary single-file project in the Go test process and holds that mutex across metadata queries and all exposed WithNodeBuilderContext and ToTypeReferenceNode calls; it installs no consumer and builds no native compiler artifact.
 func TestTypeAliasReferenceNodeUsesBorrowedBuilderContext(t *testing.T) {
   root := t.TempDir()
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"strict":true},"files":["main.ts"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"strict":true},"files":["main.ts"]}`)
   writeFile(t, filepath.Join(root, "main.ts"), `type Pair<T> = [T, T]; namespace Named { export type Pair<T> = [T, T]; } class Holder { value!: Pair<string>; qualified!: Named.Pair<string>; }`)
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{})
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{})
   if err != nil {
     t.Fatal(err)
   }

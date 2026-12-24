@@ -1,14 +1,26 @@
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 
+import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
+import type { ITtscCompilerDiagnostic } from "../../../structures/ITtscCompilerDiagnostic";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
+import type { WatchInputChange } from "./WatchInputChange";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol";
+import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
+import { unresolvedImportsOf } from "./unresolvedImportsOf";
+
+/**
+ * How long after a build an edit made during it may still be undelivered. A
+ * file restored within this time can share one notification with that edit, and
+ * only the restored state is then seen.
+ */
+const UNDELIVERED_EDIT_MS = 1_000;
 
 /**
  * Keep one watch topology and its native subscriptions on a worker thread.
@@ -37,7 +49,7 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/performance.md#bound-retention-and-release-resources One referenced worker, listeners, exit promise and uncapped pending map belong to the facade; creation failure precedes ownership transfer. Replies prune entries and failure rejects all entries. Close joins worker exit after native subscription close; failed close terminates and joins the thread while retaining error. Requests have no implicit deadline.
  */
 export class AsyncWatchTopology {
-  private readonly worker: Worker;
+  private readonly worker: WatchTopologyWorkerProtocol.Endpoint;
   private readonly exited: Promise<void>;
   private readonly pending = new Map<
     number,
@@ -45,6 +57,16 @@ export class AsyncWatchTopology {
   >();
   private sequence = 0;
   private observedMembershipRevision = 0;
+  /** The build started last, in epoch milliseconds. */
+  private build:
+    | { endedAt?: number; sequence: number; startedAt: number }
+    | undefined;
+  /** The last build during which each file was rewritten with equal bytes. */
+  private readonly rewrites = new Map<string, number>();
+  /** Repeated rewrites the hosts are asked about; none of them rejects. */
+  private readonly questions = new Set<Promise<void>>();
+  /** The report the worker received last, which it keeps. */
+  private reported: readonly string[] | undefined;
   private failure: unknown;
   private failed = false;
   private terminating = false;
@@ -52,14 +74,15 @@ export class AsyncWatchTopology {
 
   /**
    * Capture data options and start the worker; callbacks remain caller-owned.
-   * The optional factory observes worker transport without replacing globals.
+   * The optional factory supplies the worker transport, such as a connection to
+   * a thread other topologies share (`SharedWatchTopologyThread`).
    */
   public constructor(
     options: WatchTopologyWorkerProtocol.Options,
     private readonly callbacks: WatchTopologyWorkerProtocol.Callbacks,
-    createWorker: (options: WatchTopologyWorkerProtocol.Options) => Worker = (
-      selected,
-    ) =>
+    createWorker: (
+      options: WatchTopologyWorkerProtocol.Options,
+    ) => WatchTopologyWorkerProtocol.Endpoint = (selected) =>
       new Worker(
         workerModuleUrl(
           path.join(
@@ -69,7 +92,7 @@ export class AsyncWatchTopology {
         ),
         {
           env: SidecarEnvironment.merge(process.env, selected.env),
-          workerData: selected,
+          workerData: HostProcessStart.handOn({ options: selected }),
         },
       ),
   ) {
@@ -139,6 +162,12 @@ export class AsyncWatchTopology {
             restoreCompilerError(reply.error),
           );
           break;
+        case "rewrite":
+          this.decideRewrite(reply.change, reply.changedAt);
+          break;
+        case "failure":
+          this.fail(restoreCompilerError(reply.error));
+          break;
         case "roots":
           this.callbacks.onProjectInputWatchRoots?.(reply.roots);
           break;
@@ -169,6 +198,46 @@ export class AsyncWatchTopology {
   }
 
   /**
+   * Note that a build starts reading now. Its report then tells the files that
+   * changed after its reads from those it read as they are, and a file restored
+   * to its former bytes while it runs requests one more build, since it may
+   * have read what stood between (samchon/ttsc#2305, samchon/ttsc#2306).
+   *
+   * @returns The membership revision the build's report has to match.
+   * @evidence contracts/common.md#principled-implementation The start is taken before the caller's build reads anything, on the clock file times are compared with; the revision is the one delivered at that moment.
+   * @evidence contracts/common.md#clear-and-simple-design One call pairs the two facts every report needs.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The time belongs to the actual build rather than to an earlier notification.
+   * @evidence contracts/common.md#meaningful-documentation Prose states both uses of the start and the return value.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method reads the clock and no native path.
+   * @evidence contracts/performance.md#efficient-algorithms It visits the files rewritten during the last two builds, normally none.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The method reuses no result.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One build record is kept, and rewrites older than the previous build are dropped here.
+   */
+  public beginBuild(): number {
+    const sequence = (this.build?.sequence ?? 0) + 1;
+    for (const [file, last] of this.rewrites)
+      if (last < sequence - 1) this.rewrites.delete(file);
+    this.build = { sequence, startedAt: Date.now() };
+    return this.observedMembershipRevision;
+  }
+
+  /**
+   * Note that the build started last has read everything it reads.
+   *
+   * @evidence contracts/common.md#principled-implementation A file rewritten later was not read between its two states, so the end bounds which rewrites concern the build.
+   * @evidence contracts/common.md#clear-and-simple-design It completes the record beginBuild opened.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A caller that never reports an end keeps every later rewrite as one of a running build.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when to call it.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The method reads the clock and no native path.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms The method stores one number.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The method reuses no result.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The method retains nothing beyond the build record.
+   */
+  public endBuild(): void {
+    if (this.build !== undefined) this.build.endedAt ??= Date.now();
+  }
+
+  /**
    * Reconcile actual compiler membership and wait for its publication. A
    * completed build's own report of the root project's Program travels as
    * `programFiles`, so the core lists only what nothing reported (#1865). With
@@ -182,14 +251,18 @@ export class AsyncWatchTopology {
    * the revision; after a build that threw, the `"reportFailed"` mode lists
    * only while something still waits for a report.
    *
+   * A resident host hands out one array until a member moves, so the array the
+   * worker received last is not cloned again (#2840). A caller must therefore
+   * never change an array it reported.
+   *
    * @evidence contracts/common.md#principled-implementation The worker compares the expected revision against its own notifications even if a callback is still in flight. On a match it executes the core's refresh before replying, using any supplied list from the actual build.
    * @evidence contracts/common.md#clear-and-simple-design This operation frames one refresh and delegates transport correlation to request.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Membership still comes from the core's native compiler-input reader.
    * @evidence contracts/common.md#meaningful-documentation Prose states the membership and publication boundary and which notification supersedes a build's report.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method frames data and passes paths unchanged. The worker and core own native execution.
-   * @evidence contracts/performance.md#efficient-algorithms Framing adds one pending entry and cloning visits the reported path text. The worker checks one scalar before the core can list, traverse or hash.
+   * @evidence contracts/performance.md#efficient-algorithms Framing adds one pending entry, and cloning visits the reported path text only of an array the worker does not hold. The worker checks one scalar before the core can list, traverse or hash.
    * @evidence contracts/performance.md#reuse-equivalent-work An accepted compiler report replaces a listing. A superseded refresh performs neither operation because the newer notification owns another cycle.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Correlation remains live until reply or worker failure; no deadline is imposed.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Correlation remains live until reply or worker failure; no deadline is imposed. One reported array is kept until the next one replaces it.
    */
   public refresh(
     notify: boolean,
@@ -197,11 +270,17 @@ export class AsyncWatchTopology {
     expectedMembershipRevision?: number,
     mode?: "reportFailed" | "reportFollows",
   ): Promise<void> {
+    const report: readonly string[] | "unchanged" | undefined =
+      programFiles !== undefined && programFiles === this.reported
+        ? "unchanged"
+        : programFiles;
     return this.request({
       expectedMembershipRevision,
       method: "refresh",
       notify,
-      ...(programFiles === undefined ? {} : { programFiles }),
+      ...(report === undefined
+        ? {}
+        : { programFiles: report, startedAt: this.build?.startedAt }),
       ...(mode === undefined ? {} : { mode }),
     });
   }
@@ -251,7 +330,32 @@ export class AsyncWatchTopology {
   }
 
   /**
-   * Wait for delivered topology work and its preceding callback messages.
+   * Report which imports the build that just ended could not resolve, after its
+   * membership was refreshed. The reply waits neither for the sources, which
+   * the core reads after it, nor for the compiler, which it asks in the
+   * background (samchon/ttsc#2231).
+   *
+   * @evidence contracts/common.md#principled-implementation Every completed build's diagnostics are reported, so the core learns when an import appears, stays or leaves.
+   * @evidence contracts/common.md#clear-and-simple-design The diagnostics are reduced here to the one text the core compares.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The core still asks the compiler where it looked.
+   * @evidence contracts/common.md#meaningful-documentation Prose states when to call it and what the reply does not wait for.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The text crosses as data.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the diagnostics and one message per completed build, empty or not, since the core also looks for imports no diagnostic names.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The core compares equal reports.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One pending correlation is kept.
+   */
+  public followUnresolvedImports(
+    diagnostics: readonly ITtscCompilerDiagnostic[],
+  ): Promise<void> {
+    return this.request({
+      method: "followUnresolvedImports",
+      imports: unresolvedImportsOf(diagnostics),
+    });
+  }
+
+  /**
+   * Wait for delivered topology work and its preceding callback messages, and
+   * for the questions about rewrites those messages raised.
    *
    * @evidence contracts/common.md#principled-implementation The worker's core barrier observes its scheduled owners, and callbacks sent before the completion reply arrive first on the same FIFO channel.
    * @evidence contracts/common.md#clear-and-simple-design One request exposes the core's complete queue ownership instead of duplicating queue flags here.
@@ -262,8 +366,9 @@ export class AsyncWatchTopology {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each barrier observes current pending work rather than a previous receipt.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One request remains live until idle, close or failure; continuous new work can keep it pending without an implicit deadline.
    */
-  public whenIdle(): Promise<void> {
-    return this.request({ method: "whenIdle" });
+  public async whenIdle(): Promise<void> {
+    await this.request({ method: "whenIdle" });
+    while (this.questions.size !== 0) await Promise.all(this.questions);
   }
 
   /**
@@ -282,6 +387,52 @@ export class AsyncWatchTopology {
   public close(): Promise<void> {
     this.closing ??= this.finishClose();
     return this.closing;
+  }
+
+  /**
+   * Request one more build when a file was restored to its former bytes while a
+   * build ran, which may have read what stood between.
+   *
+   * A build can rewrite one of its own inputs with equal bytes every time it
+   * runs, as a code generator does. A file also rewritten during the build
+   * before therefore requests nothing by itself, or the watch would never rest.
+   * It does when a host holds another text of it (samchon/ttsc#2881).
+   */
+  private decideRewrite(change: WatchInputChange, changedAt: number): void {
+    const build = this.build;
+    if (
+      build === undefined ||
+      change.path === undefined ||
+      changedBeforeRead(changedAt, build.startedAt) ||
+      (build.endedAt !== undefined &&
+        changedAt > build.endedAt + UNDELIVERED_EDIT_MS)
+    )
+      return;
+    const last = this.rewrites.get(change.path);
+    this.rewrites.set(change.path, build.sequence);
+    if (last === undefined || last < build.sequence - 1) {
+      this.callbacks.onInputChange(change);
+      return;
+    }
+    const question: Promise<void> = this.reconsider(change, change.path).then(
+      () => void this.questions.delete(question),
+    );
+    this.questions.add(question);
+  }
+
+  /** Request a build when a host holds another text of a rewritten file. */
+  private async reconsider(
+    change: WatchInputChange,
+    file: string,
+  ): Promise<void> {
+    let differs = false;
+    try {
+      differs = (await this.callbacks.onRepeatedRewrite?.(file)) ?? false;
+    } catch {
+      // Nobody can tell, as without a host.
+    }
+    if (differs && !this.failed && this.closing === undefined)
+      this.callbacks.onInputChange(change);
   }
 
   /**
@@ -330,6 +481,12 @@ export class AsyncWatchTopology {
       this.pending.set(id, { reject, resolve });
       try {
         this.worker.postMessage({ ...operation, id });
+        if (
+          operation.method === "refresh" &&
+          operation.programFiles !== undefined &&
+          operation.programFiles !== "unchanged"
+        )
+          this.reported = operation.programFiles;
       } catch (error) {
         this.pending.delete(id);
         reject(error);

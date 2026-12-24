@@ -3,26 +3,31 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // The full build remains the release and cross-platform verification boundary.
-// E2E installs only its host graph package, so it can exclude the other graph
-// targets without changing any test or the remaining package build population.
+// E2E installs only the platform packages of its own system, so `--host` leaves
+// out those of the others and builds every remaining package.
 const root = fileURLToPath(new URL("../", import.meta.url));
 const options = process.argv.slice(2);
-if (options.some((option) => option !== "--host-graph"))
+if (options.some((option) => option !== "--host"))
   throw new Error("Unknown build option: " + options.join(" "));
 
 const filters = ["./packages/*", "lint-contributor-demo"];
-if (options.includes("--host-graph")) {
-  const graph = JSON.parse(
-    fs.readFileSync(new URL("../packages/graph/package.json", import.meta.url), "utf8"),
-  );
-  const nativePackages = Object.keys(graph.optionalDependencies).filter((name) =>
-    name.startsWith("@ttsc/graph-"),
-  );
-  const host = `@ttsc/graph-${process.platform}-${process.arch}`;
-  if (!nativePackages.includes(host))
-    throw new Error("No graph platform package for this build host: " + host);
-  for (const name of nativePackages)
-    if (name !== host) filters.push("!" + name);
+if (options.includes("--host")) {
+  for (const [owner, prefix] of [
+    ["ttsc", "@ttsc/"],
+    ["graph", "@ttsc/graph-"],
+  ]) {
+    const manifest = JSON.parse(
+      fs.readFileSync(new URL(`../packages/${owner}/package.json`, import.meta.url), "utf8"),
+    );
+    const nativePackages = Object.keys(manifest.optionalDependencies).filter((name) =>
+      name.startsWith(prefix),
+    );
+    const host = `${prefix}${process.platform}-${process.arch}`;
+    if (!nativePackages.includes(host))
+      throw new Error("No platform package for this build host: " + host);
+    for (const name of nativePackages)
+      if (name !== host) filters.push("!" + name);
+  }
 }
 
 const pnpm = process.env.npm_execpath;

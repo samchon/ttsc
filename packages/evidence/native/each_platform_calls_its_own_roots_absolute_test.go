@@ -39,7 +39,7 @@ func TestEachPlatformCallsItsOwnRootsAbsolute(t *testing.T) {
     "D:/":            runtime.GOOS == "windows",
     "//server/share": true,
   }
-  project := filepath.Join(t.TempDir(), "project")
+  project := newMemoryProject("project", nil).root
   for declared, want := range expected {
     if got := declaredRootIsAbsolute(declared); got != want {
       t.Fatalf("declaredRootIsAbsolute(%q) = %v, want %v on %s", declared, got, want, runtime.GOOS)

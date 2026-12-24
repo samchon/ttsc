@@ -37,9 +37,9 @@ export interface ITtscLintJestRules {
   "jest/max-expects"?: TtscLintRuleSetting;
 
   /**
-   * Reject recognized expect calls under if, switch, or ternary syntax in
-   * recognized Jest test callbacks. Try/catch are not native conditional
-   * kinds.
+   * Reject `expect(...)` calls in a branch of a Jest test: `if`, `switch`, a
+   * conditional expression, `catch`, the callback of `.catch(...)`, or the
+   * right side of `&&`, `||` and `??`.
    *
    * A branch that never executes turns the assertion into a silent no-op, so
    * the test passes without verifying anything.
@@ -69,7 +69,12 @@ export interface ITtscLintJestRules {
   "jest/no-disabled-tests"?: TtscLintRuleSetting;
 
   /**
-   * Reject `done` callback parameters in Jest tests and hooks.
+   * Reject `done` callback parameters in Jest tests and hooks. Jest passes the
+   * callback to a function with one parameter, so the number of parameters
+   * decides and not the name. A `this` parameter does not count.
+   *
+   * In a `test.each` template the second parameter is the callback. The columns
+   * of `test.each(table)` are not inspected.
    *
    * The callback style predates async/await and makes error propagation easy to
    * miss — forgetting `done()` hangs the test until timeout. Use
@@ -91,7 +96,8 @@ export interface ITtscLintJestRules {
   "jest/no-duplicate-hooks"?: TtscLintRuleSetting;
 
   /**
-   * Reject `export` declarations in Jest test files.
+   * Reject `export` declarations and assignments to `module.exports` or a
+   * member of `exports` in files that declare a Jest test.
    *
    * Keep reusable helpers in separate modules so importing a helper does not
    * also load the test declarations in this file. This is an organization
@@ -124,16 +130,16 @@ export interface ITtscLintJestRules {
 
   /**
    * Reject duplicate test or `describe` titles at the same suite level — the
-   * runner cannot distinguish two tests with the same name in error output.
+   * runner cannot distinguish two tests with the same name in error output. The
+   * titles of `.each` tables are ignored, since a row completes them.
    *
    * @reference https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-identical-title.md
    */
   "jest/no-identical-title"?: TtscLintRuleSetting;
 
   /**
-   * Report top-level expect calls and calls whose nearest function is an
-   * argument of a non-test call. Unattached helper functions are skipped;
-   * lifecycle hooks are not separately exempted by the native check.
+   * Reject `expect(...)` calls outside the body of a Jest test or lifecycle
+   * hook. A helper function is skipped, since a test may call it.
    *
    * Top-level assertions execute at module load before any test starts, so
    * failures never attach to a named case in the runner's report.
@@ -154,10 +160,10 @@ export interface ITtscLintJestRules {
   "jest/no-test-prefixes"?: TtscLintRuleSetting;
 
   /**
-   * Reject explicit return statements in recognized Jest test bodies, including
-   * bare returns and returned Promises; the native check does not infer types.
+   * Reject `return` statements with a value in the callback of a Jest test. The
+   * rule reads no types, so it reports a returned Promise too: use `await`.
    *
-   * This is a source policy rather than observation of runner completion.
+   * Jest ignores a returned value that is no Promise.
    *
    * @reference https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/no-test-return-statement.md
    */
@@ -185,8 +191,8 @@ export interface ITtscLintJestRules {
   /**
    * Validate the shape of Jest `describe` callbacks.
    *
-   * The native check requires a function callback without an async modifier. It
-   * does not validate parameter count or infer returned Promise types.
+   * The callback must be synchronous, take no parameters and return no value.
+   * The callback of `describe.each` may take the row of its table.
    *
    * @reference https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/valid-describe-callback.md
    */
@@ -194,7 +200,8 @@ export interface ITtscLintJestRules {
 
   /**
    * Validate `expect(...)` arity and matcher chaining: exactly one argument,
-   * terminated by a member call. Asynchronous handling is not validated.
+   * terminated by a matcher call. A matcher after `resolves` or `rejects`,
+   * `toResolve()` and `toReject()` must be awaited or returned.
    *
    * Malformed expects either throw at runtime or pass without asserting
    * anything.
@@ -204,10 +211,19 @@ export interface ITtscLintJestRules {
   "jest/valid-expect"?: TtscLintRuleSetting;
 
   /**
-   * Require non-empty static Jest test and `describe` titles.
+   * Require non-empty Jest test and `describe` titles. A title that a template
+   * or a concatenation with a text completes at run time passes. A variable, a
+   * property, a call and a concatenation without a text are reported.
    *
-   * Empty or dynamically-built titles produce unreadable failure output and
-   * break filter-by-name flags like `--testNamePattern`.
+   * A title may not start or end with a space, nor start with the name of its
+   * function, as in `test("test a", f)`. The title of `test.each(rows)` may use
+   * only the format specifiers that Jest knows.
+   *
+   * Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`,
+   * because grouping does not remove it.
+   *
+   * Empty titles produce unreadable failure output and break filter-by-name
+   * flags like `--testNamePattern`.
    *
    * @reference https://github.com/jest-community/eslint-plugin-jest/blob/main/docs/rules/valid-title.md
    */

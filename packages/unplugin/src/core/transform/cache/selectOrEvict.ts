@@ -2,6 +2,7 @@ import type { ITtscCompilerTransformation } from "ttsc";
 
 import type { TtscTransformedOutput } from "../envelope/TtscTransformedOutput";
 import { selectTransformedSource } from "../envelope/selectTransformedSource";
+import { TtscSharedPayloadError } from "../errors/TtscSharedPayloadError";
 import type { TtscCachedProjectTransform } from "./TtscCachedProjectTransform";
 import type { TtscTransformCache } from "./TtscTransformCache";
 import { evictGeneration } from "./evictGeneration";
@@ -32,6 +33,9 @@ import { retainPassVerdict } from "./retainPassVerdict";
  * generation stays available for other modules. Other extraction errors also
  * propagate; eviction still depends on the envelope discriminator, not error
  * text or an assumption that every thrown value is typed per-module absence.
+ *
+ * A payload of an adopted generation that is missing or altered evicts the
+ * generation, and the caller obtains another one (samchon/ttsc#2313).
  *
  * @evidence contracts/common.md#principled-implementation Compiler failure describes the whole generation, while absent output in a successful envelope describes only the requested module; retention respects that distinction. Only an exception, which recorded no input snapshot, is evicted outside a pass; a compiler failure stays subject to the same admission proof as a success.
  * @evidence contracts/common.md#clear-and-simple-design The gate delegates source extraction and pass-verdict classification before choosing eviction, without duplicating envelope decoding.
@@ -78,6 +82,11 @@ export function selectOrEvict(
   try {
     return selectTransformedSource(props);
   } catch (error) {
+    // The adopted generation can no longer be read, whatever its verdict.
+    if (error instanceof TtscSharedPayloadError) {
+      evictGeneration(cache, key, generation);
+      throw error;
+    }
     const verdict = retainPassVerdict(
       cache,
       key,

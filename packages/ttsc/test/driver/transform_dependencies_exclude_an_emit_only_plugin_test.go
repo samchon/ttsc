@@ -39,20 +39,14 @@ func (emitOnlyPlugin) EmitTransform(_ driver.PluginContext) (driver.PluginTransf
 // @evidence contracts/testing.md#distinguishing-cases Declaring and emit-only hook classes coexist; silent transform contributors have separate coverage.
 // @evidence contracts/testing.md#execution-ownership Two synthetic Go plugins and one directly loaded Program execute without a sidecar build. Go discovers TestTransformDependenciesExcludeAnEmitOnlyPlugin under ./test/driver.
 func TestTransformDependenciesExcludeAnEmitOnlyPlugin(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"declaring","stage":"transform","config":{}},{"name":"emitOnly","stage":"transform","config":{}}]`)
-  driver.RegisterPlugin(declaringProgramPlugin{})
-  driver.RegisterPlugin(emitOnlyPlugin{})
-
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-  "compilerOptions": { "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
+  "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },
   "files": ["index.ts"]
 }
 `)
   writeProjectFile(t, root, "index.ts", "export const a = 0;\n")
-  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceNoEmit: true})
+  prog, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{ForceNoEmit: true, LinkedPlugins: linkedPlugins(declaringProgramPlugin{}, emitOnlyPlugin{})})
   if err != nil {
     t.Fatal(err)
   }

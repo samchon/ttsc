@@ -133,8 +133,8 @@ func TestServeSnapshotProvesItsProgramWithoutASecondRead(t *testing.T) {
   second.File = alias
   pair := provenance
   pair.Sources = []graph.SourceDigest{first, second}
-  normalized, owners, err := normalizeServeGraphProvenance(root, pair, true)
-  if err != nil || len(normalized.Sources) != 1 || len(owners) != 2 || owners[file] != owners[alias] {
+  _, owners, err := normalizeServeGraphProvenance(graph.NewWirePaths(root), pair)
+  if err != nil || len(owners) < 2 || owners[file] == "" || owners[file] != owners[alias] {
     t.Fatalf("same native source aliases were not retained at one proven wire owner: %v, %#v", err, owners)
   }
   for _, bad := range []graph.SourceDigest{
@@ -143,7 +143,7 @@ func TestServeSnapshotProvesItsProgramWithoutASecondRead(t *testing.T) {
     {File: alias, Checker: first.Checker},
   } {
     pair.Sources = []graph.SourceDigest{first, bad}
-    if _, _, err := normalizeServeGraphProvenance(root, pair, true); err == nil {
+    if _, _, err := normalizeServeGraphProvenance(graph.NewWirePaths(root), pair); err == nil {
       t.Fatalf("a conflicting or incomplete alias proof was accepted: %#v", bad)
     }
   }

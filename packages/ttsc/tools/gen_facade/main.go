@@ -34,6 +34,7 @@ import (
   "path/filepath"
   "slices"
   "strings"
+  "sync"
 
   "golang.org/x/mod/modfile"
   "golang.org/x/tools/go/packages"
@@ -56,15 +57,17 @@ func main() {
   if err != nil {
     log.Fatalf("gen_facade: %v", err)
   }
-  var stale []string
-  for _, output := range outputs {
-    if *check {
-      current, err := os.ReadFile(output.path)
-      if err != nil || !bytes.Equal(current, output.source) {
-        stale = append(stale, output.path)
-      }
-      continue
+  if *check {
+    stale, err := staleFacades(*facadeRoot, outputs)
+    if err != nil {
+      log.Fatalf("gen_facade: %v", err)
     }
+    if len(stale) > 0 {
+      log.Fatalf("gen_facade: stale facades (run go -C tools/gen_facade run .):\n  %s", strings.Join(stale, "\n  "))
+    }
+    return
+  }
+  for _, output := range outputs {
     if err := os.MkdirAll(filepath.Dir(output.path), 0o755); err != nil {
       log.Fatalf("gen_facade: %v", err)
     }
@@ -73,15 +76,37 @@ func main() {
     }
     fmt.Printf("gen_facade: wrote %s\n", output.path)
   }
-  if len(stale) > 0 {
-    log.Fatalf("gen_facade: stale facades (run go -C tools/gen_facade run .):\n  %s", strings.Join(stale, "\n  "))
-  }
 }
 
 // facadeOutput is one generated facade file and its destination.
 type facadeOutput struct {
   path   string
   source []byte
+}
+
+// staleFacades returns what the committed facades below facadeRoot need the
+// generator for: each output whose file is missing or differs, and each facade
+// file no output names, whose bridge is gone.
+func staleFacades(facadeRoot string, outputs []facadeOutput) ([]string, error) {
+  var stale []string
+  generated := map[string]bool{}
+  for _, output := range outputs {
+    generated[output.path] = true
+    current, err := os.ReadFile(output.path)
+    if err != nil || !bytes.Equal(current, output.source) {
+      stale = append(stale, output.path)
+    }
+  }
+  err := filepath.WalkDir(facadeRoot, func(path string, entry fs.DirEntry, err error) error {
+    if err != nil {
+      return err
+    }
+    if name := entry.Name(); !entry.IsDir() && (name == outputName || name == "go.mod") && !generated[path] {
+      stale = append(stale, path)
+    }
+    return nil
+  })
+  return stale, err
 }
 
 // bridge is one loaded bridge package. rel is its path below the shim root
@@ -99,13 +124,14 @@ func generate(bridgeRoot string, facadeRoot string) ([]facadeOutput, error) {
   if err != nil {
     return nil, err
   }
-  bridges := make([]bridge, 0, len(rels))
-  for _, rel := range rels {
-    pkg, err := loadBridge(filepath.Join(bridgeRoot, filepath.FromSlash(rel)), bridgePrefix+rel)
-    if err != nil {
-      return nil, err
-    }
-    bridges = append(bridges, bridge{rel: rel, pkg: pkg})
+  bridges, failures := make([]bridge, len(rels)), make([]error, len(rels))
+  concurrently(len(rels), func(index int) {
+    rel := rels[index]
+    bridges[index].rel = rel
+    bridges[index].pkg, failures[index] = loadBridge(filepath.Join(bridgeRoot, filepath.FromSlash(rel)), bridgePrefix+rel)
+  })
+  if err := errors.Join(failures...); err != nil {
+    return nil, err
   }
   index := newAliasIndex(bridges)
   outputs := make([]facadeOutput, 0, len(bridges))
@@ -168,6 +194,22 @@ func discoverBridges(bridgeRoot string) ([]string, error) {
   }
   slices.Sort(rels)
   return rels, nil
+}
+
+// concurrently calls work with each index below count and returns once all have
+// ended. A load waits for a go command that uses several processors itself, so
+// only a few run together.
+func concurrently(count int, work func(index int)) {
+  slots := make(chan struct{}, 4)
+  var group sync.WaitGroup
+  for index := range count {
+    group.Go(func() {
+      slots <- struct{}{}
+      defer func() { <-slots }()
+      work(index)
+    })
+  }
+  group.Wait()
 }
 
 // loadBridge type-checks the bridge package rooted at dir. Tests and nested

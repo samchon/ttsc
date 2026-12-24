@@ -27,7 +27,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestTypeScriptInventoryIncludesTSXProgramFiles runs as a Go unit entry in the native package. loadTypeScriptInventories executes in that process; its fixture files and parsed ASTs are inputs to the owning rules, without installing a consumer or launching a product host.
  */
 func TestTypeScriptInventoryIncludesTSXProgramFiles(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject("", nil).root
   file := shimparser.ParseSourceFile(
     shimast.SourceFileParseOptions{
       FileName: shimtspath.RootedFilePathFromAbsolute(filepath.Join(root, "view.tsx")),

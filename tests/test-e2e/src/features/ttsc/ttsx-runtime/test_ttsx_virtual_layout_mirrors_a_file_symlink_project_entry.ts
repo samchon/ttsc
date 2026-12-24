@@ -6,31 +6,28 @@ import path from "node:path";
 import { FixtureFiles } from "../../../internal/FixtureFiles";
 
 /**
- * Verifies ttsx mirrors a project-root entry that is a file symlink.
+ * Verifies that a ttsx program reads a file link at the root of its project.
  *
- * `prepareExecution::linkVirtualEntry` mirrors project-root entries into the
- * virtual filesystem layout. Directory entries and directory-target symlinks
- * get junction handling, plain files get hard-link/copy, but a file symlink
- * falls through to the re-symlink branch — which on Windows requires
- * `SeCreateSymbolicLinkPrivilege` and now falls back to hard-link/copy instead
- * of aborting the run (#306). This locks the branch: a file-symlink entry must
- * never fail the virtual-layout mirror.
+ * An earlier ttsx mirrored the project root into a private layout, and a file
+ * link there ended the run on Windows (#306). A run stays in the project's own
+ * directory now, so the program must find the link itself, whose target lies
+ * outside the project.
  *
  * 1. Create a CJS ttsx project whose root contains a symlink to a file outside the
  *    project.
- * 2. Run ttsx against the entry.
- * 3. Assert the virtual-layout mirror completes and the entry executes.
+ * 2. Run ttsx against an entry that reads the link from its working directory.
+ * 3. Assert the zero status and the text of the target.
  *
- * @evidence contracts/testing.md#behavioral-verification Actual ttsx mirrors a root file symlink and executes file-symlink-ok when native fixture link creation is permitted.
- * @evidence contracts/testing.md#independent-expectations Authored output and lstat proof of a real file link establish expectations independently of mirror logic.
- * @evidence contracts/testing.md#distinguishing-cases External file target contrasts with the directory-link case; forced mirror rejection/copy bytes belong to the direct unit.
+ * @evidence contracts/testing.md#behavioral-verification The program prints what it reads through the link, so a run in a copy without the link, or with a broken one, fails.
+ * @evidence contracts/testing.md#independent-expectations The case writes the text to the target only, and lstat proves that the project's entry is a link.
+ * @evidence contracts/testing.md#distinguishing-cases A file target contrasts with the directory link of the junction case.
  * Unavailable host capabilities return false so the runner reports SKIPPED without claiming this case executed its behavioral assertions.
  *
  * @evidence contracts/testing.md#execution-ownership This named E2E entry owns one real link/launcher request; native setup denial returns before the request and is a host limitation.
- * @evidence contracts/e2e.md#necessary-boundary Full prepareExecution must accept real file-link input before startup. Direct fallback units do not certify complete assembly.
- * @evidence contracts/e2e.md#shared-execution One project/external file/host covers actual mirror assembly without per-assertion preparation.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Immutable tracked target/root survive synchronous completion. The setup-only catch distinguishes native fixture denial from a product mirror failure.
- * @evidence contracts/e2e.md#preserved-coverage Original link, zero status and exact output remain on capable hosts. Incapable hosts cannot execute this boundary; the forced-rejection unit preserves fallback assertions without claiming equivalent assembly.
+ * @evidence contracts/e2e.md#necessary-boundary Only a real child process has the working directory from which the link is read. The units run a program in a thread, which keeps the directory of the test process.
+ * @evidence contracts/e2e.md#shared-execution One project, external file and launch cover the link without per-assertion preparation.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Immutable tracked target/root survive synchronous completion. The setup-only catch distinguishes native fixture denial from a product failure.
+ * @evidence contracts/e2e.md#preserved-coverage The original link, zero status and exact output remain on capable hosts. Incapable hosts cannot execute this boundary.
  */
 export function test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry():
   | void
@@ -44,15 +41,13 @@ export function test_ttsx_virtual_layout_mirrors_a_file_symlink_project_entry():
     TestProject.tmpdir("ttsx-linked-file-"),
     "linked.txt",
   );
-  fs.writeFileSync(linkedFile, "linked", "utf8");
+  fs.writeFileSync(linkedFile, "file-symlink-ok", "utf8");
   const entry = path.join(root, "linked.txt");
   try {
     fs.symlinkSync(linkedFile, entry, "file");
   } catch {
-    // Creating the fixture needs the symlink privilege this contract is
-    // about, so without it there is no file-symlink entry to mirror. The
-    // fallback taken when the mirror itself is refused is pinned by
-    // test_linkvirtualentry_copies_a_file_symlink_entry_when_symlink_creation_fails.
+    // A file link needs a privilege on Windows. Without it there is no link to
+    // read.
     return false;
   }
   assert.equal(fs.lstatSync(entry).isSymbolicLink(), true);

@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual retirement primitive over real held/probe directories with injected Windows source refusals. Permanent EPERM/EACCES/EBUSY after cancellation must throw cleanup failure with the final refusal as cause and preserve held owner bytes. The actual CapabilityPluginResult.fromTask catches the EACCES case into unavailable, but the scope still retains the original cleanup failure and last refusal. An immediately refused probe preserves the original source refusal in both throw and scope report. A transient refusal still retires successfully; ordinary uncancelled retries remain successful beyond the cancelled grace.
  * @evidence contracts/testing.md#independent-expectations Only a real source-to-tombstone rename establishes retirement. Successful sibling moves cannot certify source-specific permission. A cancelled cleanup failure must expose its actual last native refusal, while an uncancelled owner retains the established retry contract.
- * @evidence contracts/testing.md#distinguishing-cases All three Windows retry codes distinguish permanent source refusal with successful sibling probes from transient recovery. Direct throwing and real resolver outcome conversion contrast failure transport. Cancellation begins during the first retry yield, so admission guards cannot substitute for cleanup. An ordinary retry deliberately yields past one second to distinguish scoped policy from a global timeout; existing peer tests own missing, occupied and refused-probe outcomes.
- * @evidence contracts/testing.md#execution-ownership One discoverable source unit owns temporary directories and explicitly injected operations without patching filesystem globals or building artifacts. Each case's real probe creation/rename/removal is preserved, synchronous yields use shared-memory sleep, and independent case failures are collected before throwing together.
+ * @evidence contracts/testing.md#distinguishing-cases All three Windows retry codes distinguish permanent source refusal with successful sibling probes from transient recovery. Direct throwing and real resolver outcome conversion contrast failure transport. Cancellation begins during the first retry yield, so admission guards cannot substitute for cleanup. An ordinary retry yields past one second of the injected clock to distinguish scoped policy from a global timeout; existing peer tests own missing, occupied and refused-probe outcomes.
+ * @evidence contracts/testing.md#execution-ownership One discoverable source unit owns temporary directories and explicitly injected operations without patching filesystem globals or building artifacts. Each case's real probe creation/rename/removal is preserved, yields advance an injected clock instead of waiting, and independent case failures are collected before throwing together.
  */
 export function test_retirelockdirectory_bounds_cancelled_cleanup_without_false_retirement(): void {
   const failures: Error[] = [];
@@ -48,10 +48,13 @@ export function test_retirelockdirectory_bounds_cancelled_cleanup_without_false_
     mkdirSync: (location) => fs.mkdirSync(location),
     rmSync: fs.rmSync,
     existsSync: fs.existsSync,
+    now: () => now,
     platform: "win32",
   });
+  // Only a yield passes time, so the grace ends after an exact attempt.
+  let now = 0;
   const pause = (milliseconds: number): void => {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+    now += milliseconds;
   };
   for (const code of ["EPERM", "EACCES", "EBUSY"])
     check(`permanent-${code}`, () => {
@@ -67,7 +70,7 @@ export function test_retirelockdirectory_bounds_cancelled_cleanup_without_false_
           destination,
           () => {
             Atomics.store(new Int32Array(cancel), 0, 1);
-            pause(25);
+            pause(250);
           },
           operations((from, to) => {
             if (from === source) {
@@ -105,7 +108,9 @@ export function test_retirelockdirectory_bounds_cancelled_cleanup_without_false_
       assert.ok(failure instanceof Error);
       assert.equal(failure.cause, last);
       assert.match(failure.message, /1000ms of cancelled cleanup contention/);
-      assert.ok(attempts > 1);
+      // The second refusal is the first one after the cancellation; the grace
+      // of a second then admits four more yields.
+      assert.equal(attempts, 6);
       assert.equal(fs.existsSync(destination), false);
       assert.equal(
         fs.readFileSync(path.join(source, "owner"), "utf8"),

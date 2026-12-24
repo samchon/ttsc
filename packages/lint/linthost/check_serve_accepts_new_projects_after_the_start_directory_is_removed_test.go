@@ -27,7 +27,7 @@ func TestCheckServeAcceptsNewProjectsAfterTheStartDirectoryIsRemoved(t *testing.
   root := t.TempDir()
   alpha, beta, gamma := filepath.Join(root, "alpha"), filepath.Join(root, "beta"), filepath.Join(root, "gamma")
   for _, dir := range []string{alpha, beta, gamma} {
-    writeFile(t, filepath.Join(dir, "tsconfig.json"), `{"compilerOptions":{"types":[]},"files":["main.ts"]}`)
+    writeFile(t, filepath.Join(dir, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"types":[]},"files":["main.ts"]}`)
     writeFile(t, filepath.Join(dir, "main.ts"), "export const value = 1;\n")
     seedLintRules(t, dir, map[string]string{})
   }

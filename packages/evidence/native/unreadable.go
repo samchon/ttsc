@@ -104,6 +104,11 @@ func unreadableTagProblem(tag string, location string, line int) string {
     untrueTagWarning
 }
 
+// relocateUnreadableTag names the file of an unreadable tag by another path.
+func relocateUnreadableTag(problem string, from string, to string) string {
+  return strings.Replace(problem, " at "+from+":", " at "+to+":", 1)
+}
+
 // readableCommentBody strips the syntax a comment opens with, so a line that
 // carries a tag is recognized by the same reader every other comment goes
 // through.

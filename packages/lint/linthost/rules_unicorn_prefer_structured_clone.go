@@ -6,9 +6,8 @@
 // supports cycles, and avoids the string round-trip entirely.
 //
 // AST-only: visit each `CallExpression`, match `JSON.parse(arg)` whose
-// single `arg` is itself a `JSON.stringify(...)` call. Both gates lock
-// the receiver to the bare `JSON` identifier so member-access chains
-// reading `parse`/`stringify` on a renamed alias do not trip the rule.
+// single `arg` is itself a `JSON.stringify(x)` call with no replacer. Both
+// gates lock the receiver to the global `JSON`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-structured-clone.md
 package linthost
 
@@ -23,47 +22,35 @@ func (unicornPreferStructuredClone) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornPreferStructuredClone) Check(ctx *Context, node *shimast.Node) {
-  if !isJSONMethodCall(node, "parse") {
-    return
-  }
-  outer := node.AsCallExpression()
-  if outer == nil || outer.Arguments == nil || len(outer.Arguments.Nodes) != 1 {
-    return
-  }
-  arg := stripParens(outer.Arguments.Nodes[0])
-  if arg == nil || arg.Kind != shimast.KindCallExpression {
-    return
-  }
-  if !isJSONMethodCall(arg, "stringify") {
+  text := plainJSONArgument(ctx, node, "parse")
+  if text == nil || plainJSONArgument(ctx, text, "stringify") == nil {
     return
   }
   ctx.Report(node, "Prefer `structuredClone(x)` over `JSON.parse(JSON.stringify(x))`.")
 }
 
-// isJSONMethodCall reports whether `node` is a CallExpression whose
-// callee is `JSON.<method>` — a property access reading `method` on a
-// bare `JSON` identifier. The bare-identifier gate keeps the rule from
-// firing on `aliased.parse(...)` shapes that happen to share the
-// method name.
-func isJSONMethodCall(node *shimast.Node, method string) bool {
+// plainJSONArgument returns the argument of `JSON.<method>(argument)` on the
+// global `JSON`, or nil. A second argument, which is a reviver, a replacer or an
+// indentation, changes the result, so such a call has none, nor has one that
+// spreads its arguments.
+func plainJSONArgument(ctx *Context, node *shimast.Node, method string) *shimast.Node {
+  node = stripParens(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
-    return false
+    return nil
   }
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return false
+  callee := stripParens(node.Expression())
+  if callee.Kind != shimast.KindPropertyAccessExpression || identifierText(callee.Name()) != method {
+    return nil
   }
-  if call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return false
+  receiver := stripParens(callee.Expression())
+  if identifierText(receiver) != "JSON" || !namesGlobal(ctx, receiver) {
+    return nil
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return false
+  arguments := node.Arguments()
+  if len(arguments) != 1 || arguments[0].Kind == shimast.KindSpreadElement {
+    return nil
   }
-  if identifierText(access.Name()) != method {
-    return false
-  }
-  return identifierText(stripParens(access.Expression)) == "JSON"
+  return arguments[0]
 }
 
 func init() {

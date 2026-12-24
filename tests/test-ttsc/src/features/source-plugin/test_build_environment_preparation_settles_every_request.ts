@@ -1,0 +1,233 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import fs from "node:fs";
+import path from "node:path";
+import { setImmediate as turn } from "node:timers/promises";
+import type { Worker } from "node:worker_threads";
+
+import { PluginBuildEnvironmentReadings } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentReadings";
+import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
+import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { TestProject } from "../../../../utils/src/TestProject";
+
+/**
+ * Verifies a bundler's request for the build environment ends with its own
+ * answer, whatever becomes of the worker that reads it.
+ *
+ * One worker serves every request in turn. A request lost with a dead worker
+ * holds a bundler's transform for good, and an answer read before an edit would
+ * prove a transform that the edit has ended.
+ *
+ * 1. Ask for one directory by two spellings, again, and afresh.
+ * 2. Let a queue of requests meet a failed reading, a failed worker, one that
+ *    ends, one that takes no message and one that cannot start.
+ * 3. Change a variable and a witnessed file between a question and its answer. End
+ *    the worker between two requests.
+ * 4. Prove two directories by one check of the file they share. Answer with an
+ *    executable, for a scope that is not the working directory of the process:
+ *    assert that the clock probe goes into the scope's installation.
+ *
+ * @evidence contracts/testing.md#behavioral-verification The production queue, sharing and publication run; only the worker is an emitter the case answers for.
+ * @evidence contracts/testing.md#independent-expectations Each answer is a literal of the case, and the number of questions and workers follows from what the case ended.
+ * @evidence contracts/testing.md#distinguishing-cases A reading that fails keeps its worker and every other failure replaces it; a moved variable or file refuses an answer that is accepted otherwise.
+ * @evidence contracts/testing.md#execution-ownership One unit with its own folder; no thread and no process starts.
+ */
+export async function test_build_environment_preparation_settles_every_request(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-environment-preparation-"),
+  );
+  const tool = path.join(root, "go");
+  fs.writeFileSync(tool, "go");
+  const env: NodeJS.ProcessEnv = { GOFLAGS: "-tags=one" };
+  const scope = { cwd: () => root, env };
+  const at = (name: string): string => path.join(root, name);
+
+  const workers: AuthoredWorker[] = [];
+  let starts = (): void => {};
+  const prepare = (
+    directory: string,
+    refresh?: boolean,
+    projectRoot?: string,
+  ): Promise<string> =>
+    PluginBuildEnvironmentReadings.prepare(
+      directory,
+      refresh,
+      projectRoot,
+      scope,
+      () => {
+        starts();
+        workers.push(new AuthoredWorker());
+        return workers.at(-1) as unknown as Worker;
+      },
+      // Without a system temporary directory the installation holds the probe.
+      (project) =>
+        PluginContentIdentities.temporaryReference(project, new Map(), [])
+          .references,
+    );
+  const { cached, cachedAll } = PluginBuildEnvironmentReadings;
+  const witness = (): PluginBuildEnvironmentWitness.Record => {
+    const record: PluginBuildEnvironmentWitness.Record = new Map();
+    PluginBuildEnvironmentWitness.add(record, tool);
+    return record;
+  };
+  const answer = (worker: AuthoredWorker, environment: string): void => {
+    worker.emit("message", { environment, witness: witness() });
+  };
+
+  // 1. One question for equal requests, and none while its answer holds.
+  const shared = [prepare("plugin", false, "project"), prepare(at("plugin"))];
+  await turn();
+  const first = workers[0]!;
+  assert.deepEqual(
+    first.questions.map((question) => ({
+      ...question,
+      env: { ...question.env },
+    })),
+    [{ directory: at("plugin"), env, projectRoot: at("project") }],
+  );
+  assert.equal(first.referenced, true, "a question keeps the process alive");
+  answer(first, "one");
+  assert.deepEqual(await Promise.all(shared), ["one", "one"]);
+  assert.equal(first.referenced, false, "an idle worker does not");
+  assert.equal(await prepare("plugin"), "one");
+  assert.equal(first.questions.length, 1);
+  const fresh = prepare("plugin", true);
+  await turn();
+  assert.equal(first.questions.length, 2);
+  answer(first, "two");
+  assert.equal(await fresh, "two");
+  assert.equal(cached("plugin", scope), "two");
+  assert.deepEqual(
+    ["message", "error", "exit"].map((event) => first.listenerCount(event)),
+    [0, 1, 1],
+    "a settled request listens no longer",
+  );
+
+  // 2. Each request of a queue is asked after the one before it has ended.
+  const thrown = { message: "go is missing" };
+  const missing = new Error("no worker");
+  const queue = [
+    assert.rejects(prepare("reading"), (error) => error === thrown),
+    assert.rejects(prepare("failing"), /worker failed/),
+    assert.rejects(prepare("ending"), /exited with code 3 before answering/),
+    assert.rejects(prepare("refusing"), /cannot be cloned/),
+    assert.rejects(prepare("starting"), (error) => error === missing),
+    prepare("last"),
+  ];
+  await turn();
+  assert.equal(first.questions.length, 3, "one question at a time");
+  first.emit("message", { thrown });
+  await turn();
+  assert.equal(first.questions.length, 4, "the worker outlives a reading");
+  first.emit("error", new Error("worker failed"));
+  first.emit("exit", 1);
+  await turn();
+  assert.deepEqual([first.terminated, workers.length], [true, 2]);
+  const second = workers[1]!;
+  assert.equal(second.questions.length, 1);
+  // The third worker takes no message, and the fourth cannot start.
+  AuthoredWorker.refuses = true;
+  second.emit("exit", 3);
+  starts = () => {
+    if (workers.length !== 3) return;
+    starts = () => {};
+    AuthoredWorker.refuses = false;
+    throw missing;
+  };
+  await turn();
+  assert.deepEqual([workers.length, workers[2]!.terminated], [4, true]);
+  const last = workers[3]!;
+  assert.deepEqual(
+    last.questions.map(({ directory }) => directory),
+    [at("last")],
+  );
+  answer(last, "last");
+  await Promise.all(queue);
+  assert.equal(await queue.at(-1), "last");
+
+  // 3. An answer of an earlier state is not published.
+  for (const [name, change] of [
+    ["variable", () => (env.GOFLAGS = "-tags=two")],
+    ["file", () => fs.writeFileSync(tool, "another go")],
+  ] as const) {
+    const moved = assert.rejects(prepare(name), /could not be qualified/, name);
+    await turn();
+    const read = witness();
+    change();
+    last.emit("message", { environment: name, witness: read });
+    await moved;
+    assert.equal(cached(name, scope), undefined, name);
+    const again = prepare(name);
+    await turn();
+    answer(last, name);
+    assert.equal(await again, name, "a refused request can be repeated");
+  }
+
+  // Nobody waits for an idle worker that ends.
+  last.emit("error", new Error("idle"));
+  last.emit("exit", 1);
+  const revived = prepare("revived");
+  await turn();
+  assert.equal(workers.length, 5);
+  answer(workers[4]!, "revived");
+  assert.equal(await revived, "revived");
+
+  // 4. One observation of the shared file proves both.
+  const names = ["file", "revived", "absent", "file"];
+  const start = PluginBuildEnvironmentWitness.observations();
+  assert.deepEqual(
+    [...cachedAll(names, scope)],
+    [
+      ["file", "file"],
+      ["revived", "revived"],
+      ["absent", undefined],
+    ],
+  );
+  assert.equal(PluginBuildEnvironmentWitness.observations() - start, 1);
+
+  // The clock is read in the installation of the scope.
+  const clocks = at("node_modules/.cache/ttsc/temp");
+  fs.mkdirSync(at("node_modules"));
+  const clocked = prepare("clocked");
+  await turn();
+  const executable = witness();
+  PluginBuildEnvironmentWitness.executableDigest(tool, executable);
+  workers[4]!.emit("message", { environment: "clocked", witness: executable });
+  assert.equal(await clocked, "clocked");
+  assert.equal(fs.existsSync(clocks), true);
+}
+
+/** The side of a worker its owner sees. */
+class AuthoredWorker extends EventEmitter {
+  /** Whether the next question is one the thread boundary refuses. */
+  public static refuses: boolean = false;
+
+  public readonly questions: AuthoredWorker.IQuestion[] = [];
+  public referenced: boolean = true;
+  public terminated: boolean = false;
+
+  public postMessage(question: AuthoredWorker.IQuestion): void {
+    if (AuthoredWorker.refuses) throw new Error("it cannot be cloned");
+    this.questions.push(question);
+  }
+
+  public ref(): void {
+    this.referenced = true;
+  }
+
+  public unref(): void {
+    this.referenced = false;
+  }
+
+  public terminate(): Promise<number> {
+    this.terminated = true;
+    return Promise.resolve(1);
+  }
+}
+namespace AuthoredWorker {
+  export interface IQuestion {
+    directory: string;
+    env: NodeJS.ProcessEnv;
+    projectRoot?: string;
+  }
+}

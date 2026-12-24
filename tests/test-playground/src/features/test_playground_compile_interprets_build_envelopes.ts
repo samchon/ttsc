@@ -142,6 +142,15 @@ export const test_playground_compile_interprets_build_envelopes =
         },
       },
       {
+        name: "a zero exit without a payload is no failed build",
+        build: () => envelope({ code: 0, stderr: "a note" }),
+        expected: {
+          type: "error",
+          target: "javascript",
+          value: { message: "ttsc: result JSON could not be parsed" },
+        },
+      },
+      {
         name: "an unparseable payload",
         build: () => envelope({ code: 0, result: "<<<not json>>>" }),
         expected: {

@@ -17,6 +17,8 @@ import { TestMetroRuntime } from "../../internal/metro-runtime";
  *    configs.
  * 2. Change a rejected config's admission and reselect on the next delivery.
  * 3. Distinguish nearest admission, explicit selection and no-match fallback.
+ * 4. Rewrite the owner right after its reading: each config is read once, and the
+ *    view keeps the policy that selected it (samchon/ttsc#2438).
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the actual Metro resolveProjectView operation and asserts its selected config, membership roots and current consulted-config evidence. These are the exact view consumed by the transformer and recorder; actual native worker assembly is a separate E2E responsibility.
  * @evidence contracts/testing.md#independent-expectations Literal authored reference order and include/files rules establish the expected owner independently of the selector; SHA256 of the authored rejected config establishes its content evidence.
@@ -100,4 +102,27 @@ export async function test_project_view_follows_solution_references(): Promise<v
     missing,
     "a missing reference can become owner",
   );
+
+  const { readProjectSelectionEntry } =
+    await import("../../../../../packages/unplugin/src/api");
+  const reads: string[] = [];
+  const include = (view: {
+    policy: { rootFileSpecs?: { include: readonly unknown[] } };
+  }) => JSON.stringify(view.policy.rootFileSpecs?.include);
+  const before = include(resolve());
+  const view = fingerprint.resolveProjectView({
+    filename: file,
+    projectRoot: root,
+    readConfig: (config: string) => {
+      const entry = readProjectSelectionEntry(config);
+      reads.push(config);
+      if (config === missing) write(missing, { include: ["other/**/*.ts"] });
+      return entry;
+    },
+  });
+  assert.deepEqual(reads, [nearest, missing], "each config is read once");
+  assert.equal(view.tsconfig, missing);
+  assert.equal(include(view), before, "the view keeps the selecting policy");
+  write(missing, { include: ["src/**/*.ts", "other/**/*.ts"] });
+  assert.notEqual(include(resolve()), before, "the next view reads again");
 }

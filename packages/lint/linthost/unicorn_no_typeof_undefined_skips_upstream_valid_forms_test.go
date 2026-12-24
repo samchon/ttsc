@@ -14,12 +14,12 @@ import "testing"
 // postfix `++`, a bare member) never matches; and a global operand is skipped by
 // default because rewriting `typeof window === "undefined"` to `window ===
 // undefined` throws a ReferenceError when the global is undeclared. `window`,
-// `globalThis`, and an undeclared `foo` cover the resolved-lib-global and
-// unresolved-implicit-global branches of that guard.
+// `globalThis`, an undeclared `foo` and a name that only an ambient declaration
+// promises cover that guard.
 //
 //  1. Enable unicorn/no-typeof-undefined on one source stacking every
 //     authored negative shape.
-//  2. Run the checker-backed snapshot path.
+//  2. Run the rule over it.
 //  3. Assert the rule reports nothing.
 //
 // @evidence contracts/testing.md#behavioral-verification assertRuleSkipsSource requires zero findings for the complete authored guard matrix.
@@ -52,6 +52,9 @@ func TestUnicornNoTypeofUndefinedSkipsUpstreamValidForms(t *testing.T) {
     "// Globals are skipped by default: rewriting them can throw.\n" +
     "typeof foo === \"undefined\";\n" +
     "typeof window === \"undefined\";\n" +
-    "typeof globalThis === \"undefined\";\n"
+    "typeof globalThis === \"undefined\";\n" +
+    "// An ambient name, such as one a bundler defines, can be absent as well.\n" +
+    "declare const DEFINED: unknown;\n" +
+    "typeof DEFINED === \"undefined\";\n"
   assertRuleSkipsSource(t, "unicorn/no-typeof-undefined", source)
 }

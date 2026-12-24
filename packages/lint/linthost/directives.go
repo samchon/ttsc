@@ -78,7 +78,7 @@ type lintInlineDirectives struct {
 // lintDisableState tracks the cumulative suppress/allow state as
 // lintDirectiveEvents are replayed in order up to a finding's position.
 // `all` means every rule is suppressed. `rules` is the set of individually
-// suppressed rules. `enabledInAll` is the set of rules that were
+// suppressed rules and wins over `enabledInAll`, the set of rules that were
 // re-enabled via `eslint-enable <rule>` while `all` was active.
 type lintDisableState struct {
   all          bool
@@ -91,43 +91,35 @@ type lintDisableState struct {
 // directives once via parseLintInlineDirectives and reuse them for any
 // other passes (e.g., Engine.collectUnknownDirectiveRules).
 func filterInlineDisabledFindingsWithDirectives(file *shimast.SourceFile, findings []*Finding, directives *lintInlineDirectives) []*Finding {
-  if len(findings) == 0 || file == nil {
-    return findings
-  }
-  if directives.empty() {
+  if directives == nil {
     return findings
   }
   filtered := findings[:0]
   for _, finding := range findings {
-    if finding == nil || finding.engineFailure || !directives.suppresses(file, finding) {
+    if finding.engineFailure || !directives.suppresses(file, finding) {
       filtered = append(filtered, finding)
     }
   }
   return filtered
 }
 
-// parseLintInlineDirectives scans all parser-classified comment tokens in
-// `file` (via the shared `forEachCommentToken` loop) for recognized directive
-// markers and returns a structured summary of the per-line and range-style
-// suppressions found.
-func parseLintInlineDirectives(file *shimast.SourceFile) *lintInlineDirectives {
-  // Cheap byte-scan short-circuit: a file with no `-disable` or
-  // `-enable` substring cannot contain any recognized directive
-  // (`eslint-disable`, `lint-disable`, `eslint-enable`, `lint-enable`
-  // all match one of these). Running the full TypeScript scanner over
-  // every file just to find comments accounts for ~15 % of the lint
-  // engine's CPU on directive-free codebases; the substring check
-  // turns that into ~50 ns regardless of file size and avoids allocating
-  // a directives struct or map when absent.
+// parseLintInlineDirectives reads the comments of `file` for recognized
+// directive markers and returns a structured summary of the per-line and
+// range-style suppressions found. The rules of the file share `comments`.
+func parseLintInlineDirectives(file *shimast.SourceFile, comments *sharedFileComments) *lintInlineDirectives {
+  // Every marker holds `lint-disable` or `lint-enable`, so a file without them
+  // needs no scan for comments. The shorter `-disable` would also match the
+  // `aria-disabled` of many UI sources.
   text := file.Text()
-  if !strings.Contains(text, "-disable") && !strings.Contains(text, "-enable") {
+  if !strings.Contains(text, "lint-disable") && !strings.Contains(text, "lint-enable") {
     return nil
   }
   var directives *lintInlineDirectives
-  forEachCommentToken(file, func(_ shimast.Kind, start, end int) {
+  for _, comment := range comments.get(file) {
+    start, end := comment.pos, comment.end
     directive, ok := parseLintDirectiveComment(text[start:end])
     if !ok {
-      return
+      continue
     }
     if directives == nil {
       directives = &lintInlineDirectives{}
@@ -168,14 +160,8 @@ func parseLintInlineDirectives(file *shimast.SourceFile) *lintInlineDirectives {
     directives.records = append(directives.records, lintDirectiveRecord{
       ruleList: append([]string(nil), directive.ruleList...),
     })
-  })
+  }
   return directives
-}
-
-// empty reports whether no directives were found in the file, allowing the
-// caller to skip the filtering step entirely.
-func (d *lintInlineDirectives) empty() bool {
-  return d == nil || (len(d.lines) == 0 && len(d.events) == 0 && len(d.records) == 0)
 }
 
 // suppresses reports whether the directive set causes `finding` to be
@@ -183,9 +169,6 @@ func (d *lintInlineDirectives) empty() bool {
 // disable-next-line directives), then replays the ordered event list to
 // compute the range-style disable/enable state at the finding's position.
 func (d *lintInlineDirectives) suppresses(file *shimast.SourceFile, finding *Finding) bool {
-  if d == nil || finding == nil || file == nil {
-    return false
-  }
   line := shimscanner.GetECMALineOfPosition(file, finding.Pos)
   for _, rules := range d.lines[line] {
     if rules.matches(finding.Rule) {
@@ -218,15 +201,12 @@ func (s *lintDisableState) apply(event lintDirectiveEvent) {
     }
     for rule := range event.rules.rules {
       s.rules[rule] = struct{}{}
-      delete(s.enabledInAll, rule)
     }
     return
   }
 
   if event.rules.all {
-    s.all = false
-    s.rules = nil
-    s.enabledInAll = nil
+    *s = lintDisableState{}
     return
   }
   for rule := range event.rules.rules {
@@ -251,7 +231,7 @@ func (s lintDisableState) matches(rule string) bool {
   if _, ok := s.rules[normalized]; ok {
     return true
   }
-  if !s.all {
+  if !s.all || rule == unicornNoAbusiveEslintDisableRule {
     return false
   }
   _, enabled := s.enabledInAll[normalized]
@@ -260,10 +240,11 @@ func (s lintDisableState) matches(rule string) bool {
 
 // matches reports whether this rule-set covers `rule`. Returns true when the
 // directive targeted all rules or when `rule` (normalized) appears in the
-// named set.
+// named set. The rule against directives that name no rule is suppressed only
+// by its name, or each such directive would hide the finding about itself.
 func (r lintDirectiveRules) matches(rule string) bool {
   if r.all {
-    return true
+    return rule != unicornNoAbusiveEslintDisableRule
   }
   _, ok := r.rules[normalizeDirectiveRuleName(rule)]
   return ok
@@ -353,12 +334,11 @@ type parsedDirectivePayload struct {
 
 // parseDirectivePayload converts the payload (the text after the directive
 // marker) into the directive's rule scope plus the raw list the engine reports
-// unknown names from. The `--` separator strips an optional human-readable
-// description. An empty rule list means "all rules".
+// unknown names from. A word that starts with `--` begins an optional
+// human-readable description, while a rule name such as `no--foo` may hold one.
+// An empty rule list means "all rules".
 func parseDirectivePayload(payload string) parsedDirectivePayload {
-  ruleText := stripDirectiveDescription(payload)
-  ruleText = strings.ReplaceAll(ruleText, ",", " ")
-  fields := strings.Fields(ruleText)
+  fields := strings.Fields(strings.ReplaceAll(payload, ",", " "))
   rules := make(map[string]struct{}, len(fields))
   ruleList := make([]string, 0, len(fields))
   for _, field := range fields {
@@ -378,25 +358,6 @@ func parseDirectivePayload(payload string) parsedDirectivePayload {
     rules:    lintDirectiveRules{rules: rules},
     ruleList: ruleList,
   }
-}
-
-// stripDirectiveDescription returns the portion of `payload` before the
-// first ` -- ` token (ESLint's description separator). The separator must
-// be surrounded by whitespace or be at a string boundary to avoid
-// stripping `--` from rule names like `no--foo`.
-func stripDirectiveDescription(payload string) string {
-  for i := 0; i < len(payload)-1; i++ {
-    if payload[i] != '-' || payload[i+1] != '-' {
-      continue
-    }
-    prevOK := i == 0 || payload[i-1] == ' ' || payload[i-1] == '\t'
-    next := i + 2
-    nextOK := next >= len(payload) || payload[next] == ' ' || payload[next] == '\t'
-    if prevOK && nextOK {
-      return strings.TrimSpace(payload[:i])
-    }
-  }
-  return strings.TrimSpace(payload)
 }
 
 // normalizeDirectiveRuleName strips common ESLint namespace prefixes while

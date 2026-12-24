@@ -16,13 +16,14 @@ import { captureBunLoader } from "../../internal/adapter-bun/captureBunLoader";
  * (Windows drive-letter case and separators must not escape it).
  *
  * 1. Capture the bundler loader with relative and absolute `files` entries.
- * 2. Assert both are left to Bun, across separator and working-directory changes.
+ * 2. Assert both are left to Bun, whichever separator Bun reports.
  * 3. Assert differently cased, relative, and dot-segment keys do not claim a disk
- *    path, while Windows-equivalent spellings stay owned by Bun.
+ *    path, not even the one a relative key names in the current directory,
+ *    while Windows-equivalent spellings stay owned by Bun.
  *
  * @evidence contracts/testing.md#behavioral-verification Captured loaders leave virtual and relative files to Bun, but resolve disk options for differing case and spelling; Windows-equivalent drive/separator spellings bypass disk transform.
  * @evidence contracts/testing.md#independent-expectations Configured in-memory ownership forbids reading absent virtual paths; option counters expose entry into disk transformation.
- * @evidence contracts/testing.md#distinguishing-cases Relative/absolute keys, cwd changes, case difference, dot segments and conditional Windows equivalence.
+ * @evidence contracts/testing.md#distinguishing-cases Relative/absolute keys, the absolute path a relative key names in the current directory, case difference, dot segments and conditional Windows equivalence.
  * @evidence contracts/testing.md#execution-ownership The unit runner calls the authored source Bun factory through supported setup/onLoad collaborators and literal temporary files. Plugin options are empty for every disk load, so no native producer, built entry or Bun host runs. Real registration and ambient ownership remain in test_bun_native_host_owns_build_and_runtime_sessions.
  */
 export async function test_bun_adapter_yields_to_configured_in_memory_files(): Promise<void> {
@@ -44,22 +45,16 @@ export async function test_bun_adapter_yields_to_configured_in_memory_files(): P
     root,
   });
 
-  const setupDirectory = process.cwd();
-  try {
-    process.chdir(root);
-    assert.equal(
-      await loader({ path: reportedRelativeMain }),
-      undefined,
-      "relative ownership must survive separator and cwd changes",
-    );
-    assert.equal(
-      await loader({ path: virtual }),
-      undefined,
-      "an absolute files entry must not be read from the filesystem",
-    );
-  } finally {
-    process.chdir(setupDirectory);
-  }
+  assert.equal(
+    await loader({ path: reportedRelativeMain }),
+    undefined,
+    "relative ownership must survive a separator change",
+  );
+  assert.equal(
+    await loader({ path: virtual }),
+    undefined,
+    "an absolute files entry must not be read from the filesystem",
+  );
 
   const caseVariant = main.replace(/(^|[\\/])src([\\/])/, "$1SRC$2");
   assert.notEqual(caseVariant, main);
@@ -103,6 +98,13 @@ export async function test_bun_adapter_yields_to_configured_in_memory_files(): P
     spellingOptionResolutions,
     1,
     "relative and dot-segment files keys must not claim an absolute disk path",
+  );
+  // The path the relative key would name in the current directory has no file,
+  // so only the disk route fails on it.
+  await assert.rejects(
+    spellingLoader({ path: path.resolve(relativeMain) }),
+    { code: "ENOENT" },
+    "a relative key must not be resolved from the current directory",
   );
 
   if (process.platform === "win32") {

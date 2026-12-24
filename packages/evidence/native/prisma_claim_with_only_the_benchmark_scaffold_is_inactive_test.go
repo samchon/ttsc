@@ -7,51 +7,54 @@ import (
 )
 
 /**
- * Verifies the benchmark Prisma scaffold is inactive before its references.
+ * Verifies a Prisma claim stays inactive over a model-free scaffold and
+ * activates with its first model.
  *
- * `prisma/schema/main.prisma` is a real matched schema file but its generator
- * and datasource blocks materialize no `model` unit. The fixture reproduces
- * the legacy model-free scaffold and drives the real Prisma loader so a fake
- * empty inventory cannot make the test pass.
+ * `prisma/schema/main.prisma` is a matched schema file whose generator and
+ * datasource blocks declare no model. An inactive claim must not read its
+ * reference, so the missing reference roots stay unreported until a host of
+ * their own claim appears.
  *
- *  1. Match the legacy model-free scaffold path and contents.
- *  2. Apply a model claim with an unreadable Markdown reference behind it.
- *  3. Reuse that real model-free inventory in the whole graph with data-only TypeScript and H1-only Markdown.
- *  4. Add a TypeScript function or H2 independently and require its missing reference to fail.
+ *  1. Load the scaffold and one model, and filter a model claim by each.
+ *  2. Run the whole rule over the scaffold with data-only TypeScript and
+ *     H1-only Markdown.
+ *  3. Add a function, a heading and a model one at a time, and require each to
+ *     fail on its own missing reference.
  *
- * @evidence contracts/testing.md#behavioral-verification A cold real Prisma schema load must be clean and activeGraphConfig must drop its zero-model claim. The same root/schema then runs graphRule.Check with all three artifact claims: zero selected hosts yields failed=false and no messages, while independently adding a TypeScript function or H2 produces failed=true and names its own missing reference root.
- * @evidence contracts/testing.md#independent-expectations The expectation (a matched file with no selected model leaves the claim inactive) is the claimIsInactive contract; the fixture is a model-free scaffold of two generators and a datasource, and its equality to any benchmark fixture is not checked.
- * @evidence contracts/testing.md#distinguishing-cases Model-free Prisma, a numeric TypeScript export and H1-only Markdown form the inactive whole graph. Separate function and H2 additions detect blanket suppression. The first-model whole-rule missing-reference contrast is owned by TestFirstSelectedPrismaModelActivatesCoverage. The legacy two-generator scaffold and the consumer's one-generator scaffold share zero selected models; their bytes are not claimed identical.
- * @evidence contracts/testing.md#execution-ownership TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive is a Go unit entry of package evidence, run by go test in the package process. It calls the loader functions it names and, through them, the Node parser or normalizer child that the built lib/internal loader provides; it starts no ttsc check, lint sidecar or installed consumer.
+ * @evidence contracts/testing.md#behavioral-verification loadPrismaInventories must be clean for both schemas, and activeGraphConfig must drop the scaffold's claim and keep the model's. graphRule.Check over the scaffold yields failed=false and no messages. A function, an H2 or a model yields failed=true and names its own missing reference root.
+ * @evidence contracts/testing.md#independent-expectations A claim that selects no visible unit is inactive, and one selected unit activates it. The scaffold's two generators and datasource declare no model. Claim counts and root names are literals.
+ * @evidence contracts/testing.md#distinguishing-cases Each of the three artifact kinds activates alone beside the all-inactive graph, which exposes blanket suppression. TestPrismaDecodedPopulationControlsActivation owns hidden and failed populations.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive runs the loader and the rule in the Go test process over authored parsed models. test-evidence's loader case parses the same scaffold and model with the real parser.
  */
 func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
-  root := prismaBridgeRoot(t, map[string]string{
-    "prisma/schema/main.prisma": emptyPrismaScaffold,
-  })
-  requireColdPrismaSchemaFixture(t, root, "prisma/schema/main.prisma", emptyPrismaScaffold)
-  config := decodeInventoryConfig(t, root, `{"claims":[{
-    "type":"prisma",
-    "files":["prisma/schema/**/*.prisma"],
-    "symbol":"model",
-    "reference":{
-      "type":"markdown",
-      "root":"missing-docs",
-      "files":["**/*.md"],
-      "symbol":"h2"
+  const schemaPath = "prisma/schema/main.prisma"
+  const model = "model target {\n  id String @id\n}\n"
+  // remember stores what the schema of a project parses to.
+  remember := func(project memoryProject, schema string) {
+    t.Helper()
+    models := []prismaModel{}
+    if schema == model {
+      models = append(models, prismaModel{Name: "target", Fields: []prismaField{{Name: "id", Symbol: "column"}}})
     }
-  }]}`)
-  inventories, problems := loadPrismaInventories(root, config)
-  if len(problems) != 0 {
-    t.Fatalf("the benchmark Prisma scaffold must load cleanly: %v", problems)
+    rememberDecodedPrismaSchema(t, project, []string{schemaPath}, models...)
   }
-  active := activeGraphConfig(
-    config,
-    map[string]*artifactInventory{},
-    inventories,
-    map[string]*artifactInventory{},
-  )
-  if len(active.Claims) != 0 {
-    t.Fatal("a matched Prisma scaffold with no selected model must be inactive")
+  for schema, claims := range map[string]int{emptyPrismaScaffold: 0, model: 1} {
+    project := newMemoryProject("", map[string]string{schemaPath: schema})
+    remember(project, schema)
+    config := project.config(t, `{"claims":[{
+      "type":"prisma",
+      "files":["prisma/schema/**/*.prisma"],
+      "symbol":"model",
+      "reference":{"type":"markdown","root":"missing-docs","files":["**/*.md"],"symbol":"h2"}
+    }]}`)
+    inventories, problems := loadPrismaInventories(project.root, config)
+    if len(problems) != 0 {
+      t.Fatalf("the schema must load cleanly: %v", problems)
+    }
+    active := activeGraphConfig(config, map[string]*artifactInventory{}, inventories, map[string]*artifactInventory{})
+    if len(active.Claims) != claims {
+      t.Fatalf("expected %d active claim(s), got %d", claims, len(active.Claims))
+    }
   }
   const wholeConfig = `{"claims":[
     {"type":"typescript","files":["src/**/*.ts"],"symbol":"function","reference":{"type":"markdown","root":"missing-typescript-docs","files":["**/*.md"],"symbol":"h2"}},
@@ -60,20 +63,24 @@ func TestPrismaClaimWithOnlyTheBenchmarkScaffoldIsInactive(t *testing.T) {
   ]}`
   for _, scenario := range []struct {
     name        string
+    schema      string
     source      string
     document    string
     missingRoot string
   }{
-    {"three-inactive-hosts", "export const value = 1;\n", "# Claim\n", ""},
-    {"function-activates-reference", "export const value = 1;\nexport function selected(): void {}\n", "# Claim\n", "missing-typescript-docs"},
-    {"heading-activates-reference", "export const value = 1;\n", "# Claim\n## Selected\n", "missing-markdown-prisma"},
+    {"three-inactive-hosts", emptyPrismaScaffold, "export const value = 1;\n", "# Claim\n", ""},
+    {"function-activates-reference", emptyPrismaScaffold, "export const value = 1;\nexport function selected(): void {}\n", "# Claim\n", "missing-typescript-docs"},
+    {"heading-activates-reference", emptyPrismaScaffold, "export const value = 1;\n", "# Claim\n## Selected\n", "missing-markdown-prisma"},
+    {"model-activates-reference", model, "export const value = 1;\n", "# Claim\n", "missing-prisma-docs"},
   } {
     t.Run(scenario.name, func(t *testing.T) {
-      result := runIndexRuleAtSeverity(t, root, map[string]string{
-        "src/claim.ts":              scenario.source,
-        "docs/claim.md":             scenario.document,
-        "prisma/schema/main.prisma": emptyPrismaScaffold,
-      }, wholeConfig, rule.SeverityError)
+      project := newMemoryProject("", map[string]string{
+        "src/claim.ts":  scenario.source,
+        "docs/claim.md": scenario.document,
+        schemaPath:      scenario.schema,
+      })
+      remember(project, scenario.schema)
+      result := project.check(wholeConfig, rule.SeverityError)
       if result.failed != (scenario.missingRoot != "") {
         t.Errorf("unexpected failure state %v: %v", result.failed, result.messages)
       }

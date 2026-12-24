@@ -9,9 +9,11 @@ import (
 )
 
 // writeGraphFile writes content to path under a fixture project, creating parent
-// directories as needed.
+// directories as needed. The calling test then runs beside others, unless it
+// called runAlone.
 func writeGraphFile(t *testing.T, path, content string) {
   t.Helper()
+  runBesideOthers(t)
   if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
     t.Fatal(err)
   }
@@ -35,6 +37,7 @@ func writeGraphFile(t *testing.T, path, content string) {
 // @evidence contracts/testing.md#distinguishing-cases A successful loaded project contrasts malformed invocation/load cases elsewhere; nonempty graph facts and raw wire keys distinguish a graph document from unrelated or legacy output.
 // @evidence contracts/testing.md#execution-ownership This Go source-unit entry calls runSourceDumpCommand, which supplies dump and delegates to actual prepareDumpCommand/encode with empty ignore membership. The installed-launcher E2E case_ttscgraph_installed_launcher_preserves_argument_boundary retains real bin/native dispatch; this unit builds or starts no native product.
 func TestRunDumpPrintsTheGraphAsJSON(t *testing.T) {
+  runAlone(t)
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {

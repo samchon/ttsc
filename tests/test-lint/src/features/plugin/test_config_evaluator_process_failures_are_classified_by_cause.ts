@@ -25,7 +25,7 @@ import { configEvaluatorProcessFailure } from "../../../../../packages/lint/src/
  * @evidence contracts/testing.md#behavioral-verification The authored configEvaluatorProcessFailure classifies supplied spawn error, SIGKILL, exit 2 and clean status, asserting the cause text and absence of fabricated timeout or output-limit diagnoses.
  * @evidence contracts/testing.md#independent-expectations Node process outcomes define distinct failure categories; literal ENOENT, SIGKILL and exit-code messages are expected independently of the classifier.
  * @evidence contracts/testing.md#distinguishing-cases Spawn failure, external signal, nonzero and unavailable exit status, and successful exit distinguish all branches. Combined outcomes require spawn errors to precede signals and signals to precede exit codes; output and time limits must never be invented.
- * @evidence contracts/testing.md#execution-ownership This named source unit invokes only the classifier with process-result values, without starting an evaluator or building a host. Descriptor evaluator failure cases retain the real child-process connection.
+ * @evidence contracts/testing.md#execution-ownership This named source unit invokes only the classifier with process-result values, without starting an evaluator or building a host. test_lint_config_evaluator_request_and_every_answer owns the connection of these results to the request.
  */
 export function test_config_evaluator_process_failures_are_classified_by_cause(): void {
   const configPath = "/project/lint.config.ts";

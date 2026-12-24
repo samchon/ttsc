@@ -52,9 +52,12 @@ import { value } from "./modules/value.js";
 - When several patterns match one specifier, an exact pattern wins, then the longest literal prefix: the same order tsc uses to resolve the import.
 - Rewrites JavaScript-family emit (`.js`, `.mjs`, `.cjs`, `.jsx`) and `.d.ts` declarations.
 - Resolves extensionless path targets against `.ts`, `.tsx`, `.mts`, `.cts`, then `.js`, `.jsx`, `.mjs`, and `.cjs` source files.
+- Follows the compiler to the file a directory target names: the one its `package.json` selects, otherwise `index`.
+- Tries the targets of a pattern in order. A `.d.ts` file only describes a module, so `["./types/*", "./src/*"]` leads to the source below `src`, and an alias with no source behind its declaration stays as written.
+- Leaves an alias as written when the compiler resolves it to a source below `node_modules`, even if a later target has a source of the same name. That import fails at run time unless something else resolves it, and the build does not report it.
 - Preserves copied asset extensions. An alias to a `.json` source included through `resolveJsonModule` becomes a relative `.json` import, retaining any `with { type: "json" }` attribute.
 - No separate plugin config.
-- Only rewrites specifiers that match `compilerOptions.paths`; relative, absolute, and non-matching package specifiers are left alone.
+- Only rewrites specifiers that match `compilerOptions.paths`. As in tsc, a pattern may match any specifier that does not start with `./` or `../`, so `/@/*` works as an alias. Every other specifier is left alone.
 - Uses TypeScript-Go's emitted runtime suffix for matched targets (`.js`, `.mjs`, `.cjs`, or `.jsx` depending on the source file and `jsx` mode).
 - Does _not_ change source files: only the emit.
 

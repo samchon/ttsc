@@ -30,18 +30,19 @@ func TestConfigMatchSharesFreshSourcePaths(t *testing.T) {
   linkWorkspaceDirectory(t, alias, first)
   defer os.Remove(alias)
   file := filepath.Join(alias, "a.ts")
-  for i := range 256 {
+  // More than one batch for each of the eight workers that resolve paths.
+  for i := range 32 {
     writeFile(t, filepath.Join(first, fmt.Sprintf("source%d.ts", i)), "export {};")
   }
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"include":["alias/*.ts"]}`)
-  p, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true})
+  p, diagnostics, err := loadFixtureProgram(t, root, loadProgramOptions{forceNoEmit: true})
   if err != nil || len(diagnostics) != 0 || p == nil {
     t.Fatalf("load: %v, diagnostics: %v", err, diagnostics)
   }
   defer p.close()
   p.cycleMemo = &cycleMemo{}
   partition := p.partitionWorkspaceLintSources(nil)
-  if len(partition.consumer) != 257 {
+  if len(partition.consumer) != 33 {
     t.Fatalf("selected %d sources", len(partition.consumer))
   }
   for i, source := range partition.consumer {

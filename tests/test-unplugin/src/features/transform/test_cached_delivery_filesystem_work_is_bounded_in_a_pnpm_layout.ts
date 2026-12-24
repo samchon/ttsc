@@ -124,7 +124,9 @@ export async function test_cached_delivery_filesystem_work_is_bounded_in_a_pnpm_
           fs.readFileSync(declaration),
         ),
       },
-      inputRealpaths: { [relative(declaration)]: declaration },
+      inputRealpaths: {
+        [relative(declaration)]: fs.realpathSync.native(declaration),
+      },
     },
   };
   TRANSFORM_RESULT_FILESYSTEM.set(observed, filesystem);

@@ -266,15 +266,21 @@ func captureCommandOutput(t *testing.T, fn func(stdout, stderr io.Writer) int) (
 // stderr buffers and empty stdin.
 func runCommand(t *testing.T, args []string) (int, string, string) {
   t.Helper()
-  return captureCommandOutput(t, func(stdout, stderr io.Writer) int {
-    return runWithIO(args, nil, stdout, stderr)
-  })
+  return runCommandWithStdin(t, "", args)
 }
 
 // runCommandWithStdin invokes the command dispatcher with an explicit in-memory
 // stdin reader and isolated stdout and stderr buffers.
+//
+// Its test runs beside others. Only a serve loop writes the process's editor
+// state, which one command reads and leaves unset, so a serve verb keeps its
+// test alone, as does a test that already installed such state.
 func runCommandWithStdin(t *testing.T, input string, args []string) (int, string, string) {
   t.Helper()
+  serves := len(args) != 0 && strings.HasSuffix(args[0], "-serve")
+  if !serves && residentRules == nil && residentPrograms == nil && editorLint == nil && commandWork == nil {
+    runBesideOthers(t)
+  }
   return captureCommandOutput(t, func(stdout, stderr io.Writer) int {
     return runWithIO(args, strings.NewReader(input), stdout, stderr)
   })
@@ -322,10 +328,12 @@ func seedLintSiblingSourceProject(
   sibling := filepath.Join(workspace, "api", "src", "index.ts")
   config, err := json.MarshalIndent(map[string]any{
     "compilerOptions": map[string]any{
-      "target": "ES2022",
-      "module": "commonjs",
-      "strict": true,
-      "noEmit": true,
+      "checkers":            1,
+      "skipDefaultLibCheck": true,
+      "target":              "ES2022",
+      "module":              "commonjs",
+      "strict":              true,
+      "noEmit":              true,
     },
     "files": []string{"src/main.ts"},
   }, "", "  ")
@@ -341,15 +349,30 @@ func seedLintSiblingSourceProject(
 // seedLintProjectFile is seedLintProject with a caller-selected source name.
 // Snapshot tests use it when the filename controls TypeScript's grammar, while
 // command-frontdoor tests keep the main.ts default above.
+//
+// skipDefaultLibCheck leaves out the check of TypeScript's own lib.*.d.ts files,
+// which every command would otherwise repeat for a source of a few lines. The
+// fixture's own declaration files are still checked, as skipLibCheck would not.
 func seedLintProjectFile(t *testing.T, fileName, source string) string {
   t.Helper()
   root := t.TempDir()
+  writeFile(t, filepath.Join(root, "tsconfig.json"), lintProjectConfig(t, fileName))
+  writeFile(t, filepath.Join(root, "src", fileName), source)
+  return root
+}
+
+// lintProjectConfig is the tsconfig.json of a project whose only root file is
+// src/<fileName>. One checker suffices for it (see loadFixtureProgram).
+func lintProjectConfig(t *testing.T, fileName string) string {
+  t.Helper()
   compilerOptions := map[string]any{
-    "target":  "ES2022",
-    "module":  "commonjs",
-    "strict":  true,
-    "rootDir": "src",
-    "outDir":  "dist",
+    "checkers":            1,
+    "skipDefaultLibCheck": true,
+    "target":              "ES2022",
+    "module":              "commonjs",
+    "strict":              true,
+    "rootDir":             "src",
+    "outDir":              "dist",
   }
   if strings.EqualFold(filepath.Ext(fileName), ".tsx") {
     compilerOptions["jsx"] = "preserve"
@@ -363,9 +386,7 @@ func seedLintProjectFile(t *testing.T, fileName, source string) string {
   if err != nil {
     t.Fatalf("marshal tsconfig: %v", err)
   }
-  writeFile(t, filepath.Join(root, "tsconfig.json"), string(config)+"\n")
-  writeFile(t, filepath.Join(root, "src", fileName), source)
-  return root
+  return string(config) + "\n"
 }
 
 // lintManifest serializes the plugin payload shape passed by ttsc.
@@ -435,13 +456,13 @@ func lintTestFileURI(t *testing.T, file string) string {
   return (&url.URL{Scheme: "file", Path: uriPath}).String()
 }
 
-// assertFixSnapshot runs one rule's findings through the native fix applier.
+// assertFixSnapshot runs one rule's findings through the native edit selection.
 //
-// Fixer tests need the real file-writing path, not just in-memory edit
-// selection, because RunFix reloads a fresh Program from disk after every pass.
+// Everything stays in memory. The write to disk is the same for every rule, and
+// TestFixWriteKeepsEncodingAndOutsideSaves and the fix command's cases own it.
 //
-// 1. Materialize a real source file and load the AST or checker path the rule requires.
-// 2. Run one enabled rule and apply collected text edits to disk.
+// 1. Parse the source, or load the Program and checker a type-aware rule needs.
+// 2. Run one enabled rule and apply the edits the fix command would select.
 // 3. Compare the rewritten source exactly.
 func assertFixSnapshot(t *testing.T, ruleName, source, expected string) {
   t.Helper()
@@ -640,24 +661,28 @@ func assertRuleFindingRanges(t *testing.T, ruleName, source string, markers ...s
 // `NewEngineWithResolver`; the shared findings loader selects the resolver.
 func assertFixSnapshotWithOptions(t *testing.T, ruleName, source, optsJSON, expected string) {
   t.Helper()
-  root, filePath, findings := runRuleFindingsSnapshot(t, ruleName, source, json.RawMessage(optsJSON))
+  _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, json.RawMessage(optsJSON))
   if len(findings) == 0 {
     t.Fatalf("%s: expected at least one finding", ruleName)
   }
-  fixed, err := applyFindingFixes(root, findings)
-  if err != nil {
-    t.Fatalf("%s: applyFindingFixes: %v", ruleName, err)
-  }
+  got, fixed := applySnapshotFixes(source, findings)
   if fixed == 0 {
     t.Fatalf("%s: expected at least one applied fix", ruleName)
   }
-  got, err := os.ReadFile(filePath)
-  if err != nil {
-    t.Fatalf("%s: ReadFile: %v", ruleName, err)
+  if got != expected {
+    t.Fatalf("%s fixed source mismatch:\nwant %q\ngot  %q", ruleName, expected, got)
   }
-  if string(got) != expected {
-    t.Fatalf("%s fixed source mismatch:\nwant %q\ngot  %q", ruleName, expected, string(got))
+}
+
+// applySnapshotFixes applies the findings' fixes to source. A leading byte
+// order mark is not part of the parsed text, and a fix keeps it.
+func applySnapshotFixes(source string, findings []*Finding) (string, int) {
+  text, marked := strings.CutPrefix(source, "\uFEFF")
+  got, fixed := applyFindingFixesToText(text, findings)
+  if marked {
+    got = "\uFEFF" + got
   }
+  return got, fixed
 }
 
 // assertFixCRLFConsistentWithOptions runs one rule (configured with optsJSON,
@@ -670,22 +695,14 @@ func assertFixSnapshotWithOptions(t *testing.T, ruleName, source, optsJSON, expe
 // the real applied output, not on the oracle literal.
 func assertFixCRLFConsistentWithOptions(t *testing.T, ruleName, source, optsJSON, expected string) {
   t.Helper()
-  root, filePath, findings := runRuleFindingsSnapshot(t, ruleName, source, json.RawMessage(optsJSON))
+  _, _, findings := runRuleFindingsSnapshot(t, ruleName, source, json.RawMessage(optsJSON))
   if len(findings) == 0 {
     t.Fatalf("%s: expected at least one finding", ruleName)
   }
-  fixed, err := applyFindingFixes(root, findings)
-  if err != nil {
-    t.Fatalf("%s: applyFindingFixes: %v", ruleName, err)
-  }
+  got, fixed := applySnapshotFixes(source, findings)
   if fixed == 0 {
     t.Fatalf("%s: expected at least one applied fix", ruleName)
   }
-  raw, err := os.ReadFile(filePath)
-  if err != nil {
-    t.Fatalf("%s: ReadFile: %v", ruleName, err)
-  }
-  got := string(raw)
   if got != expected {
     t.Fatalf("%s fixed source mismatch:\nwant %q\ngot  %q", ruleName, expected, got)
   }
@@ -714,7 +731,7 @@ func runFixSnapshot(t *testing.T, ruleName, source string) (string, int) {
 
 func runFixSnapshotFile(t *testing.T, ruleName, fileName, source string) (string, int) {
   t.Helper()
-  root, filePath, findings := runRuleFindingsSnapshotFile(
+  _, _, findings := runRuleFindingsSnapshotFile(
     t,
     ruleName,
     fileName,
@@ -724,18 +741,10 @@ func runFixSnapshotFile(t *testing.T, ruleName, fileName, source string) (string
   if len(findings) == 0 {
     t.Fatalf("%s: expected at least one finding", ruleName)
   }
-  fixed, err := applyFindingFixes(root, findings)
-  if err != nil {
-    t.Fatalf("%s: applyFindingFixes: %v", ruleName, err)
-  }
-  got, err := os.ReadFile(filePath)
-  if err != nil {
-    t.Fatalf("%s: ReadFile: %v", ruleName, err)
-  }
-  return string(got), fixed
+  return applySnapshotFixes(source, findings)
 }
 
-// runRuleFindingsSnapshot runs one rule against a disk-backed source file.
+// runRuleFindingsSnapshot runs one rule against a source held in memory.
 // AST-only rules keep the parser-only fast path; type-aware rules receive a
 // real Program and checker so fixer tests exercise the same binding identity
 // as command, LSP, and CLI execution.
@@ -783,8 +792,8 @@ func markedIdentifierRanges(t *testing.T, source string, marker string) [][2]int
 
 // runRuleFindingsSnapshotFile selects the lightweight parser or the real
 // Program/checker lifecycle from the configured engine's requirements. Both
-// paths materialize the caller's exact filename and project directory so the
-// returned findings can flow through the same disk-backed edit assertions.
+// keep the caller's exact filename in a project that exists in memory only, and
+// return its root and the file's path beside the findings.
 // The named file rule must bind successfully before either path executes;
 // an unknown identity or invalid options cannot establish a zero-finding control.
 func runRuleFindingsSnapshotFile(
@@ -795,22 +804,23 @@ func runRuleFindingsSnapshotFile(
   options json.RawMessage,
 ) (string, string, []*Finding) {
   t.Helper()
+  runBesideOthers(t)
   engine, err := newRuleSnapshotEngine(ruleName, options)
   if err != nil {
     t.Fatalf("%s: snapshot engine configuration: %v", ruleName, err)
   }
 
-  needsRuleChecker := engine.NeedsTypeChecker()
-  if !needsRuleChecker {
-    root := t.TempDir()
-    engine.SetCurrentDirectory(root)
-    filePath := filepath.Join(root, "src", fileName)
-    writeFile(t, filePath, source)
+  root := memoryProjectRoot(t)
+  engine.SetCurrentDirectory(root)
+  filePath := filepath.Join(root, "src", fileName)
+  // A Program parses the decoded text, which holds no byte order mark.
+  text := strings.TrimPrefix(source, "\uFEFF")
+  if !engine.NeedsTypeChecker() {
     var file *shimast.SourceFile
     if strings.EqualFold(filepath.Ext(fileName), ".tsx") {
-      file = parseTSXFile(t, filePath, source)
+      file = parseTSXFile(t, filePath, text)
     } else {
-      file = parseTSFile(t, filePath, source)
+      file = parseTSFile(t, filePath, text)
     }
     findings := engine.Run([]*shimast.SourceFile{file}, nil)
     if err := validateSemanticRuleFindings(RuleConfig{ruleName: SeverityError}, findings); err != nil {
@@ -824,12 +834,11 @@ func runRuleFindingsSnapshotFile(
     return root, filePath, findings
   }
 
-  root := seedLintProjectFile(t, fileName, source)
-  engine.SetCurrentDirectory(root)
-  filePath := filepath.Join(root, "src", fileName)
-  program, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
-    forceNoEmit:      true,
-    needsRuleChecker: needsRuleChecker,
+  program, diagnostics, err := loadMemoryProgram(t, root, map[string]string{
+    "tsconfig.json":   lintProjectConfig(t, fileName),
+    "src/" + fileName: text,
+  }, loadProgramOptions{
+    forceNoEmit: true,
   })
   if program != nil {
     defer program.close()
@@ -842,9 +851,6 @@ func runRuleFindingsSnapshotFile(
   }
   if program == nil {
     t.Fatalf("%s: loadProgram returned no program", ruleName)
-  }
-  if program.checker == nil {
-    t.Fatalf("%s: loadProgram returned no checker for a type-aware rule", ruleName)
   }
   findings := program.runLintCycle(engine)
   if err := validateSemanticRuleFindings(RuleConfig{ruleName: SeverityError}, findings); err != nil {

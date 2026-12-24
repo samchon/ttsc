@@ -4,8 +4,13 @@ import path from "node:path";
 
 import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildExecution";
 import { RuntimeBuildInputs } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildInputs";
+import { runtimeCompileEnvironment } from "../../../../../packages/ttsc/src/compiler/internal/build/runtimeCompileEnvironment";
+import { TtsxNodeOptions } from "../../../../../packages/ttsc/src/internal/TtsxNodeOptions";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredCompiler } from "../../internal/AuthoredCompiler";
+import { AuthoredDescriptorEvaluator } from "../../internal/AuthoredDescriptorEvaluator";
+import { answerCommands } from "../../internal/answerCommands";
 
 /**
  * Verifies a project is keyed by the variables its processes read only when
@@ -14,17 +19,21 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * A native host may call `os.Getenv`, which nothing records. Dropping the whole
  * environment from such a project's key would reuse an emit compiled under
- * another value of a variable the host reads (samchon/ttsc#1852).
+ * another value of a variable the host reads (samchon/ttsc#1852). What ttsx
+ * itself adds for its program is no such value: keying it compiled one project
+ * once per nesting depth (samchon/ttsc#2201).
  *
  * 1. Take the build identity of one project under a baseline environment.
  * 2. Add a variable no build process reads, for a declared and an undeclared
- *    plugin host.
- * 3. Change a variable the compiler reads, for the declared host.
+ *    plugin host. Change a variable the compiler reads, for the declared host.
+ * 3. Take it under the environment of a ttsx program, whose options are first
+ *    ttsx's and then the program's own.
+ * 4. Take it for an emit-only build, whose missing check must not pass for one.
  *
  * @evidence contracts/testing.md#behavioral-verification The production proof factory computes real build identities from an actual execution context; equality or inequality of two identities is the observable keying decision.
  * @evidence contracts/testing.md#independent-expectations The authored capability decides the expectation: a declared host must ignore a variable nobody reads and follow one the compiler reads, while an undeclared host must follow any variable.
- * @evidence contracts/testing.md#distinguishing-cases A declared host with an unread variable, the same host with a compiler-read variable, and an undeclared host with the unread variable separate a read-based key from a complete one; a mixed pair of hosts follows its undeclared member.
- * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export. The resolvers and the proof factory run directly over an owned temporary project linked to the existing dependency installation; identities are computed without starting a compiler or building a native artifact.
+ * @evidence contracts/testing.md#distinguishing-cases A declared host with an unread variable, the same host with a compiler-read variable, and an undeclared host with the unread variable separate a read-based key from a complete one; a mixed pair of hosts follows its undeclared member. Options ttsx gave and options the program set separate an inherited channel from a user's choice.
+ * @evidence contracts/testing.md#execution-ownership The unit runner discovers this named export. The resolvers and the proof factory run directly over an owned temporary project whose compiler, Node and host are small authored files; identities are computed without starting a compiler or building a native artifact.
  */
 export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_complete_environment(): void {
   const root = TestProject.physicalPath(
@@ -34,23 +43,24 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
       "src/main.ts": "export const value = 1;\n",
     }),
   );
-  fs.symlinkSync(
-    TestProject.physicalPath(
-      path.join(TestProject.WORKSPACE_ROOT, "node_modules"),
-    ),
-    path.join(root, "node_modules"),
-    process.platform === "win32" ? "junction" : "dir",
-  );
+  // Every identity reads its executables whole, so small files stand for the
+  // compiler, Node and the native host.
+  const compiler = new AuthoredCompiler(root);
+  const [node, native] = ["authored-node", "authored-host"].map((name) => {
+    const file = path.join(root, name);
+    fs.writeFileSync(file, name, { mode: 0o755 });
+    return file;
+  }) as [string, string];
   const selected = BuildExecution.resolveExecutionContext({
     cwd: root,
     plugins: false,
     env: { TTSC_TSGO_BINARY: undefined },
   });
-  // An existing executable stands for a native host; only its descriptor's
-  // declaration differs between the cases.
+  assert.equal(selected.tsgo.binary, compiler.binary);
+  // Only the declaration of the host's descriptor differs between the cases.
   const host = (declared: boolean): ITtscLoadedNativePlugin =>
     ({
-      binary: process.execPath,
+      binary: native,
       capabilities: {
         emitObservations: true,
         ...(declared ? { environmentInputs: true as const } : {}),
@@ -64,23 +74,32 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
   const identity = (
     plugins: ITtscLoadedNativePlugin[],
     env: NodeJS.ProcessEnv,
+    unchecked = false,
   ): string => {
-    const proof = RuntimeBuildInputs.create(
-      {
-        emit: true,
-        env: {
-          NO_COLOR: undefined,
-          FORCE_COLOR: undefined,
-          E2E_UNREAD_VARIABLE: undefined,
-          ...env,
-        },
-        forceEmitProvenance: true,
-        isolateOutputsTo: path.join(root, "private-emit"),
-        runtimeCacheDir: path.join(root, "cache/runtime-builds"),
+    const text = answerCommands(
+      (command) => {
+        throw new Error(`An unexpected command: ${command.binary}`);
       },
-      { ...selected, nativePlugins: plugins },
+      () =>
+        RuntimeBuildInputs.create(
+          {
+            emit: true,
+            env: {
+              NO_COLOR: undefined,
+              FORCE_COLOR: undefined,
+              E2E_UNREAD_VARIABLE: undefined,
+              ...env,
+              TTSC_NODE_BINARY: node,
+            },
+            forceEmitProvenance: true,
+            skipDiagnosticsCheck: unchecked,
+            isolateOutputsTo: path.join(root, "private-emit"),
+            runtimeCacheDir: path.join(root, "cache/runtime-builds"),
+          },
+          { ...selected, nativePlugins: plugins },
+        )?.identity(),
+      (command) => AuthoredDescriptorEvaluator.runtime(command.binary),
     );
-    const text = proof?.identity?.();
     assert.equal(typeof text, "string", "the build has a replayable identity");
     return text!;
   };
@@ -105,5 +124,41 @@ export function test_runtimebuildinputs_keys_undeclared_plugin_hosts_by_the_comp
     identity([host(true), host(false)], unread),
     identity([host(true), host(false)], {}),
     "one undeclared host decides for the project",
+  );
+
+  assert.notEqual(
+    identity([host(true)], {}, true),
+    identity([host(true)], {}),
+    "an emit-only build is not the checked one",
+  );
+
+  // What a ttsx program's processes inherit, on top of this process's own.
+  const program = {
+    ...TtsxNodeOptions.give(process.env, "--require given-by-ttsx.js"),
+    TTSC_TSGO_BINARY: selected.tsgo.binary,
+    TTSX_RUNTIME_MANIFEST: path.join(root, "runtime-manifest.json"),
+  };
+  for (const declared of [true, false]) {
+    assert.equal(
+      identity([host(declared)], runtimeCompileEnvironment(program)!),
+      identity([host(declared)], {}),
+      "a build started by a ttsx program is the direct run's build",
+    );
+    assert.notEqual(
+      identity(
+        [host(declared)],
+        runtimeCompileEnvironment({
+          ...program,
+          NODE_OPTIONS: "--no-deprecation",
+        })!,
+      ),
+      identity([host(declared)], {}),
+      "options the program set itself stay in the key",
+    );
+  }
+  assert.equal(
+    runtimeCompileEnvironment(undefined, { NODE_OPTIONS: "--user" }),
+    undefined,
+    "outside a ttsx program the caller's overlay is used as it is",
   );
 }

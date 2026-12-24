@@ -8,7 +8,8 @@ import { ITtscGraphNext } from "../structures/ITtscGraphNext";
 import { ITtscGraphNode as NodeShape } from "../structures/ITtscGraphNode";
 import { ITtscGraphTour } from "../structures/ITtscGraphTour";
 import { ITtscGraphTrace } from "../structures/ITtscGraphTrace";
-import { exportFanIn, hasExportSurface } from "./exportSurface";
+import { exportFanIn } from "./exportSurface";
+import { identifierWords } from "./identifierWords";
 import { isSupportPath, isTestPath } from "./pathPolicy";
 import { resolveGraphHandle } from "./resolveHandle";
 import { IRunnerOutput, resultNext } from "./resultNext";
@@ -145,10 +146,10 @@ export function runTour(
   // the seeds arrive ranked.
   let demoted:
     | {
+        trace: ITtscGraphTrace;
         start: ITtscGraphTrace.INode;
         hops: ITtscGraphTrace.IHop[];
         reached: ITtscGraphTrace.INode[];
-        truncated: boolean;
       }
     | undefined;
 
@@ -181,12 +182,7 @@ export function runTour(
       const demotedReach =
         demotable.length === 0 ? [] : reachedOf(graph, trace, demotable);
       if (demoted === undefined && demotedReach.length > 0)
-        demoted = {
-          start,
-          hops: demotable,
-          reached: demotedReach,
-          truncated: trace.truncated === true,
-        };
+        demoted = { trace, start, hops: demotable, reached: demotedReach };
       continue;
     }
     const reached = reachedOf(graph, trace, hops);
@@ -199,35 +195,11 @@ export function runTour(
     const landed = new Set(reached.map((node) => node.id));
     if (told.some((earlier) => overlaps(landed, earlier))) continue;
     told.push(landed);
-    const steps = hops
-      .slice(0, MAX_FLOW_ANCHORS)
-      .map((hop) => flowStepOf(graph, hop));
-    // Every node the flow reached is listed, including the ones its steps name.
-    // A step is prose — `App.render -[calls at App.tsx:2093]-> renderScene` — and
-    // it carries the name and the citation but not the *handle*, and the handle
-    // is what a second call needs. Holding back the nodes the steps had named
-    // took their ids away with them: Sonnet traced `mutateElement` by name, got
-    // the several nodes that name, and re-traced it by id — two calls for one
-    // symbol, four times over in a single Excalidraw tour, which went from five
-    // graph calls to fifteen. What `reached` is for is not the story, which the
-    // steps tell; it is the handles to go on with.
-    primaryFlow.push({
-      start: flowStartOf(start),
-      steps,
-      reached: reached.map(traceNodeOf),
-      ...(trace.truncated ? { truncated: true } : {}),
-    });
+    primaryFlow.push(flowOf(graph, { trace, start, hops, reached }));
   }
 
   if (primaryFlow.length === 0 && demoted !== undefined)
-    primaryFlow.push({
-      start: flowStartOf(demoted.start),
-      steps: demoted.hops
-        .slice(0, MAX_FLOW_ANCHORS)
-        .map((hop) => flowStepOf(graph, hop)),
-      reached: demoted.reached.map(traceNodeOf),
-      ...(demoted.truncated ? { truncated: true } : {}),
-    });
+    primaryFlow.push(flowOf(graph, demoted));
 
   const details =
     seedIds.length === 0
@@ -477,6 +449,40 @@ function traceNodeOf(node: ITtscGraphTrace.INode): ITtscGraphTour.IReached {
   };
 }
 
+/**
+ * One flow of the tour, marked when either the walk or its steps were cut.
+ *
+ * Every node the flow reached is listed, including the ones its steps name. A
+ * step is prose — `App.render -[calls at App.tsx:2093]-> renderScene` — and it
+ * carries the name and the citation but not the _handle_, and the handle is
+ * what a second call needs. Holding back the nodes the steps had named took
+ * their ids away with them: Sonnet traced `mutateElement` by name, got the
+ * several nodes that name, and re-traced it by id — two calls for one symbol,
+ * four times over in a single Excalidraw tour, which went from five graph calls
+ * to fifteen. What `reached` is for is not the story, which the steps tell; it
+ * is the handles to go on with.
+ */
+function flowOf(
+  graph: TtscGraphMemory,
+  flow: {
+    trace: ITtscGraphTrace;
+    start: ITtscGraphTrace.INode;
+    hops: readonly ITtscGraphTrace.IHop[];
+    reached: readonly ITtscGraphTrace.INode[];
+  },
+): ITtscGraphTour.IFlow {
+  return {
+    start: flowStartOf(flow.start),
+    steps: flow.hops
+      .slice(0, MAX_FLOW_ANCHORS)
+      .map((hop) => flowStepOf(graph, hop)),
+    reached: flow.reached.map(traceNodeOf),
+    ...(flow.trace.truncated || flow.hops.length > MAX_FLOW_ANCHORS
+      ? { truncated: true }
+      : {}),
+  };
+}
+
 function flowStartOf(node: ITtscGraphTrace.INode): ITtscGraphTour.INode {
   return {
     id: node.id,
@@ -515,7 +521,7 @@ function queryTermsOf(
   const project = graph.project.toLowerCase();
   const out: string[] = [];
   for (const name of names) {
-    for (const term of subwords(name)) {
+    for (const term of identifierWords(name)) {
       if (term.length <= 2 || project.includes(term)) continue;
       if (!out.includes(term)) out.push(term);
     }
@@ -544,6 +550,10 @@ function rankTourSeedItems(
 ): IRankedTourSeed[] {
   const hasTerms = terms.length > 0;
   const termStems = hasTerms ? terms.map(stemWord) : [];
+  // A word matches a term by equality, by an equal stem or by six leading
+  // characters of the stems, and a stem opens its word. Either way the word
+  // holds the first six characters of the term's stem.
+  const termHeads = termStems.map((stem) => stem.slice(0, 6));
   const fileTermMatches = hasTerms ? new Map<string, number>() : undefined;
   const items: IRankedTourSeed[] = [];
   for (const node of graph.nodes) {
@@ -551,10 +561,14 @@ function rankTourSeedItems(
     let matched: ReadonlySet<string>;
     let matchScore: number;
     if (hasTerms) {
-      matched = matchedQueryTerms(node, terms, termStems);
+      matched = matchedQueryTerms(node, terms, termStems, termHeads);
       let fileMatches = fileTermMatches!.get(node.file);
       if (fileMatches === undefined) {
-        fileMatches = matchedTerms(subwords(node.file), terms, termStems).size;
+        fileMatches = matchedTerms(
+          identifierWords(node.file),
+          terms,
+          termStems,
+        ).size;
         fileTermMatches!.set(node.file, fileMatches);
       }
       matchScore = matched.size * 8 + fileMatches * 2;
@@ -958,16 +972,23 @@ function matchedQueryTerms(
   node: ITtscGraphNode,
   terms: string[],
   termStems: readonly string[],
-): Set<string> {
-  const words =
+  termHeads: readonly string[],
+): ReadonlySet<string> {
+  const wordsOf = (name: string): readonly string[] =>
+    identifierWords.matching(name, name.toLowerCase(), termHeads);
+  const own = wordsOf(node.name);
+  const qualified =
     node.qualifiedName !== undefined && node.qualifiedName !== node.name
-      ? [...subwords(node.name), ...subwords(node.qualifiedName)]
-      : subwords(node.name);
-  return matchedTerms(words, terms, termStems);
+      ? wordsOf(node.qualifiedName)
+      : own;
+  const words = qualified === own ? own : [...own, ...qualified];
+  return words.length === 0
+    ? EMPTY_MATCHED_TERMS
+    : matchedTerms(words, terms, termStems);
 }
 
 function matchedTerms(
-  words: string[],
+  words: readonly string[],
   terms: string[],
   termStems: readonly string[],
 ): Set<string> {
@@ -1023,7 +1044,7 @@ function diverseTourSeeds<
   }
   const stemmedNameWords: (string[] | undefined)[] = new Array(items.length);
   const wordsOf = (index: number): string[] =>
-    (stemmedNameWords[index] ??= subwords(items[index]!.node.name).map(
+    (stemmedNameWords[index] ??= identifierWords(items[index]!.node.name).map(
       stemWord,
     ));
   const uncovered = new Set(terms);
@@ -1141,15 +1162,6 @@ function sharedPathDepth(a: string, b: string): number {
 
 function isNoisePath(file: string): boolean {
   return isSupportPath(file);
-}
-
-function subwords(text: string): string[] {
-  return text
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2")
-    .split(/[^a-zA-Z0-9]+/)
-    .filter((word) => word.length > 0)
-    .map((word) => word.toLowerCase());
 }
 
 /**

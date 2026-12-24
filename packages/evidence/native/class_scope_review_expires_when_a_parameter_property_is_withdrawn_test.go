@@ -20,7 +20,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification assertClassScopeReviewExpires accepts the Sale baseline, adds only @internal to price's documentation, then requires stale Sale.
  * @evidence contracts/testing.md#independent-expectations Public-scope membership changes require expiry even if declaration text digest stays unchanged; the companion text-invariance case checks that premise.
  * @evidence contracts/testing.md#distinguishing-cases The documentation-only mark challenges subtree withdrawal rather than ordinary type-content expiry; the token seed does not establish exact hashing.
- * @evidence contracts/testing.md#execution-ownership TestClassScopeReviewExpiresWhenAParameterPropertyIsWithdrawn is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClassScopeReviewExpiresWhenAParameterPropertyIsWithdrawn is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClassScopeReviewExpiresWhenAParameterPropertyIsWithdrawn(t *testing.T) {
   assertClassScopeReviewExpires(t, classWithdrawnSource)

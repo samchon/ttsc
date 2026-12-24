@@ -28,7 +28,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The owning Go unit runs the real compiler/emitter APIs with private fixture and deferred Program close, capturing writes in memory without a product executable.
 func TestEmitPluginNoEmitPreservesBuildInformation(t *testing.T) {
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"target":"es2020","noEmit":true,"declaration":true,"incremental":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"es2020","noEmit":true,"declaration":true,"incremental":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", `export const value = 1;`)
   p, diagnostics, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{})
   if err != nil || len(diagnostics) != 0 {

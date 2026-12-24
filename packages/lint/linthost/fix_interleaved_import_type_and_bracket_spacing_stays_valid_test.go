@@ -34,6 +34,7 @@ func TestFixInterleavedImportTypeAndBracketSpacingStaysValid(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true
@@ -63,7 +64,7 @@ func TestFixInterleavedImportTypeAndBracketSpacingStaysValid(t *testing.T) {
 
   converged := false
   for pass := 0; pass < maxFixPasses; pass++ {
-    prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+    prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
       forceNoEmit:      true,
       needsRuleChecker: needsChecker,
     })

@@ -23,10 +23,10 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * 3. Replace the persistent generation or start another pass and require one
  *    further line; contrast an empty diagnostic list with no warning output.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls actual transformTtsc over four persistent or six pass-owned modules; exact delivered code and stderr lines verify coordinator-to-reporter ownership, duplicate suppression, a fresh generation and a new pass. An empty successful diagnostic list emits nothing.
+ * @evidence contracts/testing.md#behavioral-verification Calls actual transformTtsc over four persistent or six pass-owned modules; exact delivered code and reported lines verify coordinator-to-reporter ownership, duplicate suppression, a fresh generation and a new pass. An empty successful diagnostic list emits nothing.
  * @evidence contracts/testing.md#independent-expectations Authored module/output strings and a literal warning line fix every expectation. The observer helper records current filesystem inputs for setup, not the expected warning count or epoch decision.
  * @evidence contracts/testing.md#distinguishing-cases An initially undefined persistent epoch must report, same-generation repeats must stay quiet, a fresh generation must report and a retained generation in a later pass must report again. Empty success diagnostics cannot manufacture a failure message.
- * @evidence contracts/testing.md#execution-ownership This source entry constructs literal protocol results and observed cache generations, calls delivery directly and captures stderr in the sequential runner. Finally restores the exact original stderr-write descriptor and resets each cache. No compiler, Go process, plugin binary or native consumer host runs; real envelope production stays with E2E.
+ * @evidence contracts/testing.md#execution-ownership This source entry constructs literal protocol results and observed cache generations, calls delivery directly and takes the reported text through the notice hook. Finally resets each cache. No compiler, Go process, plugin binary or native consumer host runs; real envelope production stays with E2E.
  */
 export async function test_generation_diagnostics_follow_persistent_and_pass_delivery(): Promise<void> {
   for (const [persistent, count] of [
@@ -80,12 +80,7 @@ export async function test_generation_diagnostics_follow_persistent_and_pass_del
         ),
       );
     };
-    const descriptor = Object.getOwnPropertyDescriptor(process.stderr, "write");
     const captured: string[] = [];
-    process.stderr.write = ((chunk: unknown) => {
-      captured.push(String(chunk));
-      return true;
-    }) as typeof process.stderr.write;
     try {
       if (!persistent) beginTtscTransformBuild(cache);
       seed(true);
@@ -99,6 +94,7 @@ export async function test_generation_diagnostics_follow_persistent_and_pass_del
                 options,
                 undefined,
                 cache,
+                { notice: (text) => void captured.push(text) },
               )
             )?.code,
             output,
@@ -121,9 +117,6 @@ export async function test_generation_diagnostics_follow_persistent_and_pass_del
         "empty success diagnostics add no text",
       );
     } finally {
-      if (descriptor === undefined)
-        delete (process.stderr as { write?: unknown }).write;
-      else Object.defineProperty(process.stderr, "write", descriptor);
       resetTtscTransformCache(cache);
     }
   }

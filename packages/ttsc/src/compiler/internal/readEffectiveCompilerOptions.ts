@@ -3,9 +3,14 @@ import path from "node:path";
 import { COMPILER_OPTIONS } from "../../flags/COMPILER_OPTIONS";
 import { normalizeCompilerEnumValue } from "../../flags/normalizeCompilerEnumValue";
 import { readCompilerOptionValues } from "../../flags/readCompilerOptionValues";
+import { runtimeExecutableIdentity } from "../../internal/runtimeExecutableIdentity";
+import type { PluginContentIdentities } from "../../plugin/internal/source/PluginContentIdentities";
+import { PluginLoadAnswers } from "../../plugin/internal/source/PluginLoadAnswers";
 import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscParsedProjectConfig";
 import { CompilerArgumentsInspection } from "./CompilerArgumentsInspection";
 import { outputText } from "./outputText";
+import { configTextPremises } from "./project/configTextPremises";
+import { readProjectConfig } from "./project/readProjectConfig";
 import { resolveTsgo } from "./resolveTsgo";
 import { spawnNative } from "./spawnNative";
 
@@ -44,6 +49,11 @@ import { spawnNative } from "./spawnNative";
  * follow their origin: CLI values are trimmed before lookup, while config
  * values retain whitespace. A present reset wins over the configured value.
  *
+ * WARNING (samchon/ttsc#2618): `records` opens the store that keeps the
+ * compiler's answer about a response file for later processes. An answer stands
+ * only for the inputs `shownPremises` names, and is stored only when they were
+ * equal before and after the compiler read them.
+ *
  * @returns The reader, or `null` when safe response inspection is unavailable
  *   or the compiler rejects the arguments. The caller forwards the original
  *   request untouched and retains the compiler diagnostic. Binary resolution,
@@ -55,7 +65,7 @@ import { spawnNative } from "./spawnNative";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable safety inspection or rejected response arguments yield null instead of fabricated effective values; shared generated occurrence metadata determines option arity and boolean assignment, while the separate conservative response tokenizer does not replace native validation.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain precedence, response-file ownership, path bases and the null outcome before acknowledgment tags following documentation guidance.
  * @evidence contracts/performance.md#efficient-algorithms Visible arguments are projected once; response mode additionally observes/decodes/hashes expanded response bytes and reprojects them before one showConfig child. Complete capture/JSON parsing, delegated binary selection and native launch costs remain part of this operation. Each query performs option-name/alias normalization and lookups; config enum normalization adds value-text costs.
- * @evidence contracts/performance.md#reuse-equivalent-work One invocation shares the argument projection or compiler-expanded result across option queries; a new build invocation creates a reader because config and response-file state may change.
+ * @evidence contracts/performance.md#reuse-equivalent-work One invocation shares the argument projection or compiler-expanded result across option queries. A new invocation creates a reader because config and response-file state may change; with a store it takes the compiler's earlier answer for equal content.
  *
  * @evidence contracts/performance.md#bound-retention-and-release-resources The returned closure retains the compiler-options reference, assignment Map and optional shown record until its caller discards it; they are not a deep snapshot of mutable configuration. The invocation owns no historical reader cache. Response inspection and spawnNative own synchronous observation/capture cleanup attempts; child duration and expanded/captured bytes have no ceiling supplied here.
  *
@@ -67,6 +77,7 @@ export function readEffectiveCompilerOptions(
   binary?: string,
   env?: NodeJS.ProcessEnv,
   compilerArgsCwd: string = project.root,
+  records?: () => PluginContentIdentities.Store | undefined,
 ): ((name: string, aliases?: readonly string[]) => unknown) | null {
   const projected = readCompilerOptionValues(passthrough);
   let assignments = projected.values;
@@ -87,24 +98,66 @@ export function readEffectiveCompilerOptions(
       return null;
     }
     const tsgo = resolveTsgo({ cwd: project.root, binary, env });
-    const result = spawnNative(
-      tsgo.binary,
-      ["-p", project.path, ...passthrough, "-p", project.path, "--showConfig"],
-      {
-        cwd: compilerArgsCwd,
-        env,
-        encoding: "utf8",
-        additionalProjectRoots: [project.root, path.dirname(project.path)],
-      },
-    );
-    if (result.status !== 0) return null;
-    for (const [file, observation] of observations)
-      if (CompilerArgumentsInspection.observeInputFile(file) !== observation)
-        return null;
-    shown = JSON.parse(outputText(result.stdout)).compilerOptions as Record<
-      string,
-      unknown
-    >;
+    // A custom executable can read what nothing here names.
+    const store = tsgo.packageJson === "" ? undefined : records?.();
+    const premises = (current: () => ITtscParsedProjectConfig) =>
+      store === undefined
+        ? undefined
+        : shownPremises(
+            tsgo.binary,
+            store,
+            current,
+            compilerArgsCwd,
+            passthrough,
+            observations,
+          );
+    const inputs = premises(() => project);
+    const stored =
+      inputs === undefined
+        ? undefined
+        : PluginLoadAnswers.read(store, SHOWN_OPTIONS, inputs);
+    if (isOptions(stored)) shown = stored;
+    else {
+      const result = spawnNative(
+        tsgo.binary,
+        [
+          "-p",
+          project.path,
+          ...passthrough,
+          "-p",
+          project.path,
+          "--showConfig",
+        ],
+        {
+          cwd: compilerArgsCwd,
+          env,
+          encoding: "utf8",
+          additionalProjectRoots: [project.root, path.dirname(project.path)],
+        },
+      );
+      if (result.status !== 0) return null;
+      for (const [file, observation] of observations)
+        if (CompilerArgumentsInspection.observeInputFile(file) !== observation)
+          return null;
+      shown = JSON.parse(outputText(result.stdout)).compilerOptions as Record<
+        string,
+        unknown
+      >;
+      if (
+        inputs !== undefined &&
+        isOptions(shown) &&
+        JSON.stringify(inputs) ===
+          JSON.stringify(
+            premises(() =>
+              readProjectConfig({
+                cwd: path.dirname(project.path),
+                tsconfig: project.path,
+              }),
+            ),
+          )
+      )
+        PluginLoadAnswers.write(store, SHOWN_OPTIONS, inputs, shown);
+    }
   }
   const compilerOptions = project.compilerOptions as Record<string, unknown>;
   return (name, aliases = []) => {
@@ -130,4 +183,42 @@ export function readEffectiveCompilerOptions(
       ? normalizeCompilerEnumValue(configured, "json")
       : configured;
   };
+}
+
+/** Answer family of the stored options. */
+const SHOWN_OPTIONS = "shown-compiler-options";
+
+/** Whether a value has the shape of the compiler's `compilerOptions`. */
+function isOptions(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Everything the shown options depend on, or undefined when that cannot be
+ * named: the compiler's bytes, the arguments and their directory, the text of
+ * each response file, and the text of the config chain. The root files the
+ * compiler prints beside the options are not read from this answer.
+ */
+function shownPremises(
+  binary: string,
+  store: PluginContentIdentities.Store,
+  current: () => ITtscParsedProjectConfig,
+  cwd: string,
+  passthrough: readonly string[],
+  observations: ReadonlyMap<string, string>,
+): unknown[] | undefined {
+  try {
+    const compiler = runtimeExecutableIdentity(binary, store);
+    if (compiler === undefined) return undefined;
+    const project = current();
+    const texts = configTextPremises(project.path, project);
+    if (texts === undefined) return undefined;
+    const responses = [...observations].map(([file, observation]) => [
+      file,
+      (JSON.parse(observation) as [string, string, string])[2],
+    ]);
+    return [compiler, project.path, cwd, passthrough, responses, texts];
+  } catch {
+    return undefined;
+  }
 }

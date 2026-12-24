@@ -17,7 +17,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects Entity's type and id property through two claims and requires no diagnostics after H2/H3 citations.
  * @evidence contracts/testing.md#independent-expectations Each declaration belongs only to claims admitting its actual host kind; shared file inventory does not make both tags eligible everywhere.
  * @evidence contracts/testing.md#distinguishing-cases Different selectors and reference ranks detect indiscriminate copying, but the clean-only assertion does not independently establish activation of both claims.
- * @evidence contracts/testing.md#execution-ownership TestOverlappingClaimsAttributeDeclarationsToEligibleHosts is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestOverlappingClaimsAttributeDeclarationsToEligibleHosts is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestOverlappingClaimsAttributeDeclarationsToEligibleHosts(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

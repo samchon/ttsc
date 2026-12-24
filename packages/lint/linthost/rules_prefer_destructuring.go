@@ -6,11 +6,11 @@
 // scales to multi-field extraction without retyping the receiver.
 // https://eslint.org/docs/latest/rules/prefer-destructuring
 //
-// AST-only: each visited `VariableDeclaration` is checked for an
-// initializer shape that destructuring would replace verbatim:
+// AST-only: each visited `VariableDeclaration` and plain assignment is
+// checked for a value that destructuring would replace verbatim:
 //
 //   - `obj.<name>` where the variable name matches `<name>`
-//   - `arr[<n>]` where `<n>` is a numeric literal
+//   - `arr[<n>]` where `<n>` is an array index
 //
 // Computed string-literal access (`obj["a"]`) is skipped — that idiom
 // is usually deliberate (e.g. key with hyphens or reserved-word
@@ -20,6 +20,8 @@
 package linthost
 
 import (
+  "fmt"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
@@ -27,25 +29,38 @@ type preferDestructuring struct{}
 
 func (preferDestructuring) Name() string { return "prefer-destructuring" }
 func (preferDestructuring) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindVariableDeclaration}
+  return []shimast.Kind{shimast.KindVariableDeclaration, shimast.KindBinaryExpression}
 }
 func (preferDestructuring) Check(ctx *Context, node *shimast.Node) {
-  decl := node.AsVariableDeclaration()
-  if decl == nil || decl.Initializer == nil {
+  var target, value *shimast.Node
+  objectForm, arrayForm := "({ %s } = obj)", "[%s] = arr"
+  if node.Kind == shimast.KindBinaryExpression {
+    assignment := node.AsBinaryExpression()
+    if assignment.OperatorToken.Kind != shimast.KindEqualsToken || isDestructuringDefaultAssignment(node) {
+      return
+    }
+    target, value = stripParens(assignment.Left), assignment.Right
+  } else {
+    // `using` accepts no pattern.
+    if node.Parent != nil && node.Parent.Flags&shimast.NodeFlagsUsing != 0 {
+      return
+    }
+    objectForm, arrayForm = "const { %s } = obj", "const [%s] = arr"
+    target, value = node.Name(), node.Initializer()
+  }
+  if value == nil || target == nil {
     return
   }
-  // Only fire on plain identifier bindings — destructuring already
-  // happens on `const { a } = obj;`.
-  name := decl.Name()
-  if name == nil || name.Kind != shimast.KindIdentifier {
+  // Destructuring already happens on `const { a } = obj;`. Beside a name, an
+  // array pattern can fill a member: `[a.b] = arr`.
+  switch target.Kind {
+  case shimast.KindIdentifier, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+  default:
     return
   }
-  varName := identifierText(name)
-  if varName == "" {
-    return
-  }
-  init := stripParens(decl.Initializer)
-  if init == nil {
+  init := stripParens(value)
+  // An optional chain may yield undefined, which a pattern refuses to read.
+  if init == nil || init.Flags&shimast.NodeFlagsOptionalChain != 0 {
     return
   }
   switch init.Kind {
@@ -58,10 +73,10 @@ func (preferDestructuring) Check(ctx *Context, node *shimast.Node) {
     if propName == nil || propName.Kind != shimast.KindIdentifier {
       return
     }
-    if identifierText(propName) != varName {
+    if identifierText(propName) != identifierText(target) {
       return
     }
-    ctx.Report(node, "Use object destructuring (`const { "+varName+" } = obj`).")
+    ctx.Report(node, "Use object destructuring (`"+fmt.Sprintf(objectForm, identifierText(target))+"`).")
   case shimast.KindElementAccessExpression:
     access := init.AsElementAccessExpression()
     if access == nil || access.Expression == nil || access.ArgumentExpression == nil {
@@ -72,10 +87,10 @@ func (preferDestructuring) Check(ctx *Context, node *shimast.Node) {
     }
     // Only numeric-literal index — array destructuring.
     idx := stripParens(access.ArgumentExpression)
-    if idx == nil || idx.Kind != shimast.KindNumericLiteral {
+    if idx == nil || idx.Kind != shimast.KindNumericLiteral || !isArrayIndex(idx) {
       return
     }
-    ctx.Report(node, "Use array destructuring (`const ["+varName+"] = arr`).")
+    ctx.Report(node, "Use array destructuring (`"+fmt.Sprintf(arrayForm, nodeText(ctx.File, target))+"`).")
   }
 }
 

@@ -9,9 +9,7 @@ import (
  * TestEvidenceSemanticGraphExcludesAutoAccessors verifies graph excludes auto accessors.
  *
  * This unit alone owns the transferred declaration literals and their actual
- * parser and graph-rule assertions. The retained
- * case_evidence_file_rules_share_one_consumer_check exercises a separate
- * canonical corpus for public typed configuration and compiler transport.
+ * parser and graph-rule assertions.
  *
  * 1. Materialize the unchanged original declaration and claim files.
  * 2. Evaluate the original claim and reference options.
@@ -21,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates the original graph with no findings, requires exactly the authored appended control, restores the source, then requires the independently named missing obligation after removing one citation.
  * @evidence contracts/testing.md#independent-expectations The supported public declaration identities are cited explicitly; the silent original fixture contrasts the original appended uncited declaration and a removed citation, with independently named findings, so an empty or inactive population cannot pass.
  * @evidence contracts/testing.md#distinguishing-cases Ordinary instance/static callable fields are cited while adjacent callable auto-accessors must not become obligations.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphExcludesAutoAccessors is a selectable native Go unit entry. runIndexRule writes the two authored TypeScript modules to a temp root, parses them with the TypeScript parser shim and calls graphRule.Check in-process, three times (full fixture, original appended control and one citation removed); independent named subcases preserve later observations after another subcase fails; no consumer install, native plugin build or product process is launched.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphExcludesAutoAccessors is a selectable native Go unit entry. runIndexRule holds the two authored TypeScript modules in memory, parses them with the TypeScript parser shim and calls graphRule.Check in-process, three times (full fixture, original appended control and one citation removed); independent named subcases preserve later observations after another subcase fails; no consumer install, native plugin build or product process is launched.
  */
 func TestEvidenceSemanticGraphExcludesAutoAccessors(t *testing.T) {
   files := map[string]string{

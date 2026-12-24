@@ -22,7 +22,7 @@ import { case_evidence_backend_claims_activate_after_generation } from "./eviden
  * @evidence contracts/e2e.md#preserved-coverage Restores only the ordinary backend activation contract from #1599. Other legacy benchmark tests and measured campaigns remain outside this entry.
  */
 export async function test_e2e_evidence_batch(
-  compilerArchives?: CompilerArchives.Owner,
+  compilerArchives?: Pick<CompilerArchives.Owner, "borrow">,
 ): Promise<void> {
   await case_evidence_backend_claims_activate_after_generation(
     undefined,

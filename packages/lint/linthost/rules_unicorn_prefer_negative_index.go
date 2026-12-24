@@ -1,7 +1,8 @@
-// unicorn/prefer-negative-index prefers a tail-relative spelling for the first
-// index argument of slice/splice/toSpliced/at. The length must belong to the same
-// structural receiver; repeated calls are excluded. lastIndexOf's first argument
-// is a search value, so it is not an index candidate.
+// unicorn/prefer-negative-index prefers a tail-relative spelling for the index
+// arguments of slice, subarray, splice, toSpliced and at. The length must
+// belong to the same structural receiver; repeated calls are excluded. slice and
+// subarray take two indexes, the others one. lastIndexOf's first argument is a
+// search value and splice's second a count, so neither is an index candidate.
 //
 // This is report-only style advice under ordinary built-in method semantics.
 // When N exceeds the receiver length, length - N and -N can select different
@@ -19,53 +20,38 @@ func (unicornPreferNegativeIndex) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (unicornPreferNegativeIndex) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil {
+  callee := node.Expression()
+  if callee.Kind != shimast.KindPropertyAccessExpression {
     return
   }
-  if call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return
+  indexes := 0
+  switch identifierText(callee.Name()) {
+  case "slice", "subarray":
+    indexes = 2
+  case "splice", "toSpliced", "at":
+    indexes = 1
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
-    return
+  for index, argument := range node.Arguments() {
+    if index >= indexes || argument.Kind == shimast.KindSpreadElement {
+      return
+    }
+    if unicornCountsFromLengthOf(callee.Expression(), stripParens(argument)) {
+      ctx.Report(stripParens(argument), "Use a negative index (`-N`) instead of `arr.length - N`.")
+    }
   }
-  switch identifierText(access.Name()) {
-  case "slice", "splice", "toSpliced", "at":
-  default:
-    return
+}
+
+// unicornCountsFromLengthOf reports whether index is `receiver.length - N`.
+func unicornCountsFromLengthOf(receiver, index *shimast.Node) bool {
+  if index.Kind != shimast.KindBinaryExpression {
+    return false
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
-    return
-  }
-  first := stripParens(call.Arguments.Nodes[0])
-  if first == nil || first.Kind != shimast.KindBinaryExpression {
-    return
-  }
-  bin := first.AsBinaryExpression()
-  if bin == nil || bin.OperatorToken == nil ||
-    bin.OperatorToken.Kind != shimast.KindMinusToken {
-    return
-  }
-  left := stripParens(bin.Left)
-  if left == nil || left.Kind != shimast.KindPropertyAccessExpression {
-    return
-  }
-  prop := left.AsPropertyAccessExpression()
-  if prop == nil || identifierText(prop.Name()) != "length" {
-    return
-  }
-  if !sameReferenceExpression(prop.Expression, access.Expression) {
-    return
-  }
-  right := stripParens(bin.Right)
-  if right == nil || right.Kind != shimast.KindNumericLiteral {
-    return
-  }
-  if !unicornPreferAtIsPositiveInteger(numericLiteralText(right)) {
-    return
-  }
-  ctx.Report(first, "Use a negative index (`-N`) instead of `arr.length - N`.")
+  difference := index.AsBinaryExpression()
+  length, offset := stripParens(difference.Left), stripParens(difference.Right)
+  return difference.OperatorToken.Kind == shimast.KindMinusToken &&
+    length.Kind == shimast.KindPropertyAccessExpression && identifierText(length.Name()) == "length" &&
+    sameReferenceExpression(length.Expression(), receiver) &&
+    offset.Kind == shimast.KindNumericLiteral && unicornPreferAtIsPositiveInteger(numericLiteralText(offset))
 }
 
 func init() {

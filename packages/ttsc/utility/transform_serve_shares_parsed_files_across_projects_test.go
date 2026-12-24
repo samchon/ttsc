@@ -8,6 +8,7 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // TestTransformServeSharesParsedFilesAcrossProjects verifies that one resident
@@ -33,8 +34,9 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real request handler answers each project's generation; status and envelope are compared with a one-shot run, the working directory with os.Getwd, and sharing through the kept Programs' SourceFile pointers.
 // @evidence contracts/testing.md#independent-expectations The one-shot command over each project is the oracle, and the expected directories and shared files are the fixture's own paths.
 // @evidence contracts/testing.md#distinguishing-cases The first two projects share, an edit retains the other Program, a missing directory fails without retiring either Program, and release drops one.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects; the one-shot oracle runs in the test binary re-executed for one test, and t.Chdir restores the working directory the handler changes.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary projects; the one-shot oracle runs in this process, and t.Chdir restores the working directory the handler changes.
 func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
+  libraryfixture.ParseOwn(t)
   root := t.TempDir()
   t.Chdir(root)
   start, err := os.Getwd()
@@ -47,10 +49,10 @@ func TestTransformServeSharesParsedFilesAcrossProjects(t *testing.T) {
     writeCheckServeFile(t, file, text)
     return file
   }
-  config := `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`
+  config := `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`
   write("alpha/tsconfig.json", config)
   alphaSource := write("alpha/src/index.ts", "export const alpha = 1;\n")
-  write("beta/tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"..","outDir":"dist"},"include":["src"]}`)
+  write("beta/tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"..","outDir":"dist"},"include":["src"]}`)
   betaSource := write("beta/src/index.ts", "import { alpha } from \"../../alpha/src/index\";\nexport const beta = alpha;\n")
   betaOther := write("beta/src/other.ts", "export const other = 1;\n")
   alpha, beta := filepath.Join(root, "alpha"), filepath.Join(root, "beta")

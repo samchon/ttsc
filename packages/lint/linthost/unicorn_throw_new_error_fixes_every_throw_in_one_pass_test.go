@@ -7,12 +7,11 @@ import "testing"
 //
 // One finding of this rule can carry three text edits (a separating space, the
 // `new ` insert, a closing parenthesis), so a file with several violations hands
-// the applier a mixed batch of zero-width inserts. `selectTextEdits` drops any
-// edit that overlaps an earlier one and any second zero-width insert at an
-// offset already claimed, so a fixer that mis-anchored one of its edits would
-// silently lose edits from a neighboring finding and leave the file broken
-// (a bare `new` with no callee parentheses, say). Fixing every shape at once is
-// what proves the offsets are disjoint.
+// the applier a mixed batch of zero-width inserts. `selectTextEditGroups` drops
+// a finding with an edit that overlaps an earlier one, or with a second
+// zero-width insert at an offset already claimed, so a fixer that mis-anchored
+// one of its edits would silently leave a neighboring finding unfixed. Fixing
+// every shape at once is what proves the offsets are disjoint.
 //
 //  1. Lint one file holding an identifier callee, a member callee, a callee that
 //     needs parentheses, and an operand that abuts the `throw` keyword.

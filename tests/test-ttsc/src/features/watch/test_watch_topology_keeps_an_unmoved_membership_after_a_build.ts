@@ -9,7 +9,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -23,12 +22,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Report the same member with compiler separators. Expect no new probes or
  *    repeated project root publication.
- * 2. Extend the same report array and check that the new member is watched.
+ * 2. Extend the same report array and check that the new member is watched. This
+ *    report lists no plugin source: they are watched, also a directory created
+ *    between their first listing and their watch (samchon/ttsc#2702).
  * 3. Edit a source of the referenced project, and assert the next refresh lists
  *    that project alone and watches what it gained.
  * 4. Change the selection, and assert the referenced project is listed again.
  *
- * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects; listings, root publications and case probes counted through its supplied operations, and reported input changes, are the observed behavior.
+ * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology refreshes over two real projects; compiler and directory listings, root publications and case probes counted through its supplied operations, and reported input changes, are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The fixture fixes which membership moved, so the listing counts, the absent probes and the heard edits are authored from it.
  * @evidence contracts/testing.md#distinguishing-cases An equal report, a report with one member more, an edited referenced source and a changed selection are separate rows.
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
@@ -62,6 +63,10 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
   const listed: string[] = [];
   let probes: string[] = [];
   let publications = 0;
+  let pluginListings = 0;
+  const plugin = path.dirname(write("plugin/main.go", "package main\n"));
+  const nested = write("plugin/rules/rule.go", "package rules\n");
+  const late = path.join(plugin, "late", "late.go");
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
@@ -80,9 +85,17 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
       onProjectInputWatchRoots: () => ++publications,
       onTopologyChange: () => undefined,
     },
-    recorder.openDirectoryWatch,
+    (location, recursive, listener) => {
+      // Created after the plugin was listed, and before anything hears it.
+      if (location === plugin && !fs.existsSync(late))
+        write("plugin/late/late.go", "package late\n");
+      return recorder.openDirectoryWatch(location, recursive, listener);
+    },
     recorder.openFileWatch,
-    fs.readdirSync,
+    ((directory: fs.PathLike, ...args: unknown[]) => {
+      if (String(directory).startsWith(plugin)) ++pluginListings;
+      return Reflect.apply(fs.readdirSync, undefined, [directory, ...args]);
+    }) as typeof fs.readdirSync,
     (project) => {
       const name = path.basename(path.dirname(project.path));
       listed.push(name);
@@ -100,24 +113,25 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     listed.length = 0;
     probes = [];
     topology.refresh(true, members);
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   const heard = async (file: string, text = "export const more = 1;\n") => {
     changes.length = 0;
     fs.appendFileSync(file, text);
     deliverWatchEvent(recorder.watchers, file, "change");
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
     return changes.some((change) => "path" in change && change.path === file);
   };
   try {
     topology.refresh(false, [main]);
-    await settleWatchEvents();
+    await topology.whenIdle();
     topology.setProjectInputs({
       root,
       files: [write("data.txt", "data")],
       globs: [],
     });
+    await topology.whenIdle();
+    topology.setExtraInputs([plugin]);
     await topology.whenIdle();
     const registered = publications;
     assert.ok(registered > 0);
@@ -141,6 +155,8 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
     );
 
     // 2. A moved report is applied.
+    assert.notEqual(pluginListings, 0);
+    pluginListings = 0;
     report.push(added);
     await refresh(report);
     assert.ok(
@@ -148,7 +164,14 @@ export async function test_watch_topology_keeps_an_unmoved_membership_after_a_bu
       "new membership reconciles project roots",
     );
     assert.equal(listed.length, 0);
+    assert.equal(
+      pluginListings,
+      0,
+      "no report lists the plugin's sources (samchon/ttsc#2702)",
+    );
     assert.ok(await heard(added), "the gained member is watched");
+    assert.ok(await heard(late), "and so is what the first listing missed");
+    assert.ok(await heard(nested), "and so are the plugin's sources");
 
     // 3. A referenced project is listed again once its own source moved.
     assert.ok(await heard(shared));

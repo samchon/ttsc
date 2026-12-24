@@ -22,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A body edit and a type edit are separate, for an augmentation, an ambient module and a UMD export.
 // @evidence contracts/testing.md#execution-ownership In-process resident state over temporary projects.
 func TestCheckServeEditLintsProviderKinds(t *testing.T) {
+  runBesideOthers(t)
   everything := []string{"a.ts", "leaf.ts", "m.ts", "p.ts", "u.ts", "x.ts"}
   body := "export interface Shape { size: number }\nexport function body(): number { return 1; }\n"
   typed := "export interface Shape { size: string }\nexport function body(): number { return 1; }\n"
@@ -43,8 +44,9 @@ func TestCheckServeEditLintsProviderKinds(t *testing.T) {
     },
   } {
     t.Run(c.name, func(t *testing.T) {
+      t.Parallel()
       root := t.TempDir()
-      writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["*.ts"]}`)
+      writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"],"target":"ES2022","module":"ESNext","moduleResolution":"Bundler","strict":true,"noEmit":true,"types":[]},"include":["*.ts"]}`)
       writeFile(t, filepath.Join(root, "a.ts"), body)
       writeFile(t, filepath.Join(root, "m.ts"), "export { type Shape } from \"./a\";\n")
       writeFile(t, filepath.Join(root, "leaf.ts"), "export interface Box { value: number }\n")

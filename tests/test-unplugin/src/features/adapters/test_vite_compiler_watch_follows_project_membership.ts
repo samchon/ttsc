@@ -9,6 +9,7 @@ import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/sr
 import { createViteServeInputWatch } from "../../../../../packages/unplugin/src/core/vite/createViteServeInputWatch";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../internal/adapter-vite-serve/waitFor";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies the compiler-input watcher hears a new root file the tsconfig
@@ -101,7 +102,7 @@ export async function test_vite_compiler_watch_follows_project_membership(): Pro
   });
   /** Let the watcher's flush run, then report what it did. */
   const settled = async () => {
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await observerWaves();
     return { invalidated: [...invalidated].sort(), messages, reloaded };
   };
   const none = { invalidated: [], messages: [], reloaded: [] };

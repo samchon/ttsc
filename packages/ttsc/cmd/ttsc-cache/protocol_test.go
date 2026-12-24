@@ -5,7 +5,9 @@ import (
   "crypto/sha256"
   "encoding/base64"
   "encoding/json"
+  "errors"
   "fmt"
+  "io"
   "os"
   "path/filepath"
   "strings"
@@ -17,12 +19,13 @@ import (
 // Verifies: the helper advertises capabilities, echoes IDs, returns local hits and misses, writes a bounded usage receipt, and refuses malformed body transport.
 // 1. Send real Go-style request headers and separate base64 body values through the in-process server.
 // 2. Read every response and compare IDs, capabilities, paths and body metadata.
-// 3. Break JSON, base64 and body framing independently and require terminal failure.
+// 3. Break JSON, base64 and body framing, and observe a body while it arrives; require terminal failure, no hit for the unfinished action and the earlier hit.
+// 4. Break the response of a hit, and require its error and the same hit afterwards.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the production protocol loop against an actual temporary store, parses its public JSON responses and reads the post-close local usage receipt.
+// @evidence contracts/testing.md#behavioral-verification Calls the production protocol loop against an actual temporary store, parses its public JSON responses, reads the post-close local usage receipt and reopens the store after a failure.
 // @evidence contracts/testing.md#independent-expectations The cacheprog Request and Response fields, identical in Go 1.26 and 1.27, the extra request separator, and SHA-256 of literal bytes define expected framing and identities.
-// @evidence contracts/testing.md#distinguishing-cases Covers startup, two misses, a large put/hit, empty body, unknown command, close, malformed JSON, bad base64 and truncated body; stock Go subprocess interoperability is a separate installed-boundary check.
-// @evidence contracts/testing.md#execution-ownership This Go unit test calls serve directly without compiling a helper or launching a Go client; each case owns a temporary store.
+// @evidence contracts/testing.md#distinguishing-cases Covers startup, two misses, a large put/hit, empty body, unknown command, close, malformed JSON, bad base64, a body that ends early and a response nobody reads.
+// @evidence contracts/testing.md#execution-ownership This Go unit test calls serve directly without compiling a helper or launching a Go client; the failures share one temporary store whose earlier hit they must not damage.
 func TestCacheProtocol(t *testing.T) {
   action := bytes.Repeat([]byte{0x1a}, 32)
   missing := bytes.Repeat([]byte{0x2b}, 32)
@@ -99,21 +102,110 @@ func TestCacheProtocol(t *testing.T) {
   if usage.Truncated || len(usage.MissActionIDs) != 2 || len(usage.OverlayActionIDs) != 2 || len(usage.PutActionIDs) != 2 || usage.MissActionIDs[0] != fmt.Sprintf("%x", missing) || usage.OverlayActionIDs[0] != fmt.Sprintf("%x", action) || usage.PutActionIDs[0] != fmt.Sprintf("%x", action) {
     t.Fatalf("usage receipt lost full requested action identities: %+v", usage)
   }
-  for name, malformed := range map[string]string{
-    "json":      "{not json}\n",
-    "base64":    requestLine(1, "put", action, outputID[:], 3) + "\"!!!\"\n",
-    "truncated": requestLine(1, "put", action, outputID[:], 3) + "\"YQ==",
+
+  root := t.TempDir()
+  settled := func(t *testing.T) {
+    t.Helper()
+    reader, err := openArtifactStore(root, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    defer reader.close()
+    if _, _, found, err := reader.get(fmt.Sprintf("%x", missing)); err != nil || found {
+      t.Fatalf("an unfinished put became a hit: %v %v", found, err)
+    }
+    value, _, found, err := reader.get(fmt.Sprintf("%x", action))
+    if err != nil || !found || value.OutputID != fmt.Sprintf("%x", emptyID) {
+      t.Fatalf("a failure damaged the earlier hit: %+v %v %v", value, found, err)
+    }
+  }
+  fail := func(t *testing.T, source io.Reader, destination io.Writer) error {
+    t.Helper()
+    caseStore, err := openArtifactStore(root, nil)
+    if err != nil {
+      t.Fatal(err)
+    }
+    defer caseStore.close()
+    err = serve(source, destination, caseStore)
+    if err == nil {
+      t.Fatal("a broken exchange was accepted")
+    }
+    settled(t)
+    return err
+  }
+  if err := fail(t, strings.NewReader(requestLine(1, "put", action, emptyID[:], 0)), io.Discard); !errors.Is(err, io.EOF) {
+    t.Fatalf("a client that leaves without closing returned %v", err)
+  }
+  for name, broken := range map[string]struct{ request, refusal string }{
+    "json":       {"{not json}\n", "decoding Go cache request"},
+    "member":     {`{"ID":1,"Command":"close","Future":true}` + "\n", "unknown field"},
+    "oversized":  {requestLine(1, "put", missing, outputID[:], 512<<20+1), "identity or body size"},
+    "negative":   {requestLine(1, "put", missing, outputID[:], -1), "identity or body size"},
+    "identity":   {requestLine(1, "put", missing, outputID[:31], 3), "identity or body size"},
+    "separator":  {strings.TrimSuffix(requestLine(1, "put", missing, outputID[:], 3), "\n") + "\"YXJj\"\n", "request separator"},
+    "unquoted":   {requestLine(1, "put", missing, outputID[:], 3) + "YXJj\"\n", "missing Go cache body framing"},
+    "unended":    {requestLine(1, "put", missing, outputID[:], 3) + "\"YXJjZ\n", "truncated Go cache body framing"},
+    "terminator": {requestLine(1, "put", missing, outputID[:], 3) + "\"YXJj\"x", "body terminator"},
+    "base64":     {requestLine(1, "put", missing, outputID[:], 3) + "\"!!!\"\n", ""},
+    "truncated":  {requestLine(1, "put", missing, outputID[:], 3) + "\"YQ==", ""},
   } {
     t.Run(name, func(t *testing.T) {
-      caseStore, err := openArtifactStore(t.TempDir(), nil)
-      if err != nil {
-        t.Fatal(err)
-      }
-      defer caseStore.close()
-      var sink bytes.Buffer
-      if err := serve(strings.NewReader(malformed), &sink, caseStore); err == nil {
-        t.Fatal("malformed request was accepted")
+      if err := fail(t, strings.NewReader(broken.request), io.Discard); !strings.Contains(err.Error(), broken.refusal) {
+        t.Fatalf("refused for another reason: %v", err)
       }
     })
   }
+  t.Run("another body", func(t *testing.T) {
+    // The frame is whole, so the exchange goes on; only this put is refused.
+    var output bytes.Buffer
+    fail(t, strings.NewReader(requestLine(1, "put", missing, outputID[:], 3)+"\"YXJj\"\n"+requestLine(2, "get", missing[:31], nil, 0)), &output)
+    lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+    if len(lines) != 3 {
+      t.Fatalf("expected startup and two responses, got %q", lines)
+    }
+    for index, reason := range []string{"differs from its OutputID", "invalid full Go ActionID"} {
+      var answer response
+      if err := json.Unmarshal([]byte(lines[index+1]), &answer); err != nil || answer.ID != int64(index+1) || !strings.Contains(answer.Err, reason) || answer.DiskPath != "" || answer.Miss {
+        t.Errorf("a refused request was answered %s", lines[index+1])
+      }
+    }
+  })
+  t.Run("killed", func(t *testing.T) {
+    // The state while the body arrives is what a killed helper leaves.
+    observed := false
+    arriving := readFunc(func([]byte) (int, error) {
+      staged, err := os.ReadDir(filepath.Join(root, "overlay", "staging"))
+      if err != nil || len(staged) != 1 {
+        t.Fatalf("the arriving body is not staged: %v %v", staged, err)
+      }
+      settled(t)
+      observed = true
+      return 0, io.EOF
+    })
+    fail(t, io.MultiReader(strings.NewReader(requestLine(1, "put", missing, outputID[:], int64(len(body)))+"\"YXJj"), arriving), io.Discard)
+    if !observed {
+      t.Fatal("the unfinished put was not observed")
+    }
+  })
+  t.Run("response", func(t *testing.T) {
+    broken := errors.New("client response pipe closed")
+    answers := 0
+    destination := writeFunc(func(value []byte) (int, error) {
+      if answers++; answers == 2 {
+        return 0, broken
+      }
+      return len(value), nil
+    })
+    if err := fail(t, strings.NewReader(requestLine(2, "get", action, nil, 0)), destination); !errors.Is(err, broken) {
+      t.Fatalf("a broken response returned %v", err)
+    }
+  })
 }
+
+type readFunc func([]byte) (int, error)
+
+func (read readFunc) Read(buffer []byte) (int, error) { return read(buffer) }
+
+type writeFunc func([]byte) (int, error)
+
+func (write writeFunc) Write(value []byte) (int, error) { return write(value) }

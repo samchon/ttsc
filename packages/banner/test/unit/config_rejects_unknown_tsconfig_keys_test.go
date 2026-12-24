@@ -1,7 +1,6 @@
 package banner_test
 
 import (
-  "path/filepath"
   "strings"
   "testing"
 
@@ -18,59 +17,44 @@ import (
 //
 //  1. Pass each formerly-accepted inline key ("text", "config") in the config map.
 //  2. Assert a non-nil error whose message names the key and mentions "configFile".
-//  3. Confirm that "configFile" itself and framework keys ("transform", "enabled",
-//     "name", "stage") are accepted without error even when no config file exists.
+//  3. Confirm that an empty entry, "configFile" itself and framework keys
+//     ("transform", "enabled", "name", "stage") are accepted.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls bannerValidateBannerConfig to reject unsupported keys with key/error/remedy text, accept configFile/framework keys, and reject inline text/config through resolveBannerText.
-// @evidence contracts/testing.md#independent-expectations The banner entry accepts configFile plus transform, enabled, name and stage. Options belong in a separate file, so the six literal stale keys must fail.
-// @evidence contracts/testing.md#distinguishing-cases Owns text/config/banner/after/before/phase rejection, permitted framework/configFile keys and validation propagated through resolveBannerText; no config is evaluated after those early errors.
-// @evidence contracts/testing.md#execution-ownership Unit entry TestConfigRejectsUnknownTsconfigKeys is selected from test/unit by the root test:go command (`go test ./packages/banner/...`). Runs bannerValidateBannerConfig and early validation in bannerResolveBannerText in the Go process; its ordinary tsconfig fixture is not loaded as a Program.
+// @evidence contracts/testing.md#behavioral-verification Calls bannerValidateBannerConfig to reject unsupported keys with key/error/remedy text, accept an empty entry, configFile and framework keys, and reject inline text/config through resolveBannerText.
+// @evidence contracts/testing.md#independent-expectations The banner entry accepts configFile plus transform, enabled, name and stage. Options belong in a separate file, so the seven literal other keys must fail.
+// @evidence contracts/testing.md#distinguishing-cases Owns text/config/banner/options/after/before/phase rejection, permitted framework/configFile keys and validation propagated through resolveBannerText; no config is evaluated after those early errors.
+// @evidence contracts/testing.md#execution-ownership Runs bannerValidateBannerConfig and early validation in bannerResolveBannerText in the Go test process; neither call reads a file.
 func TestConfigRejectsUnknownTsconfigKeys(t *testing.T) {
-  root := t.TempDir()
-  tsconfig := filepath.Join(root, "tsconfig.json")
-  shared.WriteFile(t, tsconfig, "{}")
-
-  // Formerly-accepted keys that are now banned.
-  for _, key := range []string{"text", "config", "banner", "after", "before", "phase"} {
-    config := map[string]any{key: "some value"}
-    err := bannerValidateBannerConfig(config)
+  for _, key := range []string{"text", "config", "banner", "options", "after", "before", "phase"} {
+    err := bannerValidateBannerConfig(map[string]any{key: "some value"})
     if err == nil {
       t.Fatalf("expected error for key %q, got nil", key)
     }
-    if !strings.Contains(err.Error(), key) {
-      t.Fatalf("error for key %q should name the key: %v", key, err)
-    }
-    if !strings.Contains(err.Error(), "unsupported key") {
-      t.Fatalf("error for key %q should say 'unsupported key': %v", key, err)
-    }
-    if !strings.Contains(err.Error(), "configFile") {
-      t.Fatalf("error for key %q should mention 'configFile': %v", key, err)
+    for _, part := range []string{key, "unsupported key", "configFile"} {
+      if !strings.Contains(err.Error(), part) {
+        t.Fatalf("error for key %q should contain %q: %v", key, part, err)
+      }
     }
   }
 
-  // "configFile" is the one accepted banner-specific key.
-  if err := bannerValidateBannerConfig(map[string]any{"configFile": "banner.config.json"}); err != nil {
-    t.Fatalf("configFile should be accepted: %v", err)
-  }
-
-  // Framework keys pass through without error.
-  frameworkCases := map[string]any{
-    "transform": "@ttsc/banner",
-    "enabled":   true,
-    "name":      "@ttsc/banner",
-    "stage":     "transform",
-  }
-  for key, val := range frameworkCases {
-    if err := bannerValidateBannerConfig(map[string]any{key: val}); err != nil {
-      t.Fatalf("framework key %q should be accepted: %v", key, err)
+  // Framework keys and the one banner-specific key pass, alone and absent.
+  for _, config := range []map[string]any{
+    {},
+    {"configFile": "banner.config.json"},
+    {"transform": "@ttsc/banner"},
+    {"enabled": true},
+    {"name": "@ttsc/banner"},
+    {"stage": "transform"},
+  } {
+    if err := bannerValidateBannerConfig(config); err != nil {
+      t.Fatalf("entry %#v should be accepted: %v", config, err)
     }
   }
 
   // resolveBannerText surfaces the same error when called with a banned key.
-  if _, err := shared.BannerResolveBannerText(map[string]any{"text": "hello"}, root, tsconfig); err == nil || !strings.Contains(err.Error(), `unsupported key "text"`) {
-    t.Fatalf("resolveBannerText should reject 'text' key, got %v", err)
-  }
-  if _, err := shared.BannerResolveBannerText(map[string]any{"config": "banner.config.cjs"}, root, tsconfig); err == nil || !strings.Contains(err.Error(), `unsupported key "config"`) {
-    t.Fatalf("resolveBannerText should reject 'config' key, got %v", err)
+  for _, key := range []string{"text", "config"} {
+    if _, err := shared.BannerResolveBannerText(map[string]any{key: "banner.config.cjs"}, t.TempDir(), ""); err == nil || !strings.Contains(err.Error(), `unsupported key "`+key+`"`) {
+      t.Fatalf("resolveBannerText should reject %q, got %v", key, err)
+    }
   }
 }

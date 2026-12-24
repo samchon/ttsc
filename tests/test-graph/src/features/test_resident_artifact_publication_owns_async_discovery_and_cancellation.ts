@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { CapabilityPluginResolver } from "ttsc";
 
+import type { TtscLintDaemon } from "../../../../packages/graph/src/model/TtscLintDaemon";
 import {
   artifactsAreStaleResident,
   publishArtifactsResident,
@@ -17,11 +18,15 @@ import { TestProject } from "../../../utils/src/TestProject";
  * 1. Suspend cold discovery, cancel it and return a late proof; require release
  *    without publication.
  * 2. Publish through direct fallback and require both ordered phases and original
- *    proof freshness.
- * 3. Cancel two fallback commands and require every command to settle before proof
- *    release.
- * 4. Cancel a daemon request and join its close before releasing publication
- *    authority.
+ *    proof freshness. The set has no input, so checking it must write nothing
+ *    beside the process (samchon/ttsc#2844). The unit guard refuses that write
+ *    where the checkout and the temporary directory are on two devices.
+ * 3. Publish from publishers that state, omit or imply the sources that can add to
+ *    their sets, and require the merged statement. Each publisher is told once
+ *    to drop its Program, after all of them answered.
+ * 4. Cancel two fallback commands and require every command to settle before proof
+ *    release. Cancel a daemon request and join its close before releasing
+ *    publication authority.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual publishArtifactsResident and artifactsAreStaleResident with explicit SDK/daemon contract implementations. Late cancelled discovery must release once without running verbs; direct fallback preserves argv and phase order, freshness calls the original proof, and cancelled publisher phases join every owner before release.
  * @evidence contracts/testing.md#independent-expectations Authored gates, cancellation signals, command arguments and event order define the oracle independently of publication code. Empty graph output is legitimate resolved absence; this unit does not certify SDK worker execution or kernel process containment.
@@ -135,6 +140,95 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
   assert.equal(freshnessCalls, 2);
   await published.discovery.release();
   assert.equal(releaseCount, 2);
+
+  // A publisher states which sources can add to its set. One that says nothing
+  // is complete, unless it names documents and gave none.
+  const node = JSON.stringify([{ address: "docs/sale.md#pricing" }]);
+  const documents = JSON.stringify({ globs: ["docs/*.md"] });
+  const events = "/project/src/events/**/*.ts";
+  const orders = "/project/src/orders/*.ts";
+  for (const [expected, ...answers] of [
+    [undefined, [documents, node]],
+    [[], [documents, "[]"]],
+    [[], [JSON.stringify({ files: ["sale.md"] }), "not json"]],
+    [undefined, [JSON.stringify({ reloadFiles: ["lint.config.ts"] }), "[]"]],
+    [[], [documents, node], [documents, "[]"]],
+    [undefined, [documents, node], ["{}", "[]"]],
+    [[events], [documents, node, [events]]],
+    [[events], [documents, "[]", [events]]],
+    [[], [documents, node, []]],
+    [
+      [events, orders],
+      [documents, node, [events]],
+      [documents, node, [orders]],
+    ],
+    [[], [documents, node, [events]], [documents, node, []]],
+    // A stated completeness ends the question an empty set would leave open.
+    [undefined, [documents, "[]", null]],
+    [[events], [documents, "[]", null], [documents, node, [events]]],
+    [[], [documents, "[]", null], [documents, "[]"]],
+  ] as [
+    string[] | undefined,
+    ...[inputs: string, nodes: string, pendingSources?: string[] | null][],
+  ][]) {
+    const started = Date.now();
+    const sidecars = new Map<
+      string,
+      Pick<TtscLintDaemon, "ask" | "release" | "close">
+    >();
+    const asked: string[] = [];
+    const answered = await publishArtifactsResident(
+      options,
+      ({ binary }) => {
+        const known = sidecars.get(binary);
+        if (known !== undefined) return known;
+        const sidecar = {
+          ask: async (verb: string) => {
+            asked.push(verb);
+            const [inputs, nodes, sources] = answers[Number(binary)]!;
+            return verb === "project-inputs"
+              ? { result: inputs }
+              : { result: nodes, pendingSources: sources };
+          },
+          // The answer waits for no release.
+          release: () => {
+            asked.push("release");
+            return new Promise<void>(() => undefined);
+          },
+          close: async () => undefined,
+        };
+        sidecars.set(binary, sidecar);
+        return sidecar;
+      },
+      {
+        resolve: async () => ({
+          ...proof,
+          plugins: answers.map((_, index) => ({
+            ...plugin,
+            binary: String(index),
+          })),
+          release: async () => undefined,
+        }),
+        runCommand: async () => {
+          throw new Error("an answering daemon must not enter fallback");
+        },
+      },
+    );
+    assert.deepEqual(
+      answered.pending?.sources,
+      expected,
+      JSON.stringify(answers),
+    );
+    if (answered.pending !== undefined)
+      assert.ok(answered.pending.since < started, "a source time is truncated");
+    // Each sidecar drops its Program once, after the last of them answered.
+    assert.deepEqual(
+      asked,
+      ["project-inputs", "graph-nodes", "release"].flatMap((entry) =>
+        answers.map(() => entry),
+      ),
+    );
+  }
   for (const status of ["resolved", "unavailable"] as const) {
     const absent = await publishArtifactsResident(
       options,
@@ -241,6 +335,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
         daemonStarted();
         return answer;
       },
+      release: async () => assert.fail("released before it answered"),
       close: async () => {
         daemonClosed = true;
         finishAsk(null);
@@ -283,6 +378,7 @@ export async function test_resident_artifact_publication_owns_async_discovery_an
         closeStarted();
         return failedAnswer;
       },
+      release: async () => assert.fail("released before it answered"),
       close: async () => {
         finishFailedAsk(null);
         throw closeFailure;

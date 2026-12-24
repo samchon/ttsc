@@ -25,7 +25,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestPopulationBaseResolutionKeepsBothSpellings is one native Go unit entry in this file. The repository runner selects it in its unit population and calls the rule/parser/cache owner in the shared Go test process; authored inventories or fixture files establish inputs without installing a consumer or starting a product host.
  */
 func TestPopulationBaseResolutionKeepsBothSpellings(t *testing.T) {
-  workspace := t.TempDir()
+  workspace := newMemoryProject("", nil).root
   root := filepath.Join(workspace, "packages", "backend")
   ascending := resolvePopulationBase(root, "../../docs")
   if ascending.Default {

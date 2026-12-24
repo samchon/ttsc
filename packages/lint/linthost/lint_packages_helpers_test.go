@@ -5,7 +5,6 @@ import (
   "sync"
   "sync/atomic"
   "testing"
-  "time"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimchecker "github.com/microsoft/typescript-go/shim/checker"
@@ -94,13 +93,4 @@ func passFiles(t *testing.T, prefix string, count int, text string) []*shimast.S
     files[i] = parseTSFile(t, fmt.Sprintf("/virtual/%s%d.ts", prefix, i), text)
   }
   return files
-}
-
-// awaitPass waits for signal, or reports that the awaited work never ran.
-func awaitPass(t *testing.T, signal <-chan struct{}, what string) {
-  select {
-  case <-signal:
-  case <-time.After(30 * time.Second):
-    t.Errorf("%s did not run", what)
-  }
 }

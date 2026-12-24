@@ -106,9 +106,10 @@ export namespace NativePluginArguments {
   }
 
   /**
-   * Compose one check-stage host's check, fix or format command. The full
-   * plugin configuration accompanies the command; optional threading, timing
-   * and project-context fields require that host's declared support.
+   * Compose one check-stage host's check, fix or format command. The
+   * configuration of every loaded plugin accompanies the command, which for a
+   * format are the check plugins; optional threading, timing and
+   * project-context fields require that host's declared support.
    *
    * @evidence contracts/common.md#principled-implementation Subcommand selection follows format/fix options while capability-gated fields preserve the selected host's accepted protocol.
    * @evidence contracts/common.md#clear-and-simple-design Shared core fields are assembled before small helpers add threading and timing, separating host capability policy from compiler argv.

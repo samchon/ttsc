@@ -30,6 +30,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Error and warn severities share one run, so a severity leaking across rules changes a rendered banner. The off rule's site distinguishes a disabled rule from an absent one. A missing, duplicated or extra finding changes the compared population.
 // @evidence contracts/testing.md#execution-ownership This Go unit runs the check entry point in process on a temporary project and builds no native contributor. Package discovery and ttsc transport belong to the `utility/lint-transport` boundary.
 func TestCommandCheckCorpusReportsEachConfiguredViolation(t *testing.T) {
+  runBesideOthers(t)
   source := `// expect: no-var error
 var legacy = 1;
 

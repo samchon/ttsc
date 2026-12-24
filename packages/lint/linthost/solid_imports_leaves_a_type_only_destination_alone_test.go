@@ -7,7 +7,7 @@ import "testing"
 //
 // These relocations preserve declaration-level type-only semantics. The value
 // render binding gets a value declaration alongside the type-only destination;
-// the type-only render binding gets a type-only declaration alongside the value
+// the MountableElement type gets a type-only declaration alongside the value
 // destination. The complete source oracles do not compile or execute the fixed
 // imports, and do not forbid inline type specifiers in other value imports.
 //
@@ -31,8 +31,8 @@ func TestSolidImportsLeavesATypeOnlyDestinationAlone(t *testing.T) {
     },
     {
       "a type specifier does not join a value destination",
-      "import { hydrate } from \"solid-js/web\";\nimport type { createEffect, render } from \"solid-js\";\nJSON.stringify({ hydrate } as { a: typeof createEffect; b: typeof render });\n",
-      "import { hydrate } from \"solid-js/web\";\nimport type { render } from \"solid-js/web\";\nimport type { createEffect } from \"solid-js\";\nJSON.stringify({ hydrate } as { a: typeof createEffect; b: typeof render });\n",
+      "import { hydrate } from \"solid-js/web\";\nimport type { Accessor, MountableElement } from \"solid-js\";\nJSON.stringify({ hydrate } as unknown as Accessor<MountableElement>);\n",
+      "import { hydrate } from \"solid-js/web\";\nimport type { MountableElement } from \"solid-js/web\";\nimport type { Accessor } from \"solid-js\";\nJSON.stringify({ hydrate } as unknown as Accessor<MountableElement>);\n",
     },
   } {
     t.Run(tc.name, func(t *testing.T) {

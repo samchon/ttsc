@@ -25,4 +25,10 @@ export interface TtscWatchInput {
 
   /** Absolute lexical spelling of the input. */
   file: string;
+
+  /**
+   * Whether the input only routed modules to the project. The compiler never
+   * read it, so a generation names it once a module it routes is delivered.
+   */
+  routes?: true;
 }

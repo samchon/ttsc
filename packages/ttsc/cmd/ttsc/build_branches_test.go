@@ -46,11 +46,11 @@ func (buildApplyErrorPlugin) ApplyProgram(*driver.Program, driver.PluginContext)
 //
 // 1. Reject incomplete argv, failed cwd, missing config and invalid source/config.
 // 2. Emit into a file-shaped outDir and exercise an actual failing linked hook.
-// 3. Emit a valid project before forcing manifest parent-directory and file-write failures.
+// 3. Emit a valid project before forcing manifest parent-directory, manifest and provenance write failures.
 //
-// @evidence contracts/testing.md#behavioral-verification Direct runBuild checks status two plus setup/semantic/config/write causes and status three for linked apply and manifest mkdir/write failures. It does not assert global output absence or rollback after publication errors.
+// @evidence contracts/testing.md#behavioral-verification Direct runBuild checks status two plus setup/semantic/config/write causes and status three for linked apply, manifest mkdir/write and provenance write failures. It does not assert global output absence or rollback after publication errors.
 // @evidence contracts/testing.md#independent-expectations Independent invalid assignment/module kind, a regular file named blocked, a literal hook error and manifest destinations rooted through index.ts or an existing directory define the failures. Could not write file is the portable TS diagnostic fragment, not an OS errno.
-// @evidence contracts/testing.md#distinguishing-cases Bad flags/cwd/config, semantic mismatch, invalid module, file-shaped outDir, linked apply failure and two post-emit manifest failures preserve the existing branch matrix; positive manifest publication belongs to the aggregate family.
+// @evidence contracts/testing.md#distinguishing-cases Bad flags/cwd/config, semantic mismatch, invalid module, file-shaped outDir, linked apply failure and three post-emit artifact failures preserve the existing branch matrix; positive manifest publication belongs to the aggregate family.
 // @evidence contracts/testing.md#execution-ownership The owning build operation and real filesystem/compiler execute in the Go process, without a product child or build. captureCommand restores stream/getwd seams, runBuild closes actual Programs, TempDir owns artifacts and Setenv restores manifest state. The original test resets its registry for hook setup and registers a cleanup reset; that clears rather than snapshots prior registry entries.
 func TestBuildBranches(t *testing.T) {
   code, _, _ := captureCommand(t, func() int {
@@ -156,5 +156,14 @@ export { value };
   })
   if code != 3 || !strings.Contains(errText, "manifest write failed") {
     t.Fatalf("manifest write mismatch: code=%d stderr=%q", code, errText)
+  }
+
+  // The launcher reuses emitted files only with their provenance, so a build
+  // that could not record it does not pass for a successful one.
+  code, _, errText = captureCommand(t, func() int {
+    return runBuild([]string{"--cwd", root, "--emit", "--outDir", "dist", "--emit-provenance-json", root})
+  })
+  if code != 3 || !strings.Contains(errText, "provenance write failed") {
+    t.Fatalf("provenance write mismatch: code=%d stderr=%q", code, errText)
   }
 }

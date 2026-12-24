@@ -137,7 +137,7 @@ Coverage and reference-policy findings use the reference level. Malformed or unr
 
 `*` matches inside one path segment, `**` crosses any number of them, and `?` matches one character. Both `/` and `\` are accepted as separators, while path identity stays case-sensitive on every operating system.
 
-Patterns are read left to right. A `!` prefix removes matches and a later positive pattern can bring them back, so the array must contain at least one positive pattern to select anything.
+Patterns are read left to right. A `!` prefix removes matches and a later positive pattern can bring them back, so the array must contain at least one positive pattern to select anything. An exclusion that ends in `**`, such as `!node_modules/**`, also keeps the scan from opening that directory.
 
 A bare directory such as `src` or `src/` does not include its children, so write `src/**` whenever the subtree is what you meant.
 
@@ -218,7 +218,7 @@ Every reference declares its `type` and may declare [severity](#severity) and an
 
 **TypeScript** takes `files`, which only a `package` reference may omit, plus an optional `symbol`. Without `root` or `package`, entry modules come from the `ttsc` Program. Declaring `root` explicitly loads entry modules from disk; `files` then resolves against that directory. `root` and `package` cannot be combined.
 
-**Swagger** takes exactly one `file`, which is a path or an `http:`/`https:` URL rather than a glob. The document is normalized from Swagger 2.0 or OpenAPI 3.0, 3.1, and 3.2, in JSON or YAML, before its operations are indexed. A URL is fetched while the rule runs, so an unavailable document fails the build instead of quietly emptying the population. Owe coverage to two documents by writing two references.
+**Swagger** takes exactly one `file`, which is a path or an `http:`/`https:` URL rather than a glob. The document is normalized from Swagger 2.0 or OpenAPI 3.0, 3.1, and 3.2, in JSON or YAML, before its operations are indexed. A path item may be a `$ref` to another one of the same document, of another file, or behind an `http:`/`https:` URL. Editing such a file checks the graph again, as editing the document does; a reference that names no path item is an error. Other references into another file are not followed: the fingerprint of an operation covers their spelling and not what they name, so bundle the document first when its reviews must follow split schemas. A URL is fetched while the rule runs, so an unavailable document fails the build instead of quietly emptying the population. Owe coverage to two documents by writing two references.
 
 ### TypeScript populations
 
@@ -279,7 +279,9 @@ The obligation set of a package belongs to whoever publishes it, so a minor rele
 
 A Swagger operation's review fingerprint includes its effective servers and security requirements and the security schemes those requirements use. Moving an equivalent effective contract between inherited and explicit declarations leaves the fingerprint unchanged. The order of security alternatives and scope names does not matter, but server order does; changing an unused security scheme does not expire an operation's review. Upgrading to 0.31.0 changes existing Swagger operation fingerprints once. Re-read those operations and update their review fingerprints.
 
-A local document is re-normalized only when its bytes change. Once that result is cached, the graph stands while its other reads do. A remote document does not: the next cycle runs the graph again, and the document is still answered from the process cache until the session restarts. A one-shot `ttsc` run always fetches. A refused URL is never remembered, so a transient outage recovers on the next cycle. A schema Prisma rejects, when it is not the only file of its set, is asked again the same way.
+A local document is re-normalized only when its bytes change. Once that result is cached, the graph stands while its other reads do. A local document that is missing, unreadable, larger than 16 MiB or not UTF-8 is refused without starting the normalizer, and that refusal stands the same way until the file changes. A remote document does not: the next cycle runs the graph again, and the document is still answered from the process cache until the session restarts. A one-shot `ttsc` run always fetches. A refused URL is never remembered, so a transient outage recovers on the next cycle. A schema Prisma rejects, when it is not the only file of its set, is asked again the same way.
+
+The next launch reuses the result of a local document too, and starts no Node.js process for it. The result stands while the document, the local files it refers to, the modules of the normalizer, the Node.js executable and its `NODE_*` variables stay the same. It is kept below `node_modules/.cache/ttsc/temp`, 64 results per project at most, and removed after 30 days without use. A refused document, one that refers to a URL, and every document under a `NODE_OPTIONS` that can load code are asked again by each launch. The same holds for a Prisma schema and its parser.
 
 A remote source also makes your build depend on that host being up and reachable, which a sandboxed CI runner often is not. Vendor the document into the repository when that dependency is not one you want, and let the pull request that updates it be where the new operations arrive.
 

@@ -29,7 +29,9 @@ if (adapter === "graph") {
   if (mode === "ignore" || mode === "unread" || mode === "forced-pipe") setInterval(() => {}, 1000);
   if (mode === "delayed-eof" || mode === "forced-pipe") process.stdin.on("end", () => {
     fs.writeFileSync(ended, "EOF");
-    if (mode === "delayed-eof") setTimeout(() => process.exit(0), 200);
+    // Half the owner's one-second grace leaves equal room to observe the living
+    // child after its EOF and to exit before the owner forces it.
+    if (mode === "delayed-eof") setTimeout(() => process.exit(0), 500);
   });
   else if (mode !== "ignore" && mode !== "unread") process.stdin.on("end", () => {
     if (mode === "pipe") fs.writeFileSync(ended, "EOF");

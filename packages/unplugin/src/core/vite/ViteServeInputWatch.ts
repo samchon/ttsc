@@ -33,12 +33,13 @@ import type { ViteDevServerLike } from "./ViteDevServerLike";
  */
 export interface ViteServeInputWatch {
   /**
-   * Join an observed generation while keeping this importer's local inputs and
-   * invalidation predicate. `startedAt` is the capture token for replaying
-   * changes before registration. Returning false leaves registration with the
-   * per-importer path.
+   * Join an observed generation while keeping this importer's local inputs.
+   * `startedAt` is the capture token for replaying changes before registration.
+   * The first importer of a generation brings along those of the project's
+   * earlier generations that the generation proves current. Returning false
+   * leaves registration with the per-importer path.
    *
-   * @evidence contracts/common.md#principled-implementation The method joins a generation input set under the importer's capture token while preserving its local inputs and affected predicate.
+   * @evidence contracts/common.md#principled-implementation The method joins a generation input set under the importer's capture token while preserving its local inputs and the generation's affected predicate.
    * @evidence contracts/common.md#clear-and-simple-design One method transports the same grouped registration defined by the transform hook and adds Vite's importer and sequence.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Refusal leaves the existing per-importer registration available. The grouped shape requires the exact dependency predicate for a module.
    * @evidence contracts/common.md#meaningful-documentation The comment identifies the capture token, preserved inputs and return value.

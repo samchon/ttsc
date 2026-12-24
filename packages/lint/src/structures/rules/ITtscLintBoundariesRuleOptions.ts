@@ -25,6 +25,13 @@ export interface ITtscLintBoundariesElement {
    * Glob-like source path pattern. Relative patterns are matched against any
    * project-path suffix, so `src/app/**` works in temporary and monorepo roots
    * alike.
+   *
+   * `*` and `?` stay within one path segment, and a `**` segment stands for any
+   * number of directories, including none. Braces and brackets are literal.
+   *
+   * Each folder that the pattern matches before its file part is an element of
+   * its own: `src/features/*\/**` declares one element per feature, and
+   * `src/app/**` one per package that has a `src/app`.
    */
   pattern: string;
 
@@ -109,7 +116,12 @@ export interface ITtscLintBoundariesElementTypesRuleOptions extends ITtscLintBou
  * @evidence contracts/common.md#meaningful-documentation Members explain the empty allowance behavior, rejected patterns and diagnostic override as separate comments.
  */
 export interface ITtscLintBoundariesExternalRuleOptions {
-  /** Allowed package/specifier patterns. Empty imposes no allowlist restriction. */
+  /**
+   * Allowed package/specifier patterns. Empty imposes no allowlist restriction.
+   *
+   * Specifiers that can name no package, such as `#a`, `/a`, `~/a` and `@/a`,
+   * need no entry. Any other path alias does.
+   */
   allow?: string | readonly string[];
 
   /** External package/specifier patterns that are rejected. */
@@ -167,7 +179,10 @@ export interface ITtscLintBoundariesDependenciesEntitySelectorObject {
   /** Dependency origin glob(s). */
   origin?: "local" | "external" | "core" | readonly string[];
 
-  /** Import specifier or source-file glob(s). */
+  /**
+   * Import specifier glob(s) of an imported entity, or source-file glob(s) of
+   * the importing one, which match any suffix of its path.
+   */
   source?: string | readonly string[];
 
   /** Element-local path glob(s). */

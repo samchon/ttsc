@@ -2,8 +2,6 @@ package linthost
 
 import (
   "sort"
-  "strings"
-  "unicode/utf8"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -55,12 +53,15 @@ type formatPrintWidth struct{ optionsRule }
 // reflow oscillates against `format/trailing-comma` on every cascade
 // pass. The config layer mirrors `format.trailingComma` into both
 // rules' option blobs (see `expandFormatBlock` in config_format.go).
+// BracketSpacing is mirrored for the same reason, against
+// `format/bracket-spacing`.
 type formatPrintWidthOptions struct {
-  PrintWidth    *int    `json:"printWidth"`
-  TabWidth      *int    `json:"tabWidth"`
-  UseTabs       *bool   `json:"useTabs"`
-  EndOfLine     *string `json:"endOfLine"`
-  TrailingComma *string `json:"trailingComma"`
+  PrintWidth     *int    `json:"printWidth"`
+  TabWidth       *int    `json:"tabWidth"`
+  UseTabs        *bool   `json:"useTabs"`
+  EndOfLine      *string `json:"endOfLine"`
+  TrailingComma  *string `json:"trailingComma"`
+  BracketSpacing *bool   `json:"bracketSpacing"`
 }
 
 var formatPrintWidthOptionsCache = newJSONOptionsCache[formatPrintWidthOptions](nil)
@@ -114,6 +115,15 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if node.Kind == shimast.KindBinaryExpression && node.Parent != nil && node.Parent.Kind == shimast.KindBinaryExpression {
     return // The outer chain measures the line once.
   }
+  // Skip nested-print fires: if the visiting node has an ancestor
+  // that also belongs to the rule's set, the outer reflow already
+  // includes us. Acting at every level would emit overlapping edits
+  // that the applier rejects and would waste cascade passes. Asked first,
+  // because every other question below reads the node's bytes or its subtree,
+  // and nested nodes would have the same bytes read once per level.
+  if isReflowKind(node.Kind) && hasReflowAncestor(node) {
+    return
+  }
   opts, _ := formatPrintWidthOptionsCache.getForContext(ctx)
   printOpts := DefaultPrintOptions()
   if opts.PrintWidth != nil && *opts.PrintWidth > 0 {
@@ -131,6 +141,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   if opts.TrailingComma != nil {
     printOpts.TrailingComma = *opts.TrailingComma
   }
+  printOpts.TightBraces = opts.BracketSpacing != nil && !*opts.BracketSpacing
 
   src := ctx.File.Text()
   start := shimscanner.SkipTrivia(src, node.Pos())
@@ -143,14 +154,15 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
     breakSyntaxLines(ctx, node, start, printOpts)
     return
   }
-  printOpts.StartingColumn = leadingColumn(src, start, printOpts.TabWidth)
+  columns := lineColumnsOf(ctx, printOpts.TabWidth)
+  printOpts.StartingColumn = columns.at(start)
 
   // trailingWidth is the column span of the tokens that stay on the
   // node's last line after `end`, a `;`, a `);`, a `) {`. The reflow
   // replaces only [start, end) and cannot move them, so both the fast
   // path and the layout budget must reserve those columns; otherwise
   // the rule emits a line that overflows by exactly the suffix.
-  trailingWidth := trailingLineWidth(src, end, printOpts.TabWidth)
+  trailingWidth := columns.at(columns.textEnd(end)) - columns.at(end)
 
   // Fast path: if the node's existing single-line bytes already fit
   // the printWidth budget, prefix column, node width and trailing
@@ -173,9 +185,9 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // parenthesized expression, so fastPathForcesBreak walks the whole subtree the
   // structured printer can reach. Skip the fast path when it finds one; every
   // other fitting flat node is byte-identical after reflow.
-  if !fastPathForcesBreak(node, src) &&
-    !sliceContainsNewline(src, start, end) &&
-    printOpts.StartingColumn+displayWidth(src[start:end])+trailingWidth <= printOpts.PrintWidth {
+  if !sliceContainsNewline(src, start, end) &&
+    printOpts.StartingColumn+displayWidth(src[start:end])+trailingWidth <= printOpts.PrintWidth &&
+    !fastPathForcesBreak(node, src) {
     return
   }
 
@@ -186,14 +198,6 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // specifiers). The rule visits the brace clause (or the import declaration)
   // in isolation, so without this it would break a one-name clause and diverge.
   if isSingleSpecifierNamedClause(node) {
-    return
-  }
-
-  // Skip nested-print fires: if the visiting node has an ancestor
-  // that also belongs to the rule's set, the outer reflow already
-  // includes us. Acting at every level would emit overlapping edits
-  // that the applier rejects and would waste cascade passes.
-  if hasReflowAncestor(node) {
     return
   }
 
@@ -260,10 +264,12 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // A node reflowed on a ternary-arm continuation line (`? expr` or
   // `: expr`) hangs its broken continuation under the arm's expression,
   // two columns past the `?`/`:` marker, not under the marker itself.
-  printOpts.BaseIndent = lineLeadingIndent(src, start, printOpts.TabWidth) +
-    ternaryArmIndentBonus(src, start)
+  printOpts.BaseIndent = lineLeadingIndent(ctx.File, start, printOpts.TabWidth) +
+    ternaryArmIndentBonus(ctx.File, start)
 
   printCtx := NewPrintContext(ctx.File, printOpts)
+  printCtx.coveredOnly = true
+  printCtx.target = node
   doc, covered := PrintNode(printCtx, node)
   if doc.IsNil() {
     return
@@ -293,7 +299,7 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   // printWidth, the regression that keeps a call flat at exactly
   // printWidth while the trailing `;` runs over.
   if trailingWidth > 0 &&
-    !strings.ContainsAny(rendered, "\r\n\u2028\u2029") &&
+    !hasLineBreak(rendered) &&
     maxLineWidth(rendered, printOpts.StartingColumn, trailingWidth, printOpts.TabWidth) > printOpts.PrintWidth &&
     printOpts.PrintWidth-trailingWidth >= 1 {
     shrunk := printOpts
@@ -325,67 +331,6 @@ func (formatPrintWidth) Check(ctx *Context, node *shimast.Node) {
   )
 }
 
-// trailingLineWidth returns the visual column width of src[end:] up to
-// the next newline, with trailing whitespace trimmed. The formatPrintWidth
-// reflow replaces only the node's own byte range, so whatever
-// shares the node's last source line, a statement `;`, a `) {` header
-// tail, a `, nextArg)` continuation, stays put. Charging that width
-// against the budget keeps the rule from emitting a line that overflows
-// by exactly the suffix it could never move.
-//
-// Trailing `//` line comments are excluded from the budget. A line
-// comment runs to the end of the source line by definition, so breaking
-// the reflowed node to make the comment fit cannot help, Prettier 3
-// keeps the node inline and lets the comment trail (see typeorm's
-// `comment.replaceAll(...) // Null bytes' shape that pushed
-// `formatPrintWidth: 'off'` onto the ttsc-lint benchmark branch).
-// Excluding the comment from `trailingLineWidth` matches that
-// behavior: the fast path sees just the un-movable punctuation suffix,
-// and the shrunk-budget re-render does not over-shrink and over-break.
-func trailingLineWidth(src string, end int, tabWidth int) int {
-  if end < 0 || end > len(src) {
-    return 0
-  }
-  if tabWidth <= 0 {
-    tabWidth = 2
-  }
-  lineEnd := trailingSuffixEnd(src, end)
-  return displayWidthFromColumn(src[end:lineEnd], tabWidth, 0)
-}
-
-// trailingSuffixEnd returns the byte offset where the node's un-movable
-// trailing suffix ends on the line that begins at `end`. The walk stops
-// at the first `//` line comment (Prettier-style "free" trailing
-// attachment, see trailingLineWidth) or at the newline, then trims
-// trailing whitespace so a `;<spaces><newline>` tail measures the
-// `;` only. Trailing block comments inside the un-movable suffix span
-// (`} /* note */`) keep their bytes counted; that path is rare and
-// already exercised through the existing block-comment fixture.
-func trailingSuffixEnd(src string, end int) int {
-  lineEnd := end
-  for lineEnd < len(src) && sourceLineBreakSize(src, lineEnd) == 0 {
-    if src[lineEnd] == '/' && lineEnd+1 < len(src) {
-      next := src[lineEnd+1]
-      if next == '/' {
-        // `//` line comment, Prettier treats the whole tail as a
-        // trailing comment that runs to EOL. Drop it from the suffix
-        // budget so the rule does not break the node to chase a
-        // comment that cannot be moved or wrapped.
-        break
-      }
-    }
-    lineEnd++
-  }
-  for lineEnd > end {
-    c := src[lineEnd-1]
-    if c != ' ' && c != '\t' && c != '\r' {
-      break
-    }
-    lineEnd--
-  }
-  return lineEnd
-}
-
 // maxLineWidth returns the widest effective column span among the lines
 // of `text`. The first line is charged `startingColumn`, the prefix
 // already on that source line that the reflow does not re-emit, and
@@ -403,7 +348,7 @@ func maxLineWidth(text string, startingColumn, trailingWidth, tabWidth int) int 
   widest := 0
   for start := 0; ; {
     end := len(text)
-    if offset := strings.IndexAny(text[start:], "\r\n\u2028\u2029"); offset >= 0 {
+    if offset := lineBreakIndex(text[start:]); offset >= 0 {
       end = start + offset
     }
     width := displayWidthFromColumn(text[start:end], tabWidth, 0)
@@ -422,21 +367,6 @@ func maxLineWidth(text string, startingColumn, trailingWidth, tabWidth int) int 
     start = end + sourceLineBreakSize(text, end)
   }
   return widest
-}
-
-// leadingColumn returns the visual column the byte at `pos` occupies on
-// its line. Tabs expand to stops and other text uses terminal display columns.
-// The rule uses this to seed the printer's StartingColumn so fit
-// measurement charges the prefix against the column budget.
-func leadingColumn(src string, pos int, tabWidth int) int {
-  if pos <= 0 {
-    return 0
-  }
-  if tabWidth <= 0 {
-    tabWidth = 2
-  }
-  lineStart := lineStartOffset(src, pos)
-  return displayWidthFromColumn(src[lineStart:pos], tabWidth, 0)
 }
 
 // lineLeadingIndent returns the visual column of the first non-blank
@@ -461,11 +391,12 @@ func leadingColumn(src string, pos int, tabWidth int) int {
 // so the forward walk is bounded by that invariant in practice). The
 // `i < pos` cap below makes the bound explicit, which keeps the
 // helper safe against future callers that forget the precondition.
-func lineLeadingIndent(src string, pos int, tabWidth int) int {
+func lineLeadingIndent(file *shimast.SourceFile, pos int, tabWidth int) int {
   if tabWidth <= 0 {
     tabWidth = 2
   }
-  lineStart := lineStartOffset(src, pos)
+  src := file.Text()
+  lineStart := lineStartOffset(file, pos)
   col := 0
   for i := lineStart; i < len(src) && i < pos; i++ {
     c := src[i]
@@ -495,24 +426,7 @@ func sliceContainsNewline(src string, start, end int) bool {
   if end <= start {
     return false
   }
-  return strings.ContainsAny(src[start:end], "\r\n\u2028\u2029")
-}
-
-// lineStartOffset returns the byte offset of the start of the line
-// containing `pos`, which is a compiler position on a UTF-8 boundary. Used by
-// source-layout rules as well as both column helpers above.
-func lineStartOffset(src string, pos int) int {
-  if pos <= 0 {
-    return 0
-  }
-  if pos > len(src) {
-    pos = len(src)
-  }
-  if offset := strings.LastIndexAny(src[:pos], "\r\n\u2028\u2029"); offset >= 0 {
-    _, size := utf8.DecodeRuneInString(src[offset:])
-    return offset + size
-  }
-  return 0
+  return hasLineBreak(src[start:end])
 }
 
 // ternaryArmIndentBonus returns 2 when the line containing `pos` begins,
@@ -523,8 +437,9 @@ func lineStartOffset(src string, pos int) int {
 // only a ternary arm opens a reflow target's line with `? ` / `: `; the
 // two-byte prefix is a heuristic, and a rare false positive only shifts
 // a broken continuation by two columns, it never corrupts bytes.
-func ternaryArmIndentBonus(src string, pos int) int {
-  i := lineStartOffset(src, pos)
+func ternaryArmIndentBonus(file *shimast.SourceFile, pos int) int {
+  src := file.Text()
+  i := lineStartOffset(file, pos)
   for i < len(src) && (src[i] == ' ' || src[i] == '\t') {
     i++
   }
@@ -712,12 +627,12 @@ func isReflowKind(k shimast.Kind) bool {
 // a fresh separator that has no slot for trivia between them.
 //
 // The scan is byte-level for simplicity: a TS scanner would also work
-// but costs more. `inChild` masks comment-shaped bytes that live
-// inside complete child token ranges (string and template literals
-// are children, so `"//"` inside them never reaches the comment
-// check). The residual conservative case is comment-shaped bytes
-// inside an inter-child gap that the TS grammar would never tokenize
-// as a comment, effectively nil for valid TypeScript source.
+// but costs more. Only the gaps between the children are read, so
+// comment-shaped bytes inside a child (a string or a template literal)
+// never reach the comment check, and nested nodes do not have the same
+// bytes read once per level. The residual conservative case is
+// comment-shaped bytes inside an inter-child gap that the TS grammar would
+// never tokenize as a comment, effectively nil for valid TypeScript source.
 //
 // `format/sort-imports` chose the opposite path on a similar shape:
 // it actively preserves inter-specifier comments by walking the
@@ -729,55 +644,41 @@ func hasNonChildComments(node *shimast.Node, src string, start, end int) bool {
   if node == nil {
     return false
   }
-  type span struct{ pos, end int }
-  var children []span
-  node.ForEachChild(func(child *shimast.Node) bool {
-    if child == nil {
-      return false
-    }
-    // child.Pos() points at the start of leading trivia, which
-    // can include comments belonging to the sibling boundary.
-    // Trim past trivia so the inChild check only covers the
-    // child's actual token bytes, comments between siblings
-    // then surface to the scanner below.
-    children = append(children, span{shimscanner.SkipTrivia(src, child.Pos()), child.End()})
+  gaps := commentGaps{src: src, cursor: start}
+  return node.ForEachChild(gaps.commentBefore) || gapHasComment(src, gaps.cursor, end)
+}
+
+// commentGaps looks for comments between nodes that arrive in source order.
+type commentGaps struct {
+  src string
+  // cursor is where the gap in front of the next node begins.
+  cursor int
+}
+
+// commentBefore reports whether a comment stands in front of node, and moves on
+// to the gap behind it. A node begins with its trivia, so the gap reaches to its
+// first token.
+func (g *commentGaps) commentBefore(node *shimast.Node) bool {
+  if node == nil || isJSDocGraft(node) {
     return false
+  }
+  found := gapHasComment(g.src, g.cursor, shimscanner.SkipTrivia(g.src, node.Pos()))
+  g.cursor = max(g.cursor, node.End())
+  return found
+}
+
+// commentAround is commentBefore for every token of node, for a caller that
+// takes node apart. The text of a string or a template is no comment.
+func (g *commentGaps) commentAround(node *shimast.Node) bool {
+  if node == nil || isJSDocGraft(node) {
+    return false
+  }
+  whole := true
+  found := node.ForEachChild(func(child *shimast.Node) bool {
+    whole = false
+    return g.commentAround(child)
   })
-  // inChild reports whether offset `i` lies inside any child's [pos, end)
-  // token range. The children are appended in source order (ForEachChild
-  // walks the AST in source order) with non-overlapping ranges, so a binary
-  // search for the last child whose `pos <= i` answers the query in O(log n)
-  // instead of the former O(n) per-byte linear scan. The boolean returned is
-  // identical to the linear scan for every offset; this is a pure speedup of
-  // the predicate, it changes no formatting output.
-  inChild := func(i int) bool {
-    lo, hi := 0, len(children)
-    for lo < hi {
-      mid := (lo + hi) / 2
-      if children[mid].pos <= i {
-        lo = mid + 1
-      } else {
-        hi = mid
-      }
-    }
-    // lo is the count of children with pos <= i; the candidate is the one
-    // just before it. A non-overlapping, source-ordered child list means at
-    // most this single candidate can contain `i`.
-    if lo == 0 {
-      return false
-    }
-    c := children[lo-1]
-    return i >= c.pos && i < c.end
-  }
-  for i := start; i < end-1 && i < len(src)-1; i++ {
-    if inChild(i) {
-      continue
-    }
-    if src[i] == '/' && (src[i+1] == '/' || src[i+1] == '*') {
-      return true
-    }
-  }
-  return false
+  return found || whole && g.commentBefore(node)
 }
 
 // isSingleSpecifierNamedClause reports whether `node` is a named import/export

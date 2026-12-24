@@ -11,7 +11,6 @@ import {
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies a declaration whose directory holds the project is still observed.
@@ -100,7 +99,7 @@ async function verifyWorkspaceManifests(): Promise<void> {
     const unrelated = path.join(harness.workspace, "watch.log");
     fs.writeFileSync(unrelated, "noise\n", "utf8");
     harness.deliver(unrelated, "change");
-    await harness.settle();
+    await harness.topology.whenIdle();
     assert.deepEqual(
       harness.changes,
       [],
@@ -131,10 +130,10 @@ async function verifyMissingBranchPromotion(): Promise<void> {
 
     fs.mkdirSync(path.dirname(input), { recursive: true });
     harness.deliver(branch, "rename");
-    await waitFor(
-      () => harness.roots().includes(branch),
+    await harness.topology.whenIdle();
+    assert.ok(
+      harness.roots().includes(branch),
       "the appeared branch takes its own recursive root",
-      harness.deadline(),
     );
     assertNoRecursiveAncestor(harness);
     assert.equal(
@@ -221,7 +220,6 @@ interface Harness {
   unavailable: string[][];
   watchers: IRecordedWatcher[];
   workspace: string;
-  deadline(observed?: () => unknown): { check: () => void };
   deliver(entry: string, event: "change" | "rename"): void;
   expect(
     entry: string,
@@ -229,7 +227,6 @@ interface Harness {
     kind: WatchInputChange["kind"],
   ): Promise<void>;
   roots(): string[];
-  settle(): Promise<void>;
   shallow(location: string): boolean;
 }
 
@@ -281,21 +278,6 @@ function createHarness(): Harness {
     fs.readdirSync,
     () => [source],
   );
-  const deadline = (observed?: () => unknown): { check: () => void } => {
-    const limit = Date.now() + 10_000;
-    return {
-      check: () => {
-        if (Date.now() > limit)
-          throw new Error(
-            `timed out${
-              observed === undefined
-                ? ""
-                : ` with ${JSON.stringify(observed())}`
-            }`,
-          );
-      },
-    };
-  };
   const deliver = (entry: string, event: "change" | "rename"): void =>
     deliverWatchEvent(observed.watchers, entry, event);
   return {
@@ -306,29 +288,26 @@ function createHarness(): Harness {
     unavailable,
     watchers: observed.watchers,
     workspace,
-    deadline,
     deliver,
     expect: async (entry, event, kind) => {
       deliver(entry, event);
-      await waitFor(
-        () =>
-          changes.some(
-            (change) =>
-              change.kind === kind &&
-              change.path !== undefined &&
-              path.resolve(change.path) === entry,
-          ),
-        `${kind} change for ${entry}`,
-        deadline(() => ({
+      await topology.whenIdle();
+      assert.ok(
+        changes.some(
+          (change) =>
+            change.kind === kind &&
+            change.path !== undefined &&
+            path.resolve(change.path) === entry,
+        ),
+        `${kind} change for ${entry}: ${JSON.stringify({
           changes,
           errors: errors.map(String),
           unavailable,
-        })),
+        })}`,
       );
       changes.length = 0;
     },
     roots: () => roots,
-    settle: () => new Promise((resolve) => setTimeout(resolve, 100)),
     shallow: (location) =>
       observed.watchers.some(
         (watcher) =>

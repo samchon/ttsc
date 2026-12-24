@@ -12,18 +12,17 @@ import (
 //
 //  1. Check overlapping populations of one, ten and one hundred documents.
 //  2. Check reference-only documents and a reference expanding the claim glob.
-//  3. Require clean graphs, one raw read per address and one traversal for an
-//     unchanged file selection; expanded selections may need another traversal.
+//  3. Require clean graphs, one raw read per address and one listing of each
+//     population directory, also when the reference expands the selection.
 //
-// @evidence contracts/testing.md#behavioral-verification The actual graphRule.Check reads fixture documents through ProjectContext.Inputs. Exact per-file read and walk counts expose repeated preparation, while zero diagnostics and selected inventory units require real parsing and graph evaluation.
-// @evidence contracts/testing.md#independent-expectations Authored self-citations and a claim citing every reference define complete coverage independently of the loader. One consumption per addressed file and one discovery for an identical file selection follow the Check-local snapshot contract, without elapsed-time expectations.
+// @evidence contracts/testing.md#behavioral-verification The actual graphRule.Check reads fixture documents through ProjectContext.Inputs. Exact per-file read and per-directory listing counts expose repeated preparation, while zero diagnostics and selected inventory units require real parsing and graph evaluation.
+// @evidence contracts/testing.md#independent-expectations Authored self-citations and a claim citing every reference define complete coverage independently of the loader. One consumption per addressed file and one listing per directory follow the Check-local snapshot contract, without elapsed-time expectations.
 // @evidence contracts/testing.md#distinguishing-cases Singleton, ten and hundred-document overlap contrast with reference-only documents and a new reference glob that expands discovery. An unrelated directory is excluded and must supply no document read.
-// @evidence contracts/testing.md#execution-ownership This named Go unit owns all subtests and uses native temporary files with direct graphRule.Check calls in the same process. No consumer install, native producer build, compiler subprocess or external artifact bridge is started.
+// @evidence contracts/testing.md#execution-ownership This named Go unit owns all subtests and uses files in memory with direct graphRule.Check calls in the same process. No consumer install, native producer build, compiler subprocess or external artifact bridge is started.
 func TestMarkdownCaptureReusesAnalysisWithinOneCheck(t *testing.T) {
   for _, count := range []int{1, 10, 100} {
     for _, mode := range []string{"overlap", "reference-only", "expanded"} {
       t.Run(fmt.Sprintf("%s/%d", mode, count), func(t *testing.T) {
-        root := linkedPopulationWorkspace(t)
         files := map[string]string{"unrelated/ignored.md": "## Not selected {#ignored}\n"}
         var citations strings.Builder
         for i := 0; i < count; i++ {
@@ -39,17 +38,12 @@ func TestMarkdownCaptureReusesAnalysisWithinOneCheck(t *testing.T) {
           claim = "docs/0.md"
           files[claim] = "## Entry {#entry}\n" + citations.String()
         }
-        writeMarkdownCaptureFiles(t, root, files)
+        root, reader := newMarkdownCapture(files)
         options := fmt.Sprintf(`{"claims":[{"type":"markdown","files":[%q],"symbol":"h2","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`, claim)
-        reader := &markdownCaptureReader{}
         reporter := runMarkdownCaptureGraph(t, root, options, reader)
         assertNoProblems(t, reporter.messages)
-        expectedWalks := 1
-        if mode != "overlap" {
-          expectedWalks = 2
-        }
-        if len(reader.walks) != expectedWalks {
-          t.Fatalf("walks=%d want %d", len(reader.walks), expectedWalks)
+        if reader.listings[root] != 1 || reader.listings[filepath.Join(root, "docs")] != 1 {
+          t.Fatalf("listings=%v want one of each population directory", reader.listings)
         }
         for i := 0; i < count; i++ {
           path := filepath.Join(root, "docs", fmt.Sprintf("%d.md", i))

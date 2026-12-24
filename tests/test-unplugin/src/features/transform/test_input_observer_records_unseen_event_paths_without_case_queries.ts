@@ -6,6 +6,7 @@ import path from "node:path";
 import { createInputObserver } from "../../../../../packages/unplugin/src/core/observer/createInputObserver";
 import { captureWatchInputBaseline } from "../../../../../packages/unplugin/src/core/transform/watch/captureWatchInputBaseline";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { observerWaves } from "../../internal/observerWaves";
 
 /**
  * Verifies event intake records uncertain names without native case queries.
@@ -22,6 +23,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Register stale recorded bytes after an event, then reanchor to polling and
  *    dispose; require race replay, current polling and inert retired
  *    callbacks.
+ * 4. Report more names than the history keeps, and require the proof of an input
+ *    whose own event is no longer in it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual createInputObserver with supported watch, poll and case-provider seams over real files. Counts queries within synchronous event callbacks and asserts actual owner reports after unchanged, changed, missing, raced and polled conditions.
  * @evidence contracts/testing.md#independent-expectations No native namespace query is needed to retain notification candidates. Literal file contents and their independently hashed recorded bytes define changed conditions; literal owner arrays require unchanged siblings to stay quiet. No elapsed performance threshold or observer key implementation supplies the oracle.
@@ -29,8 +32,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This discoverable authored-source unit owns four independent observer lifetimes and real temporary files. Injected watch/poll callbacks start no native watcher, compiler, host or native build. Finally disposal cancels pending waves; TestProject owns fixture cleanup.
  */
 export async function test_input_observer_records_unseen_event_paths_without_case_queries(): Promise<void> {
-  for (const sensitive of [true, false]) {
-    for (const eventType of ["change", "rename"]) {
+  // Each scene owns its files and observer, so their waits overlap.
+  const scenes = [true, false].flatMap((sensitive) =>
+    ["change", "rename"].map((eventType) => ({ eventType, sensitive })),
+  );
+  await Promise.all(
+    scenes.map(async ({ eventType, sensitive }) => {
       const root = TestProject.createProject({
         "source/Input.ts": "before",
         "stable.ts": "stable",
@@ -74,7 +81,7 @@ export async function test_input_observer_records_unseen_event_paths_without_cas
         assert.equal(queries, before, "intake must not query case policy");
       };
       const settled = async (): Promise<string[][]> => {
-        await new Promise((resolve) => setTimeout(resolve, 30));
+        await observerWaves();
         return reports.splice(0);
       };
       try {
@@ -149,6 +156,73 @@ export async function test_input_observer_records_unseen_event_paths_without_cas
       } finally {
         await observer.dispose();
       }
-    }
+    }),
+  );
+  await assertLostHistoryIsProven();
+}
+
+/**
+ * The history of names is bounded. A registration whose token is older than
+ * what is left of it cannot know what it missed, so its inputs are proven.
+ */
+async function assertLostHistoryIsProven(): Promise<void> {
+  const root = fs.realpathSync.native(
+    TestProject.createProject({ "main.ts": "main" }),
+  );
+  const external = fs.realpathSync.native(
+    TestProject.createProject({
+      "known.d.ts": "known",
+      "named.d.ts": "recorded",
+      "silent.d.ts": "recorded",
+    }),
+  );
+  const reports: string[][] = [];
+  const emits = new Map<string, (event: string, file: string | null) => void>();
+  const observer = createInputObserver(
+    ({ reload }) => reports.push([...reload]),
+    {
+      caseSensitive: () => true,
+      historyLimit: 32,
+      poll: () => ({ close: () => undefined }),
+      watch: (directory, listener) => {
+        emits.set(path.resolve(directory), listener);
+        return { close: () => undefined };
+      },
+    },
+  );
+  const recorded = (name: string) => {
+    const file = path.join(external, name);
+    const baseline = captureWatchInputBaseline(file);
+    assert.ok(baseline);
+    return {
+      file,
+      evidence: {
+        identity: baseline.identity,
+        missing: false,
+        state: { codec: "host" as const, hash: baseline.hostHash },
+      },
+    };
+  };
+  try {
+    observer.open(root, false);
+    observer.replace(path.join(root, "known"), [recorded("known.d.ts")]);
+    assert.ok(emits.has(path.resolve(external)), "the inputs share one scope");
+    const startedAt = observer.begin();
+    const [silent, named] = ["silent.d.ts", "named.d.ts"].map(recorded);
+    for (const { file } of [silent!, named!]) fs.writeFileSync(file, "moved");
+
+    // Nothing was reported, so nothing is read for a registration.
+    observer.replace(path.join(root, "silent"), [silent!], false, startedAt);
+    assert.deepEqual(reports, []);
+
+    // The project's scope names the other input, and then many paths.
+    const emit = emits.get(path.resolve(root))!;
+    emit("change", named!.file);
+    for (let index = 0; index < 32; ++index)
+      emit("change", path.join(root, `d${index}`, "unrelated.tmp"));
+    observer.replace(path.join(root, "named"), [named!], false, startedAt);
+    assert.deepEqual(reports, [[path.resolve(root, "named")]]);
+  } finally {
+    await observer.dispose();
   }
 }

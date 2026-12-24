@@ -8,9 +8,9 @@ import { TsgoArguments } from "../../compiler/internal/build/TsgoArguments";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { readEffectiveCompilerOptions } from "../../compiler/internal/readEffectiveCompilerOptions";
 import { resolveTsgo } from "../../compiler/internal/resolveTsgo";
-import { SidecarEnvironment } from "../../compiler/internal/sharedHost/SidecarEnvironment";
 import { readCompilerOptionValues } from "../../flags/readCompilerOptionValues";
 import { hasProjectPluginEntries } from "../../plugin/internal/load/hasProjectPluginEntries";
+import { isPathWithin } from "../../plugin/internal/source/isPathWithin";
 import type { TtscCommonOptions } from "../../structures/internal/TtscCommonOptions";
 import { TypeScriptSyncApi } from "./TypeScriptSyncApi";
 import { compilerArgsAsConfigOptions } from "./compilerArgsAsConfigOptions";
@@ -112,25 +112,18 @@ export function buildSingleRootInMemory(props: {
   )
     return undefined;
   // Checked first: a 7.0 project, the common case, then costs one package
-  // resolution before the command-line build. The package is resolved past any
-  // selected binary, so the selection can be compared with it.
-  const packageEnv = SidecarEnvironment.merge(process.env);
-  SidecarEnvironment.write(packageEnv, "TTSC_TSGO_BINARY", undefined);
+  // resolution before the command-line build.
   let compiler: ReturnType<typeof resolveTsgo>;
   try {
     compiler = resolveTsgo({
       cwd: path.dirname(props.tsconfig),
-      env: packageEnv,
+      binary: options.binary,
     });
   } catch {
     // The command-line build reports a missing compiler in its own words.
     return undefined;
   }
-  // ttsx hands its runtime the compiler it resolved as `TTSC_TSGO_BINARY`, so
-  // only a selection naming another binary is a custom compiler.
-  const selected =
-    options.binary ?? SidecarEnvironment.read(process.env, "TTSC_TSGO_BINARY");
-  if (selected && !sameFile(selected, compiler.binary)) return undefined;
+  if (compiler.packageJson === "") return undefined;
   const api = TypeScriptSyncApi.load(compiler.packageJson);
   if (api === undefined) return undefined;
   const project = readProjectConfig({
@@ -254,13 +247,7 @@ export function buildSingleRootInMemory(props: {
     fs.mkdirSync(emitDir, { recursive: true });
     for (const [fileName, file] of emitted.outputFiles) {
       const output = path.resolve(fileName);
-      const relative = path.relative(emitDir, output);
-      if (
-        relative === "" ||
-        relative.startsWith("..") ||
-        path.isAbsolute(relative)
-      )
-        continue;
+      if (output === emitDir || !isPathWithin(output, emitDir)) continue;
       fs.mkdirSync(path.dirname(output), { recursive: true });
       fs.writeFileSync(output, file.text);
       if (!/\.(?:js|jsx|mjs|cjs)$/i.test(output)) continue;

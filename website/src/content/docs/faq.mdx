@@ -108,6 +108,10 @@ Yes. Each package has its own `tsconfig.json` and its own `lint.config.ts`. `tts
 
 For VS Code, add packages as workspace folders when each package should keep its own `ttsc`, `typescript`, and plugin config. Save files before relying on plugin diagnostics, lint fixes, or format edits.
 
+## Does it work with Yarn Plug'n'Play?
+
+No. TypeScript 7.1 looks packages up in `node_modules` and does not read `.pnp.cjs`, so its compiler cannot find the dependencies of a Plug'n'Play project. Set `nodeLinker: node-modules` in `.yarnrc.yml`.
+
 ## Source maps and declaration maps?
 
 Standard `compilerOptions`. Set `sourceMap: true` and `declarationMap: true` in `tsconfig.json`. `ttsc` honors them the same way `tsc` does.

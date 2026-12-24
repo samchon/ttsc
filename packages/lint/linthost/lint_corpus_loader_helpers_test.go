@@ -6,8 +6,8 @@
 // audited `@ttsc-corpus-skip(<constraint>)` entry whose rule is proven by a
 // named Go harness, or an `@ttsc-corpus-companion` file consumed by one entry's
 // `src/` tree. The loader enforces that classification so an annotation typo cannot
-// silently remove coverage, and it materializes each positive entry as a
-// disposable project for TestLintFixtureCorpus.
+// silently remove coverage, and it makes each positive entry a project of its
+// own for TestLintFixtureCorpus.
 //
 // `go test` runs with the linthost package directory as its working directory,
 // so the corpus is reached through the sibling `../test/testdata/corpus`
@@ -494,34 +494,19 @@ func corpusProjectPath(relativeFile, target string) (string, error) {
 // case that owns relativeFile. A companion keeps its case-root-relative path,
 // and only the case's own project-level `src/` subtree is consumed so a nested
 // grouped case keeps its companions to itself.
-func corpusCollectCompanions(root, relativeFile string) (map[string]string, error) {
+func corpusCollectCompanions(files []corpusFile, relativeFile string) map[string]string {
   directory := path.Dir(relativeFile)
   companions := map[string]string{}
   if directory == "." {
-    return companions, nil
+    return companions
   }
-  caseRoot := filepath.Join(root, filepath.FromSlash(directory))
-  names, err := corpusWalk(caseRoot)
-  if err != nil {
-    return nil, err
-  }
-  for _, name := range names {
-    if !strings.HasPrefix(name, "src/") || corpusTypeScriptSuffixOf(name) == "" {
-      continue
-    }
-    data, err := os.ReadFile(filepath.Join(caseRoot, filepath.FromSlash(name)))
-    if err != nil {
-      return nil, err
-    }
-    companion, err := corpusParseCompanion(directory+"/"+name, string(data))
-    if err != nil {
-      return nil, err
-    }
-    if companion {
-      companions[name] = string(data)
+  for _, file := range files {
+    name, inside := strings.CutPrefix(file.RelativeFile, directory+"/")
+    if inside && file.Companion && strings.HasPrefix(name, "src/") {
+      companions[name] = file.Source
     }
   }
-  return companions, nil
+  return companions
 }
 
 // loadLintCorpus classifies the whole corpus under root and returns every
@@ -557,17 +542,13 @@ func loadLintCorpus(root string) ([]corpusEntry, error) {
     if err != nil {
       return nil, err
     }
-    companions, err := corpusCollectCompanions(root, file.RelativeFile)
-    if err != nil {
-      return nil, err
-    }
     entries = append(entries, corpusEntry{
       RelativeFile: file.RelativeFile,
       Source:       file.Source,
       SourcePath:   sourcePath,
       Rules:        rules,
       Expected:     file.Expected,
-      Companions:   companions,
+      Companions:   corpusCollectCompanions(files, file.RelativeFile),
       Renamed:      len(corpusMatchLines(corpusFilenameDirective, file.Source)) != 0,
       Options:      options,
     })
@@ -575,63 +556,82 @@ func loadLintCorpus(root string) ([]corpusEntry, error) {
   return entries, nil
 }
 
-// materializeCorpusProject writes the entry as a project at root: its source,
-// its companions, the lint.config.json carrying its rules and a tsconfig whose
-// JSX mode follows the TSX sources included under src/.
-func materializeCorpusProject(root string, entry corpusEntry) error {
+// corpusProjectFiles returns the texts of the entry's project by their
+// slash-separated path: its source, its companions, the lint.config.json
+// carrying its rules and a tsconfig whose JSX mode follows the TSX sources. The
+// tsconfig includes src/, or names each source for a project that is never on
+// the disk and so has no directory to list.
+func corpusProjectFiles(entry corpusEntry, named bool) (map[string]string, error) {
   main, err := corpusProjectPath(entry.RelativeFile, entry.SourcePath)
   if err != nil {
-    return err
+    return nil, err
   }
-  sources := map[string]string{main: entry.Source}
+  files := map[string]string{main: entry.Source}
   keys := map[string]string{strings.ToLower(main): main}
   for name, source := range entry.Companions {
     target, err := corpusProjectPath(entry.RelativeFile, name)
     if err != nil {
-      return err
+      return nil, err
     }
     if previous, collides := keys[strings.ToLower(target)]; collides {
-      return fmt.Errorf("%s: fixture source paths collide after portable normalization: %s and %s", entry.RelativeFile, previous, name)
+      return nil, fmt.Errorf("%s: fixture source paths collide after portable normalization: %s and %s", entry.RelativeFile, previous, name)
     }
     keys[strings.ToLower(target)] = target
-    sources[target] = source
+    files[target] = source
   }
   usesTSX := false
-  for target, source := range sources {
-    location := filepath.Join(root, filepath.FromSlash(target))
-    if err := os.MkdirAll(filepath.Dir(location), 0o755); err != nil {
-      return err
-    }
-    if err := os.WriteFile(location, []byte(source), 0o644); err != nil {
-      return err
-    }
-    if corpusTypeScriptSuffixOf(target) == ".tsx" {
-      usesTSX = true
-    }
+  names := []string{}
+  for target := range files {
+    names = append(names, target)
+    usesTSX = usesTSX || corpusTypeScriptSuffixOf(target) == ".tsx"
   }
+  sort.Strings(names)
   compilerOptions := map[string]any{
-    "target":  "ES2022",
-    "module":  "commonjs",
-    "strict":  true,
-    "noEmit":  true,
-    "rootDir": "src",
-    "plugins": []any{map[string]any{"transform": "@ttsc/lint"}},
+    "checkers":            1,
+    "skipDefaultLibCheck": true,
+    "target":              "ES2022",
+    "module":              "commonjs",
+    "strict":              true,
+    "noEmit":              true,
+    "rootDir":             "src",
+    "plugins":             []any{map[string]any{"transform": "@ttsc/lint"}},
   }
   if usesTSX {
     compilerOptions["jsx"] = "react-jsx"
   }
-  tsconfig, err := json.MarshalIndent(map[string]any{"compilerOptions": compilerOptions, "include": []string{"src"}}, "", "  ")
+  project := map[string]any{"compilerOptions": compilerOptions, "include": []string{"src"}}
+  if named {
+    delete(project, "include")
+    project["files"] = names
+  }
+  tsconfig, err := json.MarshalIndent(project, "", "  ")
   if err != nil {
-    return err
+    return nil, err
   }
   config, err := json.MarshalIndent(map[string]any{"rules": entry.Rules}, "", "  ")
   if err != nil {
+    return nil, err
+  }
+  files["tsconfig.json"], files["lint.config.json"] = string(tsconfig), string(config)
+  return files, nil
+}
+
+// materializeCorpusProject writes the entry's project below root.
+func materializeCorpusProject(root string, entry corpusEntry) error {
+  files, err := corpusProjectFiles(entry, false)
+  if err != nil {
     return err
   }
-  if err := os.WriteFile(filepath.Join(root, "tsconfig.json"), tsconfig, 0o644); err != nil {
-    return err
+  for name, text := range files {
+    location := filepath.Join(root, filepath.FromSlash(name))
+    if err := os.MkdirAll(filepath.Dir(location), 0o755); err != nil {
+      return err
+    }
+    if err := os.WriteFile(location, []byte(text), 0o644); err != nil {
+      return err
+    }
   }
-  return os.WriteFile(filepath.Join(root, "lint.config.json"), config, 0o644)
+  return nil
 }
 
 // corpusDiagnostic is one rendered `file:line:col - category TSnnnn: [rule]`

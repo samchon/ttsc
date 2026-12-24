@@ -12,8 +12,6 @@ import {
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
-const WATCH_EVENT_DEADLINE_MS = 30_000;
-
 /**
  * Verifies reload declarations retain the cold lane across input lifecycles.
  *
@@ -28,7 +26,7 @@ const WATCH_EVENT_DEADLINE_MS = 30_000;
  * @evidence contracts/testing.md#behavioral-verification Actual WatchTopology callback classification gives reload declarations the cold lane. 1. Create, edit, delete and restore one initially missing file by renaming to its absent destination. 2. Create and rename entries in a resolution directory. 3. Require cold config events for both reload declarations. 4. Keep an ordinary file warm and call the raw classifier for named and unnamed inputs; surrounding admission is not performed by that classifier.
  * @evidence contracts/testing.md#independent-expectations Authored reload and warm declarations and the authored lifecycle steps establish which events must surface as cold config events and which stay warm project events; literal event-kind assertions enforce that split, with the ordinary document as the warm contrast. No quiet negative twin is claimed.
  * @evidence contracts/testing.md#distinguishing-cases Create/edit/delete/rename restoration are distinct lifecycle inputs; resolution-directory creation and entry rename stay cold while a document edit stays warm. Direct classifier controls distinguish named reloads and immediate-directory deltas from warm deltas. They do not claim unchanged bytes bypass topology admission or that a producer reloads.
- * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and reload planning run with recorded subscriptions; the compiler-list provider answers the positional source's project with its one member, so no native reader runs. All original cold/warm lifecycle assertions, timeouts and cleanup remain; no compiler or native observer executes.
+ * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and reload planning run with recorded subscriptions; the compiler-list provider answers the positional source's project with its one member, so no native reader runs. All original cold/warm lifecycle assertions and cleanup remain; no compiler or native observer executes.
  */
 export const test_watch_topology_treats_reload_project_inputs_as_cold_transitions =
   async (): Promise<void> => {
@@ -57,7 +55,7 @@ export const test_watch_topology_treats_reload_project_inputs_as_cold_transition
       changed: string,
       mutate: () => void,
     ): Promise<void> =>
-      expectNextKind(changes, kind, () => {
+      expectNextKind(topology, changes, kind, () => {
         mutate();
         deliverWatchEvent(observed.watchers, changed, "rename");
       });
@@ -89,7 +87,7 @@ export const test_watch_topology_treats_reload_project_inputs_as_cold_transition
         reloadDirectories: [reloadDirectory],
         reloadFiles: [reloadFile],
       });
-      await delay();
+      await topology.whenIdle();
 
       fs.mkdirSync(path.dirname(reloadFile), { recursive: true });
       await expect("config", reloadFile, () =>
@@ -102,7 +100,7 @@ export const test_watch_topology_treats_reload_project_inputs_as_cold_transition
 
       const replacement = path.join(root, "config", "lint.config.next.json");
       fs.writeFileSync(replacement, '{"rules":{"eqeqeq":"error"}}\n', "utf8");
-      await delay();
+      await topology.whenIdle();
       await expect("config", reloadFile, () =>
         fs.renameSync(replacement, reloadFile),
       );
@@ -185,22 +183,17 @@ export const test_watch_topology_treats_reload_project_inputs_as_cold_transition
   };
 
 async function expectNextKind(
+  topology: WatchTopology,
   changes: readonly WatchInputChange[],
   kind: WatchInputChange["kind"],
   mutate: () => void,
 ): Promise<void> {
   const previous = changes.filter((change) => change.kind === kind).length;
   mutate();
-  const deadline = Date.now() + WATCH_EVENT_DEADLINE_MS;
-  while (changes.filter((change) => change.kind === kind).length === previous) {
-    if (Date.now() >= deadline) {
-      assert.fail(`expected ${kind}: ${JSON.stringify(changes)}`);
-    }
-    await delay(25);
-  }
-  await delay();
-}
-
-function delay(milliseconds = 250): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
+  await topology.whenIdle();
+  assert.notEqual(
+    changes.filter((change) => change.kind === kind).length,
+    previous,
+    `expected ${kind}: ${JSON.stringify(changes)}`,
+  );
 }

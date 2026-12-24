@@ -3,12 +3,12 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { setTimeout } from "node:timers/promises";
 
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { RuntimeInputProof } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputProof";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a completed runtime emit is rebuilt only for a changed selected
@@ -47,7 +47,6 @@ export async function test_runtimebuildcache_replays_only_changed_source_bytes()
     writeSource(original);
 
     let builds = 0;
-    let captures = 0;
     let sequence = 0;
     const request = async () => {
       // A real record can only be reused after the filesystem proves that the
@@ -59,24 +58,19 @@ export async function test_runtimebuildcache_replays_only_changed_source_bytes()
         });
         return observed === undefined ? [] : [observed];
       });
-      const open = () =>
-        PluginContentIdentities.open({
-          projectRoot: root,
-          cacheDir: contentStore,
-          env: process.env,
-        });
-      let store = open();
-      const deadline = performance.now() + 2_000;
-      const separable = () =>
+      nextFilesystemTick(path.dirname(root));
+      const store = PluginContentIdentities.open({
+        projectRoot: root,
+        cacheDir: contentStore,
+        env: process.env,
+      });
+      assert.ok(
         store !== undefined &&
-        stats.every((entry) =>
-          PluginContentIdentities.separable(store!.references, entry, true),
-        );
-      while (!separable() && performance.now() < deadline) {
-        await setTimeout(10);
-        store = open();
-      }
-      assert.ok(separable(), "the content store needs a later filesystem tick");
+          stats.every((entry) =>
+            PluginContentIdentities.separable(store.references, entry, true),
+          ),
+        "the content store needs a later filesystem tick",
+      );
 
       const emitDir = path.join(root, `run-${++sequence}`);
       const output = path.join(emitDir, "main.js");
@@ -86,10 +80,6 @@ export async function test_runtimebuildcache_replays_only_changed_source_bytes()
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
-        capture: () => {
-          ++captures;
-          return undefined;
-        },
         identity: () => "selected-main",
         admit: () => true,
         replay: (recorded, excluded, first) => {
@@ -145,7 +135,6 @@ export async function test_runtimebuildcache_replays_only_changed_source_bytes()
           };
         },
       });
-      assert.equal(captures, 0, "a replayable identity needs no snapshot");
       const bytes = fs.existsSync(output)
         ? fs.readFileSync(output, "utf8")
         : undefined;

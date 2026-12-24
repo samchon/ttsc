@@ -1,10 +1,9 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+import { resolvePluginCacheRoot } from "../../../../../packages/ttsc/src/plugin/internal/source/resolvePluginCacheRoot";
 import { TestProject } from "../../../../utils/src/TestProject";
-import {
-  assert,
-  fs,
-  path,
-  resolvePluginCacheRoot,
-} from "../../internal/source-build-unit";
 
 /**
  * Verifies resolvePluginCacheRoot prunes stale cache entries.

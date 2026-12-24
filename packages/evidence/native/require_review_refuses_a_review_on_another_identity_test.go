@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule places the citation on ISale and a same-target review on IOther; ISale must remain unreviewed.
  * @evidence contracts/testing.md#independent-expectations A module-wide target match is insufficient: unrelated exported identities cannot answer each other's review.
  * @evidence contracts/testing.md#distinguishing-cases Two interfaces in the same file isolate semantic identity from target and file equality; this entry asserts presence of unreviewed, not the complete finding set.
- * @evidence contracts/testing.md#execution-ownership TestRequireReviewRefusesAReviewOnAnotherIdentity is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestRequireReviewRefusesAReviewOnAnotherIdentity is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestRequireReviewRefusesAReviewOnAnotherIdentity(t *testing.T) {
   assertProblemContains(t, runIndexRule(t, map[string]string{

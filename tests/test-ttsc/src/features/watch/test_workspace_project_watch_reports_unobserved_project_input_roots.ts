@@ -68,7 +68,10 @@ export async function test_workspace_project_watch_reports_unobserved_project_in
       createTopology: (_options, callbacks) => {
         topologies.push(callbacks);
         return {
+          beginBuild: () => 0,
           close: async () => {},
+          endBuild: () => {},
+          followUnresolvedImports: async () => {},
           membershipRevision: 0,
           refresh: async () => {},
           setExtraInputs: async () => {},

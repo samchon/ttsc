@@ -18,7 +18,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates an unrevised citation with requireReview omitted and requires a clean graph.
  * @evidence contracts/testing.md#independent-expectations Review enforcement is opt-in, so existing references demand no review by default.
  * @evidence contracts/testing.md#distinguishing-cases The otherwise satisfied Pricing graph challenges unconditional review enforcement; explicit false is covered by RequireReviewDecodesLikeItsSiblings.
- * @evidence contracts/testing.md#execution-ownership TestReferenceWithoutRequireReviewDemandsNothing is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestReferenceWithoutRequireReviewDemandsNothing is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestReferenceWithoutRequireReviewDemandsNothing(t *testing.T) {
   assertNoProblems(t, runIndexRule(t, map[string]string{

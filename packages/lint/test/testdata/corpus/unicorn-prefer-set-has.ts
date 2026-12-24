@@ -1,3 +1,4 @@
-const x = 2;
 // expect: unicorn/prefer-set-has error
-const found = [1, 2, 3].includes(x);
+const allowed = [1, 2, 3];
+const isAllowed = (x: number) => allowed.includes(x);
+void isAllowed;

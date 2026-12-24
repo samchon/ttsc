@@ -24,7 +24,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification Real Programs run CheckLinkedPlugins and ApplyLinkedPlugins; a CheckProgram that rewrote the AST leaves no debugger statement in the printed source, and one that diverged from ApplyProgram's config failure returns a different error.
 // @evidence contracts/testing.md#independent-expectations The authored fixture text fixes what an unmutated print contains, and ApplyLinkedPlugins of an equivalent fresh Program is the oracle for the failure.
-// @evidence contracts/testing.md#distinguishing-cases Owns the success and config-failure outcomes of CheckProgram; TestCommandRunsCheck owns the one-shot check command and the utility check-serve tests own residency.
+// @evidence contracts/testing.md#distinguishing-cases Owns the success and config-failure outcomes of CheckProgram; TestCommandChecksAndBuildsAProject owns the one-shot check command and the utility check-serve tests own residency.
 // @evidence contracts/testing.md#execution-ownership A Go unit in the strip test package, whose driver import registers strip at registry index zero; the linked manifest is set with t.Setenv and no host binary runs.
 func TestCheckProgramAnswersApplyWithoutMutation(t *testing.T) {
   t.Setenv("TTSC_PLUGIN_CONFIG_DIR", "")

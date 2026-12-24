@@ -5,6 +5,7 @@ import path from "node:path";
 
 import { EmitOwnershipIndex } from "../../../../../packages/ttsc/src/compiler/internal/EmitOwnershipIndex";
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
+import { placeRunBundle } from "../../internal/placeRunBundle";
 
 /**
  * Verifies private output coordinates preserve native directory identity.
@@ -34,12 +35,7 @@ export function test_runtimeemitbundle_preserves_native_parent_identity(): void 
       const alias = emit + "-alias";
       fs.mkdirSync(emit);
       if (bundled)
-        assert.equal(
-          RuntimeEmitBundle.write(emit, [
-            ["main.js", Buffer.from(text).toString("base64")],
-          ]),
-          true,
-        );
+        assert.equal(placeRunBundle(emit, [["main.js", text]]), true);
       else fs.writeFileSync(path.join(emit, "main.js"), text);
       fs.symlinkSync(emit, alias, "junction");
       links.push(alias);
@@ -101,12 +97,7 @@ export function test_runtimeemitbundle_preserves_native_parent_identity(): void 
     const a = fs.statSync(lower, { bigint: true });
     const b = fs.statSync(upper, { bigint: true });
     const same = a.dev === b.dev && a.ino === b.ino;
-    assert.equal(
-      RuntimeEmitBundle.write(lower, [
-        ["main.js", Buffer.from(text).toString("base64")],
-      ]),
-      true,
-    );
+    assert.equal(placeRunBundle(lower, [["main.js", text]]), true);
     const owner = RuntimeEmitBundle.open(lower)!;
     if (!same) fs.writeFileSync(path.join(upper, "main.js"), "outside bytes");
     assert.equal(owner.read(path.join(upper, "main.js")), same ? text : null);

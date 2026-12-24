@@ -22,6 +22,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Four named cases distinguish clean success, lint failure, nonfatal warnings and compiler failure despite warning severity; each isolated temporary project retains discovered JSON config instead of replacing the owning loader with a stub.
 // @evidence contracts/testing.md#execution-ownership This discoverable Go entry owns four dynamic named subcases invoking RunCheckWithIO directly in the shared lint process, with fixture JSON plugin descriptors and captured buffers; it builds no native contributor and does not install or spawn an independent consumer.
 func TestCommandCheckPreservesSeverityExitContract(t *testing.T) {
+  runBesideOthers(t)
   cases := []struct {
     name, source, severity string
     status                 int

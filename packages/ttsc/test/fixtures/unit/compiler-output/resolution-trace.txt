@@ -1,0 +1,140 @@
+======== Resolving module './present' from '/ttsc-trace/project/src/main.ts'. ========
+Explicitly specified module resolution kind: 'Bundler'.
+Resolving in CJS mode with conditions 'import', 'types'.
+Loading module as file / folder, candidate module location '/ttsc-trace/project/src/present', target file types: TypeScript, JavaScript, Declaration, JSON.
+File '/ttsc-trace/project/src/present.ts' exists - use it as a name resolution result.
+======== Module name './present' was successfully resolved to '/ttsc-trace/project/src/present.ts'. ========
+======== Resolving module '../../shared/value' from '/ttsc-trace/project/src/main.ts'. ========
+Explicitly specified module resolution kind: 'Bundler'.
+Resolving in CJS mode with conditions 'import', 'types'.
+Loading module as file / folder, candidate module location '/ttsc-trace/shared/value', target file types: TypeScript, JavaScript, Declaration, JSON.
+File '/ttsc-trace/shared/value.ts' does not exist.
+File '/ttsc-trace/shared/value.tsx' does not exist.
+File '/ttsc-trace/shared/value.d.ts' does not exist.
+File '/ttsc-trace/shared/value.js' does not exist.
+File '/ttsc-trace/shared/value.jsx' does not exist.
+Directory '/ttsc-trace/shared/value' does not exist, skipping all lookups in it.
+======== Module name '../../shared/value' was not resolved. ========
+======== Resolving module '../../generated/deep/value' from '/ttsc-trace/project/src/main.ts'. ========
+Explicitly specified module resolution kind: 'Bundler'.
+Resolving in CJS mode with conditions 'import', 'types'.
+Loading module as file / folder, candidate module location '/ttsc-trace/generated/deep/value', target file types: TypeScript, JavaScript, Declaration, JSON.
+Directory '/ttsc-trace/generated/deep' does not exist, skipping all lookups in it.
+======== Module name '../../generated/deep/value' was not resolved. ========
+======== Resolving module 'absent-package' from '/ttsc-trace/project/src/main.ts'. ========
+Explicitly specified module resolution kind: 'Bundler'.
+Resolving in CJS mode with conditions 'import', 'types'.
+File '/ttsc-trace/project/src/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/project/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/package.json' does not exist according to earlier cached lookups.
+File '/package.json' does not exist according to earlier cached lookups.
+Loading module 'absent-package' from 'node_modules' folder, target file types: TypeScript, JavaScript, Declaration, JSON.
+Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+File '/ttsc-trace/node_modules/absent-package.ts' does not exist.
+File '/ttsc-trace/node_modules/absent-package.tsx' does not exist.
+File '/ttsc-trace/node_modules/absent-package.d.ts' does not exist.
+Directory '/ttsc-trace/node_modules/@types' does not exist, skipping all lookups in it.
+Directory '/node_modules' does not exist, skipping all lookups in it.
+Searching all ancestor node_modules directories for fallback extensions: JavaScript, JSON.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+File '/ttsc-trace/node_modules/absent-package.js' does not exist.
+File '/ttsc-trace/node_modules/absent-package.jsx' does not exist.
+Directory '/node_modules' does not exist, skipping all lookups in it.
+======== Module name 'absent-package' was not resolved. ========
+======== Resolving module 'broken-package' from '/ttsc-trace/project/src/main.ts'. ========
+Explicitly specified module resolution kind: 'Bundler'.
+Resolving in CJS mode with conditions 'import', 'types'.
+File '/ttsc-trace/project/src/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/project/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/package.json' does not exist according to earlier cached lookups.
+File '/package.json' does not exist according to earlier cached lookups.
+Loading module 'broken-package' from 'node_modules' folder, target file types: TypeScript, JavaScript, Declaration, JSON.
+Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+Found 'package.json' at '/ttsc-trace/node_modules/broken-package/package.json'.
+File '/ttsc-trace/node_modules/broken-package.ts' does not exist.
+File '/ttsc-trace/node_modules/broken-package.tsx' does not exist.
+File '/ttsc-trace/node_modules/broken-package.d.ts' does not exist.
+'package.json' does not have a 'typesVersions' field.
+'package.json' does not have a 'typings' field.
+'package.json' does not have a 'types' field.
+'package.json' does not have a 'main' field.
+File '/ttsc-trace/node_modules/broken-package/index.ts' does not exist.
+File '/ttsc-trace/node_modules/broken-package/index.tsx' does not exist.
+File '/ttsc-trace/node_modules/broken-package/index.d.ts' does not exist.
+Directory '/ttsc-trace/node_modules/@types' does not exist, skipping all lookups in it.
+Directory '/node_modules' does not exist, skipping all lookups in it.
+Searching all ancestor node_modules directories for fallback extensions: JavaScript, JSON.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+File '/ttsc-trace/node_modules/broken-package/package.json' exists according to earlier cached lookups.
+File '/ttsc-trace/node_modules/broken-package.js' does not exist.
+File '/ttsc-trace/node_modules/broken-package.jsx' does not exist.
+'package.json' does not have a 'typesVersions' field.
+'package.json' does not have a 'main' field.
+File '/ttsc-trace/node_modules/broken-package/index.js' does not exist.
+File '/ttsc-trace/node_modules/broken-package/index.jsx' does not exist.
+Directory '/node_modules' does not exist, skipping all lookups in it.
+======== Module name 'broken-package' was not resolved. ========
+======== Resolving module 'untyped-package' from '/ttsc-trace/project/src/main.ts'. ========
+Explicitly specified module resolution kind: 'Bundler'.
+Resolving in CJS mode with conditions 'import', 'types'.
+File '/ttsc-trace/project/src/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/project/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/package.json' does not exist according to earlier cached lookups.
+File '/package.json' does not exist according to earlier cached lookups.
+Loading module 'untyped-package' from 'node_modules' folder, target file types: TypeScript, JavaScript, Declaration, JSON.
+Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+Found 'package.json' at '/ttsc-trace/node_modules/untyped-package/package.json'.
+File '/ttsc-trace/node_modules/untyped-package.ts' does not exist.
+File '/ttsc-trace/node_modules/untyped-package.tsx' does not exist.
+File '/ttsc-trace/node_modules/untyped-package.d.ts' does not exist.
+'package.json' does not have a 'typesVersions' field.
+'package.json' does not have a 'typings' field.
+'package.json' does not have a 'types' field.
+'package.json' does not have a 'main' field.
+File '/ttsc-trace/node_modules/untyped-package/index.ts' does not exist.
+File '/ttsc-trace/node_modules/untyped-package/index.tsx' does not exist.
+File '/ttsc-trace/node_modules/untyped-package/index.d.ts' does not exist.
+Directory '/ttsc-trace/node_modules/@types' does not exist, skipping all lookups in it.
+Directory '/node_modules' does not exist, skipping all lookups in it.
+Searching all ancestor node_modules directories for fallback extensions: JavaScript, JSON.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+File '/ttsc-trace/node_modules/untyped-package/package.json' exists according to earlier cached lookups.
+File '/ttsc-trace/node_modules/untyped-package.js' does not exist.
+File '/ttsc-trace/node_modules/untyped-package.jsx' does not exist.
+'package.json' does not have a 'typesVersions' field.
+'package.json' does not have a 'main' field.
+File '/ttsc-trace/node_modules/untyped-package/index.js' exists - use it as a name resolution result.
+'package.json' does not have a 'peerDependencies' field.
+Resolving real path for '/ttsc-trace/node_modules/untyped-package/index.js', result '/ttsc-trace/node_modules/untyped-package/index.js'.
+Resolution of non-relative name failed; trying with modern Node resolution features disabled to see if npm library needs configuration update.
+File '/ttsc-trace/project/src/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/project/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/package.json' does not exist according to earlier cached lookups.
+File '/package.json' does not exist according to earlier cached lookups.
+Loading module 'untyped-package' from 'node_modules' folder, target file types: TypeScript, Declaration.
+Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+File '/ttsc-trace/node_modules/untyped-package/package.json' exists according to earlier cached lookups.
+File '/ttsc-trace/node_modules/untyped-package.ts' does not exist.
+File '/ttsc-trace/node_modules/untyped-package.tsx' does not exist.
+File '/ttsc-trace/node_modules/untyped-package.d.ts' does not exist.
+'package.json' does not have a 'typesVersions' field.
+'package.json' does not have a 'typings' field.
+'package.json' does not have a 'types' field.
+'package.json' does not have a 'main' field.
+File '/ttsc-trace/node_modules/untyped-package/index.ts' does not exist.
+File '/ttsc-trace/node_modules/untyped-package/index.tsx' does not exist.
+File '/ttsc-trace/node_modules/untyped-package/index.d.ts' does not exist.
+Directory '/ttsc-trace/node_modules/@types' does not exist, skipping all lookups in it.
+Directory '/node_modules' does not exist, skipping all lookups in it.
+======== Module name 'untyped-package' was successfully resolved to '/ttsc-trace/node_modules/untyped-package/index.js' with Package ID 'untyped-package/index.js@1.0.0'. ========

@@ -37,23 +37,26 @@ func (plugin failureGraphMutationProbe) ApplyProgram(*driver.Program, driver.Plu
 // @evidence contracts/testing.md#distinguishing-cases The invalid program (no plugin call, graph kept) contrasts with the repaired program (plugin called once).
 // @evidence contracts/testing.md#execution-ownership TestTransformFailureRetainsMissingResolutionGraph is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestTransformFailureRetainsMissingResolutionGraph(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
+  t.Parallel()
   calls := 0
-  driver.RegisterPlugin(failureGraphMutationProbe{calls: &calls})
+  linked := []any{failureGraphMutationProbe{calls: &calls}}
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"module":"commonjs","target":"es2020","strict":true},"files":["main.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2020","strict":true},"files":["main.ts"]}`)
   writeProjectFile(t, root, "main.ts", "import type { Shape } from 'typed-dep';\nexport const value: Shape = { id: 1 };\n")
   writeProjectFile(t, root, "node_modules/typed-dep/package.json", `{"types":"missing.d.ts"}`)
   args := []string{"--cwd", root, "--plugins-json", `[{"name":"probe","stage":"transform","config":{}}]`}
   var stdout, stderr bytes.Buffer
-  code := utility.RunTransformWithIO(args, &stdout, &stderr)
+  code := utilityRunTransform(args, linked, &stdout, &stderr)
   var result struct {
     TypeScript  map[string]string `json:"typescript"`
     Diagnostics []struct {
-      Category string  `json:"category"`
-      Code     int     `json:"code"`
-      File     *string `json:"file"`
+      Category  string  `json:"category"`
+      Code      int     `json:"code"`
+      File      *string `json:"file"`
+      Start     *int    `json:"start"`
+      Length    *int    `json:"length"`
+      Line      int     `json:"line"`
+      Character int     `json:"character"`
     } `json:"diagnostics"`
     Graph *driver.TransformGraph `json:"graph"`
   }
@@ -65,6 +68,13 @@ func TestTransformFailureRetainsMissingResolutionGraph(t *testing.T) {
   }
   if len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != 2307 || result.Diagnostics[0].Category != "error" || result.Diagnostics[0].File == nil {
     t.Fatalf("missing structured compiler diagnostic: %+v", result.Diagnostics)
+  }
+  if !strings.Contains(stderr.String(), "TS2307") {
+    t.Fatalf("the refusal is not reported to the reader: %q", &stderr)
+  }
+  // 'typed-dep' with its quotes is 11 characters, after 27 of the first line.
+  if at := result.Diagnostics[0]; at.Start == nil || *at.Start != 27 || at.Length == nil || *at.Length != 11 || at.Line != 1 || at.Character != 28 {
+    t.Fatalf("the diagnostic does not stand at the module name: %+v", at)
   }
   if filepath.Clean(*result.Diagnostics[0].File) != filepath.Join(root, "main.ts") {
     t.Fatalf("missing dependency diagnostic belongs to %q, want main.ts", *result.Diagnostics[0].File)
@@ -92,7 +102,7 @@ func TestTransformFailureRetainsMissingResolutionGraph(t *testing.T) {
   writeProjectFile(t, root, "node_modules/typed-dep/missing.d.ts", "export interface Shape { id: number }\n")
   stdout.Reset()
   stderr.Reset()
-  code = utility.RunTransformWithIO(args, &stdout, &stderr)
+  code = utilityRunTransform(args, linked, &stdout, &stderr)
   if code != 0 || calls != 1 || !strings.Contains(stdout.String(), `"main.ts"`) || stderr.Len() != 0 {
     t.Fatalf("dependency-only repair did not recover: code=%d calls=%d stdout=%s stderr=%s", code, calls, &stdout, &stderr)
   }

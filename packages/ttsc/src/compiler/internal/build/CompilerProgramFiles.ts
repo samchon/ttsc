@@ -22,8 +22,8 @@ const DIAGNOSTIC_POSITION = /\(\d+,\d+\): /;
  * @evidence contracts/common.md#meaningful-documentation Native prose states the printed shape, why diagnostic lines cannot match it, and why a host names libraries differently.
  * @evidence contracts/portability.md#os-neutral-implementation path.isAbsolute, path.resolve and path.join interpret the compiler's spelling natively, turning forward slashes into the platform separator on Windows.
  * @evidence contracts/performance.md#efficient-algorithms One pass over the output lines or reported files; storage follows their size.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Pure functions of one run's text or report share nothing across runs.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned arrays and text transfer to the caller; nothing is retained.
+ * @evidence contracts/performance.md#reuse-equivalent-work A list that a resident host keeps is translated once; the text of one run is read once by its own caller.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only the translation of a list is kept, and it leaves with that list.
  */
 export namespace CompilerProgramFiles {
   /**
@@ -58,6 +58,64 @@ export namespace CompilerProgramFiles {
   }
 
   /**
+   * What a run adds, after every argument of the user, to answer with nothing
+   * but its Program's files and their number.
+   *
+   * The compiler prints the explanation of `explainFiles` in place of the list,
+   * and `--diagnostics` prints the number after the list, which proves that the
+   * list is whole ({@link known}). A build is not asked for the number, because
+   * the compiler collects its garbage twice to print it.
+   */
+  export const LISTING_ARGS: readonly string[] = [
+    "--listFilesOnly",
+    "true",
+    "--explainFiles",
+    "false",
+    "--diagnostics",
+    "true",
+  ];
+
+  /**
+   * Whether a run's list is known to be the whole Program (samchon/ttsc#2461).
+   *
+   * A compiler that is ended from outside leaves the first part of its list. On
+   * Windows it then has an exit status like a run that found errors, so a
+   * status other than zero proves nothing. The list is whole when the run
+   * succeeded, when the compiler printed as many `Files:` after it, or when it
+   * ends with the same file as an earlier list that was whole: the last file of
+   * a Program seldom changes.
+   *
+   * Two lists of which neither is proved say nothing about each other. The
+   * compiler writes in blocks, so two ended runs are cut after the same file.
+   *
+   * @param run The files of one run, its exit status and its standard output.
+   * @param last The end of the last whole list. A list known to be whole
+   *   replaces it; a refused one leaves it.
+   * @returns False when the list may be a part. Its reader lists the project.
+   * @evidence contracts/common.md#principled-implementation Success, the compiler's own count and the end of a list proved before are the only proofs.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate serves listings and builds; only a repeated build supplies the memory.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unproved list is refused instead of taken for a smaller Program.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the outcome that looks alike on Windows and each proof.
+   * @evidence contracts/portability.md#os-neutral-implementation The rule never reads the platform, so a cut list is refused alike everywhere.
+   * @evidence contracts/performance.md#efficient-algorithms One search of the text, only for a run that failed.
+   * @evidence contracts/performance.md#reuse-equivalent-work A build that keeps failing over one Program needs no listing after its first.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The memory is one path of the caller's.
+   */
+  export function known(
+    run: { files: readonly string[]; status: number | null; stdout: string },
+    last?: { file?: string },
+  ): boolean {
+    const end = run.files.at(-1);
+    if (run.status === null || end === undefined) return false;
+    const whole =
+      run.status === 0 ||
+      last?.file === end ||
+      Number(/^Files:\s+(\d+)\s*$/m.exec(run.stdout)?.[1]) === run.files.length;
+    if (whole && last !== undefined) last.file = end;
+    return whole;
+  }
+
+  /**
    * Spell a native host's Program files as the selected compiler lists them.
    *
    * A Go host reads the default libraries from its embedded bundle and names
@@ -66,8 +124,12 @@ export namespace CompilerProgramFiles {
    * whichever of them answered, or it reads the difference as a topology change
    * and tries to watch a name no filesystem holds.
    *
+   * A resident host's transport returns the same array while the Program keeps
+   * its files, so the last answer for an array is kept as long as the array is,
+   * and stands while the library directory is the same (samchon/ttsc#2801).
+   *
    * @param files The host's Program files: native paths and bundled library
-   *   names.
+   *   names. The caller must not change the array afterwards.
    * @param compilerBinary The selected compiler executable, whose directory
    *   holds its default libraries.
    * @returns The files with every bundled library replaced by the compiler's
@@ -78,15 +140,23 @@ export namespace CompilerProgramFiles {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A bundled library the compiler lacks withdraws the report instead of passing an unwatchable name on.
    * @evidence contracts/common.md#meaningful-documentation The parameters, both spellings and the withdrawn result are described.
    * @evidence contracts/portability.md#os-neutral-implementation node:path joins the library name under the compiler's native directory.
-   * @evidence contracts/performance.md#efficient-algorithms Linear in the files; only bundled libraries cost an existence check.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure function of its input and the compiler's directory.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Call-local arrays only.
+   * @evidence contracts/performance.md#efficient-algorithms Linear in the files, with an existence check per bundled library; a list translated before costs one directory stat.
+   * @evidence contracts/performance.md#reuse-equivalent-work One list is translated once for one state of one compiler directory; another list, a replaced compiler and a withdrawn report are translated again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A weak map holds one answer per list and drops it with the list.
    */
   export function fromHost(
     files: readonly string[],
     compilerBinary: string,
-  ): string[] | undefined {
+  ): readonly string[] | undefined {
     const libraries = path.dirname(compilerBinary);
+    // Adding or removing a library changes its directory.
+    const directory = fs.statSync(libraries, {
+      bigint: true,
+      throwIfNoEntry: false,
+    });
+    const state = `${libraries}\0${directory?.ino}\0${directory?.mtimeNs}`;
+    const last = translated.get(files);
+    if (last?.state === state) return last.files;
     const resolved: string[] = [];
     for (const file of files) {
       if (!file.startsWith(BUNDLED_LIBRARY_PREFIX)) {
@@ -100,9 +170,16 @@ export namespace CompilerProgramFiles {
       if (!fs.existsSync(library)) return undefined;
       resolved.push(library);
     }
+    translated.set(files, { files: resolved, state });
     return resolved;
   }
 }
+
+/** The last translation of each list that is still held somewhere. */
+const translated = new WeakMap<
+  readonly string[],
+  { files: readonly string[]; state: string }
+>();
 
 /** How a Go host names a default library it read from its bundle. */
 const BUNDLED_LIBRARY_PREFIX = "bundled:///libs/";

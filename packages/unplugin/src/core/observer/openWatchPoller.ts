@@ -14,8 +14,15 @@
  * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns one interval and its retained listener until close or process exit. Unref permits process exit but does not release the timer; close clears future ticks, without cancelling listener effects already performed or hiding listener exceptions.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Starts a timer and returns its closer; it reads no filesystem and parses no path.
  */
-export function openWatchPoller(listener: () => void): { close(): void } {
-  const timer = setInterval(listener, 500);
+export function openWatchPoller(
+  listener: () => void,
+  /** The timers of this process if omitted. */
+  timers: {
+    clearInterval(timer: NodeJS.Timeout): void;
+    setInterval(listener: () => void, milliseconds: number): NodeJS.Timeout;
+  } = { clearInterval, setInterval },
+): { close(): void } {
+  const timer = timers.setInterval(listener, 500);
   timer.unref();
-  return { close: () => clearInterval(timer) };
+  return { close: () => timers.clearInterval(timer) };
 }

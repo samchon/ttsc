@@ -16,9 +16,10 @@ import (
 // would keep reporting green.
 //
 // The host calls this after resolving options and project identity but before
-// loading a Program, so nothing here may read `ctx.Sources`, and nothing here
-// may touch the filesystem — this declares configured topology rather than the
-// files a successful load happened to reach.
+// loading a Program, so nothing here may read `ctx.Sources`. This declares
+// configured topology rather than the files a successful load happened to
+// reach. Only a local Swagger document is read, because it names the files that
+// hold its path items and no option does.
 func (graphRule) ProjectInputs(ctx *rule.ProjectInputContext) []rule.ProjectInput {
   if ctx == nil {
     return nil
@@ -28,7 +29,10 @@ func (graphRule) ProjectInputs(ctx *rule.ProjectInputContext) []rule.ProjectInpu
   // strictly better than declaring none: a graph the author is midway through
   // repairing is exactly when the editor must keep watching the sources.
   config, _ := decodeGraphConfig(ctx.Options)
-  return graphProjectInputs(config)
+  return append(
+    graphProjectInputs(config),
+    referredSwaggerInputs(evidenceProjectRoot(ctx.Identity), config)...,
+  )
 }
 
 // graphProjectInputs collects the external dependency of every configured

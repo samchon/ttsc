@@ -22,15 +22,13 @@ import { WatchSession } from "../../../../internal/ttsc/internal/watch";
  * asynchronous topology reconciliation.
  *
  * 1. Start a real emitting watch with the exact file present and globs empty.
- * 2. Break and repair Markdown, then create a broken Swagger JSON match.
- * 3. Assert each declared transition rebuilds once and an unrelated README is
- *    quiet.
- * 4. Emit adjacent JavaScript in positional watch without a rebuild loop.
- * 5. Reject relative paths but accept Windows extended-length filesystem paths
- *    through the real plugin-sidecar protocol.
- * 6. Suppress positional `.js` and `.jsx` outputs declared by the plugin's
- *    JavaScript globs.
- * 7. Remove the plugin and prove its former Go source no longer wakes watch.
+ * 2. Break and repair Markdown, then create a broken Swagger JSON match. Assert
+ *    each declared transition rebuilds once and an unrelated README is quiet.
+ * 3. Emit adjacent JavaScript in positional watch without a rebuild loop. Reject
+ *    relative paths but accept Windows extended-length filesystem paths through
+ *    the real plugin-sidecar protocol. Suppress positional `.js` and `.jsx`
+ *    outputs declared by the plugin's JavaScript globs.
+ * 4. Remove the plugin and prove its former Go source no longer wakes watch.
  *
  * @evidence contracts/testing.md#behavioral-verification Real watch reacts to declared Markdown edits and Swagger creation, reports fixture diagnostics, and remains quiet for unrelated README, emitted JS/JSX, and retired plugin sources.
  * @evidence contracts/testing.md#independent-expectations The authored sidecar declares exact inputs and prints fixed TS9001/TS9002 messages for broken content; quiet waits independently observe the absence of extra cycles.

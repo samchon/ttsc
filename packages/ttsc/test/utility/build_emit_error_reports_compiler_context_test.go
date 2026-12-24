@@ -3,8 +3,6 @@ package ttsc_test
 import (
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // Verifies the utility host fails and identifies an emit diagnostic.
@@ -21,12 +19,11 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A nil Go error with a non-empty emit diagnostic is the case a status check on errors alone would miss; the nonzero status plus every named fragment must hold.
 // @evidence contracts/testing.md#execution-ownership TestUtilityBuildEmitErrorReportsCompilerContext is a Go unit test in the test/utility process: it calls the utility host entrypoint in-process with captured streams and a temporary project, installing no consumer and starting no product process.
 func TestUtilityBuildEmitErrorReportsCompilerContext(t *testing.T) {
+  t.Parallel()
   root := t.TempDir()
-  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"target":"es2020","module":"commonjs","outDir":"lib","declaration":true},"files":["index.ts"]}`)
+  writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"es2020","module":"commonjs","outDir":"lib","declaration":true},"files":["index.ts"]}`)
   writeProjectFile(t, root, "index.ts", `export const value = class { private hidden = 1; };`)
-  code, out, errOut := captureUtilityOutput(t, func() int {
-    return utility.RunBuild([]string{"--cwd", root, "--emit"})
-  })
+  code, out, errOut := runUtility(utilityRunBuild, []string{"--cwd", root, "--emit"})
   if code == 0 {
     t.Fatalf("build succeeded: %s %s", out, errOut)
   }

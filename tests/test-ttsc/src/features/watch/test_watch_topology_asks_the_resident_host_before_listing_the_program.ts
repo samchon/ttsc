@@ -9,9 +9,9 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies a directory event asks the resident host about the paths it named,
@@ -22,15 +22,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * build that loads the same Program once more.
  *
  * 1. Create and delete a file the host says selects nothing: one question each, no
- *    listing and no build.
- * 2. Create one the host says moves membership: one question, one invalidation, no
- *    listing, and no second one while its build is awaited. The build's report
- *    makes it a member.
- * 3. Create 100 files in one burst: one question names them all.
- * 4. Delete a member: an invalidation without a question.
- * 5. Create a file no host can judge: the compiler lists in the background, a
+ *    listing and no build. Create one the host says moves membership: one
+ *    question, one invalidation, no listing, and no second one while its build
+ *    is awaited. The build's report makes it a member.
+ * 2. Create 100 files in one burst: one question names them all. Delete a member:
+ *    an invalidation without a question.
+ * 3. Create a file no host can judge: the compiler lists in the background, a
  *    member's edit is reported meanwhile, and the listing's new member is a
  *    Program change.
+ * 4. Create a file in a project the watched one references: the host's "same" is
+ *    about its own Program, so both are listed. Create one the host says moves
+ *    membership: the build's report covers its own project, and the referenced
+ *    one is listed once more.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications over real files; its questions, its listings and the changes it reports are counted.
  * @evidence contracts/testing.md#independent-expectations The test authors each answer and the membership behind it, so the expected counts follow from the authored answer alone.
@@ -99,7 +102,6 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
   const rename = async (...files: string[]): Promise<void> => {
     for (const file of files)
       deliverWatchEvent(recorder.watchers, file, "rename");
-    await settleWatchEvents();
     await topology.whenIdle();
   };
   const invalidated = (): string[] =>
@@ -111,12 +113,10 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
   // The build an invalidation starts, with the membership it reports.
   const build = async (): Promise<void> => {
     topology.refresh(true, members, undefined, Date.now());
-    await settleWatchEvents();
     await topology.whenIdle();
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
     await topology.whenIdle();
 
     // 1. Outside the Program and staying there.
@@ -129,7 +129,7 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
       assert.deepEqual([listings, background, changes], [0, 0, []]);
     }
 
-    // 2. A new member.
+    // A new member.
     reset();
     answer = "moved";
     fs.writeFileSync(at("added.ts"), "export {};\n");
@@ -143,10 +143,10 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     reset();
     fs.writeFileSync(at("added.ts"), "export const added = 1;\n");
     deliverWatchEvent(recorder.watchers, at("added.ts"), "change");
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes, [{ kind: "compiler", path: at("added.ts") }]);
 
-    // 3. One burst.
+    // 2. One burst.
     reset();
     const burst = Array.from({ length: 100 }, (_, index) =>
       at(`burst${String(index).padStart(3, "0")}.ts`),
@@ -159,7 +159,7 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     await build();
     assert.deepEqual([listings, background], [0, 0]);
 
-    // 4. A member that left.
+    // A member that left.
     reset();
     answer = "same";
     fs.rmSync(at("added.ts"));
@@ -170,16 +170,18 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     await build();
     assert.deepEqual([listings, background], [0, 0]);
 
-    // 5. Nobody knows.
+    // 3. Nobody knows.
     reset();
     answer = "unknown";
     fs.writeFileSync(at("listed.ts"), "export {};\n");
     deliverWatchEvent(recorder.watchers, at("listed.ts"), "rename");
-    await settleWatchEvents();
+    await waitFor(() => background !== 0, "the listing starts", {
+      turns: 300,
+    });
     assert.deepEqual([listings, background], [0, 1]);
     fs.writeFileSync(main, "export const a = 2;\n");
     deliverWatchEvent(recorder.watchers, main, "change");
-    await settleWatchEvents();
+    await waitFor(() => changes.length !== 0, "the edit", { turns: 300 });
     assert.deepEqual(
       changes,
       [{ kind: "compiler", path: main }],
@@ -198,4 +200,99 @@ export async function test_watch_topology_asks_the_resident_host_before_listing_
     topology.close();
   }
   assert.ok(recorder.watchers.every((watcher) => !watcher.active));
+  await verifyReferences();
+}
+
+/** 6 and 7. */
+async function verifyReferences(): Promise<void> {
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-watch-candidates-references-"),
+  );
+  const app = path.join(root, "app");
+  const lib = path.join(root, "lib");
+  const members = new Map(
+    [app, lib].map((project) => [project, path.join(project, "main.ts")]),
+  );
+  for (const [project, main] of members) {
+    fs.mkdirSync(project);
+    fs.writeFileSync(main, "export {};\n");
+    fs.writeFileSync(
+      path.join(project, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { composite: true },
+        files: ["main.ts"],
+        ...(project === app ? { references: [{ path: "../lib" }] } : {}),
+      }),
+    );
+  }
+  let answer: WatchMembershipAnswer = "same";
+  const questions: (readonly string[])[] = [];
+  const listed: string[] = [];
+  const direct: string[] = [];
+  const changes: WatchInputChange[] = [];
+  const recorder = recordWatchers(watchDirectoryThroughFsWatch);
+  const topology = new WatchTopology(
+    {
+      cwd: app,
+      files: [],
+      projectRoot: app,
+      tsconfig: path.join(app, "tsconfig.json"),
+    },
+    {
+      onError: (_location, error) => {
+        throw error;
+      },
+      onInputChange: (change) => changes.push(change),
+      onMembershipCandidates: async (paths) => {
+        questions.push(paths);
+        return answer;
+      },
+      onTopologyChange: () => undefined,
+    },
+    recorder.openDirectoryWatch,
+    recorder.openFileWatch,
+    fs.readdirSync,
+    (project) => {
+      direct.push(project.root);
+      return [members.get(project.root)!];
+    },
+    undefined,
+    undefined,
+    async (project) => {
+      listed.push(project.root);
+      return [members.get(project.root)!];
+    },
+  );
+  try {
+    topology.refresh(false);
+    await topology.whenIdle();
+    const added = path.join(lib, "added.ts");
+    fs.writeFileSync(added, "export {};\n");
+    deliverWatchEvent(recorder.watchers, added, "rename");
+    await topology.whenIdle();
+    assert.deepEqual(questions, [[added]]);
+    assert.deepEqual(listed.sort(), [app, lib], "the host knows app alone");
+    assert.deepEqual(changes, []);
+
+    // 7.
+    answer = "moved";
+    const moved = path.join(app, "moved.ts");
+    fs.writeFileSync(moved, "export {};\n");
+    deliverWatchEvent(recorder.watchers, moved, "rename");
+    await topology.whenIdle();
+    assert.equal(changes.length, 1);
+    for (const expected of [[lib], []]) {
+      direct.length = 0;
+      topology.refresh(
+        true,
+        [members.get(app)!],
+        undefined,
+        Date.now() + 5_000,
+      );
+      await topology.whenIdle();
+      assert.deepEqual(direct, expected, "the report says nothing about lib");
+    }
+  } finally {
+    topology.close();
+  }
 }

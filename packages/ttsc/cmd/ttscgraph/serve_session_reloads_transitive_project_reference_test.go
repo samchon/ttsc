@@ -26,13 +26,13 @@ func TestServeSessionReloadsTransitiveProjectReference(t *testing.T) {
 }`)
   writeGraphFile(t, filepath.Join(root, "src", "index.ts"), "export const root = 1;\n")
   writeGraphFile(t, filepath.Join(root, "middle", "tsconfig.json"), `{
-  "compilerOptions": { "composite": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "composite": true },
   "files": ["src/index.ts"],
   "references": [{ "path": "../leaf" }]
 }`)
   writeGraphFile(t, filepath.Join(root, "middle", "src", "index.ts"), "export const middle = 1;\n")
   writeGraphFile(t, filepath.Join(root, "leaf", "tsconfig.json"), `{
-  "compilerOptions": { "composite": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "composite": true },
   "include": ["src"]
 }`)
   writeGraphFile(t, filepath.Join(root, "leaf", "src", "index.ts"), "export const leaf = 1;\n")

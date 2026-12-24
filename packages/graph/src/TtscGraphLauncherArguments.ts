@@ -1,4 +1,6 @@
 import type { IProjectOptions } from "./IProjectOptions";
+import { GraphHost } from "./internal/GraphHost";
+import type { IGraphHost } from "./internal/IGraphHost";
 import { InstalledGraphBinary } from "./internal/InstalledGraphBinary";
 import {
   PROJECT_OPTIONS,
@@ -157,14 +159,20 @@ export namespace TtscGraphLauncherArguments {
    * @evidenceExclude contracts/performance.md#efficient-algorithms tests argv against three help spellings and returns a constant summary or message.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work answers once per failed binary resolution.
    */
-  export function missingDump(argv: readonly string[]): {
+  export function missingDump(
+    argv: readonly string[],
+    target: Pick<IGraphHost, "platform" | "arch"> = GraphHost.NATIVE,
+  ): {
     code: 0 | 1;
     stdout?: string;
     stderr?: string;
   } {
     if (argv.some((argument) => DUMP_HELP_FLAGS.has(argument)))
       return { code: 0, stdout: DUMP_HELP_SUMMARY };
-    return { code: 1, stderr: `${InstalledGraphBinary.missingMessage()}\n` };
+    return {
+      code: 1,
+      stderr: `${InstalledGraphBinary.missingMessage(target)}\n`,
+    };
   }
 }
 

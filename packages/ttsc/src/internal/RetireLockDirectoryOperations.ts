@@ -1,5 +1,6 @@
 /**
- * The filesystem and platform primitives {@link retireLockDirectory} uses.
+ * The filesystem, clock and platform primitives {@link retireLockDirectory}
+ * uses.
  *
  * The retirement loop renames a held generation, classifies refusals, and on
  * Windows probes whether a newly created sibling can be renamed between the
@@ -8,7 +9,7 @@
  * offers no atomic snapshot of those observations.
  *
  * @evidence contracts/common.md#principled-implementation Rename, directory creation, removal, existence and platform are the exact facts the retirement and its Windows probe consult, so a substitute describes the same observations rather than a different protocol.
- * @evidence contracts/common.md#clear-and-simple-design Five primitives form the retirement boundary without embedding retry, polling or classification policy; defaults are the real filesystem and process platform.
+ * @evidence contracts/common.md#clear-and-simple-design Six primitives form the retirement boundary without embedding retry, polling or classification policy; defaults are the real filesystem, clock and process platform.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Explicit primitive injection is the supported boundary; implementations must report actual native results and error codes instead of replacing foreign globals or fabricating a probe outcome.
  * @evidence contracts/common.md#meaningful-documentation Native prose states the observations consulted, the native-error premise and the absence of an atomic snapshot.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type declaration acquires and holds no runtime resource.
@@ -75,6 +76,21 @@ export interface RetireLockDirectoryOperations {
    * @evidence contracts/portability.md#os-neutral-implementation The parameter is a native path and the result follows the supplied existence observation, including its inaccessible or unresolved cases; false does not independently prove peer retirement or a permission cause.
    */
   existsSync(location: string): boolean;
+
+  /**
+   * A steady clock in milliseconds, which measures the cleanup grace after a
+   * cancellation. Only differences count.
+   *
+   * @evidence contracts/common.md#principled-implementation The grace is an elapsed time, so the loop needs a clock that never steps back.
+   * @evidence contracts/common.md#clear-and-simple-design One reading without a start or an interval; the grace itself stays with the loop.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A substitute advances only when its owner says that time passed.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the unit, the use and that only differences count.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources now declares a signature only; the implementation owns acquisition and release of resources.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms now declares a signature only; the implementation owns the processing strategy.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work now declares a signature only; the implementation owns any shared work.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation A number of milliseconds carries no operating system interface.
+   */
+  now(): number;
 
   /** The platform value; only `"win32"` enables the peer-contention probe. */
   platform: NodeJS.Platform;

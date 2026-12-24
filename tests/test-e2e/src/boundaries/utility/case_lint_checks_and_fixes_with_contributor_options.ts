@@ -19,7 +19,7 @@ import { TestUtilityPlugins } from "../../internal/ttsc/internal/TestUtilityPlug
  * 4. Format, repeat without a write, and edit the imported format option. Then
  *    compare a clean native check with recovery after a broken configuration.
  *
- * @evidence contracts/testing.md#behavioral-verification The packed CLI reports ordered strict diagnostics on cold and unchanged checks. Launcher and native traces distinguish evaluation, build, and standalone checker attempts. The clean native check omits the standalone compiler. A broken lint config triggers it and the unbuilt reference supplies its recovery diagnostic. Changing the marker updates the fix diagnostic. A settled format preserves bytes and mtime, while changing the imported option forces evaluation and a new format.
+ * @evidence contracts/testing.md#behavioral-verification The packed CLI reports ordered strict diagnostics on cold and unchanged checks. Launcher and native traces distinguish evaluation, build, and standalone checker attempts, and one edit of the typed config is evaluated once: the native host reads the result of the descriptor's evaluation. The clean native check omits the standalone compiler. A broken lint config triggers it and the unbuilt reference supplies its recovery diagnostic. Changing the marker updates the fix diagnostic. A settled format preserves bytes and mtime, while changing the imported option forces evaluation and a new format.
  * @evidence contracts/testing.md#independent-expectations Literal fixture lines prescribe the XXX warning, no-var error and TS18047 in source order. Literal complete output covers the authorized fix and both semicolon styles. The settled file receives an authored old mtime so a rewrite can be distinguished on a coarse filesystem. An actual config disk-hit is required separately from the absence of process attempts and starts.
  * @evidence contracts/testing.md#distinguishing-cases Cold and unchanged strict checks expose repeated evaluation. YYY and the semicolon edit distinguish stale config from valid binary reuse. A settled format performs no write. The unbuilt project reference distinguishes a complete native report from recovery through the standalone checker.
  * @evidence contracts/testing.md#execution-ownership The utility boundary registers this scenario over an installed launcher. It runs the actual three CLI entry points and their native diagnostic and write results.
@@ -161,11 +161,13 @@ export default {
     };
   };
   const assertEvaluated = (result: ReturnType<typeof observed>) => {
-    for (const owner of evaluators) {
+    for (const owner of evaluators.slice(0, 2)) {
       assert.ok(result.attempts.includes(owner), owner);
       assert.ok(result.starts.includes(owner), owner);
     }
-    assert.ok(result.configOutcomes.includes("memory-published"));
+    // The native host reads the descriptor's result, not the config again.
+    assert.ok(!result.attempts.includes("lint-config-loader"));
+    assert.ok(result.configOutcomes.includes("disk-hit"));
   };
   const assertReused = (result: ReturnType<typeof observed>) => {
     assert.ok(result.configOutcomes.includes("disk-hit"));

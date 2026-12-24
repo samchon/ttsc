@@ -32,11 +32,12 @@ import type { ITtscProjectIdentity } from "../../../structures/internal/ITtscPro
 export function materializeLSPPluginManifest(
   manifest: unknown,
   project: ITtscProjectIdentity | string = process.cwd(),
+  createDirectory: typeof createProjectTempDirectory = createProjectTempDirectory,
 ): {
   dispose(): void;
   path: string;
 } {
-  const directory = createProjectTempDirectory(
+  const directory = createDirectory(
     "ttsc-lsp-",
     typeof project === "string" ? project : project.logicalProjectRoot,
     typeof project === "string" ? undefined : projectConsumerRoots(project),

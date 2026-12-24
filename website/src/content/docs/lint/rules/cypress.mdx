@@ -63,7 +63,7 @@ cy.get("button").and("be.visible");
 
 Reject assigning the return value of a Cypress command.
 
-Cypress commands are asynchronous wrappers; assignment yields a chainer proxy rather than the underlying subject.
+Cypress commands are asynchronous wrappers; assignment yields a chainer proxy rather than the underlying subject. `cy.stub()` and `cy.spy()` return the function at once, so their result may be assigned.
 
 Example:
 

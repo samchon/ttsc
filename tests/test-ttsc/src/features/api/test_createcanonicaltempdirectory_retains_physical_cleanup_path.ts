@@ -1,12 +1,11 @@
-import { spawnSync } from "node:child_process";
-
 import { captureProcessOutput } from "../../../../../packages/ttsc/src/compiler/internal/captureProcessOutput";
 import { type CanonicalTempDirectoryOperations } from "../../../../../packages/ttsc/src/internal/CanonicalTempDirectoryOperations";
 import { createCanonicalTempDirectory } from "../../../../../packages/ttsc/src/internal/createCanonicalTempDirectory";
 import { createProjectTempDirectory } from "../../../../../packages/ttsc/src/internal/createProjectTempDirectory";
+import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/internal/systemTempOutsideProject";
 import { SourceBuildCacheLayout } from "../../../../../packages/ttsc/src/plugin/internal/source/SourceBuildCacheLayout";
 import { selectedRecordIdentityTempParent } from "../../../../../packages/ttsc/src/plugin/internal/source/selectedRecordIdentityTempParent";
-import { assert, fs, path, workspaceRoot } from "../../internal/script-unit";
+import { assert, fs, path } from "../../internal/script-unit";
 
 /**
  * Verifies temporary cleanup retains the directory's physical spelling.
@@ -17,17 +16,19 @@ import { assert, fs, path, workspaceRoot } from "../../internal/script-unit";
  * parent before creation, create beneath that physical spelling, and reject any
  * child whose postflight identity is not a direct child.
  *
- * 1. Retarget a real parent alias while the helper creates its child.
- * 2. Assert writes and cleanup remain below the original physical parent.
- * 3. Reject invalid prefixes, non-directory parents/children and escaped
+ * 1. Retarget a real parent alias while the helper creates its child, and assert
+ *    writes and cleanup remain below the original physical parent.
+ * 2. Reject invalid prefixes, non-directory parents/children and escaped
  *    postflights.
+ * 3. Select record-backed storage outside a project and in its managed cache, and
+ *    refuse it anywhere else inside the project.
  * 4. Distinguish a POSIX byte path from a legitimate U+FFFD sibling before
  *    allocating directly or selecting ambient or record-backed storage.
  *
  * @evidence contracts/testing.md#behavioral-verification createCanonicalTempDirectory pins its physical parent across alias retargeting and rejects invalid layouts. Descriptor output capture falls back to system storage when a record-backed parent has no usable string path.
  * @evidence contracts/testing.md#independent-expectations The explicitly observed operation order, physical parent and literal victim sentinel independently define safe creation and deletion.
  * @evidence contracts/testing.md#distinguishing-cases Successful alias handoff contrasts with invalid prefixes, non-directories and escaped children. Linux also contrasts a non-UTF-8 parent and the ordinary U+FFFD directory its lossy decoding would name.
- * @evidence contracts/testing.md#execution-ownership Calls the creator directly using native operations and injected failure probes. A bounded Linux Node child supplies its own TMPDIR to the selector. No native compiler or ttsc host runs. Finally removes the owned fixture.
+ * @evidence contracts/testing.md#execution-ownership Calls the creator directly using native operations and injected failure probes, and starts no process. Finally removes the owned fixture.
  */
 export function test_createcanonicaltempdirectory_retains_physical_cleanup_path() {
   const root = createProjectTempDirectory(
@@ -132,6 +133,20 @@ export function test_createcanonicaltempdirectory_retains_physical_cleanup_path(
         }),
       /escaped its physical parent/,
     );
+    // Evaluator files stay out of a project, except in its managed cache.
+    for (const [records, selected] of [
+      [path.join(root, "records"), true],
+      [path.join(project, "records"), false],
+      [path.join(project, "node_modules", ".cache", "ttsc"), true],
+    ] as const) {
+      const identities = path.join(records, "identities");
+      fs.mkdirSync(identities, { recursive: true });
+      assert.equal(
+        selectedRecordIdentityTempParent(records, [project]),
+        selected ? identities : undefined,
+        records,
+      );
+    }
     if (process.platform === "linux") verifyRawParent(root, project);
   } finally {
     fs.rmSync(root, { force: true, recursive: true });
@@ -194,29 +209,9 @@ function verifyRawParent(root: string, project: string): void {
       capture.dispose();
     }
 
-    const selector = path.join(
-      workspaceRoot,
-      "packages/ttsc/src/internal/systemTempOutsideProject.ts",
-    );
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--import",
-        path.join(workspaceRoot, "config/register-unit-loader.mjs"),
-        "-e",
-        `const { systemTempOutsideProject } = require(${JSON.stringify(selector)});
-        process.stdout.write(JSON.stringify([...systemTempOutsideProject.candidates(${JSON.stringify(project)})]));`,
-      ],
-      {
-        env: { ...process.env, TMPDIR: alias },
-        encoding: "utf8",
-        timeout: 10_000,
-      },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    const candidates: { directory: string; spelling: string }[] = JSON.parse(
-      result.stdout,
-    );
+    const candidates = [
+      ...systemTempOutsideProject.candidates(project, [], [alias]),
+    ];
     assert.ok(
       candidates.every(
         ({ directory, spelling }) =>

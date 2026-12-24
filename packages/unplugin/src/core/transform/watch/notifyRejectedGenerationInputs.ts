@@ -12,7 +12,7 @@ import type { TtscWatchSelection } from "./TtscWatchSelection";
 import { handWatchInputs } from "./handWatchInputs";
 import { notifyFailedGenerationInputs } from "./notifyFailedGenerationInputs";
 import { projectRecordDirectories } from "./projectRecordDirectories";
-import { selectionInputs } from "./selectionInputs";
+import { routedWatchInputs } from "./routedWatchInputs";
 
 /**
  * Register the recovery inputs of a delivery whose generation was rejected
@@ -76,8 +76,10 @@ export function notifyRejectedGenerationInputs(
     },
     file,
   );
-  const consulted = [...new Set([...selection.consulted, selection.tsconfig])];
-  const inputs = selectionInputs(consulted, selection.filesystem, spell);
+  const inputs = routedWatchInputs(selection).map((input) => ({
+    ...input,
+    file: spell(input.file),
+  }));
   // A generation the adapter rejected has no state to record beyond the
   // known selected config and reported routing names: a build host keeps its last
   // generation wrote, which its bridge moves when the selection changes. A

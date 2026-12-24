@@ -71,12 +71,12 @@ func (unicornNoUnusedProperties) Check(ctx *Context, node *shimast.Node) {
     node == nil || node.Kind != shimast.KindSourceFile {
     return
   }
-  candidates := unusedPropertiesCollectCandidates(ctx, node)
+  candidates := unusedPropertiesCollectCandidates(ctx)
   if len(candidates) == 0 {
     return
   }
   unusedPropertiesCollectReferences(ctx, node, candidates)
-  pureWrites := unusedPropertiesCollectPureWriteTargets(node)
+  pureWrites := unusedPropertiesCollectPureWriteTargets(ctx)
   for _, candidate := range candidates {
     if !unusedPropertiesHasReadReference(candidate, pureWrites) {
       continue
@@ -85,18 +85,18 @@ func (unicornNoUnusedProperties) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// unusedPropertiesCollectCandidates walks the file for variables the rule can
+// unusedPropertiesCollectCandidates finds the variables of the file the rule can
 // analyze: variable declarations whose initializer (through TS assertion
 // wrappers) is an object literal or whose annotated type is an inline type
 // literal, and identifier parameters annotated with an inline type literal.
 // Mirroring upstream's scope walk, script-file globals are excluded; only a
 // module's top level is analyzable.
-func unusedPropertiesCollectCandidates(
-  ctx *Context,
-  root *shimast.Node,
-) []*unusedPropertiesCandidate {
+func unusedPropertiesCollectCandidates(ctx *Context) []*unusedPropertiesCandidate {
   var candidates []*unusedPropertiesCandidate
-  walkDescendants(root, func(child *shimast.Node) {
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindVariableDeclaration,
+    shimast.KindParameter,
+  }, func(child *shimast.Node) {
     switch child.Kind {
     case shimast.KindVariableDeclaration:
       declaration := child.AsVariableDeclaration()
@@ -216,7 +216,7 @@ func unusedPropertiesCollectReferences(
   if len(bySymbol) == 0 {
     return
   }
-  walkDescendants(root, func(child *shimast.Node) {
+  walkDescendantsWithJSDoc(root, func(child *shimast.Node) {
     if child.Kind != shimast.KindIdentifier {
       return
     }
@@ -316,11 +316,9 @@ func unusedPropertiesIsExportSpecifierAlias(
 // are all pure writes is left to no-unused-vars, exactly like upstream's
 // read-reference check. Compound assignments and updates read before writing
 // and are intentionally absent.
-func unusedPropertiesCollectPureWriteTargets(
-  root *shimast.Node,
-) map[*shimast.Node]struct{} {
+func unusedPropertiesCollectPureWriteTargets(ctx *Context) map[*shimast.Node]struct{} {
   targets := make(map[*shimast.Node]struct{})
-  walkDescendants(root, func(child *shimast.Node) {
+  forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
     switch child.Kind {
     case shimast.KindBinaryExpression:
       expression := child.AsBinaryExpression()

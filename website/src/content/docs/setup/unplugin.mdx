@@ -175,7 +175,7 @@ export default withTtsc({
 });
 ```
 
-`withTtsc` covers both of Next.js's bundlers: it injects the webpack plugin and wires the Turbopack loader rules, with the options you pass reaching both. Your own `webpack` hook and `turbopack` block are preserved, and a rule you already wired for this loader by hand is left alone rather than registered twice.
+`withTtsc` covers both of Next.js's bundlers: it injects the webpack plugin and wires the Turbopack loader rules, with the options you pass reaching both. Your own `webpack` hook and `turbopack` block are preserved, and a rule you already wired for this loader by hand is left alone rather than registered twice. With `experimental.webpackBuildWorker`, the worker processes of one build share a project compilation as [Turbopack's workers](#turbopack) do.
 
 Duplicate detection recognizes these exact glob forms: `*.ext`, `**/*.ext`, and `{**/,}*.ext` for `ts`, `tsx`, `mts`, and `cts`, plus `*.{...}`, `{*.ext,...}`, `**/*.{...}`, `**/{*.ext,...}`, and `**/**/*.{...}` for canonical combinations of two or more of those extensions. Other spellings retain your rule and receive the wrapper's rule too, which can transform a module twice. Prefer letting `withTtsc` register the loader.
 
@@ -345,11 +345,13 @@ Before reusing a resident process, ttsc checks the host executable's identity an
 
 Watching Vite servers track compiler inputs separately from Vite's runtime import graph. Type-only dependencies can trigger HMR without becoming runtime imports. Vite decides whether to preserve component state or reload the page; with `hmr: false`, the adapter requests a full reload.
 
-Other bundlers watch a project record below the host root's `node_modules/.cache/ttsc/unplugin/records` directory. It changes when compiler inputs change, including files created or removed while the bundler is stopped. The adapter validates these records before a persistent cache is reused. Each record also identifies the effective compiler arguments and their working directory. Changing inherited arguments or `runExternalCode` invalidates cached modules even when every project file stays unchanged. Records created by older versions require a fresh delivery.
+Other bundlers watch small signal files beside a project record, below the host root's `node_modules/.cache/ttsc/unplugin/records` directory. An edit moves the signals of the modules it reaches, so webpack, Rspack, Farm, Turbopack and Rollup run only those again. Files created, edited or removed while the bundler is stopped are found at the next start, which runs the whole project once. The adapter validates these records before a persistent cache is reused. Each record also identifies the effective compiler arguments and their working directory. Changing inherited arguments or `runExternalCode` invalidates cached modules even when every project file stays unchanged. Records created by older versions require a fresh delivery.
+
+The adapter exempts these files from webpack's and Rspack's `watchOptions.ignored` and from the `chokidar.ignored` of a Vite build. Filters that name exactly what a session watches stay as you wrote them: webpack's `WatchIgnorePlugin`, and `watch.include` and `watch.exclude` of Rollup, Rolldown and a Vite build. If you set one, let the records directory through it. Otherwise a changed type does not rebuild the modules that import it.
 
 For webpack and Rspack, include the bundler configuration in cache build dependencies so changing adapter options invalidates cached modules: `cache.buildDependencies.config` for webpack and `cache.buildDependencies` for Rspack.
 
-Project records normally live under the host's `node_modules/.cache/ttsc/unplugin`. If that location is unwritable, the adapter can use private system storage where the bundler permits it. A temporary path that points into a project is skipped. Turbopack requires the record within its root. Farm keeps its records in the same `node_modules/.cache/ttsc/unplugin`. Its watcher ignores `node_modules`, so in `farm start` and `farm watch` the adapter asks Farm to update the dependent modules each time a record changes. Its fallback must share the root's drive, because Farm 1 cannot relate a watch file on another drive to its root. Without writable record storage, the adapter keeps the module out of persistent caches where the host supports that and refuses watch mode where it cannot track compiler inputs.
+Project records normally live under the host's `node_modules/.cache/ttsc/unplugin`. If that location is unwritable, the adapter can use private system storage where the bundler permits it. A temporary path that points into a project is skipped. Turbopack requires the record within its root. Farm keeps its records in the same `node_modules/.cache/ttsc/unplugin`. Its watcher ignores `node_modules`, so in `farm start` and `farm watch` the adapter asks Farm to update the dependent modules each time a record changes. Its fallback must share the root's drive, because Farm 1 cannot relate a watch file on another drive to its root. `ttsc clean` removes the records of the project and the compiles that a restarted session would adopt. Stop the bundler first: a running session keeps its compile in memory, and Farm's watcher does not hear the removal. To rebuild every module, clear the bundler's own cache as well. Without writable record storage, the adapter keeps the module out of persistent caches where the host supports that and refuses watch mode where it cannot track compiler inputs.
 
 ### What the snapshot covers
 
@@ -359,9 +361,9 @@ Paths are compared by filesystem identity, including symlinks, Windows junctions
 
 ### Delivery passes
 
-Build hosts open a pass for each build or rebuild. The first module validates the retained project compilation; subsequent modules use that result. Metro workers, Turbopack loaders, and watching Vite servers validate each delivery. Unchanged rebuilds reuse compiled output.
+Build hosts open a pass for each build or rebuild. The first module validates the retained project compilation; subsequent modules use that result. Builds of one process with equal adapter options share it: the entries of a Rollup config array, consecutive esbuild, Vite or Bun builds, and the compilers of one webpack or Rspack run. Metro workers, Turbopack loaders, and watching Vite servers validate each delivery. Unchanged rebuilds reuse compiled output.
 
-A Vite server with `server.watch: null` registers no watchers and uses the build-pass lifecycle. Each Bun build shares one compilation across its modules and releases it at build end; Bun runtime imports share one immutable process-scoped loading session.
+A Vite server with `server.watch: null` registers no watchers and uses the build-pass lifecycle. Bun runtime imports share one immutable process-scoped loading session.
 
 Some runtimes cannot observe all plugin input reads. A coherent local result can still supply the first delivery of each recorded module in an explicitly nonwatching pass when the host supports cache withdrawal. It cannot become a persistent project record or a shared worker publication. Repeated deliveries and later passes compile again; watching or unknown lifecycles reject incomplete observation. Turbopack production loaders declare their nonwatching lifecycle and use `cacheable(false)` when that callback is available.
 

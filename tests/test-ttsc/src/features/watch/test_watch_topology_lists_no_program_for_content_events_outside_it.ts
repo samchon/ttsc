@@ -2,15 +2,16 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 
+import { EditedOutsideProgram } from "../../../../../packages/ttsc/src/launcher/internal/watch/EditedOutsideProgram";
 import type { WatchInputChange } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchInputChange";
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a content event of a path outside the Program lists no Program on
@@ -24,6 +25,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Linux report appearance, removal and moves as `rename`; macOS FSEvents can
  * report a file copied in with an older birth time as `change`, so it keeps the
  * name rules and lists for each of these events.
+ *
+ * Each backend's rules are followed on every system.
  *
  * 1. Watch a project whose listing holds `src/main.ts` beside untracked
  *    `src/sibling.ts`, `src/types.d.ts` and `src/vendor.js`, and deliver
@@ -40,9 +43,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Write `package.json` and deliver `change`, and deliver `rename` for the
  *    untracked source: assert each lists the Program again, and the
  *    `package.json` edit rebuilds although membership stayed, while on Windows
- *    an edit of a `package.json` above no member lists without a rebuild.
- * 4. Edit the member and deliver `change`: assert it is reported without a
- *    listing.
+ *    an edit of a `package.json` above no member lists without a rebuild. Edit
+ *    the member and deliver `change`: assert it is reported without a listing.
+ * 4. On Windows and Linux, edit the untracked source while a build runs whose
+ *    report then names it: assert its edit is reported with the report. Record
+ *    more such edits than the limit: assert no name is kept and every file
+ *    counts as edited (samchon/ttsc#2850).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.
@@ -50,6 +56,25 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary project and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
+  await Promise.all((["win32", "linux", "darwin"] as const).map(run));
+
+  // 4. An idle watch keeps no name past the limit, and rules no edit out.
+  const edited = new EditedOutsideProgram(2);
+  for (const key of ["a", "b", "a"]) edited.add(key);
+  assert.equal(edited.size, 2);
+  assert.deepEqual(
+    ["a", "b", "c"].map((key) => edited.has(key)),
+    [true, true, false],
+  );
+  for (const key of ["c", "d"]) {
+    edited.add(key);
+    assert.equal(edited.size, 0, `${key} is past the limit`);
+    assert.equal(edited.has("a"), true, "an earlier edit still counts");
+    assert.equal(edited.has("e"), true, "no other edit is ruled out");
+  }
+}
+
+async function run(platform: "darwin" | "linux" | "win32"): Promise<void> {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-content-outside-"),
   );
@@ -76,10 +101,8 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     JSON.stringify({ files: ["src/main.ts"] }),
   );
 
-  // Past the two seconds of file-time slack (#2018).
-  const pastSlack = () =>
-    new Promise<void>((resolve) => setTimeout(resolve, 2_500));
-  await pastSlack();
+  // Past the slack of the files' times (#2018).
+  await waitPastFileTimeSlack(root);
   let listings = 0;
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
@@ -104,24 +127,28 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
       listings++;
       return [main];
     },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { platform, streams: () => true },
   );
   const decided = async () => {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
   let counted = 0;
   const listed = (expected: number, message: string) => {
-    assert.equal(listings - counted, expected, message);
+    assert.equal(listings - counted, expected, `${platform}: ${message}`);
     counted = listings;
   };
-  const narrowed = process.platform === "win32" || process.platform === "linux";
+  const narrowed = platform !== "darwin";
   const read = (file: string) => {
     fs.readFileSync(file);
     deliverWatchEvent(recorder.watchers, file, "change");
   };
   try {
     topology.refresh(false);
-    await settleWatchEvents();
+    await topology.whenIdle();
     counted = listings;
 
     // 1. Content events outside the Program, as a read produces them.
@@ -131,7 +158,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     deliverWatchEvent(recorder.watchers, source, "change");
     await decided();
     listed(
-      process.platform === "win32" ? 0 : 1,
+      platform === "win32" ? 0 : 1,
       "only the recursive Windows backend reports the directory's entries",
     );
 
@@ -151,7 +178,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     // reads follow: a manifest written after that listing still lists.
     fs.writeFileSync(late, "{}");
     fs.writeFileSync(lateManifest, "{}");
-    await pastSlack();
+    await waitPastFileTimeSlack(root);
     topology.refresh(true, [main]);
     await decided();
     listed(0, "a report lists nothing");
@@ -194,7 +221,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
     await decided();
     listed(1, "a source moved in lists");
     // Only the recursive Windows backend hears a directory holding no member.
-    if (process.platform === "win32") {
+    if (platform === "win32") {
       changes.length = 0;
       fs.writeFileSync(unrelated, JSON.stringify({ name: "tools", v: 2 }));
       deliverWatchEvent(recorder.watchers, unrelated, "change");
@@ -208,7 +235,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
       );
     }
 
-    // 4. A member's edit is still reported, without a listing.
+    // A member's edit is still reported, without a listing.
     fs.writeFileSync(main, "export const a = 2;\n");
     deliverWatchEvent(recorder.watchers, main, "change");
     await decided();
@@ -220,6 +247,23 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
       ),
       `the member's edit is reported: ${JSON.stringify(changes)}`,
     );
+
+    // 4. The build that ran meanwhile read the sibling before its edit.
+    if (narrowed) {
+      const begun = Date.now() - 5_000;
+      fs.writeFileSync(sibling, "export const b = 2;\n");
+      deliverWatchEvent(recorder.watchers, sibling, "change");
+      await decided();
+      listed(0, "a sibling's edit lists nothing");
+      changes.length = 0;
+      topology.refresh(true, [main, sibling], undefined, begun, begun);
+      await decided();
+      assert.deepEqual(
+        changes,
+        [{ kind: "compiler", path: sibling }],
+        `${platform}: an edit of a file the running build admitted rebuilds`,
+      );
+    }
   } finally {
     topology.close();
   }

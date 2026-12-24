@@ -2,34 +2,56 @@ package graph
 
 import "testing"
 
-// TestWireNodeIDsShareAliasResolution verifies the public resident shard
-// helper keeps two supplied declaration IDs from one path distinct and gives
-// both the literal relative source coordinate.
+// TestWireNodeIDsShareAliasResolution verifies one path vocabulary resolves a
+// file once for its own coordinate and for every node id naming it.
 //
-// No source file or alias is authored here. Physical ownership, repeated-run
-// stability, symlink resolution, and exact full wire-ID spellings are unasserted.
+// A resident generation asks for the same source in its provenance, its shards,
+// its node ids and its external identities. A vocabulary per question resolved
+// the links of each path four to five times (samchon/ttsc#2668).
 //
-//  1. Supply two declaration IDs naming the same dependency path.
-//  2. Map both IDs through the public batch helper.
-//  3. Require distinct IDs with the same portable source coordinate.
+//  1. Start one vocabulary and count its link resolutions.
+//  2. Ask for a dependency's file, two of its declarations and its module.
+//  3. Require one resolution, distinct ids and the same portable coordinate.
+//  4. Give an id without the grammar, and start a vocabulary of a relative root.
 //
-// @evidence contracts/testing.md#behavioral-verification WireNodeIDs maps two node IDs that name different declarations in one dependency source file to two different wire IDs that both carry the same project-relative source coordinate; the test uses a single project-root-relative spelling and does not build an alias, so it does not exercise symlink canonicalization.
-// @evidence contracts/testing.md#independent-expectations The explicit input facts and supported graph/command contract establish distinct IDs with the same portable source coordinate.
-// @evidence contracts/testing.md#distinguishing-cases First and Second share one supplied source path but must have different resulting IDs and the literal node_modules/pkg/index.d.ts coordinate. No actual alias, repeated invocation, physical file ownership, or full-ID literal comparison is exercised.
-// @evidence contracts/testing.md#execution-ownership Directly supplies strings through nodeID and calls WireNodeIDs; nodeFile uses the shared decoder for coordinate observations. Host-compatible canonicalization can inspect native path/ancestor metadata even though the test creates no fixture. It does not load a Program, install a consumer, build a product, start a process, or authenticate physical source identity.
+// @evidence contracts/testing.md#behavioral-verification File and NodeID answer from one resolution of the named file; an id without the grammar and a relative root are errors of the operations.
+// @evidence contracts/testing.md#independent-expectations The coordinate node_modules/pkg/index.d.ts is written out, and one is the number of distinct paths asked for.
+// @evidence contracts/testing.md#distinguishing-cases A plain file, two symbols of it and its module, whose name is a path too, are asked of one value, so a second resolution by any of them is counted.
+// @evidence contracts/testing.md#execution-ownership The operations run on authored strings with a counting resolver; the constructor may look up the ancestors of the absent root. No Program or process is started.
 func TestWireNodeIDsShareAliasResolution(t *testing.T) {
   source := "C:/checkout/app/node_modules/pkg/index.d.ts"
-  first := nodeID(source, "First", NodeClass)
-  second := nodeID(source, "Second", NodeClass)
-  wire, err := WireNodeIDs("C:/checkout/app", []string{first, second})
-  if err != nil {
-    t.Fatal(err)
+  coordinate := "node_modules/pkg/index.d.ts"
+  paths := NewWirePaths("C:/checkout/app")
+  resolutions := 0
+  paths.mapper.canonicalize = func(path string) string {
+    resolutions++
+    return path
   }
-  if wire[first] == wire[second] {
-    t.Fatalf("wire IDs collide: %q", wire[first])
+  if file, err := paths.File(source); err != nil || file != coordinate {
+    t.Fatalf("file = %q, %v", file, err)
   }
-  expectedSource := "node_modules/pkg/index.d.ts"
-  if nodeFile(wire[first]) != expectedSource || nodeFile(wire[second]) != expectedSource {
-    t.Fatalf("wire source coordinates = %q and %q, want %q", nodeFile(wire[first]), nodeFile(wire[second]), expectedSource)
+  seen := map[string]bool{}
+  for _, id := range []string{
+    nodeID(source, "First", NodeClass),
+    nodeID(source, "Second", NodeClass),
+    nodeID(source, source, NodeModule),
+  } {
+    wire, err := paths.NodeID(id)
+    if err != nil || seen[wire] || nodeFile(wire) != coordinate {
+      t.Errorf("%s = %q, %v", id, wire, err)
+    }
+    seen[wire] = true
+  }
+  if !seen[nodeID(coordinate, coordinate, NodeModule)] {
+    t.Errorf("the module is not named by its coordinate: %v", seen)
+  }
+  if resolutions != 1 {
+    t.Errorf("one file was resolved %d times", resolutions)
+  }
+  if _, err := paths.NodeID("no grammar"); err == nil {
+    t.Error("an id without the grammar was mapped")
+  }
+  if _, err := NewWirePaths("checkout").Project(); err == nil {
+    t.Error("a relative root was accepted")
   }
 }

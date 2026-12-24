@@ -113,8 +113,11 @@ export function serializeOptions(
  * @evidenceExclude contracts/portability.md#os-neutral-implementation
  *   Reads one environment variable as JSON and resolves no path.
  */
-export function resolveOptionsFromEnv(): ResolvedTtscMetroOptions {
-  const raw = process.env[ENV_KEY];
+export function resolveOptionsFromEnv(
+  /** Carries the published payload; this process's environment by default. */
+  environment: NodeJS.ProcessEnv = process.env,
+): ResolvedTtscMetroOptions {
+  const raw = environment[ENV_KEY];
   const parsed = parse(raw);
   return {
     ttsc: {

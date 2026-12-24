@@ -30,7 +30,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-class-assign`](#rule-no-class-assign): Reject reassigning a class binding.
 - [`no-compare-neg-zero`](#rule-no-compare-neg-zero): Reject comparisons against `-0`.
 - [`no-cond-assign`](#rule-no-cond-assign): Reject assignment expressions inside conditions.
-- [`no-console`](#rule-no-console): Reject calls to `console.*`.
+- [`no-console`](#rule-no-console): Reject every use of a member of the global `console`.
 - [`no-constant-condition`](#rule-no-constant-condition): Reject conditions whose value can be determined statically.
 - [`no-continue`](#rule-no-continue): Reject `continue` statements.
 - [`no-constructor-return`](#rule-no-constructor-return): Reject `return X;` (with a value) inside a class constructor.
@@ -51,7 +51,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-empty-pattern`](#rule-no-empty-pattern): Reject empty destructuring patterns.
 - [`no-empty-static-block`](#rule-no-empty-static-block): Reject uncommented empty `static {}` class initialization blocks.
 - [`no-eq-null`](#rule-no-eq-null): Reject loose null comparisons.
-- [`no-eval`](#rule-no-eval): Reject `eval(...)` and indirect `eval` calls, almost always a security or correctness bug.
+- [`no-eval`](#rule-no-eval): Reject `eval(...)` and every other read of the global function, almost always a security or correctness bug.
 - [`no-ex-assign`](#rule-no-ex-assign): Reject reassigning the parameter of a `catch` clause.
 - [`no-extend-native`](#rule-no-extend-native): Reject assignments to a built-in prototype such as `Array.prototype.foo = bar`.
 - [`no-extra-bind`](#rule-no-extra-bind): Reject `.bind(thisArg)` when the function cannot use the bound receiver.
@@ -69,7 +69,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-lonely-if`](#rule-no-lonely-if): Reject `if (cond) { if (...) { ... } }`.
 - [`no-loop-func`](#rule-no-loop-func): Reject loop-created closures that capture bindings which can change between iterations.
 - [`no-loss-of-precision`](#rule-no-loss-of-precision): Reject numeric literals whose source text cannot round-trip through `Number`.
-- [`no-magic-numbers`](#rule-no-magic-numbers): Reject inline numeric literals outside `const` initializer position.
+- [`no-magic-numbers`](#rule-no-magic-numbers): Reject inline numeric literals that no `const`, property, or enum member names.
 - [`no-misleading-character-class`](#rule-no-misleading-character-class): Reject regex character classes that contain combined Unicode sequences (e.g. surrogate pairs).
 - [`no-mixed-operators`](#rule-no-mixed-operators): Reject mixing different operators from one precedence group (e.g. `a && b || c`, `a + b * c`) without parentheses.
 - [`no-multi-assign`](#rule-no-multi-assign): Reject chained assignment such as `a = b = 0`.
@@ -108,7 +108,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`no-undef-init`](#rule-no-undef-init): Reject initializing a variable to the literal `undefined` , declaring.
 - [`no-undefined`](#rule-no-undefined): Reject use of the global `undefined` identifier.
 - [`no-unneeded-ternary`](#rule-no-unneeded-ternary): Reject `cond ? true : false` and similar ternaries.
-- [`no-unreachable`](#rule-no-unreachable): Reject statements that follow an unconditional `return`, `throw`, `break`, or `continue` in the same block.
+- [`no-unreachable`](#rule-no-unreachable): Reject statements that no path reaches, such as code after a `return`, an endless loop or a branch that always leaves.
 - [`no-unsafe-finally`](#rule-no-unsafe-finally): Reject `return` and `throw` inside a `finally` block.
 - [`no-unsafe-negation`](#rule-no-unsafe-negation): Reject `!key in obj` and `!a instanceof B`.
 - [`no-unsafe-optional-chaining`](#rule-no-unsafe-optional-chaining): Reject member access or call expressions that chain off an optional chain.
@@ -130,12 +130,12 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 
 - [`prefer-arrow-callback`](#rule-prefer-arrow-callback): Reject `function() { ... }` expressions passed as callback arguments, prefer the arrow form.
 - [`prefer-const`](#rule-prefer-const): Require `const` for variables that are never reassigned after declaration.
-- [`prefer-destructuring`](#rule-prefer-destructuring): Reject single-property and single-index variable declarations.
+- [`prefer-destructuring`](#rule-prefer-destructuring): Reject single-property and single-index variable declarations and assignments.
 - [`prefer-exponentiation-operator`](#rule-prefer-exponentiation-operator): Prefer the `**` operator over `Math.pow(base, exp)`.
 - [`prefer-for-of`](#rule-prefer-for-of): Prefer `for..of` over a traditional `for (let i = 0; i < arr.length; i++)` loop.
 - [`prefer-object-has-own`](#rule-prefer-object-has-own): Prefer `Object.hasOwn(obj, key)` over `Object.prototype.hasOwnProperty.call(obj, key)`.
 - [`prefer-object-spread`](#rule-prefer-object-spread): Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.
-- [`prefer-named-capture-group`](#rule-prefer-named-capture-group): Reject regex literals with unnamed capturing groups `(...)`, prefer named groups `(?<name>...)`.
+- [`prefer-named-capture-group`](#rule-prefer-named-capture-group): Reject unnamed capturing groups `(...)` of a regex literal or a `RegExp` text, prefer named groups `(?<name>...)`.
 - [`prefer-numeric-literals`](#rule-prefer-numeric-literals): Prefer ES2015+ numeric literal forms over `parseInt(string, 2 | 8 | 16)`.
 - [`prefer-rest-params`](#rule-prefer-rest-params): Reject reading from `arguments` in a non-arrow function body, prefer the ES2015 rest-parameter form `(...args)`.
 - [`prefer-spread`](#rule-prefer-spread): Prefer spread arguments `f(...args)` over `f.apply(null, args)`.
@@ -174,7 +174,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`max-classes-per-file`](#rule-max-classes-per-file): Reject a source file that declares more than one class.
 - [`max-depth`](#rule-max-depth): Reject block-statement nesting deeper than four levels inside a function.
 - [`max-lines`](#rule-max-lines): Reject a source file whose total line count exceeds three hundred.
-- [`max-lines-per-function`](#rule-max-lines-per-function): Reject a function whose body spans more than fifty lines.
+- [`max-lines-per-function`](#rule-max-lines-per-function): Reject a function that spans more than fifty lines.
 - [`max-nested-callbacks`](#rule-max-nested-callbacks): Reject callback nesting deeper than ten inside a single function.
 - [`max-params`](#rule-max-params): Reject function declarations whose parameter list grows beyond three.
 - [`max-statements`](#rule-max-statements): Reject function bodies whose statement count exceeds ten.
@@ -271,6 +271,8 @@ function classify(kind: string): string {
 
 Reject identifier declarations that aren't camelCase or PascalCase, snake_case bindings are flagged.
 
+It checks variables, parameters, functions, classes and their members, imports and caught errors. Names without a lower-case letter, such as `MAX_VALUE`, pass. Object keys, assignments, labels, references and the parameters of types are not checked.
+
 Example:
 
 ```ts
@@ -296,6 +298,8 @@ function take(good: number, _ignored: number): void {
 ### `complexity`
 
 Reject function bodies whose cyclomatic complexity exceeds twenty (default ESLint threshold).
+
+The score starts at one. Each `if`, `case`, `catch`, loop, ternary, short-circuit operator or its assignment, optional chain and default value adds one.
 
 Example:
 
@@ -501,6 +505,8 @@ function dumpAll(obj: Record<string, unknown>): void {
 
 Reject identifier names shorter than two characters.
 
+It checks variables, parameters, functions, classes and their members, renamed imports and caught errors. Object keys, assignments, references and the parameters of types are not checked.
+
 Example:
 
 ```ts
@@ -529,7 +535,7 @@ function take(
 
 ### `init-declarations`
 
-Require every `var` / `let` declaration to be initialized at its declaration site.
+Require every `var` / `let` declaration to be initialized at its declaration site. Ambient declarations and the variables of `for...in` and `for...of` are exempt.
 
 Example:
 
@@ -566,7 +572,7 @@ class Second {
 
 ### `max-depth`
 
-Reject block-statement nesting deeper than four levels inside a function.
+Reject block-statement nesting deeper than four levels inside a function. An `else if` stays on the level of its `if`.
 
 Example:
 
@@ -621,7 +627,7 @@ void 305;
 
 ### `max-lines-per-function`
 
-Reject a function whose body spans more than fifty lines.
+Reject a function that spans more than fifty lines, parameters included. A function called where it stands, as in `(() => { ... })()`, is left out.
 
 Example:
 
@@ -706,7 +712,7 @@ function four(a: number, b: number, c: number, d: number): number {
 
 ### `max-statements`
 
-Reject function bodies whose statement count exceeds ten.
+Reject function bodies whose statement count exceeds ten. The statements of nested blocks count, those of nested functions do not.
 
 Example:
 
@@ -890,7 +896,7 @@ function f(x: number) {
 
 ### `no-cond-assign`
 
-Reject assignment expressions inside conditions, such as `if (x = y)`, almost always a typo for `==` / `===`.
+Reject assignment expressions inside conditions, such as `if (x = y)`, almost always a typo for `==` / `===`. An extra pair of parentheses, as in `if ((x = y))`, marks the assignment as intended.
 
 Example:
 
@@ -898,16 +904,14 @@ Example:
 let a = 0;
 let b = 1;
 // reports: no-cond-assign (error)
-if ((a = b)) {
-  console.log(a);
-}
+const c = (a = b) ? "yes" : "no";
 ```
 
 <a id="rule-no-console"></a>
 
 ### `no-console`
 
-Reject calls to `console.*`.
+Reject every use of a member of the global `console`, called or not. A `console` that the file declares itself is not reported.
 
 Typically configured as `"warning"` so leftover logging stays visible without breaking the build.
 
@@ -1338,7 +1342,7 @@ function f(value: string | null) {
 
 ### `no-eval`
 
-Reject `eval(...)` and indirect `eval` calls, almost always a security or correctness bug.
+Reject `eval(...)` and every other read of the global function, such as `const run = eval` and `globalThis.eval`, almost always a security or correctness bug.
 
 Example:
 
@@ -1570,7 +1574,7 @@ outer();
 
 ### `no-invalid-this`
 
-Reject `this` references outside any function-like, class method, or class-static-block context.
+Reject `this` references outside any function-like, class method, class field, or class-static-block context. A computed member name and a decorator belong to the code around the class.
 
 Example:
 
@@ -1711,7 +1715,7 @@ const roundedHex = 0x20000000000001;
 
 ### `no-magic-numbers`
 
-Reject inline numeric literals outside `const` initializer position. `0`, `1`, `-1`, array indices, and enum values are exempt.
+Reject inline numeric literals that no `const`, property, or enum member names. `{ timeout: 500 }`, `a.timeout = 500`, and `<C size={5} />` are named. `0`, `1`, `-1`, array indices, and the radix of `parseInt` are exempt. A sign belongs to its number, so `const MIN = -5` is named.
 
 Example:
 
@@ -2051,7 +2055,7 @@ var sample: number = 2;
 
 ### `no-regex-spaces`
 
-Reject more than one consecutive literal space in a regex; use `{N}` quantifiers for clarity.
+Reject more than one consecutive literal space in a regex literal or in a string given to `RegExp`; use `{N}` quantifiers for clarity.
 
 Example:
 
@@ -2217,6 +2221,8 @@ console.log(x);
 
 Reject comparing a value to itself (`x === x`). Use `Number.isNaN(x)` to test for `NaN`.
 
+Unlike upstream, two calls (`next() === next()`) are accepted, because each may return another value.
+
 Example:
 
 ```ts
@@ -2230,15 +2236,14 @@ function f(a: number) {
 
 ### `no-sequences`
 
-Reject comma expressions (`a, b`) outside the heads of `for` statements.
+Reject comma expressions (`a, b`) outside the initializer and the update of `for` statements. Parentheses the syntax does not need, as in `return (a, b)`, mark the sequence as intended.
 
 Example:
 
 ```ts
-function f(index: number) {
-  // reports: no-sequences (error)
-  return (index++, index);
-}
+let index = 0;
+// reports: no-sequences (error)
+const next = () => (index++, index);
 ```
 
 <a id="rule-no-setter-return"></a>
@@ -2262,7 +2267,9 @@ class Holder {
 
 ### `no-shadow`
 
-Reject a variable declaration that shadows a same-name binding in an enclosing scope.
+Reject a binding that shadows a same-name binding in an enclosing scope. Variables, parameters, patterns, functions, classes, enums and imported values count.
+
+An outer variable declared after the inner one is not reported, while an outer function is, because it is hoisted. Type-only imports and ambient module bodies are left out.
 
 Example:
 
@@ -2341,7 +2348,9 @@ class UsesThisFirst extends Base {
 
 ### `no-throw-literal`
 
-Reject throwing non-Error operands (`throw "boom"`, `throw 1`).
+Reject throwing an expression that is never an Error, such as `throw "boom"`, `throw "code " + n` or `throw { code: 1 }`.
+
+Unlike upstream, `throw this` is accepted, because `this` is an Error in a class that extends one.
 
 Example:
 
@@ -2397,11 +2406,11 @@ function f(isReady: boolean) {
 
 ### `no-unreachable`
 
-Reject statements that follow an unconditional `return`, `throw`, `break`, or `continue` in the same block, control flow has already left the block, so any later statement is dead code.
+Reject statements that no path reaches. The statement before them ends every path: a `return`, `throw`, `break` or `continue`, a branch or `switch` that leaves on every path, or an endless loop.
 
-The conservative baseline scans the immediate statement list of a block (or the top-level source / module body) only.
+The rule reads the statement lists of files, namespaces, blocks and `switch` clauses, and reports each dead region once.
 
-Hoistable function declarations following the terminator are exempt because they are hoisted above the unreachable point.
+Hoistable function declarations following the end are exempt because they are hoisted above the unreachable point.
 
 Example:
 
@@ -2453,7 +2462,7 @@ function hasUnsafeNegation(key: string, object: Record<string, unknown>) {
 
 ### `no-unsafe-optional-chaining`
 
-Reject member access or call expressions that chain off an optional chain without continuing the chain. `(obj?.foo).bar` throws a TypeError if obj is null/undefined; the chain must continue with `?.` to remain safe.
+Reject member access or call expressions that chain off an optional chain without continuing the chain. `(obj?.foo).bar` throws a TypeError if obj is null/undefined; the chain must continue with `?.` to remain safe. The rule also rejects a chain where `undefined` throws: `new`, a template tag, a spread into an array or call, the right side of `in` and `instanceof`, `for...of`, `extends`, and destructuring.
 
 Example:
 
@@ -2537,7 +2546,7 @@ unused: {
 
 Reject an assignment whose value is immediately overwritten by the very next statement without an intervening read of the same identifier.
 
-The conservative baseline only fires on two syntactically adjacent `x = <expr>;` statements where the left-hand sides are the same bare identifier and the second statement's right-hand side does not reference `x` itself.
+The conservative baseline only fires on two syntactically adjacent `x = <expr>;` statements where the left-hand sides are the same bare identifier and the second statement's right-hand side does not reference `x` itself. If that side calls or awaits, `x` must also be a variable of the same function that no nested function uses, outside any `try`.
 
 Almost always a leftover from refactoring.
 
@@ -2557,7 +2566,7 @@ function deadStore(): number {
 
 ### `no-useless-call`
 
-Reject unnecessary `.call()` / `.apply()` calls (such as `f.call(undefined, x)`).
+Reject `.call()` / `.apply()` calls that pass the same `this` as a plain call, such as `f.call(undefined, x)` and `a.f.call(a, x)`. `a.f.call(undefined, x)` changes `this` and is allowed.
 
 Example:
 
@@ -2603,7 +2612,7 @@ const user = { ["displayName"]: "Ada" };
 
 ### `no-useless-concat`
 
-Reject `"a" + "b"` and similar concatenations where every operand is a literal string.
+Reject `"a" + "b"` and similar concatenations where two string or template literals stand beside one `+` on the same line. A literal split over lines is allowed.
 
 Example:
 
@@ -2830,7 +2839,7 @@ first += 1;
 
 ### `prefer-destructuring`
 
-Reject single-property and single-index variable declarations (`const a = obj.a`, `const x = arr[0]`) that destructuring would replace verbatim.
+Reject single-property and single-index variable declarations and assignments (`const a = obj.a`, `x = arr[0]`) that destructuring would replace verbatim.
 
 Example:
 
@@ -2891,7 +2900,7 @@ const a = Object.prototype.hasOwnProperty.call(target, "x");
 
 Prefer object-spread `{ ...a, ...b }` over `Object.assign({}, a, b)`.
 
-Only fires when the first argument is an empty object literal, mutating `Object.assign(target, ...)` calls are left alone because the spread form does not preserve their observable side effects.
+Fires when the first argument is an object literal, also when it is the only one. A call that changes an existing object, `Object.assign(target, a)`, is left alone. So are a call with a spread argument, `Object.assign({}, ...sources)`, which has no spread form, one with a getter or a setter in a literal, and one that copies a literal with a `__proto__`.
 
 Example:
 
@@ -2906,7 +2915,7 @@ const merged = Object.assign({}, source);
 
 ### `prefer-named-capture-group`
 
-Reject regex literals with unnamed capturing groups `(...)`, prefer named groups `(?<name>...)`.
+Reject every unnamed capturing group `(...)` of a regex literal or of a text given to `RegExp`, prefer named groups `(?<name>...)`.
 
 Example:
 
@@ -2932,7 +2941,7 @@ const bin = parseInt("11", 2);
 
 ### `prefer-rest-params`
 
-Reject reading from `arguments` in a non-arrow function body, prefer the ES2015 rest-parameter form `(...args)`, which declares the variadic contract on the signature and yields a real array.
+Reject reading from `arguments` in a non-arrow function body, prefer the ES2015 rest-parameter form `(...args)`, which declares the variadic contract on the signature and yields a real array. Named members such as `arguments.length` stay allowed.
 
 Example:
 
@@ -2984,7 +2993,7 @@ const s = "hi " + name + "!";
 
 ### `radix`
 
-Require an explicit radix argument for `parseInt(str, radix)`.
+Require an explicit radix argument for `parseInt(str, radix)`. A radix written as a literal must be an integer from 2 to 36.
 
 Without it, `"0123"` parses as decimal or octal depending on the engine.
 
@@ -3028,6 +3037,8 @@ import { a, b } from "first";
 ### `sort-keys`
 
 Reject object-literal property keys that aren't alphabetically sorted.
+
+A spread starts a new order. A computed key takes part when it is a literal and is skipped otherwise.
 
 Example:
 

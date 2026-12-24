@@ -81,6 +81,15 @@ export async function test_evidence_canonical_digest_ignores_key_order_and_keeps
       canonicalDigest({ name: "node", self: "[circular]" }),
       canonicalDigest(cycle),
     );
+    // Text cut short by a cycle belongs to the path that cut it, not to the
+    // object: `y` reads differently from the root than from inside `x`.
+    const x: Record<string, unknown> = {};
+    const y: Record<string, unknown> = { x };
+    x.y = y;
+    assert.equal(
+      canonicalJson({ a: x, b: y }),
+      '{"a":{"y":{"x":"[circular]"}},"b":{"x":{"y":"[circular]"}}}',
+    );
     // Siblings that merely repeat one object are not a cycle.
     const shared = { k: 1 };
     assert.equal(

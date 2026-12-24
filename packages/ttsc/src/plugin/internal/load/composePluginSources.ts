@@ -43,7 +43,7 @@ export function composePluginSources(
             `targets must be non-empty plugin names or transform specifiers`,
         );
       }
-      if (aliases.has(target)) continue;
+      // A target listed twice is one alias: a match counts each aggregate once.
       aliases.add(target);
       let owners = aggregatesByAlias.get(target);
       if (owners === undefined) {

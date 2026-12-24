@@ -7,9 +7,8 @@ import shimast "github.com/microsoft/typescript-go/shim/ast"
 // no-extend-native, it flags assignments to `<Builtin>.prototype` members,
 // including compound assignments and computed member keys, and
 // `Object.defineProperty` / `Object.defineProperties` calls whose target is a
-// native prototype. Checker binding identity exempts lexical constructors
-// sharing a builtin's spelling. The `exceptions` option removes builtins from
-// the protected set.
+// native prototype. A constructor that the file declares under a builtin's name
+// is exempt. The `exceptions` option removes builtins from the protected set.
 // https://eslint.org/docs/latest/rules/no-extend-native
 type noExtendNative struct{ optionsRule }
 
@@ -17,8 +16,7 @@ type noExtendNativeOptions struct {
   Exceptions []string `json:"exceptions"`
 }
 
-func (noExtendNative) Name() string           { return "no-extend-native" }
-func (noExtendNative) NeedsTypeChecker() bool { return true }
+func (noExtendNative) Name() string { return "no-extend-native" }
 func (noExtendNative) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression, shimast.KindCallExpression}
 }
@@ -44,20 +42,11 @@ func checkExtendNativeAssignment(ctx *Context, node *shimast.Node) {
   if target == nil {
     return
   }
-  var object *shimast.Node
-  switch target.Kind {
-  case shimast.KindPropertyAccessExpression:
-    if access := target.AsPropertyAccessExpression(); access != nil {
-      object = access.Expression
-    }
-  case shimast.KindElementAccessExpression:
-    if access := target.AsElementAccessExpression(); access != nil {
-      object = access.Expression
-    }
-  default:
+  member, ok := referenceMemberParts(target)
+  if !ok {
     return
   }
-  if builtin := extendNativePrototypeBuiltin(ctx, object); builtin != "" {
+  if builtin := extendNativePrototypeBuiltin(ctx, member.object); builtin != "" {
     ctx.Report(node, builtin+" prototype is read only, properties should not be added.")
   }
 }
@@ -71,21 +60,8 @@ func checkExtendNativeDefineProperty(ctx *Context, node *shimast.Node) {
   if call == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
     return
   }
-  callee := stripParens(call.Expression)
-  var receiver *shimast.Node
-  var method string
-  if callee != nil {
-    switch callee.Kind {
-    case shimast.KindPropertyAccessExpression:
-      access := callee.AsPropertyAccessExpression()
-      receiver, method = access.Expression, identifierText(access.Name())
-    case shimast.KindElementAccessExpression:
-      access := callee.AsElementAccessExpression()
-      receiver, method = access.Expression, stringLiteralText(stripParens(access.ArgumentExpression))
-    }
-  }
-  if identifierText(stripParens(receiver)) != "Object" ||
-    (method != "defineProperty" && method != "defineProperties") {
+  if !readsGlobalMember(ctx, call.Expression, "Object", "defineProperty") &&
+    !readsGlobalMember(ctx, call.Expression, "Object", "defineProperties") {
     return
   }
   if builtin := extendNativePrototypeBuiltin(ctx, call.Arguments.Nodes[0]); builtin != "" {
@@ -104,53 +80,16 @@ func extendNativePrototypeBuiltin(ctx *Context, node *shimast.Node) string {
   if node == nil {
     return ""
   }
-  var object *shimast.Node
-  var key string
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return ""
-    }
-    object = access.Expression
-    key = identifierText(access.Name())
-  case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    if access == nil {
-      return ""
-    }
-    object = access.Expression
-    key = stringLiteralText(stripParens(access.ArgumentExpression))
-  default:
+  member, ok := referenceMemberParts(node)
+  if !ok || member.private || member.staticKey == nil || *member.staticKey != "prototype" {
     return ""
   }
-  if key != "prototype" {
-    return ""
-  }
-  object = stripParens(object)
-  builtin := identifierText(object)
-  if !isExtendNativeBuiltin(builtin) || extendNativeExcepted(ctx, builtin) ||
-    !extendNativeResolvesGlobal(ctx, object, builtin) {
+  constructor := stripParens(member.object)
+  builtin := identifierText(constructor)
+  if !isExtendNativeBuiltin(builtin) || extendNativeExcepted(ctx, builtin) || !namesGlobal(ctx, constructor) {
     return ""
   }
   return builtin
-}
-
-// extendNativeResolvesGlobal distinguishes lexical constructor bindings from
-// references to the global constructor. A known native name absent from the
-// selected TypeScript library remains a global reference when unresolved;
-// choosing an older type library does not disable the runtime prototype policy.
-func extendNativeResolvesGlobal(ctx *Context, identifier *shimast.Node, name string) bool {
-  if ctx == nil || ctx.Checker == nil {
-    return false
-  }
-  resolved := ctx.Checker.GetSymbolAtLocation(identifier)
-  if resolved == nil {
-    return true
-  }
-  global := ctx.Checker.GetGlobalSymbol(name, shimast.SymbolFlagsValue, nil)
-  return global != nil &&
-    ctx.Checker.GetMergedSymbol(resolved) == ctx.Checker.GetMergedSymbol(global)
 }
 
 // extendNativeExcepted reports whether the rule's `exceptions` option opts the

@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -212,7 +213,7 @@ func joinClauseBody(
   if headerStart < 0 || headerStart > gapStart {
     return
   }
-  headerLineStart := lineStartOffset(src, headerStart)
+  headerLineStart := lineStartOffset(ctx.File, headerStart)
   if strings.ContainsRune(src[headerLineStart:gapStart], '\n') {
     return
   }
@@ -270,13 +271,13 @@ func reindentJoinedClauseBody(
   bodyEnd int,
   layout formatLayout,
 ) []TextEdit {
-  protected := collectClauseJoinProtectedRanges(ctx.File, src)
+  content := clauseJoinContentOf(ctx)
   headerIndentEnd := headerLineStart
   for headerIndentEnd < len(src) &&
     (src[headerIndentEnd] == ' ' || src[headerIndentEnd] == '\t') {
     headerIndentEnd++
   }
-  bodyLineStart := lineStartOffset(src, bodyStart)
+  bodyLineStart := lineStartOffset(ctx.File, bodyStart)
   delta := visualWidth(src[headerLineStart:headerIndentEnd], layout.tabWidth) -
     visualWidth(src[bodyLineStart:bodyStart], layout.tabWidth)
   if delta == 0 {
@@ -287,7 +288,7 @@ func reindentJoinedClauseBody(
     if src[offset] != '\n' {
       continue
     }
-    if inTemplate(protected, offset) {
+    if insideRange(content, offset) {
       continue
     }
     lineStart := offset + 1
@@ -328,47 +329,32 @@ func clauseJoinIndentOfWidth(layout formatLayout, width int) string {
   return strings.Repeat(" ", width)
 }
 
-// collectClauseJoinProtectedRanges returns every byte span whose interior
-// newlines carry content rather than layout: template literals, string literals
-// spanning a line continuation, and block comments. Shifting a line inside one
-// changes what the program prints or what a comment says.
-func collectClauseJoinProtectedRanges(file *shimast.SourceFile, src string) []byteRange {
-  ranges := collectTemplateRanges(file, src)
-  var walk func(node *shimast.Node)
-  walk = func(node *shimast.Node) {
-    if node == nil {
-      return
-    }
-    if node.Kind == shimast.KindStringLiteral {
-      pos := shimscanner.SkipTrivia(src, node.Pos())
-      end := node.End()
-      if pos >= 0 && end <= len(src) && end > pos {
-        ranges = append(ranges, byteRange{pos: pos, end: end})
-      }
-    }
-    node.ForEachChild(func(child *shimast.Node) bool {
-      walk(child)
-      return false
-    })
+type clauseJoinContentKey struct{}
+
+// clauseJoinContentOf returns every byte span whose interior newlines carry
+// content rather than layout: template literals, string literals spanning a
+// line continuation, JSX attribute values, and block comments. Shifting a line
+// inside one changes what the program prints or what a comment says. Every
+// clause of the file shares the result.
+func clauseJoinContentOf(ctx *Context) []byteRange {
+  if cached, ok := ctx.fileValue(clauseJoinContentKey{}); ok {
+    return cached.([]byteRange)
   }
-  if file != nil && file.Statements != nil {
-    for _, stmt := range file.Statements.Nodes {
-      walk(stmt)
-    }
-  }
-  forEachCommentToken(file, func(kind shimast.Kind, start, end int) {
-    if kind != shimast.KindMultiLineCommentTrivia {
-      return
-    }
+  src := ctx.File.Text()
+  layout := sourceLayoutOf(ctx)
+  ranges := slices.Concat(layout.templates, layout.attributes, layout.strings)
+  forEachFileComment(ctx, func(kind shimast.Kind, start, end int) {
     // Only a comment Prettier reprints verbatim is content. An indentable one,
     // every continuation line starting with `*`, is realigned by Prettier to the
     // current indentation, so protecting it would leave a well-formed JSDoc
     // block misaligned behind a hoisted body.
-    if isIndentableBlockComment(src, start, end) {
-      return
+    if kind == shimast.KindMultiLineCommentTrivia && strings.Contains(src[start:end], "\n") &&
+      !isIndentableBlockComment(src, start, end) {
+      ranges = append(ranges, byteRange{pos: start, end: end})
     }
-    ranges = append(ranges, byteRange{pos: start, end: end})
   })
+  ranges = outermostRanges(ranges)
+  ctx.setFileValue(clauseJoinContentKey{}, ranges)
   return ranges
 }
 

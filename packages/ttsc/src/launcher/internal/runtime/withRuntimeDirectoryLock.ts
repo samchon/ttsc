@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { LockHolder } from "../../../internal/LockHolder";
+import { createLockPause } from "../../../internal/createLockPause";
 import { resolvePhysicalPath } from "../../../internal/pathIdentity/resolvePhysicalPath";
 import { runHoldingLock } from "../../../internal/runHoldingLock";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
@@ -19,7 +20,7 @@ import { releaseDependencyBuildLock } from "./releaseDependencyBuildLock";
  * before acquisition and retires exactly the generation it held. Its lock lives
  * beside the runtime root, so clean can remove the root without removing the
  * coordination point. The shared inspector selects active/abandoned states:
- * valid owner records use conservative host/pid probes; a readable generation
+ * valid owner records use the holder's liveness proof; a readable generation
  * lacking a valid owner can also become abandoned under its stale-age policy.
  * That latter policy is not a native certificate that a process died.
  * Acquisition waits use the dependency-build elapsed-time policy rather than a
@@ -32,18 +33,24 @@ import { releaseDependencyBuildLock } from "./releaseDependencyBuildLock";
  * candidate/current state; this wrapper does not roll back a failed acquisition
  * before it returns a lease.
  *
+ * A claim is brief, so its holder renews no signs of life (`LockHolder`). Work
+ * that may take minutes, such as deleting a large tree, first calls the
+ * function it receives; otherwise a waiter on another process table takes the
+ * lock over after two minutes.
+ *
  * @param runtimeRoot The runtime directory, in any filesystem spelling.
  * @param work A synchronous claim or clean operation under the lock.
  * @param systemProjectRoots Consumer boundaries when the root is managed system
  *   storage. The actual sibling lock and its mutation paths are requalified
- *   before acquisition, reclamation and release.
+ *   before each attempt, which acquires or reclaims, and before the release.
+ * @param sleep Passes the time between two attempts (`createLockPause`).
  * @returns What `work` returned.
- * @evidence contracts/common.md#principled-implementation Resolving the observed physical root selects the cooperative sibling lock; managed callers qualify that root and the exact lock, current and retired paths before each lock mutation. Work executes only after a returned lease. Inspector-authorized recovery retires its observed generation without claiming every abandonment decision proves native process death.
+ * @evidence contracts/common.md#principled-implementation Resolving the observed physical root selects the cooperative sibling lock; managed callers qualify that root and the exact lock, current and retired paths before each attempt and the release. Work executes only after a returned lease. Inspector-authorized recovery retires its observed generation without claiming every abandonment decision proves native process death.
  * @evidence contracts/common.md#clear-and-simple-design One synchronous wrapper coordinates root identity, bounded acquisition polling and finally release while delegating the fenced protocol and work/error precedence to shared owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The wrapper follows the actual inspector state and generation fence rather than bypassing a recognized active owner. Missing valid ownership follows the shared stale-age policy; work errors retain precedence through runHoldingLock.
- * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the sibling coordination point, acquisition timeout and unbounded peer-handle retirement; parameters identify native root spelling and synchronous work ownership.
+ * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the sibling coordination point, acquisition timeout, unbounded peer-handle retirement and what lasting work must do; parameters identify native root spelling and synchronous work ownership.
  * @evidence contracts/portability.md#os-neutral-implementation The shared filesystem identity resolver selects the native physical root and path constructs its sibling lock; retirement isolates platform rename/handle behavior without assuming case policy from an OS name.
- * @evidence contracts/performance.md#efficient-algorithms Identity/path text and native observations precede polling. Attempts add candidate/generation/hostname record bytes, filesystem IO and inspector probes; contention waits use the shared Atomics.wait, which sets held termination listeners aside, and each attempt avoids retired-history scans; the release collects history once. Work is caller-defined and retirement can wait independently; the wall-clock acquisition check does not bound blocking native calls or work.
+ * @evidence contracts/performance.md#efficient-algorithms Identity/path text and native observations precede polling. Attempts add candidate/generation/hostname record bytes, filesystem IO and inspector probes; contention waits use the shared growing pause, which sets held termination listeners aside and oversleeps a release by at most the time already waited, and each attempt avoids retired-history scans; the release collects history once. Work is caller-defined and retirement can wait independently; the wall-clock acquisition check does not bound blocking native calls or work.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Distinct claim and clean effects must serialize but cannot share a completed work result; each caller supplies its own synchronous effect.
  *
@@ -51,8 +58,9 @@ import { releaseDependencyBuildLock } from "./releaseDependencyBuildLock";
  */
 export function withRuntimeDirectoryLock<T>(
   runtimeRoot: string,
-  work: () => T,
+  work: (sustain: () => void) => T,
   systemProjectRoots?: readonly string[],
+  sleep?: (milliseconds: number) => void,
 ): T {
   const physicalRoot = resolvePhysicalPath(path.resolve(runtimeRoot));
   const lockDir = `${physicalRoot}.lock`;
@@ -89,13 +97,13 @@ export function withRuntimeDirectoryLock<T>(
     }
   };
   const startedAt = Date.now();
-  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  const pause = createLockPause(sleep);
   for (;;) {
     requireSystemLock();
     const lease = acquireDependencyBuildLock(lockDir);
     if (lease !== null) {
       return runHoldingLock(
-        work,
+        () => work(() => LockHolder.sustain(lockDir, lease.generation)),
         () => {
           requireSystemLock();
           if (!releaseDependencyBuildLock(lockDir, lease)) {
@@ -114,10 +122,8 @@ export function withRuntimeDirectoryLock<T>(
     }
     const now = Date.now();
     const observed = inspectDependencyBuildLock(lockDir, now);
-    if (observed.state === "abandoned") {
-      requireSystemLock();
+    if (observed.state === "abandoned")
       reclaimDependencyBuildLock(lockDir, observed.fence);
-    }
     if (
       Date.now() - startedAt >=
       DependencyBuildLockProtocol.DEP_BUILD_LOCK_WAIT_MS
@@ -126,11 +132,6 @@ export function withRuntimeDirectoryLock<T>(
         `runtime directory lock did not become available at ${lockDir}: ${observed.state === "active" ? observed.owner : "no holder could be observed"}`,
       );
     }
-    HeldTerminationSignals.wait(
-      sleeper,
-      0,
-      0,
-      DependencyBuildLockProtocol.DEP_BUILD_LOCK_POLL_MS,
-    );
+    pause();
   }
 }

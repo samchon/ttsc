@@ -20,7 +20,7 @@ import (
  * 2. Evaluate the original excluded host against its one authored Contract item.
  * 3. Collect both rule states and every original strict-policy repair fragment.
  *
- * @evidence contracts/testing.md#behavioral-verification runIndexRuleAtSeverity calls the actual graph rule with all three strict flags co-active; separate Contract/Pricing functions pass, whereas an excluded Contract fails with the positive-evidence repair, exactly-one cardinality and forbidden-exclusion coverage messages.
+ * @evidence contracts/testing.md#behavioral-verification runIndexRuleInMemory calls the actual graph rule with all three strict flags co-active; separate Contract/Pricing functions pass, whereas an excluded Contract fails with the positive-evidence repair, exactly-one cardinality and forbidden-exclusion coverage messages.
  * @evidence contracts/testing.md#independent-expectations Literal authored H2 targets, TypeScript functions, true policy flags and expected messages reproduce the original consumer contract; no observed diagnostic supplies an expected value or synthetic process status.
  * @evidence contracts/testing.md#distinguishing-cases Two positive functions each owning one unit contrast with one exclusion-only function under the identical strict reference options; all flags are enabled together rather than relying on separate single-policy tests.
  * @evidence contracts/testing.md#execution-ownership TestReferencePolicyCombinesStrictFlagsForPositiveAndExcludedHosts is the sole selectable native Go unit entry in this file. The real parser, Markdown loader, config decoder and graph rule run within this process; no installation or compiler Program is needed, and nonfatal assertions collect both arms while CLI exit-status transport remains in its canonical integration owner.
@@ -39,7 +39,7 @@ func TestReferencePolicyCombinesStrictFlagsForPositiveAndExcludedHosts(t *testin
       "singleEvidencePerSymbol":true
     }
   }]}`
-  positive := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+  positive := runIndexRuleInMemory(t, map[string]string{
     "docs/spec.md": "## Contract {#contract}\n\n## Pricing {#pricing}\n",
     "src/first.ts": `/** @evidence docs/spec.md#contract Implements the contract. */
 export function first(): void {}
@@ -52,7 +52,7 @@ export function second(): void {}
     t.Errorf("one positive owner per unit must pass all strict flags: failed=%t\n%s", positive.failed, strings.Join(positive.messages, "\n"))
   }
 
-  negative := runIndexRuleAtSeverity(t, t.TempDir(), map[string]string{
+  negative := runIndexRuleInMemory(t, map[string]string{
     "docs/spec.md": "## Contract {#contract}\n",
     "src/rejected.ts": `/** @evidenceExclude docs/spec.md#contract No implementation. */
 export function rejected(): void {}

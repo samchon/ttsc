@@ -20,43 +20,6 @@ func (r playwrightRule) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-func playwrightCallChain(node *shimast.Node) []string {
-  node = stripParens(node)
-  if node == nil {
-    return nil
-  }
-  if name := identifierText(node); name != "" {
-    return []string{name}
-  }
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return nil
-    }
-    chain := playwrightCallChain(access.Expression)
-    if len(chain) == 0 {
-      return nil
-    }
-    return append(chain, identifierText(access.Name()))
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
-      return nil
-    }
-    return playwrightCallChain(call.Expression)
-  }
-  return nil
-}
-
-func playwrightCalledName(call *shimast.CallExpression) string {
-  chain := playwrightCallChain(call.Expression)
-  if len(chain) == 0 {
-    return ""
-  }
-  return chain[len(chain)-1]
-}
-
 func playwrightChainText(chain []string) string {
   return strings.Join(chain, ".")
 }
@@ -65,16 +28,50 @@ func isPlaywrightTestCall(chain []string) bool {
   if len(chain) == 0 || chain[0] != "test" {
     return false
   }
-  last := chain[len(chain)-1]
-  switch last {
-  case "test", "only", "skip", "fixme", "fail", "slow":
-    return true
+  for _, modifier := range chain[1:] {
+    switch modifier {
+    case "only", "skip", "fixme", "fail", "slow":
+    default:
+      // `test.describe.only` is a suite and `test.step.skip` a step.
+      return false
+    }
   }
-  return len(chain) == 1
+  return true
 }
 
+// declaresPlaywrightTest reports whether the call declares a test. The modifiers
+// also annotate the running test, as `test.skip(condition, "reason")` and
+// `test.slow()` do. Only a title before the callback makes them a declaration.
+func declaresPlaywrightTest(call *shimast.CallExpression, chain []string) bool {
+  if !isPlaywrightTestCall(chain) || isCalleeOfCall(call.Expression.Parent) {
+    return false
+  }
+  switch chain[len(chain)-1] {
+  case "skip", "fixme", "fail", "slow":
+    callback := playwrightCallbackArg(call)
+    return callback != nil && callback != callArgument(call, 0)
+  }
+  return true
+}
+
+// isPlaywrightDescribeCall reports whether the chain opens a suite.
+// `test.describe.configure` only sets the mode of the one around it.
 func isPlaywrightDescribeCall(chain []string) bool {
-  return len(chain) >= 2 && chain[0] == "test" && chain[1] == "describe"
+  return len(chain) >= 2 && chain[0] == "test" && chain[1] == "describe" && chain[len(chain)-1] != "configure"
+}
+
+// playwrightBlockOf names the block a call of Playwright opens.
+func playwrightBlockOf(call *shimast.CallExpression) testBlock {
+  chain := callChain(call.Expression)
+  switch {
+  case declaresPlaywrightTest(call, chain):
+    return testBlockTest
+  case isPlaywrightDescribeCall(chain):
+    return testBlockDescribe
+  case isPlaywrightHookCall(chain):
+    return testBlockHook
+  }
+  return testBlockNone
 }
 
 func isPlaywrightHookName(name string) bool {
@@ -93,8 +90,14 @@ func isExpectCallNode(node *shimast.Node) bool {
   if node == nil || node.Kind != shimast.KindCallExpression {
     return false
   }
-  call := node.AsCallExpression()
-  return call != nil && playwrightCalledName(call) == "expect"
+  callee := stripParens(node.AsCallExpression().Expression)
+  if callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {
+    switch identifierText(callee.Name()) {
+    case "soft", "poll":
+      callee = stripParens(callee.Expression())
+    }
+  }
+  return identifierText(callee) == "expect"
 }
 
 func callArgument(call *shimast.CallExpression, index int) *shimast.Node {
@@ -102,34 +105,6 @@ func callArgument(call *shimast.CallExpression, index int) *shimast.Node {
     return nil
   }
   return stripParens(call.Arguments.Nodes[index])
-}
-
-func objectPropertyNode(file *shimast.SourceFile, object *shimast.Node, key string) *shimast.Node {
-  if object == nil || object.Kind != shimast.KindObjectLiteralExpression {
-    return nil
-  }
-  obj := object.AsObjectLiteralExpression()
-  if obj == nil || obj.Properties == nil {
-    return nil
-  }
-  for _, prop := range obj.Properties.Nodes {
-    if propertyKey(file, prop) == key {
-      return prop
-    }
-  }
-  return nil
-}
-
-func objectPropertyValue(file *shimast.SourceFile, object *shimast.Node, key string) *shimast.Node {
-  prop := objectPropertyNode(file, object, key)
-  if prop == nil || prop.Kind != shimast.KindPropertyAssignment {
-    return nil
-  }
-  assignment := prop.AsPropertyAssignment()
-  if assignment == nil {
-    return nil
-  }
-  return stripParens(assignment.Initializer)
 }
 
 func isPlaywrightTrueLiteral(node *shimast.Node) bool {
@@ -140,55 +115,17 @@ func isStringLiteralValue(node *shimast.Node, value string) bool {
   return stringLiteralText(stripParens(node)) == value
 }
 
-func hasAncestorBeforeFunction(node *shimast.Node, kinds ...shimast.Kind) bool {
-  wanted := map[shimast.Kind]bool{}
-  for _, kind := range kinds {
-    wanted[kind] = true
-  }
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    if isFunctionLikeKind(cur) {
-      return false
-    }
-    if wanted[cur.Kind] {
-      return true
-    }
-  }
-  return false
-}
-
 func nearestCallAncestor(node *shimast.Node, predicate func([]string) bool) *shimast.Node {
   for cur := node.Parent; cur != nil; cur = cur.Parent {
     if cur.Kind != shimast.KindCallExpression {
       continue
     }
     call := cur.AsCallExpression()
-    if call != nil && predicate(playwrightCallChain(call.Expression)) {
+    if call != nil && predicate(callChain(call.Expression)) {
       return cur
     }
   }
   return nil
-}
-
-func nearestTestLikeCall(node *shimast.Node) *shimast.Node {
-  return nearestCallAncestor(node, func(chain []string) bool {
-    return isPlaywrightTestCall(chain) || isPlaywrightDescribeCall(chain)
-  })
-}
-
-func functionBodyContains(root *shimast.Node, predicate func(*shimast.Node) bool) bool {
-  found := false
-  walkDescendants(root, func(child *shimast.Node) {
-    if found || child == root {
-      return
-    }
-    if isFunctionLikeKind(child) {
-      return
-    }
-    if predicate(child) {
-      found = true
-    }
-  })
-  return found
 }
 
 func playwrightCallbackArg(call *shimast.CallExpression) *shimast.Node {
@@ -205,12 +142,7 @@ func playwrightCallbackArg(call *shimast.CallExpression) *shimast.Node {
 }
 
 func runPlaywrightFocusedTest(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    chain := playwrightCallChain(call.Expression)
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     if len(chain) > 1 && chain[len(chain)-1] == "only" && (isPlaywrightTestCall(chain) || isPlaywrightDescribeCall(chain)) {
       ctx.Report(node, "Unexpected focused Playwright test.")
     }
@@ -218,13 +150,9 @@ func runPlaywrightFocusedTest(ctx *Context, root *shimast.Node) {
 }
 
 func runPlaywrightSkippedTest(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    chain := playwrightCallChain(call.Expression)
-    if len(chain) > 1 && chain[len(chain)-1] == "skip" && (isPlaywrightTestCall(chain) || isPlaywrightDescribeCall(chain)) {
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    if len(chain) > 1 && chain[len(chain)-1] == "skip" &&
+      (isPlaywrightTestCall(chain) || isPlaywrightDescribeCall(chain) || playwrightChainText(chain) == "test.step.skip") {
       ctx.Report(node, "Unexpected skipped Playwright test.")
     }
   })
@@ -306,15 +234,7 @@ func runPlaywrightNoSlowedTest(ctx *Context, root *shimast.Node) {
 }
 
 func runPlaywrightNoForceOption(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    chain := playwrightCallChain(call.Expression)
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     if !isPlaywrightForceOptionMethod(chain) {
       return
     }
@@ -323,9 +243,8 @@ func runPlaywrightNoForceOption(ctx *Context, root *shimast.Node) {
       lastArg = len(call.Arguments.Nodes) - 1
     }
     options := callArgument(call, lastArg)
-    prop := objectPropertyNode(ctx.File, options, "force")
-    if prop != nil && isPlaywrightTrueLiteral(objectPropertyValue(ctx.File, options, "force")) {
-      ctx.Report(prop, "Unexpected Playwright force option.")
+    if isPlaywrightTrueLiteral(objectPropertyValue(options, "force")) {
+      ctx.Report(objectProperty(options, "force"), "Unexpected Playwright force option.")
     }
   })
 }
@@ -342,15 +261,7 @@ func isPlaywrightForceOptionMethod(chain []string) bool {
 }
 
 func runPlaywrightNoNetworkidle(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    chain := playwrightCallChain(call.Expression)
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     if !isPlaywrightNetworkidleMethod(chain) {
       return
     }
@@ -360,7 +271,7 @@ func runPlaywrightNoNetworkidle(ctx *Context, root *shimast.Node) {
       return
     }
     options := playwrightWaitUntilOptionsArgument(call, method)
-    value := objectPropertyValue(ctx.File, options, "waitUntil")
+    value := objectPropertyValue(options, "waitUntil")
     if isStringLiteralValue(value, "networkidle") {
       ctx.Report(value, "Unexpected networkidle waitUntil option.")
     }
@@ -389,12 +300,8 @@ func playwrightWaitUntilOptionsArgument(call *shimast.CallExpression, method str
 }
 
 func runPlaywrightExpectExpect(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if !isPlaywrightTestCall(playwrightCallChain(call.Expression)) {
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    if !declaresPlaywrightTest(call, chain) {
       return
     }
     callback := playwrightCallbackArg(call)
@@ -405,63 +312,53 @@ func runPlaywrightExpectExpect(ctx *Context, root *shimast.Node) {
     if body == nil {
       return
     }
-    if !functionBodyContains(body, isExpectCallNode) {
+    if !containsNode(body, isExpectCallNode) {
       ctx.Report(node, "Playwright test has no assertion.")
     }
   })
 }
 
 func runPlaywrightNoConditionalExpect(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if !isExpectCallNode(node) || nearestTestLikeCall(node) == nil {
-      return
-    }
-    if hasAncestorBeforeFunction(node, shimast.KindIfStatement, shimast.KindConditionalExpression, shimast.KindSwitchStatement) {
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
+    if isExpectCallNode(node) && enclosingTestBlock(node, playwrightBlockOf) == testBlockTest && runsConditionally(node, playwrightBlockOf) {
       ctx.Report(node, "Avoid conditional Playwright expect calls.")
     }
   })
 }
 
 func runPlaywrightNoConditionalInTest(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    switch node.Kind {
-    case shimast.KindIfStatement, shimast.KindConditionalExpression, shimast.KindSwitchStatement:
-    default:
-      return
-    }
-    if nearestTestLikeCall(node) != nil {
+  forEachFileNodeOf(ctx, []shimast.Kind{
+    shimast.KindIfStatement,
+    shimast.KindConditionalExpression,
+    shimast.KindSwitchStatement,
+  }, func(node *shimast.Node) {
+    if enclosingTestBlock(node, playwrightBlockOf) == testBlockTest {
       ctx.Report(node, "Avoid conditional logic in Playwright tests.")
     }
   })
 }
 
 func runPlaywrightNoDuplicateHooks(ctx *Context, root *shimast.Node) {
-  seen := map[string]*shimast.Node{}
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    chain := playwrightCallChain(call.Expression)
+  type hook struct {
+    suite *shimast.Node
+    name  string
+  }
+  seen := map[hook]bool{}
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     if !isPlaywrightHookCall(chain) {
       return
     }
-    name := chain[len(chain)-1]
-    if first := seen[name]; first != nil {
-      ctx.Report(node, "Duplicate Playwright "+name+" hook.")
-    } else {
-      seen[name] = node
+    key := hook{suite: nearestCallAncestor(node, isPlaywrightDescribeCall), name: chain[len(chain)-1]}
+    if seen[key] {
+      ctx.Report(node, "Duplicate Playwright "+key.name+" hook.")
     }
+    seen[key] = true
   })
 }
 
 func runPlaywrightNoDuplicateSlow(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if !isPlaywrightTestCall(playwrightCallChain(call.Expression)) {
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    if !declaresPlaywrightTest(call, chain) {
       return
     }
     callback := playwrightCallbackArg(call)
@@ -477,7 +374,7 @@ func runPlaywrightNoDuplicateSlow(ctx *Context, root *shimast.Node) {
       if c == nil {
         return
       }
-      chain := playwrightCallChain(c.Expression)
+      chain := callChain(c.Expression)
       if len(chain) > 1 && chain[0] == "test" && chain[len(chain)-1] == "slow" {
         count++
         if count > 1 {
@@ -489,12 +386,8 @@ func runPlaywrightNoDuplicateSlow(ctx *Context, root *shimast.Node) {
 }
 
 func runPlaywrightNoNestedStep(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil || playwrightChainText(playwrightCallChain(call.Expression)) != "test.step" {
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    if playwrightChainText(chain) != "test.step" {
       return
     }
     if nearestCallAncestor(node, func(chain []string) bool { return playwrightChainText(chain) == "test.step" }) != nil {
@@ -504,8 +397,8 @@ func runPlaywrightNoNestedStep(ctx *Context, root *shimast.Node) {
 }
 
 func runPlaywrightNoStandaloneExpect(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if isExpectCallNode(node) && nearestTestLikeCall(node) == nil {
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
+    if isExpectCallNode(node) && runsWithoutTest(node, playwrightBlockOf) {
       ctx.Report(node, "Unexpected Playwright expect outside a test block.")
     }
   })
@@ -523,147 +416,107 @@ func runPlaywrightPreferLocator(ctx *Context, root *shimast.Node) {
 }
 
 func runPlaywrightPreferWebFirstAssertions(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    chain := playwrightCallChain(call.Expression)
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     if len(chain) == 0 {
       return
     }
-    matcher := chain[len(chain)-1]
-    if matcher != "toBe" && matcher != "toEqual" {
+    switch chain[len(chain)-1] {
+    case "toBe", "toEqual", "toBeTruthy", "toBeFalsy":
+    default:
       return
     }
-    expectCall := expectCallFromMatcher(call.Expression)
-    if expectCall == nil {
+    method, _, awaited := playwrightAssertedMethod(call)
+    switch method {
+    case "isVisible", "isHidden", "isEnabled", "isDisabled", "isEditable", "isChecked":
+      // Without `await` the assertion compares a promise, so it is wrong too.
+    case "allInnerTexts", "allTextContents", "getAttribute", "innerText", "inputValue", "textContent":
+      if !awaited {
+        // Elements of the DOM have members of these names.
+        return
+      }
+    default:
       return
     }
-    arg := callArgument(expectCall, 0)
-    if arg == nil || arg.Kind != shimast.KindAwaitExpression {
-      return
-    }
-    awaited := arg.AsAwaitExpression()
-    if awaited == nil {
-      return
-    }
-    awaitedExpr := stripParens(awaited.Expression)
-    if awaitedExpr == nil || awaitedExpr.Kind != shimast.KindCallExpression {
-      return
-    }
-    awaitedCall := awaitedExpr.AsCallExpression()
-    if awaitedCall == nil {
-      return
-    }
-    awaitedChain := playwrightCallChain(awaitedCall.Expression)
-    if len(awaitedChain) == 0 {
-      return
-    }
-    switch awaitedChain[len(awaitedChain)-1] {
-    case "isVisible", "isHidden", "isEnabled", "isDisabled", "isChecked", "textContent", "innerText":
-      ctx.Report(node, "Prefer Playwright web-first assertions.")
-    }
+    ctx.Report(node, "Prefer Playwright web-first assertions.")
   })
 }
 
-func expectCallFromMatcher(expr *shimast.Node) *shimast.CallExpression {
-  expr = stripParens(expr)
-  if expr == nil || expr.Kind != shimast.KindPropertyAccessExpression {
-    return nil
+// playwrightAssertedMethod reads the value of an assertion that is the result of
+// a method, as `expect(await locator.count()).toBe(1)`: the name of the method,
+// its call and whether the assertion awaits it.
+func playwrightAssertedMethod(matcher *shimast.CallExpression) (string, *shimast.CallExpression, bool) {
+  expectCall := matchedExpectCall(matcher.Expression, isExpectCallNode)
+  if expectCall == nil {
+    return "", nil, false
   }
-  access := expr.AsPropertyAccessExpression()
-  if access == nil {
-    return nil
+  value := callArgument(expectCall, 0)
+  awaited := value != nil && value.Kind == shimast.KindAwaitExpression
+  if awaited {
+    value = stripParens(value.AsAwaitExpression().Expression)
   }
-  receiver := stripParens(access.Expression)
-  if receiver == nil || receiver.Kind != shimast.KindCallExpression {
-    return nil
+  if value == nil || value.Kind != shimast.KindCallExpression {
+    return "", nil, false
   }
-  call := receiver.AsCallExpression()
-  if call != nil && playwrightCalledName(call) == "expect" {
-    return call
+  call := value.AsCallExpression()
+  callee := stripParens(call.Expression)
+  if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
+    return "", nil, false
   }
-  return nil
+  return identifierText(callee.Name()), call, awaited
 }
 
 func runPlaywrightPreferToHaveCount(ctx *Context, root *shimast.Node) {
-  runExpectAwaitedMethodMatcher(ctx, root, "count", "toBe", "Prefer toHaveCount().")
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    if len(chain) == 0 {
+      return false
+    }
+    expected := ""
+    switch chain[len(chain)-1] {
+    case "toBe", "toEqual", "toStrictEqual":
+      expected = "count"
+    case "toHaveLength":
+      expected = "all"
+    default:
+      return false
+    }
+    method, asserted, awaited := playwrightAssertedMethod(call)
+    // `Promise.all` takes an argument, `locator.all` none.
+    return awaited && method == expected && callArgument(asserted, 0) == nil
+  }, "Prefer toHaveCount().")
 }
 
 func runPlaywrightPreferToHaveLength(ctx *Context, root *shimast.Node) {
-  runExpectAwaitedMethodMatcher(ctx, root, "length", "toBe", "Prefer toHaveLength().")
-}
-
-func runExpectAwaitedMethodMatcher(ctx *Context, root *shimast.Node, method, matcher, message string) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
+  reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
+    if len(chain) == 0 {
+      return false
     }
-    call := node.AsCallExpression()
-    if call == nil {
-      return
+    switch chain[len(chain)-1] {
+    case "toBe", "toEqual", "toStrictEqual":
+      expectCall := matchedExpectCall(call.Expression, isExpectCallNode)
+      return expectCall != nil && isJestLengthAccess(callArgument(expectCall, 0))
     }
-    chain := playwrightCallChain(call.Expression)
-    if len(chain) == 0 || chain[len(chain)-1] != matcher {
-      return
-    }
-    expectCall := expectCallFromMatcher(call.Expression)
-    if expectCall == nil {
-      return
-    }
-    arg := callArgument(expectCall, 0)
-    if arg == nil || arg.Kind != shimast.KindAwaitExpression {
-      return
-    }
-    awaited := arg.AsAwaitExpression()
-    if awaited == nil {
-      return
-    }
-    awaitedExpr := stripParens(awaited.Expression)
-    if awaitedExpr == nil || awaitedExpr.Kind != shimast.KindCallExpression {
-      return
-    }
-    awaitedCall := awaitedExpr.AsCallExpression()
-    if awaitedCall == nil {
-      return
-    }
-    awaitedChain := playwrightCallChain(awaitedCall.Expression)
-    if len(awaitedChain) > 0 && awaitedChain[len(awaitedChain)-1] == method {
-      ctx.Report(node, message)
-    }
-  })
+    return false
+  }, "Prefer toHaveLength().")
 }
 
 func runPlaywrightValidExpect(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil || playwrightCalledName(call) != "expect" {
+  forEachFileNode(ctx, shimast.KindCallExpression, func(node *shimast.Node) {
+    if !isExpectCallNode(node) {
       return
     }
     argc := 0
-    if call.Arguments != nil {
-      argc = len(call.Arguments.Nodes)
+    if arguments := node.AsCallExpression().Arguments; arguments != nil {
+      argc = len(arguments.Nodes)
     }
-    if argc != 1 {
-      ctx.Report(node, "Expect must have exactly one argument.")
+    if argc < 1 || argc > 2 {
+      ctx.Report(node, "Expect takes a value and an optional message.")
     }
   })
 }
 
 func runPlaywrightValidDescribeCallback(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil || !isPlaywrightDescribeCall(playwrightCallChain(call.Expression)) {
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    if !isPlaywrightDescribeCall(chain) {
       return
     }
     callback := playwrightCallbackArg(call)
@@ -671,70 +524,86 @@ func runPlaywrightValidDescribeCallback(ctx *Context, root *shimast.Node) {
       ctx.Report(node, "Playwright describe must have a callback.")
       return
     }
-    if hasAsyncModifier(callback) {
-      ctx.Report(callback, "Playwright describe callback must not be async.")
-    }
+    reportDescribeCallback(ctx, callback, false, "Playwright")
   })
 }
 
 func runPlaywrightValidTitle(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil {
-      return
-    }
-    chain := playwrightCallChain(call.Expression)
-    if !isPlaywrightTestCall(chain) && !isPlaywrightDescribeCall(chain) {
-      return
-    }
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
     title := callArgument(call, 0)
-    if title == nil || stringLiteralText(title) == "" {
-      ctx.Report(node, "Playwright test title must be a non-empty string.")
+    if title == nil {
+      return
+    }
+    block := "test"
+    switch {
+    case declaresPlaywrightTest(call, chain):
+    case isPlaywrightDescribeCall(chain):
+      if isFunctionLikeKind(title) {
+        // A suite may have no title.
+        return
+      }
+      block = "describe"
+    case len(chain) > 1 && chain[0] == "test" && chain[1] == "step":
+      block = "step"
+    default:
+      return
+    }
+    if title.Kind == shimast.KindIdentifier {
+      if title = stripParens(constantInitializer(ctx, title)); title == nil {
+        return
+      }
+    }
+    switch title.Kind {
+    case shimast.KindIdentifier, shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+      // The source does not tell what the name holds.
+      return
+    }
+    // A step may take its title from any expression.
+    if block != "step" || isPlainText(title) {
+      reportTestTitle(ctx, node, title, "Playwright", block)
     }
   })
 }
 
 func runPlaywrightRequireToThrowMessage(ctx *Context, root *shimast.Node) {
   reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
-    if len(chain) == 0 || chain[len(chain)-1] != "toThrow" {
+    if len(chain) == 0 || expectsNoThrow(chain) {
       return false
     }
-    return call.Arguments == nil || len(call.Arguments.Nodes) == 0
+    switch chain[len(chain)-1] {
+    case "toThrow", "toThrowError":
+      return (call.Arguments == nil || len(call.Arguments.Nodes) == 0) &&
+        matchedExpectCall(call.Expression, isExpectCallNode) != nil
+    }
+    return false
   }, "Add an expected message to toThrow().")
 }
 
 func runPlaywrightRequireToPassTimeout(ctx *Context, root *shimast.Node) {
   reportMatchingCall(ctx, root, func(chain []string, call *shimast.CallExpression) bool {
-    if len(chain) == 0 || chain[len(chain)-1] != "toPass" {
+    if len(chain) == 0 || chain[len(chain)-1] != "toPass" || matchedExpectCall(call.Expression, isExpectCallNode) == nil {
       return false
     }
     options := callArgument(call, 0)
-    return objectPropertyValue(ctx.File, options, "timeout") == nil
+    if options != nil && options.Kind != shimast.KindObjectLiteralExpression {
+      // The options may hold a timeout that this call does not spell.
+      return false
+    }
+    return objectProperty(options, "timeout") == nil
   }, "Add a timeout option to toPass().")
 }
 
 func reportMatchingCall(ctx *Context, root *shimast.Node, match func([]string, *shimast.CallExpression) bool, message string) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call != nil && match(playwrightCallChain(call.Expression), call) {
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    if match(chain, call) {
       ctx.Report(node, message)
     }
   })
 }
 
 func runPlaywrightMaxExpects(ctx *Context, root *shimast.Node) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindCallExpression {
-      return
-    }
-    call := node.AsCallExpression()
-    if call == nil || !isPlaywrightTestCall(playwrightCallChain(call.Expression)) {
+  forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
+    if !declaresPlaywrightTest(call, chain) {
       return
     }
     callback := playwrightCallbackArg(call)

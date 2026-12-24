@@ -8,7 +8,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -21,38 +20,30 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Author the nine config, membership, lane, fingerprint and owner-handoff
  *    scenarios.
- * 2. Drive swallowed and event-first transitions through native directory owners
- *    on Windows and per-file owners on POSIX. The recursive Windows
- *    mixed-membership scenario remains specific to that backend.
+ * 2. Drive swallowed and event-first transitions through the directory owners. The
+ *    mixed-membership scenario follows the recursive rules of Windows on every
+ *    system.
  * 3. Collect every scenario result and require exact reports, errors and handle
  *    retirements.
  *
- * @evidence contracts/testing.md#behavioral-verification Preserves all nine handoff scenarios: swallowed config and membership events, event-first deduplication, deleted JSON handoff, Windows mixed membership, transient directory failure, POSIX owner rebind, config-deletion containment and close cancellation.
+ * @evidence contracts/testing.md#behavioral-verification Preserves all nine handoff scenarios: swallowed config and membership events, event-first deduplication, deleted JSON handoff, Windows mixed membership, transient directory failure, replacement under a kept directory owner, config-deletion containment and close cancellation.
  * @evidence contracts/testing.md#independent-expectations Authored config/source/JSON changes, literal error and notification counts, distinct inode assertions and exact close counts define independent handoff outcomes.
- * @evidence contracts/testing.md#distinguishing-cases A swallowed config deletion reports one config change and, with nothing new in the registered directories, no listing error. A swallowed new compiler member reports one named compiler invalidation and no selection reload. A backend event that wins reconciliation reports one compiler change. Delayed events preserve the consumed project creation, mixed membership reload and reload-file or reload-directory decisions. An ENOENT directory read yields one config change and no error. An identical replacement is quiet until its next edit, and rearming after a config deletion repeats neither the config notice nor lists. Close cancels reconciliation. POSIX asserts per-file rebind and retirement. Windows asserts retention of its directory owner and runs the recursive mixed-membership case.
+ * @evidence contracts/testing.md#distinguishing-cases A swallowed config deletion reports one config change and, with nothing new in the registered directories, no listing error. A swallowed new compiler member reports one named compiler invalidation and no selection reload. A backend event that wins reconciliation reports one compiler change. Delayed events preserve the consumed project creation, mixed membership reload and reload-file or reload-directory decisions. An ENOENT directory read yields one config change and no error. An identical replacement is quiet until its next edit, and one beside a config deletion repeats neither the config notice nor lists. Close cancels reconciliation. No member heard through its directory acquires an owner of its own, and a replacement keeps every directory owner. The mixed-membership case runs under the recursive rules on every system.
  * @evidence contracts/testing.md#execution-ownership Actual source WatchTopology and directory adapters consume recorded notifications and explicitly supplied absolute compiler membership. This unit starts no compiler process or native watcher; retained native E2E cases own compiler population and physical delivery. Every original semantic assertion remains in this unit.
  */
 export async function test_watch_topology_reconciles_compiler_inputs_after_registration() {
   const failures: Error[] = [];
-  for (const [run, platform] of [
-    [verifySwallowedConfigDeletion, "any"],
-    [verifySwallowedCompilerMembership, "any"],
-    [verifyBackendEventWinsReconciliation, "any"],
-    [verifyDeletedProjectMemberReconcilesBeforeFileNotification, "any"],
-    [verifyWindowsProjectCompilerMembershipHandoff, "win32"],
-    [verifyTransientReloadDirectoryFingerprintRace, "any"],
-    [verifyAtomicReplacementRebindsPosixFileWatcher, "any"],
-    [verifyFileRearmDoesNotRepeatCompilerRefresh, "any"],
-    [verifyCloseCancelsReconciliation, "any"],
-  ] as const) {
-    // A scenario owned by another platform is reported rather than passed
-    // silently, so the run never claims coverage it did not execute.
-    if (platform === "win32" && process.platform !== "win32") {
-      console.log(
-        `  - ${run.name}: SKIPPED on ${process.platform} (${platform}-only scenario; no coverage claimed)`,
-      );
-      continue;
-    }
+  for (const run of [
+    verifySwallowedConfigDeletion,
+    verifySwallowedCompilerMembership,
+    verifyBackendEventWinsReconciliation,
+    verifyDeletedProjectMemberReconcilesBeforeFileNotification,
+    verifyWindowsProjectCompilerMembershipHandoff,
+    verifyTransientReloadDirectoryFingerprintRace,
+    verifyAtomicReplacementKeepsItsDirectoryOwner,
+    verifyReplacementDoesNotRepeatConfigDeletion,
+    verifyCloseCancelsReconciliation,
+  ]) {
     try {
       await run();
     } catch (error) {
@@ -187,17 +178,14 @@ async function verifyBackendEventWinsReconciliation(): Promise<void> {
   );
   try {
     topology.refresh(false);
-    const registration = registrations
-      .filter(({ location }) => isPathWithin(location, fixture.physicalSource))
-      .sort((left, right) => right.location.length - left.location.length)[0];
-    assert.ok(registration, "no compiler directory watcher covered the source");
+    const registration = nearestOwner(registrations, fixture.physicalSource);
 
     fs.writeFileSync(fixture.source, "export const value = 2;\n", "utf8");
     registration.listener(
       "change",
       path.relative(registration.location, fixture.physicalSource),
     );
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     assert.deepEqual(changes, [
       { kind: "compiler", path: fixture.reportedSource },
@@ -251,52 +239,32 @@ async function verifyDeletedProjectMemberReconcilesBeforeFileNotification(): Pro
   );
   try {
     topology.refresh(false);
-    const compilerDirectoryWatcher = recorded.watchers.find(
-      (watcher) =>
-        watcher.active &&
-        watcher.recursive &&
-        isPathWithin(watcher.location, fs.realpathSync.native(json)),
-    );
+    const physicalJson = fs.realpathSync.native(json);
+    const compilerOwner = nearestOwner(recorded.watchers, physicalJson);
     topology.setProjectInputs({
       files: [],
       globs: [path.join(root, "api", "**", "*.json")],
       root,
     });
-    await settleWatchEvents();
+    await topology.whenIdle();
 
-    const physicalJson = fs.realpathSync.native(json);
-    const fileWatcher = recorded.watchers.find(
-      (watcher) => watcher.active && watcher.location === physicalJson,
+    assert.ok(compilerOwner.active, "the declaration retired a compiler owner");
+    assert.ok(
+      recorded.watchers.every(({ location }) => location !== physicalJson),
+      "a member heard through its directory acquired an owner of its own",
     );
-    if (process.platform === "win32") {
-      assert.equal(
-        fileWatcher,
-        undefined,
-        "Windows must not acquire a per-file JSON owner",
-      );
-      assert.ok(
-        compilerDirectoryWatcher,
-        "Windows has no recursive compiler owner for the JSON member",
-      );
-    } else assert.ok(fileWatcher, "the compiler did not watch its JSON member");
     fs.rmSync(json);
     compilerMembership.set(root, [fs.realpathSync.native(source)]);
-    if (process.platform === "win32") {
-      assert.ok(compilerDirectoryWatcher);
-      compilerDirectoryWatcher.listener(
-        "rename",
-        path.relative(compilerDirectoryWatcher.location, physicalJson),
-      );
-    } else {
-      assert.ok(fileWatcher);
-      fileWatcher.listener("rename", path.basename(json));
-    }
+    compilerOwner.listener(
+      "rename",
+      path.relative(compilerOwner.location, physicalJson),
+    );
     deliverWatchEvent(
       recorded.watchers.filter((watcher) => watcher.recursive),
       physicalJson,
       "rename",
     );
-    await settleWatchEvents();
+    await topology.whenIdle();
 
     assert.deepEqual(changes, [
       { invalidate: true, kind: "project", path: physicalJson },
@@ -370,6 +338,8 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
     errors,
     () => (topologyChanges += 1),
     openFileWatch,
+    undefined,
+    { platform: "win32", streams: () => false },
   );
   try {
     topology.refresh(false);
@@ -417,7 +387,7 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
     compiler.listener("change", path.relative(compiler.location, first));
     compiler.listener("change", path.relative(compiler.location, firstPeer));
     compiler.listener("change", path.relative(compiler.location, other));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.length,
       1,
@@ -461,7 +431,7 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
       path.relative(project.location, path.dirname(mixed)),
     );
     compiler.listener("change", path.relative(compiler.location, mixed));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       topologyChanges,
       1,
@@ -493,7 +463,7 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
       path.relative(project.location, path.dirname(second)),
     );
     compiler.listener("change", path.relative(compiler.location, second));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.length,
       2,
@@ -508,14 +478,14 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
       "the strong-fingerprint case changed file size",
     );
     compiler.listener("change", path.relative(compiler.location, second));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.deepEqual(changes.at(-1), {
       kind: "config",
       path: second,
     });
     const afterReloadEdit = changes.length;
     project.listener("change", path.relative(project.location, second));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.length,
       afterReloadEdit,
@@ -548,7 +518,7 @@ async function verifyWindowsProjectCompilerMembershipHandoff(): Promise<void> {
       path.relative(project.location, path.dirname(third)),
     );
     compiler.listener("change", path.relative(compiler.location, third));
-    await settleWatchEvents();
+    await topology.whenIdle();
     assert.equal(
       changes.length,
       4,
@@ -636,7 +606,7 @@ async function verifyTransientReloadDirectoryFingerprintRace(): Promise<void> {
   );
 }
 
-async function verifyAtomicReplacementRebindsPosixFileWatcher(): Promise<void> {
+async function verifyAtomicReplacementKeepsItsDirectoryOwner(): Promise<void> {
   const fixture = createFixture("ttsc-watch-compiler-registration-replace-");
   const changes: WatchInputChange[] = [];
   const errors: unknown[] = [];
@@ -671,14 +641,8 @@ async function verifyAtomicReplacementRebindsPosixFileWatcher(): Promise<void> {
     const sharedTime = new Date("2020-01-02T03:04:05.000Z");
     fs.utimesSync(fixture.source, sharedTime, sharedTime);
     topology.refresh(false);
-    const directoryOwner = registrations.find(
-      ({ location }) =>
-        fs.statSync(location).isDirectory() &&
-        isPathWithin(location, fixture.physicalSource),
-    );
-    const originalDirectoryOwners = registrations.filter(({ location }) =>
-      fs.statSync(location).isDirectory(),
-    );
+    const owner = nearestOwner(registrations, fixture.physicalSource);
+    const owners = [...registrations];
     const replacement = path.join(fixture.root, "src", "main.next.ts");
     fs.copyFileSync(fixture.source, replacement);
     fs.utimesSync(replacement, sharedTime, sharedTime);
@@ -690,35 +654,18 @@ async function verifyAtomicReplacementRebindsPosixFileWatcher(): Promise<void> {
     fs.renameSync(replacement, fixture.source);
     await Promise.resolve();
 
-    const sourceRegistrations = registrations.filter(
-      ({ location }) => location === fixture.physicalSource,
+    assert.ok(
+      registrations.every(
+        ({ location }) => location !== fixture.physicalSource,
+      ),
+      "a source heard through its directory acquired an owner of its own",
     );
-    if (process.platform === "win32") {
-      assert.equal(
-        sourceRegistrations.length,
-        0,
-        "Windows acquired a per-file owner during replacement",
-      );
-      assert.ok(
-        directoryOwner,
-        "Windows has no directory owner for the source",
-      );
-      assert.deepEqual(
-        registrations.filter(({ location }) =>
-          fs.statSync(location).isDirectory(),
-        ),
-        originalDirectoryOwners,
-        "an ordinary source replacement re-created its directory owners",
-      );
-      assert.equal(directoryOwner.watcher.closeCount, 0);
-    } else {
-      assert.equal(
-        sourceRegistrations.length,
-        2,
-        "the atomic replacement retained its old per-file watcher",
-      );
-      assert.equal(sourceRegistrations[0]?.watcher.closeCount, 1);
-    }
+    assert.deepEqual(
+      registrations,
+      owners,
+      "an ordinary source replacement re-created its directory owners",
+    );
+    assert.equal(owner.watcher.closeCount, 0);
     assert.deepEqual(
       changes,
       [],
@@ -726,15 +673,11 @@ async function verifyAtomicReplacementRebindsPosixFileWatcher(): Promise<void> {
     );
 
     fs.writeFileSync(fixture.source, "export const value = 3000;\n", "utf8");
-    if (process.platform === "win32") {
-      assert.ok(directoryOwner);
-      directoryOwner.listener(
-        "change",
-        path.relative(directoryOwner.location, fixture.physicalSource),
-      );
-    } else
-      sourceRegistrations[1]?.listener("change", path.basename(fixture.source));
-    await settleWatchEvents();
+    owner.listener(
+      "change",
+      path.relative(owner.location, fixture.physicalSource),
+    );
+    await topology.whenIdle();
 
     assert.deepEqual(changes, [
       { kind: "compiler", path: fixture.reportedSource },
@@ -749,7 +692,7 @@ async function verifyAtomicReplacementRebindsPosixFileWatcher(): Promise<void> {
   );
 }
 
-async function verifyFileRearmDoesNotRepeatCompilerRefresh(): Promise<void> {
+async function verifyReplacementDoesNotRepeatConfigDeletion(): Promise<void> {
   const fixture = createFixture("ttsc-watch-compiler-registration-error-");
   const changes: WatchInputChange[] = [];
   const errors: unknown[] = [];
@@ -786,7 +729,7 @@ async function verifyFileRearmDoesNotRepeatCompilerRefresh(): Promise<void> {
     assert.equal(
       changes.filter(({ kind }) => kind === "config").length,
       1,
-      "a file-owner rearm repeated the missing-config notification",
+      "a source replacement repeated the missing-config notification",
     );
     assert.equal(
       changes.filter(({ kind }) => kind === "compiler").length,
@@ -796,14 +739,13 @@ async function verifyFileRearmDoesNotRepeatCompilerRefresh(): Promise<void> {
     assert.deepEqual(
       errors,
       [],
-      "a registration with nothing new, or a file-owner rearm, listed",
+      "a registration with nothing new, or a source replacement, listed",
     );
-    assert.equal(
-      registrations.filter(
-        ({ location }) => location === fixture.physicalSource,
-      ).length,
-      process.platform === "win32" ? 0 : 2,
-      "the replacement did not preserve its native directory/per-file ownership",
+    assert.ok(
+      registrations.every(
+        ({ location }) => location !== fixture.physicalSource,
+      ),
+      "a source heard through its directory acquired an owner of its own",
     );
   } finally {
     topology.close();
@@ -897,6 +839,18 @@ function isPathWithin(root: string, location: string): boolean {
   );
 }
 
+/** The subscription deepest above a file, which hears it on every platform. */
+function nearestOwner<T extends { location: string }>(
+  owners: readonly T[],
+  file: string,
+): T {
+  const owner = owners
+    .filter(({ location }) => isPathWithin(location, file))
+    .sort((left, right) => right.location.length - left.location.length)[0];
+  assert.ok(owner, `no compiler directory watcher covered ${file}`);
+  return owner;
+}
+
 function createTopology(
   root: string,
   changes: WatchInputChange[],
@@ -904,6 +858,7 @@ function createTopology(
   onTopologyChange: () => void = () => undefined,
   openFileWatch: typeof fs.watch = fs.watch,
   readDirectory: typeof fs.readdirSync = fs.readdirSync,
+  backend?: ConstructorParameters<typeof WatchTopology>[10],
 ): WatchTopology {
   return new WatchTopology(
     {
@@ -932,6 +887,11 @@ function createTopology(
       assert.ok(inputs, "the case did not author compiler membership");
       return inputs;
     },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    backend,
   );
 }
 

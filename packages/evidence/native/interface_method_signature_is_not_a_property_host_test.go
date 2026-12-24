@@ -19,7 +19,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification assertHostRefused runs the graph rule with a claim whose symbol is `property` over an interface whose method signature `run(): void` carries `@evidence docs/spec.md#contract` beside a data member `label`; it requires `host kind 'function' is not selected (property)` and `Missing acknowledgement for 'docs/spec.md#contract'`.
  * @evidence contracts/testing.md#independent-expectations The expected messages are authored from the host-eligibility contract: a method signature registers as a function at its own site, so a property claim must refuse a citation on it, while the data member keeps the claim active.
  * @evidence contracts/testing.md#distinguishing-cases The member-level counterpart of the interface-container refusals: the method signature (refused) beside the data member the property selector owns.
- * @evidence contracts/testing.md#execution-ownership TestInterfaceMethodSignatureIsNotAPropertyHost is a Go unit entry in the native test process; assertHostRefused writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestInterfaceMethodSignatureIsNotAPropertyHost is a Go unit entry in the native test process; assertHostRefused holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestInterfaceMethodSignatureIsNotAPropertyHost(t *testing.T) {
   assertHostRefused(t, `

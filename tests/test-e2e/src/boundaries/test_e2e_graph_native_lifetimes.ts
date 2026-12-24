@@ -4,6 +4,7 @@ import path from "node:path";
 import { case_ttscgraph_line_peer_joins_actual_child_lifetimes } from "../features/graph/os-boundaries/process/case_ttscgraph_line_peer_joins_actual_child_lifetimes";
 import { case_ttscgraph_artifacts_watch_a_project_that_publishes_none } from "../features/graph/scenes/case_ttscgraph_artifacts_watch_a_project_that_publishes_none";
 import { case_ttscgraph_installed_consumers_resolve_their_own_native_binary } from "../features/graph/scenes/case_ttscgraph_installed_consumers_resolve_their_own_native_binary";
+import { case_ttscgraph_installed_decoders_validate_wire_shapes } from "../features/graph/scenes/case_ttscgraph_installed_decoders_validate_wire_shapes";
 import { case_ttscgraph_installed_launcher_preserves_argument_boundary } from "../features/graph/scenes/case_ttscgraph_installed_launcher_preserves_argument_boundary";
 import { case_ttscgraph_launcher_repairs_non_executable_dump_binary } from "../features/graph/scenes/case_ttscgraph_launcher_repairs_non_executable_dump_binary";
 import { case_ttscgraph_resident_adapter_owns_real_native_lifetime } from "../features/graph/scenes/case_ttscgraph_resident_adapter_owns_real_native_lifetime";
@@ -48,6 +49,10 @@ export async function test_e2e_graph_native_lifetimes(
     [
       "installed-consumers",
       case_ttscgraph_installed_consumers_resolve_their_own_native_binary,
+    ],
+    [
+      "generated-wire-guards",
+      case_ttscgraph_installed_decoders_validate_wire_shapes,
     ],
     [
       "launcher-arguments",

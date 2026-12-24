@@ -2,7 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { LockHolder } from "../../../internal/LockHolder";
+import { LockRecord } from "../../../internal/LockRecord";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
+import { createLockPause } from "../../../internal/createLockPause";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import type { PluginBuildLockFence } from "./PluginBuildLockFence";
 
@@ -19,11 +22,13 @@ import type { PluginBuildLockFence } from "./PluginBuildLockFence";
  * this does not serialize old-protocol clients.
  *
  * V3 lives in `<lockDir>.v3`. A complete generation is published at `current/`
- * and retired by renaming it to `retired/<generation>`. Holder and observer
- * records keep that destination reserved while a process can still use its
- * lease or fence. Persistent roots are not deleted with binary cache entries.
- * Release alone records task completion in the exact retired generation after
- * the payload callback ends; timeout retirement cannot supply that witness.
+ * and retired by renaming it to `retired/<generation>`. Its holder shows signs
+ * of life beside it (`LockHolder`). Holder and observer records keep that
+ * destination reserved while a process can still use its lease or fence. Roots
+ * are not deleted with binary cache entries but by a later collection, once
+ * their history is empty (`prunePluginCacheRoot`). Release alone records task
+ * completion in the exact retired generation after the payload callback ends;
+ * timeout retirement cannot supply that witness.
  *
  * Old v2 clients use a separate namespace and cannot retire v3 generations. The
  * pre-v2 legacy protocol held `<lockDir>` itself; its captured fence preserves
@@ -48,11 +53,7 @@ export namespace PluginBuildLockProtocol {
    */
   export const PLUGIN_BUILD_LOCK_WAIT_MS = 600_000;
 
-  /**
-   * How long one wait of the lock protocol yields: a waiter's poll of the
-   * holder, and a retire's wait for a peer's read of the held generation to end
-   * (`retireLockDirectory`).
-   */
+  /** How long a waiter sleeps between two looks at a running plugin build. */
   export const PLUGIN_BUILD_LOCK_POLL_MS = 50;
 
   /** File inside a generation directory recording the holder's pid and host. */
@@ -109,7 +110,9 @@ export namespace PluginBuildLockProtocol {
 
   /**
    * Whether `lockDir` is a real directory (not a link) whose protocol marker
-   * has exactly the v3 content at its sequential metadata/read observations.
+   * has exactly the v3 content at its sequential metadata/read observations. A
+   * marker a machine crash emptied counts too, because its name already tells
+   * the version (`LockRecord`); otherwise the key could never be used again.
    * The pathname is not pinned against replacement between them. Read failures
    * remain an unconfirmed layout.
    *
@@ -127,11 +130,10 @@ export namespace PluginBuildLockProtocol {
     try {
       const stats = fs.lstatSync(lockDir);
       if (!stats.isDirectory() || stats.isSymbolicLink()) return false;
+      const marker = path.join(lockDir, PLUGIN_BUILD_LOCK_PROTOCOL_FILE);
       return (
-        fs.readFileSync(
-          path.join(lockDir, PLUGIN_BUILD_LOCK_PROTOCOL_FILE),
-          "utf8",
-        ) === PLUGIN_BUILD_LOCK_PROTOCOL
+        fs.readFileSync(marker, "utf8") === PLUGIN_BUILD_LOCK_PROTOCOL ||
+        LockRecord.emptied(marker)
       );
     } catch {
       return false;
@@ -142,16 +144,20 @@ export namespace PluginBuildLockProtocol {
    * Retire `generation` if it is still the held v3 one, by renaming `current/`
    * onto its tombstone. Returns `false` when the lock is already free or held
    * by another generation; throws only on an unexpected filesystem error.
+   * Either answer ends the generation's signs of life; an error keeps them.
    *
    * Native guards independently prohibit retirement of an unresolved exact
    * generation, even when its recorded Node owner is absent.
    *
    * Its nonempty destination must remain while the recorded holder or any
    * registered observer can still act. A pre-rename identity read alone would
-   * not close the replacement race. Ordinary synchronous retirement retains its
-   * existing contention retries. Scoped cancellation instead permits the shared
-   * retirement helper's cleanup grace; a continuing refusal propagates as
-   * cleanup failure rather than certifying that this generation was retired.
+   * not close the replacement race, but it protects a successor once the
+   * tombstone is gone: that of a holder in another process table is given up
+   * after a month, and the holder may only have stood still. Ordinary
+   * synchronous retirement retains its existing contention retries. Scoped
+   * cancellation instead permits the shared retirement helper's cleanup grace;
+   * a continuing refusal propagates as cleanup failure rather than certifying
+   * that this generation was retired.
    *
    * @evidence contracts/common.md#principled-implementation A reserved nonempty tombstone makes the rename fail atomically for a stale generation; observer-aware collection preserves that reservation until all recorded capability holders are gone.
    * @evidence contracts/common.md#clear-and-simple-design The operation validates the token and derives one retirement destination, leaving owner proofs to observation and collection.
@@ -170,21 +176,28 @@ export namespace PluginBuildLockProtocol {
   ): boolean {
     if (!isPluginBuildLockGeneration(generation)) return false;
     SourceNativeRetirement.assertReleasable(lockDir, generation);
+    const currentDir = path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR);
     const retiredDir = path.join(lockDir, PLUGIN_BUILD_LOCK_RETIRED_DIR);
-    try {
-      fs.mkdirSync(retiredDir);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        if (isMissingPathError(error)) return false;
-        throw error;
+    const held = LockRecord.generation(currentDir);
+    let movable = held === null || held === generation;
+    if (movable)
+      try {
+        fs.mkdirSync(retiredDir);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+          if (!isMissingPathError(error)) throw error;
+          movable = false;
+        }
       }
-    }
-
-    return retireLockDirectory(
-      path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR),
-      path.join(retiredDir, generation),
-      () => sleepSync(PLUGIN_BUILD_LOCK_POLL_MS),
-    );
+    const retired =
+      movable &&
+      retireLockDirectory(
+        currentDir,
+        path.join(retiredDir, generation),
+        createLockPause(),
+      );
+    LockHolder.drop(lockDir, generation);
+    return retired;
   }
 
   /**

@@ -18,7 +18,7 @@ import { TestLint } from "../../../../utils/src/lint/TestLint";
  *
  * @evidence contracts/testing.md#behavioral-verification TestLint.createProject is called with each invalid source, generated-config, linkNodeModules and projectRoot plan and must throw the expected message before the disposable root gains any entry, then materializes one legal plan whose written source, root lint.config.json, normalized companion and COM0/LPT0 files are read back.
  * @evidence contracts/testing.md#independent-expectations Authored invalid plans, literal message patterns, sentinel contents and an empty-directory listing independently define refusal and nonmutation; the accepted plan is certified by reading the generated files' bytes, not by checking that repository files exist.
- * @evidence contracts/testing.md#distinguishing-cases Rejected: traversal and absolute paths, trailing dot/space and `::$DATA` aliases, uppercase TypeScript suffixes, device names (CON, COM9, LPT superscript one, CONOUT$), a forbidden `?` character, separator/case collisions with main, companion and generated targets, node_modules ancestors, bad linkNodeModules names, a file or exact system temp directory as projectRoot, and a junction to an empty directory outside the system temp root. An occupied nested junction retains its sentinel. Accepted: a spaced backslash main path, `./lint.config.json`, a `..` segment normalized to src/nested/support.ts, COM0 and LPT0, and a `@ttsc/lint` linkNodeModules entry (accepted without error; the link target itself is not inspected).
+ * @evidence contracts/testing.md#distinguishing-cases Rejected: traversal and absolute paths, trailing dot/space and `::$DATA` aliases, uppercase TypeScript suffixes, device names (CON, COM9, LPT superscript one, CONOUT$), a forbidden `?` character, separator/case collisions with main, companion and generated targets, node_modules ancestors, bad linkNodeModules names, a file or exact system temp directory as projectRoot, and a junction to an empty directory outside the given temporary folder, though inside the system's. An occupied nested junction retains its sentinel. Accepted: a spaced backslash main path, `./lint.config.json`, a `..` segment normalized to src/nested/support.ts, COM0 and LPT0, and a `@ttsc/lint` linkNodeModules entry (accepted without error; the link target itself is not inspected).
  * @evidence contracts/testing.md#execution-ownership Calls the authored materialization helper directly using disposable temporary trees and sentinel observations, cleaning every tree/project in finally; no compiler, installation or native lint host executes.
  */
 export function test_lint_fixture_source_paths_are_preflighted_portably(): void {
@@ -273,16 +273,19 @@ export function test_lint_fixture_source_paths_are_preflighted_portably(): void 
       /projectRoot.*disposable directory strictly under/,
     );
 
+    // A folder beside the given temporary folder is an external one.
     const externalRoot = fs.mkdtempSync(
-      path.join(os.homedir(), ".ttsc-lint-source-preflight-external-"),
+      path.join(os.tmpdir(), "ttsc-lint-source-preflight-external-"),
     );
+    const temporary = path.join(invalidRoot, "temporary");
+    fs.mkdirSync(temporary);
     const externalSentinel = path.join(externalRoot, "sentinel.txt");
-    const escapedRoot = path.join(invalidRoot, "escaped-root");
+    const escapedRoot = path.join(temporary, "escaped-root");
     let nestedRoot: string | undefined;
     let nestedSourceRoot: string | undefined;
     try {
       nestedRoot = fs.mkdtempSync(
-        path.join(os.tmpdir(), "ttsc-lint-nested-junction-root-"),
+        path.join(temporary, "ttsc-lint-nested-junction-root-"),
       );
       nestedSourceRoot = path.join(nestedRoot, "src");
       fs.symlinkSync(
@@ -296,6 +299,7 @@ export function test_lint_fixture_source_paths_are_preflighted_portably(): void 
             name: "junction-root-escape",
             source: "export {};",
             projectRoot: escapedRoot,
+            temporaryParent: temporary,
           }),
         /projectRoot.*disposable directory strictly under/,
       );
@@ -314,6 +318,7 @@ export function test_lint_fixture_source_paths_are_preflighted_portably(): void 
             name: "nested-junction-write-escape",
             source: "export {};",
             projectRoot: nestedRoot,
+            temporaryParent: temporary,
           }),
         /projectRoot.*empty disposable directory strictly under/,
       );

@@ -7,6 +7,10 @@ import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFil
  * unavailable lookup retains the selected spelling. A POSIX physical path
  * outside UTF-8 cannot supply a string address for the compiler or VFS.
  *
+ * @param location The path as it was selected.
+ * @param owner What the path names, for the error.
+ * @param realpath The native lookup. It throws for an unavailable path and
+ *   returns a witness with a NUL for one no string can hold.
  * @evidence contracts/common.md#principled-implementation The native path either has a lossless string spelling, is unavailable and retains its lexical name, or proves an unsupported byte address and stops before the reader opens it.
  * @evidence contracts/common.md#clear-and-simple-design Selection, root ownership and config inheritance share one physical path policy.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A successful byte lookup cannot authorize opening the UTF-8 lookalike of another file.
@@ -23,13 +27,11 @@ export function resolvePhysicalProjectPath(
     | "extended config"
     | "project root"
     | "bundled Go executable",
+  realpath: (location: string) => string = nativeRealpath,
 ): string {
   let physical: string;
   try {
-    physical =
-      process.platform === "win32"
-        ? fs.realpathSync(location)
-        : RuntimeFilesystem.realpathWitness(location);
+    physical = realpath(location);
   } catch {
     return location;
   }
@@ -41,4 +43,11 @@ export function resolvePhysicalProjectPath(
       },
     );
   return physical;
+}
+
+/** The host's physical path, as a byte witness where a string cannot hold it. */
+function nativeRealpath(location: string): string {
+  return process.platform === "win32"
+    ? fs.realpathSync(location)
+    : RuntimeFilesystem.realpathWitness(location);
 }

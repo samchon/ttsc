@@ -12,7 +12,7 @@ import { usesLinuxWatchHelper } from "./linux/usesLinuxWatchHelper";
  * hears nothing before that, so the tracker vouches for nothing until then. One
  * that could not go live fails the tracker, exactly as a watch that could not
  * be opened. Its drain is the helper's sync, which proves every event queued
- * before it has arrived; a `fs.watch` watch keeps draining on the next turn of
+ * before it has arrived; a supplied watch keeps draining on the next turn of
  * this loop. A helper that stops answering must not hold the capture, so a
  * watch still unanswered after a while fails the tracker too.
  *
@@ -49,6 +49,8 @@ export async function settleOpenedDirectoryWatches(
   tracker: TtscProjectMutationTracker,
   watchers: readonly { ready?: Promise<boolean> }[],
   filesystem: TtscTransformFilesystemOperations,
+  /** How long the backend may take to answer every opening. */
+  timeout: number = WATCH_PROBE_TIMEOUT_MS,
 ): Promise<void> {
   if (usesLinuxWatchHelper(filesystem)) tracker.drain = drainLinuxWatchHelper;
   let timer: NodeJS.Timeout | undefined;
@@ -58,7 +60,7 @@ export async function settleOpenedDirectoryWatches(
         watchers.map((watcher) => watcher.ready ?? Promise.resolve(true)),
       ).then((answers) => !answers.includes(false)),
       new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), WATCH_PROBE_TIMEOUT_MS);
+        timer = setTimeout(() => resolve(false), timeout);
       }),
     ]);
     if (!live) tracker.failed = true;

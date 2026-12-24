@@ -2,6 +2,9 @@ import { parse, tokTypes, tokenizer } from "acorn";
 import NativeModule, { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { isClosingLineComment } from "../isClosingLineComment";
+import { skipComments } from "../skipComments";
+
 /**
  * Give a hook-served CommonJS module its own source-aware require function.
  *
@@ -48,26 +51,70 @@ export namespace CommonJsRuntimeSource {
   }
 
   /**
-   * A private public-hook URL serves an owned view of Node's module API on
-   * runtimes whose native createRequire.resolve does not consult hooks. The
-   * view delegates construction and every unrelated member to Node. Its
+   * The address that serves an owned view of Node's module API in place of
+   * `node:module`, for runtimes whose native createRequire.resolve does not
+   * consult hooks. {@link moduleSource} gives what is served there.
+   *
+   * A `require` and an `import` get different addresses, because Node gives
+   * them different things: the API itself, and a namespace of its names. An ES
+   * module could give a `require` the API only by one more export, which every
+   * module that re-exports `node:module` would then pass on.
+   *
+   * @param parent The module that asks. The served ES module asks for Node's
+   *   own API and gets no address.
+   * @param required Whether a `require` asks, by the condition of its request.
+   * @evidence contracts/common.md#principled-implementation Node names the kind of a request by its conditions, and each kind gets the module format in which Node itself answers it.
+   * @evidence contracts/common.md#clear-and-simple-design The namespace that owns the served modules decides about their addresses, and the hook only forwards its request.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither form carries a name for the other one, and only the served module's own import reaches past it.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states why there are two addresses and which request gets none.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The addresses are private URLs that no filesystem resolves.
+   * @evidence contracts/performance.md#efficient-algorithms At most one comparison of two texts.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The choice costs no more than a kept answer.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function moduleAddress(
+    parent: string | undefined,
+    required: boolean,
+  ): string | undefined {
+    if (required) return REQUIRED_URL;
+    return parent === IMPORTED_URL ? undefined : IMPORTED_URL;
+  }
+
+  /**
+   * What the load hook serves at an address of {@link moduleAddress}, or
+   * undefined for any other one.
+   *
+   * The view delegates construction and every unrelated member to Node. Its
    * createRequire returns the same source-aware callable used by served
    * CommonJS modules; Node's original exports and module cache are untouched.
+   * The ES module exports the names Node's own has and no other one.
    *
-   * @evidence contracts/common.md#principled-implementation The load hook supplies this module body and bypasses only its own native import. A process-owned symbol supplies the shared facade without assigning a foreign property.
+   * WARNING: do not serve an ES module to a `require`. It has a default export,
+   * so Node would build a facade for it, where Node 24 can abort.
+   *
+   * @evidence contracts/common.md#principled-implementation The load hook supplies these module bodies. A process-owned symbol supplies the shared facade without assigning a foreign property.
    * @evidence contracts/common.md#clear-and-simple-design CommonJS and ESM module API consumers share one facade and one require construction policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The facade is an owned callable view, not a replacement of Node's builtin exports or private resolver.
-   * @evidence contracts/common.md#meaningful-documentation The native comment states its private URL, delegation and unchanged native ownership.
+   * @evidence contracts/common.md#meaningful-documentation The native comment states delegation, unchanged native ownership and why a require gets no ES module.
    * @evidence contracts/portability.md#os-neutral-implementation Public createRequire validates native paths and file URLs before the adapter converts the accepted anchor.
-   * @evidence contracts/performance.md#efficient-algorithms The fixed module body retains no source population and the process owns one facade.
+   * @evidence contracts/performance.md#efficient-algorithms The fixed module bodies retain no source population and the process owns one facade.
    * @evidence contracts/performance.md#reuse-equivalent-work One facade preserves identity across served consumers; Node continues to own evaluated-module reuse.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The installed runtime retains one facade and symbol slot, with no per-request history or native handles.
    */
-  export function moduleSource(): { url: string; source: string } {
-    return {
-      url: MODULE_URL,
-      source: `export * from "node:module"; import { runInThisContext } from "node:vm"; const owned=runInThisContext(${JSON.stringify(`globalThis[Symbol.for(${JSON.stringify(MODULE_NAME)})]`)}); export const createRequire=owned.createRequire; export const Module=owned; export default owned;`,
-    };
+  export function moduleSource(
+    url: string,
+  ): { format: "commonjs" | "module"; source: string } | undefined {
+    if (url === REQUIRED_URL)
+      return {
+        format: "commonjs",
+        source: `module.exports=require("node:vm").runInThisContext(${MODULE_EXPRESSION});`,
+      };
+    if (url === IMPORTED_URL)
+      return {
+        format: "module",
+        source: `export * from "node:module"; import { runInThisContext } from "node:vm"; const owned=runInThisContext(${MODULE_EXPRESSION}); export const createRequire=owned.createRequire; export const Module=owned; export default owned;`,
+      };
+    return undefined;
   }
 
   /**
@@ -96,7 +143,7 @@ export namespace CommonJsRuntimeSource {
       if (
         moduleApiAdapted &&
         (specifier === "node:module" || specifier === "module") &&
-        (loaded === NativeModule || loaded?.default === moduleFacade)
+        loaded === NativeModule
       )
         return moduleFacade;
       return loaded;
@@ -113,6 +160,42 @@ export namespace CommonJsRuntimeSource {
     owned.cache = original.cache ?? native.cache;
     owned.extensions = original.extensions ?? native.extensions;
     return owned;
+  }
+
+  /**
+   * Whether a module evaluated by Node's CommonJS loader can notice the owned
+   * require, so that its text has to be prepared.
+   *
+   * The owned require differs from Node's own in two answers: `resolve`, and
+   * the module API that `require("module")` gives. A call with any other
+   * literal specifier, and the `main`, `cache` and `extensions` members, are
+   * the same on both, and `typeof` of the name itself and the word in prose
+   * reach neither. Every other appearance of the name can carry the function to
+   * a place that asks for one of the two, and so can a direct `eval`. So can
+   * the wrapper's `arguments`, handed on or indexed, unless the module starts
+   * in strict mode: there they keep Node's require whatever the binding holds.
+   * The text is not lexed: a name inside a comment or a string only prepares a
+   * module that did not need it.
+   *
+   * WARNING (samchon/ttsc#2496): every CommonJS module of a program, installed
+   * packages included, was parsed and given a rebuilt source map on each run.
+   *
+   * @param source The module's text.
+   * @evidence contracts/common.md#principled-implementation The two answers in which the owned require differs from Node's own decide; every appearance of the name that the text does not prove harmless prepares the module.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate over the text, asked by the loader lanes in which Node itself supplies a complete require.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No package name or location exempts a module.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the two differences, the uses that reach neither, and the cost this removes.
+   * @evidence contracts/portability.md#os-neutral-implementation Only JavaScript text is read.
+   * @evidence contracts/performance.md#efficient-algorithms At most four scans of the text stop at the first appearance that needs preparation, without tokens or a tree.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Node loads a module once in a process, so its text is asked about once.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The predicate keeps nothing.
+   */
+  export function observable(source: string): boolean {
+    return (
+      OBSERVING_REQUIRE.test(source) ||
+      /\beval\s*\(/.test(source) ||
+      (OBSERVING_ARGUMENTS.test(source) && !startsStrict(source))
+    );
   }
 
   /**
@@ -133,16 +216,10 @@ export namespace CommonJsRuntimeSource {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Node's evaluation owner calls this operation once for each loaded body; this function retains no mutable-source cache.
    * @evidence contracts/performance.md#bound-retention-and-release-resources AST, comments and map data end with this call, scaling with source and map bytes; the returned body belongs to the loader. The installation owns one process-lifetime factory slot per helper location, replaced by configure without retaining body history.
    */
-  export function prepare(
-    source: string,
-    filename: string,
-    compilerEmitted = false,
-  ): string {
-    const facts =
-      (compilerEmitted ? emittedFacts(source) : undefined) ??
-      parsedFacts(source);
-    if (facts.userRequire) return source;
-    const { strict, comments } = facts;
+  export function prepare(source: string, filename: string): string {
+    const facts = promptFacts(source) ?? parsedFacts(source);
+    if (facts === undefined || facts.userRequire) return source;
+    const { strict, directive } = facts;
     const firstBreak = /\r\n|[\r\n\u2028\u2029]/.exec(source);
     if (source.startsWith("#!") && firstBreak === null) return source;
     const offset = source.startsWith("#!")
@@ -152,19 +229,14 @@ export namespace CommonJsRuntimeSource {
     factories[FACTORY_KEY] ??= create;
     const factoryExpression = `globalThis[Symbol.for(${JSON.stringify(FACTORY_NAME)})]`;
     const header = `${strict ? '"use strict";' : ""}require=require("node:vm").runInThisContext(${JSON.stringify(factoryExpression)})(require,${JSON.stringify(filename)});`;
-    const trailing = comments.at(-1);
-    const directive =
-      trailing !== undefined && source.slice(trailing.end).trim() === ""
-        ? /^\s*[#@]\s*sourceMappingURL\s*=\s*(\S+)\s*$/.exec(trailing.text)
-        : null;
-    let map: Record<string, unknown> | undefined;
+    const map =
+      directive === undefined
+        ? undefined
+        : adjustedInlineMap(directive.uri, line, header.length);
     let body = source;
-    const uri = directive?.[1];
-    if (uri !== undefined) {
-      map = adjustedInlineMap(uri, line, header.length);
-    }
+    let shifted = map;
     if (map !== undefined) {
-      body = source.slice(0, trailing!.start);
+      body = source.slice(0, directive!.start) + source.slice(directive!.end);
     } else {
       const rows = Array(source.split(/\r\n|[\r\n\u2028\u2029]/).length).fill(
         "A",
@@ -178,7 +250,7 @@ export namespace CommonJsRuntimeSource {
         encodeColumn(line) +
         "A" +
         ",CAAC".repeat(first.length);
-      map = {
+      shifted = {
         version: 3,
         names: [],
         sources: [pathToFileURL(filename).href],
@@ -191,7 +263,7 @@ export namespace CommonJsRuntimeSource {
       header +
       body.slice(offset) +
       "\n//# sourceMappingURL=data:application/json;base64," +
-      Buffer.from(JSON.stringify(map)).toString("base64")
+      Buffer.from(JSON.stringify(shifted)).toString("base64")
     );
   }
 }
@@ -204,19 +276,28 @@ interface IModuleFacts {
   /** Its directive prologue contains `use strict`. */
   strict: boolean;
 
-  /** Comments, of which only the last one is consulted. */
-  comments: Array<{ end: number; start: number; text: string }>;
+  /** The last source-map comment, when only comments stand behind it. */
+  directive: { start: number; end: number; uri: string } | undefined;
 }
 
-/** Facts from a complete CommonJS parse; exact for any JavaScript. */
-function parsedFacts(source: string): IModuleFacts {
+/**
+ * Facts from a complete CommonJS parse; exact for any JavaScript the parser
+ * knows. Text it refuses has none: Node runs it unchanged or reports its
+ * error.
+ */
+function parsedFacts(source: string): IModuleFacts | undefined {
   const comments: Array<{ end: number; start: number; text: string }> = [];
-  const program = parse(source, {
-    ecmaVersion: "latest",
-    sourceType: "commonjs",
-    onComment: (_block, text, start, end) =>
-      comments.push({ end, start, text }),
-  });
+  let program: ReturnType<typeof parse>;
+  try {
+    program = parse(source, {
+      ecmaVersion: "latest",
+      sourceType: "commonjs",
+      onComment: (_block, text, start, end) =>
+        comments.push({ end, start, text }),
+    });
+  } catch {
+    return undefined;
+  }
   let strict = false;
   for (const node of program.body) {
     if (node.type !== "ExpressionStatement" || !("directive" in node)) break;
@@ -228,24 +309,38 @@ function parsedFacts(source: string): IModuleFacts {
         node.type === "FunctionDeclaration" && node.id?.name === "require",
     ),
     strict,
-    comments,
+    directive: closingDirective(source, comments),
   };
 }
 
+/** The last source-map comment of `comments` with only comments behind it. */
+function closingDirective(
+  source: string,
+  comments: ReadonlyArray<{ end: number; start: number; text: string }>,
+): IModuleFacts["directive"] {
+  let rest = source.length;
+  for (let index = comments.length - 1; index >= 0; index--) {
+    const { start, end, text } = comments[index]!;
+    if (source.slice(end, rest).trim() !== "") return undefined;
+    const uri = /^\s*[#@]\s*sourceMappingURL\s*=\s*(\S+)\s*$/.exec(text)?.[1];
+    if (uri !== undefined) return { start, end, uri };
+    rest = start;
+  }
+  return undefined;
+}
+
 /**
- * The same facts for a runtime emit without parsing the whole module, which
- * every served module paid on every run (samchon/ttsc#1852); undefined when the
- * text is not in the compiler printer's form these facts rely on.
+ * The same facts without parsing the whole module (samchon/ttsc#1852);
+ * undefined when the text leaves one of them open, and the parse decides.
  *
- * The printer puts every top-level statement at the start of a line, so a
- * module that declares `function require` has that text at a line start; a
- * match anywhere, even inside a template literal, takes the exact parse. The
- * prologue is read token by token until its first non-directive statement, and
- * the last line of a runtime emit is the source-map directive the compiler
- * wrote, inlined by the serving lane.
+ * A module that declares its own `require` function has the two words side by
+ * side, or a comment behind the first. The prologue is read token by token
+ * until its first other statement. A source-map comment on a line of its own is
+ * the last comment by its shape. One with comments behind it, such as the
+ * footer of a bundler, needs the parse.
  */
-function emittedFacts(source: string): IModuleFacts | undefined {
-  if (/^(?:async[ \t]+)?function[ \t]*\*?[ \t]*require[ \t]*\(/m.test(source))
+function promptFacts(source: string): IModuleFacts | undefined {
+  if (/\bfunction\b\s*(?:\*\s*)?(?:require\b|\/[/*])/.test(source))
     return undefined;
   let strict = false;
   try {
@@ -254,34 +349,91 @@ function emittedFacts(source: string): IModuleFacts | undefined {
       const literal = lexer.getToken();
       if (literal.type !== tokTypes.string) break;
       const end = lexer.getToken();
-      // `\"a\" + b` and an ASI-terminated literal are not plain directives
-      // the printer writes; the exact parse decides them.
-      if (end.type !== tokTypes.semi) return undefined;
-      // A directive is its raw text: an escaped `"use\x20strict`" is not one.
+      // `"a" + b` is no directive, and one without a semicolon ends where the
+      // next line starts another statement. The exact parse decides the rest.
+      const last =
+        end.type === tokTypes.eof ||
+        ((end.type === tokTypes.name ||
+          (end.type.keyword !== undefined &&
+            end.type !== tokTypes._in &&
+            end.type !== tokTypes._instanceof)) &&
+          /[\r\n\u2028\u2029]/.test(source.slice(literal.end, end.start)));
+      if (!last && end.type !== tokTypes.semi) return undefined;
+      // A directive is its raw text: an escaped `"use\x20strict"` is not one.
       const raw = source.slice(literal.start + 1, literal.end - 1);
       if (raw === "use strict") strict = true;
+      if (last) break;
     }
   } catch {
     return undefined;
   }
-  const directive = /\/\/([#@] sourceMappingURL=[^\r\n]*)[ \t\r\n]*$/.exec(
-    source,
-  );
+  const directive =
+    /\/\/([#@][ \t]*sourceMappingURL[ \t]*=[^\r\n]*)(?![^\r\n])[ \t\r\n]*$/.exec(
+      source,
+    );
+  if (
+    directive === null
+      ? endsInComments(source)
+      : !isClosingLineComment(source, directive.index)
+  )
+    return undefined;
   return {
     userRequire: false,
     strict,
-    comments:
+    directive:
       directive === null
-        ? []
-        : [
+        ? undefined
+        : closingDirective(source, [
             {
               start: directive.index,
               end: directive.index + 2 + directive[1]!.length,
               text: directive[1]!,
             },
-          ],
+          ]),
   };
 }
+
+/**
+ * Whether the last text shaped like a source-map comment can have nothing but
+ * comments behind it, or lies in a comment behind the real one.
+ */
+function endsInComments(source: string): boolean {
+  const directive = /sourceMappingURL\s*=\s*[^\s*]+[ \t]*(?:\*\/)?/y;
+  directive.lastIndex = Math.max(source.lastIndexOf("sourceMappingURL"), 0);
+  if (!directive.test(source)) return false;
+  const end = skipComments(source, directive.lastIndex);
+  return end === source.length || source.startsWith("*/", end);
+}
+
+/** Whether the first token, behind comments, is the directive `use strict`. */
+function startsStrict(source: string): boolean {
+  const start = skipComments(
+    source,
+    source.startsWith("#!") ? source.search(/[\r\n\u2028\u2029]|$/) : 0,
+  );
+  if (!/^(?:"use strict"|'use strict')$/.test(source.slice(start, start + 12)))
+    return false;
+  const next = skipComments(source, start + 12);
+  return (
+    source[next] === ";" ||
+    (/[\r\n\u2028\u2029]/.test(source.slice(start + 12, next)) &&
+      /^(?!in\b|instanceof\b)[A-Za-z_$]/.test(source.slice(next, next + 11)))
+  );
+}
+
+/**
+ * An appearance of `require` that can ask the owned function for what Node's
+ * own does not answer alike ({@link CommonJsRuntimeSource.observable}). One
+ * exemption is prose: no operator but `in`, `instanceof` and `of` puts a word
+ * behind the name on its line. The last is `typeof require`, unless a member, a
+ * call or a comment that can hide one follows.
+ */
+const OBSERVING_REQUIRE =
+  /\brequire\b(?!\s*\(\s*(?:"(?!(?:node:)?module")[^"\\\r\n]*"|'(?!(?:node:)?module')[^'\\\r\n]*')\s*\)|\s*\.\s*(?:main|cache|extensions)\b|[ \t]+(?!(?:in|instanceof|of)\b)[A-Za-z]|(?<=\btypeof[ \t]{1,3}require)(?!\s*(?:[.([`/]|\?\.)))/;
+
+/** An appearance of `arguments` that is not its length or another literal index. */
+const OBSERVING_ARGUMENTS =
+  /\barguments\b(?!\s*(?:\.\s*length\b|\[\s*(?:0|[2-9]|[1-9]\d+)\s*\]))/;
 
 type Resolver = (
   native: NodeJS.RequireResolve,
@@ -298,26 +450,30 @@ const FACTORY_NAME = `ttsc.CommonJsRuntimeSource:${__filename}`;
 const FACTORY_KEY = Symbol.for(FACTORY_NAME);
 const MODULE_NAME = `ttsc.CommonJsRuntimeSource.module:${__filename}`;
 const MODULE_KEY = Symbol.for(MODULE_NAME);
+const MODULE_EXPRESSION = JSON.stringify(
+  `globalThis[Symbol.for(${JSON.stringify(MODULE_NAME)})]`,
+);
+// The kind stands last, so that the addresses have no file extension: Node's
+// CommonJS loader would hand one to the handler registered for it.
 const MODULE_URL = `ttsc:owned-module:${encodeURIComponent(__filename)}`;
-// The owned callable retains Node's constructor and static API semantics.
-// Configurable property descriptors are copied, so reflective reads of
-// createRequire see the owned function rather than escaping its policy.
+const REQUIRED_URL = `${MODULE_URL}:require`;
+const IMPORTED_URL = `${MODULE_URL}:import`;
+// The owned callable retains Node's constructor and static API semantics. Its
+// properties are copied by descriptor, so reflective reads of createRequire see
+// the owned function rather than escaping its policy. Its prototype is Node's
+// own object, or `module instanceof Module` would fail and a patch of a method
+// there would reach no module (samchon/ttsc#2738).
 const moduleFacade = function (this: unknown, ...args: unknown[]): unknown {
   return new.target === undefined
     ? Reflect.apply(NativeModule, this, args)
-    : Reflect.construct(
-        NativeModule,
-        args,
-        Object.is(new.target, moduleFacade) ? NativeModule : new.target,
-      );
+    : Reflect.construct(NativeModule, args, new.target);
 } as unknown as typeof NativeModule;
-Object.setPrototypeOf(moduleFacade, Object.getPrototypeOf(NativeModule));
-for (const key of Reflect.ownKeys(NativeModule)) {
-  const descriptor = Object.getOwnPropertyDescriptor(NativeModule, key)!;
-  const existing = Object.getOwnPropertyDescriptor(moduleFacade, key);
-  if (existing?.configurable === false) continue;
-  Object.defineProperty(moduleFacade, key, descriptor);
-}
+for (const key of Reflect.ownKeys(NativeModule))
+  Object.defineProperty(
+    moduleFacade,
+    key,
+    Object.getOwnPropertyDescriptor(NativeModule, key)!,
+  );
 Object.defineProperty(moduleFacade, "createRequire", {
   ...Object.getOwnPropertyDescriptor(NativeModule, "createRequire"),
   value: (anchor: string | URL): NodeJS.Require => {
@@ -427,13 +583,7 @@ function shiftMapLine(value: unknown, line: number, amount: number): boolean {
     )
       return false;
     const start = offset.line as number;
-    if (
-      !shiftMapLine(
-        section.map,
-        start < line ? line - start : -1,
-        start < line ? amount : 0,
-      )
-    )
+    if (!shiftMapLine(section.map, line - start, start < line ? amount : 0))
       return false;
     if (start === line) {
       // Section columns affect their first line alone, exactly as the prefix does.

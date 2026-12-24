@@ -58,6 +58,17 @@ export function test_runtime_workspace_ownership_follows_listed_package_links():
       ]),
       results.map(({ name, expected }) => [name, expected]),
     );
+    // A directory of the running process is answered once.
+    const own = path.join(path.dirname(results[0]!.source), "tsconfig.json");
+    fs.renameSync(own, `${own}.moved`);
+    assert.equal(
+      RuntimeProjectOwnership.hasWorkspaceDependencyConfig(
+        path.join(path.dirname(own), "sibling.ts"),
+        tsconfig,
+      ),
+      true,
+    );
+    fs.renameSync(`${own}.moved`, own);
     const owners = () => {
       const scope = RuntimeProjectOwnership.workspaceBuild(tsconfig)!;
       assert.ok(

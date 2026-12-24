@@ -1,8 +1,7 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
-import { probeLocalProcess } from "../../../internal/probeLocalProcess";
+import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 
 /**
@@ -15,11 +14,11 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * marker proves that a payload task ended, even if its process remains alive;
  * it does not prove that outstanding leases or observer fences are unusable.
  *
- * @evidence contracts/common.md#principled-implementation Host and process identity are read from the generation's own record; only a local absence probe can establish that the recorded process is gone.
- * @evidence contracts/common.md#clear-and-simple-design One namespace owns holder representation, parsing, local liveness, qualified task completion and diagnostic labels shared by observation and cache collection.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Native APIs supply process and host identity; an ambiguous probe failure is not replaced with an assumption that the owner died.
- * @evidence contracts/common.md#meaningful-documentation Native comments describe record absence, local versus remote identity, reused PIDs and conservative failure handling, with separated member documentation and tags.
- * @evidence contracts/portability.md#os-neutral-implementation Hostname and PID describe the recorded native process boundary; Node's host and signal-zero abstractions provide the local probe without shell or platform-specific commands.
+ * @evidence contracts/common.md#principled-implementation Process identity is read from the generation's own record; the shared identity owner decides what can be proven about the recorded process.
+ * @evidence contracts/common.md#clear-and-simple-design One namespace owns holder representation, parsing, liveness, qualified task completion and diagnostic labels shared by observation and cache collection.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Native APIs supply process identity; an ambiguous probe failure is not replaced with an assumption that the owner died.
+ * @evidence contracts/common.md#meaningful-documentation Native comments describe record absence, what each liveness answer may be used for and conservative failure handling, with separated member documentation and tags.
+ * @evidence contracts/portability.md#os-neutral-implementation The shared process identity names the recorded process on every platform and probes it without shell or platform-specific commands.
  *
  * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups owner operations; its parsing, probing and formatting functions own their computation strategies.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The namespace retains no result or in-flight producer across consumers.
@@ -27,32 +26,29 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  */
 export namespace PluginBuildLockOwner {
   /**
-   * A generation's recorded holder. PID identity is meaningful only on its
-   * named host; startedAt is descriptive metadata, not a PID-reuse proof.
+   * A generation's recorded holder. The inherited members identify its process;
+   * startedAt is descriptive metadata, not a PID-reuse proof.
    *
    * Build holders may include generation and completion identity. Older owners
    * and observer records omit them, so those records cannot prove task
    * completion.
    *
-   * @evidence contracts/common.md#principled-implementation Hostname and a positive PID express local process identity; optional time, generation and completion nonce preserve newer holder metadata without requiring it in older or observer records.
+   * @evidence contracts/common.md#principled-implementation The shared identity names the process; optional time, generation, completion nonce and holder file preserve newer holder metadata without requiring it in older or observer records.
    * @evidence contracts/common.md#clear-and-simple-design The record carries process facts without embedding liveness or generation-retirement policy in the data container.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No timestamp or numeric PID is treated as an authoritative cross-host process incarnation token.
-   * @evidence contracts/common.md#meaningful-documentation Native prose explains host-local PID meaning and timestamp limitations; member comments remain separate from checklist tags.
-   * @evidence contracts/portability.md#os-neutral-implementation The hostname scopes the native PID, and the optional ISO timestamp is independent of platform process-table formatting.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The timestamp is never treated as a process incarnation token.
+   * @evidence contracts/common.md#meaningful-documentation Native prose explains the inherited members and the timestamp's limitation; member comments remain separate from checklist tags.
+   * @evidence contracts/portability.md#os-neutral-implementation The identity's owner interprets it per platform, and the optional ISO timestamp is independent of platform process-table formatting.
    *
    * @evidenceExclude contracts/performance.md#efficient-algorithms The record represents values and chooses no computation strategy.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The record itself coordinates no shared work or cached liveness result.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The record container does not acquire or release its consumers' filesystem tokens.
    */
-  export interface IRecord {
-    /** The holder's host name. */
-    hostname: string;
-
-    /** The holder's process id on that host. */
-    pid: number;
-
+  export interface IRecord extends ProcessIdentity.IOwner {
     /** When the holder took the generation, when recorded. */
     startedAt?: string;
+
+    /** Whether the system frees the holder's file with it (`LockHolder`). */
+    held?: boolean;
 
     /** The build generation, absent from observer and older owner records. */
     generation?: string;
@@ -91,19 +87,13 @@ export namespace PluginBuildLockOwner {
           "utf8",
         ),
       ) as Record<string, unknown>;
-      if (
-        typeof parsed.hostname !== "string" ||
-        !Number.isInteger(parsed.pid) ||
-        typeof parsed.pid !== "number" ||
-        parsed.pid <= 0
-      ) {
-        return null;
-      }
+      const identity = ProcessIdentity.read(parsed);
+      if (identity === null) return null;
       return {
-        hostname: parsed.hostname,
-        pid: parsed.pid,
+        ...identity,
         startedAt:
           typeof parsed.startedAt === "string" ? parsed.startedAt : undefined,
+        held: parsed.held === true,
         generation: PluginBuildLockProtocol.isPluginBuildLockGeneration(
           parsed.generation,
         )
@@ -174,28 +164,50 @@ export namespace PluginBuildLockOwner {
   }
 
   /**
-   * Whether the holder provably can no longer act: it ran on this host and no
-   * process with its id exists. A holder on another host, or one whose id is
-   * alive (possibly reused), is not proven gone.
+   * Whether the holder provably can no longer act: its process belongs to the
+   * table this one sees and is absent from it (`ProcessIdentity.observe`).
+   * Every other answer is inconclusive and must not authorize reclamation.
    *
-   * Only ESRCH, or a Linux zombie that exited but was never collected, proves
-   * absence. Permission errors, invalid probe arguments and other failures
-   * remain inconclusive and must not authorize reclamation.
-   *
-   * @evidence contracts/common.md#principled-implementation probeLocalProcess checks existence without terminating the process; same-host ESRCH or an uncollected zombie establishes absence, while presence or any other error does not.
-   * @evidence contracts/common.md#clear-and-simple-design Host comparison and the shared probe express the proof boundary directly, without a second process-discovery mechanism.
+   * @evidence contracts/common.md#principled-implementation Only the shared observation's absence is proof; presence, another process table and probe failures are not.
+   * @evidence contracts/common.md#clear-and-simple-design One predicate names the proof a held legacy lock requires.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unexpected probe failures are not converted to a dead-owner special case or hidden behind retries.
-   * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish PID reuse, remote owners, uncollected zombies and each inconclusive failure class before the tags.
-   * @evidence contracts/portability.md#os-neutral-implementation os.hostname and Node's platform-independent signal-zero probe preserve native host scope; only the explicit no-such-process code, or Linux's own zombie state, authorizes absence.
-   * @evidence contracts/performance.md#efficient-algorithms A hostname comparison and one process-existence syscall, plus one /proc read on Linux, avoid enumerating native processes; string comparison costs grow only with hostname length.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the proof and what every other answer means before the tags.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The shared observation owns the platform differences.
+   * @evidence contracts/performance.md#efficient-algorithms One observation, without enumerating native processes.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness is a time-sensitive observation; a previously absent or present PID cannot be cached as proof for a later reclamation.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query owns no retained handle or running task and returns only its immediate proof decision.
    */
   export function gone(owner: IRecord): boolean {
-    if (owner.hostname.toLowerCase() !== os.hostname().toLowerCase())
-      return false;
-    return probeLocalProcess(owner.pid).result === "absent";
+    return ProcessIdentity.observe(owner).result === "absent";
+  }
+
+  /**
+   * Whether the process recorded in `directory` can be given up where its
+   * record only protects history or a payload: a tombstone, an observer or a
+   * reader of a binary (`ProcessIdentity.expired`). A held v3 generation is
+   * judged by its signs of life instead (`LockHolder`).
+   *
+   * @param owner The record read from `directory`.
+   * @param directory The directory that holds the record.
+   * @evidence contracts/common.md#principled-implementation The shared rule gives up a process that certainly ended, or one of another process table whose record is a month old.
+   * @evidence contracts/common.md#clear-and-simple-design The adapter adds only the record's location to the shared rule.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Age never decides for a process that can be probed.
+   * @evidence contracts/common.md#meaningful-documentation The prose names the records it is for and the one it is not for.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The shared rule owns the platform differences.
+   * @evidence contracts/performance.md#efficient-algorithms One observation and at most one stat.
+   *
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Both facts change with time and are read for each decision.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Records of vanished containers stop protecting history and payloads after a month.
+   */
+  export function expired(owner: IRecord, directory: string): boolean {
+    return ProcessIdentity.expired(
+      owner,
+      path.join(
+        directory,
+        PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OWNER_FILE,
+      ),
+    );
   }
 
   /**

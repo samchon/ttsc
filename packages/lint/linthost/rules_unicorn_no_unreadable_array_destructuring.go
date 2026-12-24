@@ -10,7 +10,7 @@
 // AST-only and syntactic: dispatch on `ArrayBindingPattern` for
 // declaration / parameter destructuring AND `ArrayLiteralExpression`
 // for the assignment-destructuring form (which the parser models as an
-// array literal in LHS position). A run of three or more
+// array literal in LHS position). A run of two or more
 // `OmittedExpression` holes followed by a non-hole element trips the
 // diagnostic; runs that are not followed by anything (trailing holes)
 // are not actionable and are out of scope.
@@ -40,7 +40,7 @@ func (unicornNoUnreadableArrayDestructuring) Check(ctx *Context, node *shimast.N
     // Array literals fire only when they appear in a destructuring-
     // assignment position; otherwise the holes are just sparse-array
     // construction, which a different rule covers.
-    if !isAssignmentDestructuringTarget(node) {
+    if !isDestructuringAssignmentTarget(node) {
       return
     }
     arr := node.AsArrayLiteralExpression()
@@ -80,30 +80,6 @@ func isArrayDestructuringHole(el *shimast.Node) bool {
   if el.Kind == shimast.KindBindingElement {
     be := el.AsBindingElement()
     if be != nil && be.Name() == nil && be.Initializer == nil && be.DotDotDotToken == nil {
-      return true
-    }
-  }
-  return false
-}
-
-// isAssignmentDestructuringTarget reports whether `node` (an
-// ArrayLiteralExpression) appears on the LHS of an `=` assignment or
-// in another write-target position. The parser models destructuring
-// assignment as an array-literal expression in LHS slot; without this
-// gate every plain sparse array literal would trip the rule.
-func isAssignmentDestructuringTarget(node *shimast.Node) bool {
-  parent := node.Parent
-  for parent != nil && parent.Kind == shimast.KindParenthesizedExpression {
-    parent = parent.Parent
-  }
-  if parent == nil {
-    return false
-  }
-  if parent.Kind == shimast.KindBinaryExpression {
-    bin := parent.AsBinaryExpression()
-    if bin != nil && bin.OperatorToken != nil &&
-      bin.OperatorToken.Kind == shimast.KindEqualsToken &&
-      stripParens(bin.Left) == node {
       return true
     }
   }

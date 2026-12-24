@@ -343,10 +343,19 @@ func genericAwaitRelease(config map[string]any) error {
 	if err := os.Rename(publication.Name(), barrier); err != nil {
 		return errors.Join(err, os.Remove(publication.Name()))
 	}
+	// Windows refuses a file for as long as its removal is under way, which our
+	// own look at it can prolong. The next look finds it gone.
+	refused := false
 	for {
 		if _, err := os.Stat(barrier); err != nil {
+			if !refused && errors.Is(err, os.ErrPermission) {
+				refused = true
+				time.Sleep(10 * time.Millisecond)
+				continue
+			}
 			return fmt.Errorf("await-release barrier unavailable: %w", err)
 		}
+		refused = false
 		parent, err := os.Stat(filepath.Dir(release))
 		if err != nil {
 			return err

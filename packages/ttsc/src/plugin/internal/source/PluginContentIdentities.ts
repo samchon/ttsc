@@ -8,13 +8,16 @@ import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { IPluginSourceListing } from "./IPluginSourceListing";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import type { SourceBuildCachePreparation } from "./SourceBuildCachePreparation";
+import { collectClockProbes } from "./collectClockProbes";
+import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
 import { pluginSourceCovers } from "./pluginSourceCovers";
 import { pluginSourceDigest } from "./pluginSourceDigest";
 import { pluginSourceDirectoryEvidence } from "./pluginSourceDirectoryEvidence";
 import { pluginSourceFilesSignature } from "./pluginSourceFilesSignature";
 import { recordCacheFileUse } from "./recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
-import { ttscPackageVersion } from "./ttscPackageVersion";
+import { ttscBuildLabel } from "./ttscBuildLabel";
 
 /**
  * Content identities a plugin load proves from metadata instead of bytes, kept
@@ -34,13 +37,13 @@ import { ttscPackageVersion } from "./ttscPackageVersion";
  * rule settled by #1227 and #1344: every stamp must be strictly older than a
  * reference minted on the same device by this store's own write, so no later
  * write can share a recorded tick. References are minted on the cache root's
- * volume and on the system temporary directory's volume, which together hold
- * the project, its plugins and toolchain, and a system-installed runtime. A
- * record is written only when the signature observed before the content read
- * equals the one observed after it and both are separable. Reuse still assumes
- * the filesystem reports writes in its metadata (identity, size, modification
- * and change times); change time moves on every write and cannot be restored by
- * an ordinary process.
+ * volume and on the volumes of the temporary directories the environment names,
+ * which usually hold the project, its plugins and toolchain, and a
+ * system-installed runtime together. A record is written only when the
+ * signature observed before the content read equals the one observed after it
+ * and both are separable. Reuse still assumes the filesystem reports writes in
+ * its metadata (identity, size, modification and change times); change time
+ * moves on every write and cannot be restored by an ordinary process.
  *
  * Content is read when a device has no reference, a stamp is not separable, or
  * an observation or record cannot qualify. A package store path and a read-only
@@ -72,7 +75,7 @@ export namespace PluginContentIdentities {
    * @evidence contracts/portability.md#os-neutral-implementation The reference map is keyed by native device identifiers.
    * @evidenceExclude contracts/performance.md#efficient-algorithms A record type runs no algorithm.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The type grants no reuse by itself; digest owns it.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The opener owns the store for one load or one build; at most two device references are retained.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The opener owns the store for one load or one build; it retains one reference for each device of the cache root, the temporary directories and the project.
    */
   export interface Store {
     /** Physical cache root that holds the identity and answer parts. */
@@ -125,41 +128,51 @@ export namespace PluginContentIdentities {
    * default root is marked as selected before its first write, as every other
    * default writer does, so a later root search never mistakes the new payload
    * for an older orphan. One reference is minted in the root's identity
-   * directory, and the store exists only when that write succeeds. A second
-   * reference can come from a validated system temporary directory outside the
-   * project, on a volume the cache root does not cover. The store attempts it
-   * once, when a proof needs another device or a caller requests the reference
-   * before compilation via {@link ensureTemporaryReference}.
+   * directory, and the store exists only when that write succeeds. The volumes
+   * the cache root does not cover get theirs from {@link temporaryReference}.
+   * The store asks it once, when a proof needs another device or a caller
+   * requests the references before compilation via
+   * {@link ensureTemporaryReference}.
    *
    * A root inside any of `sources` is refused before anything is written: the
    * build rejects such a cache (`SourcePluginAdmission`), and a record written
    * there would change the very source it describes.
    *
    * @param props.projectRoot Project whose cache root is selected.
+   * @param props.cache The load's shared selection for the same project,
+   *   `cacheDir` and environment; without it the root is selected here.
    * @param props.cacheDir Explicit caller cache root, when one was given.
    * @param props.env Effective environment selecting `TTSC_CACHE_DIR`.
    * @param props.sources Plugin source directories the root must lie outside.
-   * @evidence contracts/common.md#principled-implementation The root is marked before its first default write and an owned probe provides its reference. Cross-device proofs lazily mint a second reference with owned precedence and union listing semantics.
+   * @param temporary Mints the other references, given the devices the cache
+   *   root's own probe covers.
+   * @evidence contracts/common.md#principled-implementation The root is marked before its first default write and an owned probe provides its reference. Cross-device proofs lazily mint the other references with owned precedence and union listing semantics.
    * @evidence contracts/common.md#clear-and-simple-design Root selection and probe creation delegate to their existing owners.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No wall clock or historical stamp substitutes for the minted reference.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe root selection, marker ordering, the lazy probe and the undefined fallback.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and device identities carry filesystem semantics. Environment names use the shared reader.
-   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. The optional second attempt validates the temporary root, its device and directory owner before it writes.
+   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. The optional second step validates each temporary root, its device and directory owner before it writes.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each load needs a freshly minted reference; reusing an older one would defeat the separation premise.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directory remains stable across loads. The store retains at most two device references. The private WeakMap entry drops with the store.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store.
    */
-  export function open(props: {
-    projectRoot: string;
-    cacheDir?: string;
-    env: NodeJS.ProcessEnv;
-    sources?: readonly string[];
-  }): Store | undefined {
+  export function open(
+    props: {
+      projectRoot: string;
+      cache?: Pick<SourceBuildCachePreparation, "select">;
+      cacheDir?: string;
+      env: NodeJS.ProcessEnv;
+      sources?: readonly string[];
+    },
+    temporary: typeof temporaryReference = temporaryReference,
+  ): Store | undefined {
     try {
-      const selected = resolveSourceBuildCachePaths(
-        props.projectRoot,
-        props.cacheDir,
-        props.env,
-      ).root;
+      const { root: selected } =
+        props.cache?.select() ??
+        resolveSourceBuildCachePaths(
+          props.projectRoot,
+          props.cacheDir,
+          props.env,
+        );
       if (coversRoot(selected, props.sources ?? [])) return undefined;
       const root =
         props.cacheDir || SidecarEnvironment.read(props.env, "TTSC_CACHE_DIR")
@@ -171,9 +184,9 @@ export namespace PluginContentIdentities {
       if (owned.references.size === 0) return undefined;
       // The cache root's device covers the project, its installed plugins and
       // the toolchain bundled with them. A runtime or SDK installed elsewhere,
-      // typically on the system drive, is judged against a second reference
-      // minted lazily in a per-user directory below the system temporary
-      // directory only when a proof meets a device absent from owned.references.
+      // typically on the system drive, is judged against a reference minted
+      // lazily in a per-user directory below a system temporary directory, only
+      // when a proof meets a device absent from owned.references.
       let temporaryMinted = false;
       const references = new (class extends Map<bigint, bigint> {
         public override get(device: bigint): bigint | undefined {
@@ -195,28 +208,25 @@ export namespace PluginContentIdentities {
       const ensureTemporary = (): void => {
         if (temporaryMinted) return;
         temporaryMinted = true;
-        const temporary = temporaryReference(
-          props.projectRoot,
-          owned.references,
-        );
-        for (const [device, stamp] of temporary.references) {
+        const second = temporary(props.projectRoot, owned.references);
+        for (const [device, stamp] of second.references) {
           // Keep owned precedence over temporary on the same device.
           if (!Map.prototype.has.call(references, device)) {
             Map.prototype.set.call(references, device, stamp);
           }
         }
-        for (const device of temporary.listings) {
+        for (const device of second.listings) {
           Set.prototype.add.call(listings, device);
         }
       };
       // WARNING (#1726): resolve no module here. A descriptor evaluator opens a
       // store under its resolution recorder, and any lookup becomes an input of
-      // the descriptor it did not read (`ttscPackageVersion`).
+      // the descriptor it did not read (`ttscBuildLabel`).
       const store: Store = {
         root,
         references,
         listings,
-        version: ttscPackageVersion(),
+        version: ttscBuildLabel(),
       };
       temporaryMinters.set(store, ensureTemporary);
       return store;
@@ -226,20 +236,20 @@ export namespace PluginContentIdentities {
   }
 
   /**
-   * Explicitly mint the store's temporary-volume clock reference now, at most
-   * once per store.
+   * Explicitly mint the store's clock references of the other volumes now, at
+   * most once per store.
    *
    * Callers that snapshot `store.references` before a compile to prove later
    * post-compile or parked traces (`RuntimeBuildInputs`) call this before the
    * compile starts so any cross-volume reference predates the compile.
    *
    * @param store The opened store, if any.
-   * @evidence contracts/common.md#principled-implementation Forces the store's own temporary-volume probe ahead of a bracketed compile without minting a second probe when already minted.
+   * @evidence contracts/common.md#principled-implementation Forces the store's own probes of the other volumes ahead of a bracketed compile without minting them again when already minted.
    * @evidence contracts/common.md#clear-and-simple-design One explicit entry point triggers the store's lazy temporaryReference closure without exposing internal mutable maps.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Mints a real probe through temporaryReference rather than synthesizing a timestamp or reusing a past store's probe.
    * @evidence contracts/common.md#meaningful-documentation States why pre-compile callers invoke this explicitly and its at-most-once semantics.
    * @evidence contracts/portability.md#os-neutral-implementation Delegates directly to the store's native temporaryReference probe.
-   * @evidence contracts/performance.md#efficient-algorithms Constant-time WeakMap lookup plus at most one temporary-volume probe per store; no-op on subsequent calls.
+   * @evidence contracts/performance.md#efficient-algorithms Constant-time WeakMap lookup plus at most one probe for each other volume per store; no-op on subsequent calls.
    * @evidence contracts/performance.md#reuse-equivalent-work Idempotent per store; once minted, subsequent calls and cross-device lookups reuse that store's reference.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Retains no additional state beyond the store's WeakMap entry, which releases when the store is dropped.
    */
@@ -298,7 +308,7 @@ export namespace PluginContentIdentities {
    * @evidence contracts/portability.md#os-neutral-implementation Separability is the observer's per-device judgement; record files use native path joins and atomic same-directory replacement.
    * @evidence contracts/performance.md#efficient-algorithms A hit uses one population observation. A qualified listing lets the observer check its recorded members without enumerating their directories. A miss adds the content read and checks again only when the initial observation was separable. Record identity hashes fixed framing text.
    * @evidence contracts/performance.md#reuse-equivalent-work Processes share a digest only for the same family, subject, version and current separable signature that the producing read was bracketed by, and an observer's listing with it.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One small file per subject is published atomically and aged out by the single-file collector; hits refresh its use time, or rewrite it once with the listing their walk read; nothing is retained in memory.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One small file per subject is published atomically and aged out by the single-file collector; the first hit of a store refreshes its use time, or rewrites it once with the listing its walk read. The store keeps each record it used, without a listing, until it is dropped.
    */
   export function digest(
     store: Store | undefined,
@@ -318,8 +328,13 @@ export namespace PluginContentIdentities {
     )
       return read();
     const file = recordFile(store, kind, subject);
-    const known = readRecord(file);
+    const held = heldRecords.get(store);
+    const recent = held?.get(file);
+    let known = recent ?? readRecord(file);
     const before = observe(store.references, known?.listing);
+    // Another process may have recorded the population this one now sees.
+    if (recent !== undefined && recent.signature !== before?.signature)
+      known = readRecord(file);
     if (before?.separable === true) {
       if (
         known !== undefined &&
@@ -343,7 +358,15 @@ export namespace PluginContentIdentities {
           } catch {
             // The record still stands; only the next proof walks again.
           }
-        else recordCacheFileUse(file);
+        else if (known !== recent) {
+          recordCacheFileUse(file);
+          // A listing can name thousands of files, so it stays on disk.
+          if (known.listing === undefined) {
+            if (held === undefined)
+              heldRecords.set(store, new Map([[file, known]]));
+            else held.set(file, known);
+          }
+        }
         E2ETrace.capabilityResolution("plugin-content-identity", {
           kind,
           subject,
@@ -406,6 +429,8 @@ export namespace PluginContentIdentities {
    *
    * @param store The opened store, or `undefined` to read content only.
    * @param directory The source directory.
+   * @param enumerate The walk a proof falls back to when it cannot replay the
+   *   recorded listing.
    * @evidence contracts/common.md#principled-implementation The signature walks, or replays a recorded listing of, the same `collectPluginSourceFiles` population the digest reads, with the capability cache's separable-stamp evidence; additions, removals and renames change that population and the stamps of the directory they happen in.
    * @evidence contracts/common.md#clear-and-simple-design Selection and hashing remain with their owners; this adapter only names the family and subject and supplies the store's evidence.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Links and unreadable files fail as the content reader would; no metadata stands for a file the digest does not read, and a directory whose stamps moved is listed again.
@@ -418,6 +443,7 @@ export namespace PluginContentIdentities {
   export function sourceDirectory(
     store: Store | undefined,
     directory: string,
+    enumerate: typeof collectPluginSourceFiles = collectPluginSourceFiles,
   ): string {
     const resolved = path.resolve(directory);
     return digest(
@@ -425,11 +451,16 @@ export namespace PluginContentIdentities {
       "plugin-source",
       resolved,
       (references, known) =>
-        pluginSourceFilesSignature(resolved, sourceEvidence(references), {
-          directory: (entry) =>
-            pluginSourceDirectoryEvidence(entry, references, store!.listings),
-          known,
-        }),
+        pluginSourceFilesSignature(
+          resolved,
+          sourceEvidence(references),
+          {
+            directory: (entry) =>
+              pluginSourceDirectoryEvidence(entry, references, store!.listings),
+            known,
+          },
+          enumerate,
+        ),
       () => pluginSourceDigest(resolved),
     );
   }
@@ -568,8 +599,7 @@ export namespace PluginContentIdentities {
    * on another device, leaves nothing separable, and the proof reads the
    * files.
    *
-   * @param directory Cache-owned directory, or omit to use the private per-user
-   *   temporary probe.
+   * @param directory Cache-owned directory.
    * @evidence contracts/common.md#principled-implementation A unique freshly-written file supplies its native device/mtime reference; acquisition failure clears the witness, and observers require a matching device and strictly older reported stamp under the metadata policy.
    * @evidence contracts/common.md#clear-and-simple-design The function returns only device-to-stamp evidence and owns its transient probe from creation through cleanup.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Random probe identity avoids borrowing a concurrent call's witness; failed acquisition does not substitute wall-clock guesses for device evidence.
@@ -580,11 +610,9 @@ export namespace PluginContentIdentities {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The unique call-owned probe is removed in finally even after acquisition failure; removal is best effort and the returned map contains at most its single observed device.
    */
   export function mintReference(
-    directory?: string,
+    directory: string,
   ): ReadonlyMap<bigint, bigint> {
-    return directory === undefined
-      ? temporaryReference(process.cwd(), new Map()).references
-      : mint(directory).references;
+    return mint(directory).references;
   }
 
   /**
@@ -640,41 +668,6 @@ export namespace PluginContentIdentities {
       if (remaining <= 0) return false;
       HeldTerminationSignals.wait(cell, 0, 0, Math.min(1, remaining));
     }
-  }
-
-  /**
-   * The references of a project outside any store: the system temporary
-   * directory's device and, when the project lies on another one, the device of
-   * its installation's private directory.
-   *
-   * @param projectRoot Project whose device and installation are selected.
-   * @evidence contracts/common.md#principled-implementation A probe's own stamp is the only reference minted, on the device that reported it; the installation is probed only when the temporary directory's device does not cover the project.
-   * @evidence contracts/common.md#clear-and-simple-design The store's temporary selection and minting are composed; consumers outside the package reach them through projectClockReferences.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable project or a refused directory yields no reference rather than a process timestamp.
-   * @evidence contracts/common.md#meaningful-documentation The comment states both devices and their order.
-   * @evidence contracts/portability.md#os-neutral-implementation Native device numbers select the second probe without an OS branch.
-   * @evidence contracts/performance.md#efficient-algorithms At most two probe writes and a constant number of metadata calls.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A reference older than the caller's previous proof would not qualify its stamps.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed at once and the map is the caller's.
-   */
-  export function projectReferences(
-    projectRoot: string,
-  ): ReadonlyMap<bigint, bigint> {
-    const references = new Map(
-      temporaryReference(projectRoot, new Map()).references,
-    );
-    try {
-      if (!references.has(fs.statSync(projectRoot, { bigint: true }).dev)) {
-        const directory =
-          systemTempOutsideProject.installationTemp(projectRoot);
-        if (directory !== undefined)
-          for (const [device, stamp] of mint(directory).references)
-            references.set(device, stamp);
-      }
-    } catch {
-      // A project that cannot be stated keeps content comparison.
-    }
-    return references;
   }
 
   /**
@@ -783,13 +776,20 @@ export namespace PluginContentIdentities {
    * Record format tag. Move it whenever the record shape or the meaning of a
    * family's digest changes; the ttsc version already separates releases.
    */
-  const FORMAT = "ttsc-content-identity-v1";
+  const FORMAT = "ttsc-content-identity-v2";
 
   /** Directory below the system temporary directory that holds its probes. */
   const TEMPORARY_REFERENCE_DIRNAME = "ttsc-clock-references";
 
   /** Per-store lazy temporary-volume minters, released when the store drops. */
   const temporaryMinters = new WeakMap<Store, () => void>();
+
+  /**
+   * Records each store already read and touched, by their files. A program asks
+   * for its compiler once per module it compiles alone (samchon/ttsc#2525). The
+   * subject's metadata is still observed on every request.
+   */
+  const heldRecords = new WeakMap<Store, Map<string, IRecord>>();
 
   interface IRecord {
     format: string;
@@ -803,48 +803,113 @@ export namespace PluginContentIdentities {
     listing?: IPluginSourceListing;
   }
 
-  // The temporary-volume reference lives in one directory reused by every
-  // load: creating and removing an entry of the temporary directory itself on
-  // each load would move that directory's metadata, which is the signature of
-  // every missing path below it a descriptor proof observed (#1721). A shared
-  // directory such as POSIX `/tmp` is writable by every user and a fixed name
-  // there could be another user's, so the directory is named for this user,
-  // created private, and used only while it is a real directory this user owns
-  // that nobody else can write to.
-  function temporaryReference(
+  /**
+   * Mint one reference on each device that holds a temporary directory the
+   * environment names, and on the project's own, except for the devices in
+   * `owned`.
+   *
+   * One temporary directory is not enough. On Windows a project and `TEMP` can
+   * lie on one drive while Node and Go are installed on the drive of the
+   * profile's own temporary directory (samchon/ttsc#2802). A directory the
+   * environment does not name is left alone: a process that redirected its
+   * temporary directory and its profile expects no write outside them, and a
+   * missing reference costs only a content read. The installation's private
+   * directory is used only when nothing else covers the project's device,
+   * because asking for it creates it (samchon/ttsc#1972).
+   *
+   * A probe lives in one directory reused by every load
+   * ({@link privateReferenceDirectory}): creating and removing an entry of the
+   * temporary directory itself on each load would move that directory's
+   * metadata, which is the signature of every missing path below it a
+   * descriptor proof observed (#1721).
+   *
+   * @param projectRoot Project the temporary directories must lie outside.
+   * @param owned Devices that already have a reference.
+   * @param temporaries The temporary directories to consider, by default those
+   *   the environment names.
+   * @param deviceOf The device of a directory.
+   * @evidence contracts/common.md#principled-implementation The device of each directory decides whether a probe adds anything, and only a private real directory of this user receives one.
+   * @evidence contracts/common.md#clear-and-simple-design Directory selection and the probe stay with their owners. This function joins them, once for each uncovered device.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused directory yields no reference rather than a process timestamp.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states which devices are covered, why the installation comes last and why the directory persists.
+   * @evidence contracts/portability.md#os-neutral-implementation Native device numbers select the directories, without a drive letter or an OS branch.
+   * @evidence contracts/performance.md#efficient-algorithms A constant number of metadata requests for each of the few temporary directories, and one probe only for a device not covered yet.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each store needs its own fresh probes; the store asks once.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed at once and one empty directory per user remains on each device.
+   */
+  export function temporaryReference(
     projectRoot: string,
     owned: ReadonlyMap<bigint, bigint>,
+    temporaries: Iterable<{
+      directory: string;
+    }> = systemTempOutsideProject.systemCandidates(
+      projectRoot,
+      systemTempOutsideProject.invocationRoot(process.cwd()),
+      systemTempOutsideProject.environmentTemporaries(),
+    ),
+    deviceOf: (directory: string) => bigint = (directory) =>
+      fs.statSync(directory, { bigint: true }).dev,
   ): {
     references: ReadonlyMap<bigint, bigint>;
     listings: ReadonlySet<bigint>;
   } {
-    const none = { references: new Map(), listings: new Set<bigint>() };
+    const references = new Map<bigint, bigint>();
+    const listings = new Set<bigint>();
+    const covered = (directory: string): boolean => {
+      const device = deviceOf(directory);
+      return owned.has(device) || references.has(device);
+    };
+    const cover = (parent: string): void => {
+      const directory = privateReferenceDirectory(parent);
+      if (directory === undefined) return;
+      collectClockProbes(directory);
+      const minted = mint(directory);
+      for (const [device, stamp] of minted.references)
+        references.set(device, stamp);
+      for (const device of minted.listings) listings.add(device);
+    };
     try {
-      const uid =
-        typeof process.getuid === "function" ? process.getuid() : undefined;
-      const parent = systemTempOutsideProject(projectRoot);
-      if (owned.has(fs.statSync(parent, { bigint: true }).dev)) return none;
-      const directory = path.join(
-        parent,
-        uid === undefined
-          ? TEMPORARY_REFERENCE_DIRNAME
-          : `${TEMPORARY_REFERENCE_DIRNAME}-${uid}`,
-      );
-      try {
-        fs.mkdirSync(directory, { mode: 0o700 });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") return none;
+      for (const { directory } of temporaries)
+        if (!covered(directory)) cover(directory);
+      if (!covered(projectRoot)) {
+        const installation =
+          systemTempOutsideProject.installationTemp(projectRoot);
+        if (installation !== undefined) cover(installation);
       }
-      const stats = fs.lstatSync(directory);
-      if (
-        !stats.isDirectory() ||
-        (uid !== undefined && (stats.uid !== uid || (stats.mode & 0o022) !== 0))
-      )
-        return none;
-      return mint(directory);
     } catch {
-      return none;
+      // A device that cannot be read keeps content comparison.
     }
+    return { references, listings };
+  }
+
+  /**
+   * This user's own directory for probes below `parent`, created when absent,
+   * or `undefined` when it cannot be used.
+   *
+   * A shared parent such as POSIX `/tmp` is writable by every user, and a fixed
+   * name there could be another user's. The directory is therefore named for
+   * this user, created private, and used only while it is a real directory this
+   * user owns that nobody else can write to.
+   */
+  function privateReferenceDirectory(parent: string): string | undefined {
+    const uid =
+      typeof process.getuid === "function" ? process.getuid() : undefined;
+    const directory = path.join(
+      parent,
+      uid === undefined
+        ? TEMPORARY_REFERENCE_DIRNAME
+        : `${TEMPORARY_REFERENCE_DIRNAME}-${uid}`,
+    );
+    try {
+      fs.mkdirSync(directory, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") return undefined;
+    }
+    const stats = fs.lstatSync(directory);
+    return stats.isDirectory() &&
+      (uid === undefined || (stats.uid === uid && (stats.mode & 0o022) === 0))
+      ? directory
+      : undefined;
   }
 
   function coversRoot(root: string, sources: readonly string[]): boolean {

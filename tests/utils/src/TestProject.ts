@@ -117,6 +117,9 @@ export namespace TestProject {
    * allocations retain their existing cleanup and retention owners; this
    * operation does not remove the shared cache infrastructure directory.
    *
+   * @param env Environment to bind.
+   * @param inheritedRoot Temporary parent this process inherited.
+   * @param checkout The checkout and its Git, unless a test supplies them.
    * @evidence contracts/common.md#principled-implementation Native realpath and relative containment validate physical coordinates, and Git verifies ignore policy before fallback creation. Temporary names and a supported Git discovery ceiling bind before child inheritance; explicit Git selectors remain caller-owned.
    * @evidence contracts/common.md#clear-and-simple-design The existing temporary allocation owner selects one parent; startup delegates here without adding an allocation registry or changing fixture populations.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Physical containment and actual Git ignore results govern selection without drive, dependency or fixture exceptions. Graph path semantics and real imported declarations are unchanged.
@@ -129,8 +132,12 @@ export namespace TestProject {
   export function configureTemporaryEnvironment(
     env: NodeJS.ProcessEnv = process.env,
     inheritedRoot: string = os.tmpdir(),
+    checkout: { root: string; git: typeof spawnSync } = {
+      root: WORKSPACE_ROOT,
+      git: spawnSync,
+    },
   ): string {
-    const workspace = fs.realpathSync.native(WORKSPACE_ROOT);
+    const workspace = fs.realpathSync.native(checkout.root);
     const ignored = (candidate: string): boolean => {
       const relative = path.relative(workspace, candidate);
       if (
@@ -140,9 +147,11 @@ export namespace TestProject {
         relative.startsWith(".." + path.sep)
       )
         return false;
-      const result = spawnSync(
+      // A fresh checkout has no cache folder yet, and Git matches a rule for
+      // folders against a missing path only when the path ends with a slash.
+      const result = checkout.git(
         "git",
-        ["check-ignore", "--quiet", "--", relative],
+        ["check-ignore", "--quiet", "--", relative + "/"],
         {
           cwd: workspace,
           encoding: "utf8",
@@ -211,7 +220,8 @@ export namespace TestProject {
    *
    * The returned path is removed on process exit unless unresolved process
    * ownership explicitly retains it or a nested tracked root. This prevents
-   * ordinary cases from leaving stale directories under the temporary root.
+   * ordinary cases from leaving stale directories under the temporary root. If
+   * the process is killed, the run root's owner or a later run removes it.
    *
    * @evidence contracts/common.md#principled-implementation mkdtemp creates an exclusive native directory; its physical root and ancestor identities are recorded for later retention validation.
    * @evidence contracts/common.md#clear-and-simple-design Allocation, exit cleanup enrollment and identity capture share one owner, preventing unrelated helpers from independently claiming the same root.
@@ -242,6 +252,8 @@ export namespace TestProject {
       location = next;
     }
     TEMP_IDENTITIES.set(dir, identities);
+    // The exit cleanup does not run in a killed process.
+    TestRunRoot.recordAllocation(identities[0]!);
     return dir;
   }
 
@@ -659,9 +671,10 @@ export namespace TestProject {
   /**
    * Capture a real command while allowing the caller's event loop to serve
    * authenticated descendants. Launcher selection and environment precedence
-   * are shared with spawn. Each pipe is bounded to 64MiB; overflow requests the
-   * original direct child's termination and still awaits its actual close.
-   * Arbitrary descendant lifetime remains the caller's responsibility.
+   * are shared with spawn. Each pipe is bounded to `options.maxBuffer`, 64MiB
+   * by default; overflow requests the original direct child's termination and
+   * still awaits its actual close. Arbitrary descendant lifetime remains the
+   * caller's responsibility.
    *
    * @evidence contracts/common.md#principled-implementation The original traced spawn runs exact argv and shared environment selection; byte-bounded pipes decode once after actual close and error/status/signal remain separate.
    * @evidence contracts/common.md#clear-and-simple-design One asynchronous sibling reuses the original process-input owner rather than copying tool defaults into consumers.
@@ -676,6 +689,7 @@ export namespace TestProject {
     command: string,
     args: string[],
     options: any = {},
+    start: typeof E2eProcessTrace.spawn = E2eProcessTrace.spawn,
   ): Promise<SpawnSyncReturns<string>> {
     const selected = processInputs(command, args, options);
     if (
@@ -694,21 +708,21 @@ export namespace TestProject {
     return await new Promise<SpawnSyncReturns<string>>((resolve) => {
       const chunks: Buffer[][] = [[], []];
       const sizes = [0, 0];
+      const limit: number = options.maxBuffer ?? 64 * 1024 * 1024;
       let error: Error | undefined;
       let overflowRequested = false;
-      const child = E2eProcessTrace.spawn(selected.command, selected.args, {
+      const child = start(selected.command, selected.args, {
         ...selected.options,
         windowsHide: true,
       });
       const capture = (index: number, value: Buffer): void => {
-        const limit = 64 * 1024 * 1024;
         const available = limit - sizes[index]!;
         if (available > 0) chunks[index]!.push(value.subarray(0, available));
         sizes[index] = sizes[index]! + Math.min(value.length, available);
         if (value.length > available && !overflowRequested) {
           overflowRequested = true;
           const overflow = Object.assign(
-            new Error("Command output exceeds 64MiB"),
+            new Error(`Command output exceeds ${limit} bytes`),
             { code: "ENOBUFS" },
           );
           error = error

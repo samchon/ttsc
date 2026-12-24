@@ -346,7 +346,8 @@ export namespace TtscBenchmarkGraphReduce {
           : raw.nodes.filter((n) => n.external).length,
         droppedIgnored: keepIgnored
           ? 0
-          : raw.nodes.filter((n) => n.ignored && !n.external).length,
+          : raw.nodes.filter((n) => n.ignored && (keepExternal || !n.external))
+              .length,
         droppedByCap,
       },
       nodes,

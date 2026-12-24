@@ -18,14 +18,15 @@ import { BASE_OPTIONS, envelope, makeFakeWorker } from "../internal/fakeWorker";
  * 1. Code 2 whose stderr yields no parseable diagnostic → exactly one error
  *    diagnostic (a surfaced failure, not an empty clean result).
  * 2. Rejected plugin call → exactly one error diagnostic.
- * 3. Negative twin: code 2 whose stderr parses into a real finding → that finding
- *    is preserved, not replaced by a generic failure.
+ * 3. Negative twin: code 2 whose stderr parses into real findings → those findings
+ *    are preserved, not replaced by a generic failure. The entry keeps its
+ *    position; the configuration file's location moves into the message.
  * 4. Boundary: code 0 with empty stderr → genuinely clean empty result.
  *
- * @evidence contracts/testing.md#behavioral-verification createWorkerCompilerService.lint surfaces nonzero/unparseable output and plugin rejection as contextual errors, preserves a completed linter finding exactly and permits genuine clean code0/empty stderr.
+ * @evidence contracts/testing.md#behavioral-verification createWorkerCompilerService.lint surfaces nonzero/unparseable output and plugin rejection as contextual errors, preserves completed linter findings exactly, places only those of the entry on the source, and permits genuine clean code0/empty stderr.
  * @evidence contracts/testing.md#independent-expectations Literal panic/terminated messages and a complete authored TS9001 no-magic diagnostic independently pin source coordinates, severity, span and message; empty findings are expected only for the completed clean control.
- * @evidence contracts/testing.md#distinguishing-cases Nonzero no-findings, rejected call, nonzero parsed finding and zero clean output separate failure from completed violation/clean outcomes; no count-only diagnostic oracle certifies a generic substituted finding.
- * @evidence contracts/testing.md#execution-ownership This named entry owns four makeFakeWorker service instances and injected plugin envelopes, calling the authored lint pipeline/parser in process without native/WASM producer, browser Worker or host transport.
+ * @evidence contracts/testing.md#distinguishing-cases Nonzero no-findings, rejected call, nonzero parsed findings and zero clean output separate failure from completed violation/clean outcomes, and the entry spelled relative and absolute contrasts with another file; no count-only diagnostic oracle certifies a generic substituted finding.
+ * @evidence contracts/testing.md#execution-ownership This named entry owns its makeFakeWorker service instances and injected plugin envelopes, calling the authored lint pipeline/parser in process without native/WASM producer, browser Worker or host transport.
  */
 export const test_playground_plugin_failure_lint_never_reports_false_clean =
   async () => {
@@ -79,22 +80,21 @@ export const test_playground_plugin_failure_lint_never_reports_false_clean =
       ]);
     }
 
-    // 3. Negative twin: a completed linter's real findings survive intact.
-    {
+    // 3. Negative twin: a completed linter's real findings survive intact,
+    //    whether it prints the entry relative to the project or absolute.
+    for (const file of ["src/playground.ts", "/work/src/playground.ts"]) {
       const { service } = makeFakeWorker(opts, {
         plugin: () =>
           envelope({
             code: 2,
-            stderr:
-              "src/playground.ts:1:14 - error TS9001: [no-magic] avoid literals\n",
+            stderr: [
+              `${file}:1:14 - error TS9001: [no-magic] avoid literals`,
+              "lint.config.ts:1:14 - error TS9002: unknown rule",
+              "",
+            ].join("\n"),
           }),
       });
       const { diagnostics } = await service.lint({ source });
-      assert.equal(diagnostics.length, 1, "the parsed finding is preserved");
-      assert.equal(diagnostics[0]?.line, 1);
-      assert.equal(diagnostics[0]?.column, 14);
-      assert.equal(diagnostics[0]?.code, "TS9001");
-      assert.match(String(diagnostics[0]?.message), /no-magic/);
       assert.deepEqual(diagnostics, [
         {
           line: 1,
@@ -103,6 +103,14 @@ export const test_playground_plugin_failure_lint_never_reports_false_clean =
           severity: "error",
           code: "TS9001",
           message: "[no-magic] avoid literals",
+        },
+        {
+          line: 1,
+          column: 1,
+          length: 1,
+          severity: "error",
+          code: "TS9002",
+          message: "lint.config.ts:1:14 - unknown rule",
         },
       ]);
     }

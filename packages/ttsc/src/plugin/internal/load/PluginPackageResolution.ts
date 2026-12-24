@@ -4,6 +4,9 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { readJsonFile } from "../../../compiler/internal/project/readJsonFile";
+import type { ParsedTexts } from "../../../internal/ParsedTexts";
+import { realPath } from "../../../internal/pathIdentity/realPath";
+import { isPathWithin } from "../source/isPathWithin";
 import { isRelativePluginSpecifier } from "./isRelativePluginSpecifier";
 import { moduleResolutionBaseSelects } from "./moduleResolutionBaseSelects";
 import { pluginResolutionFailure } from "./pluginResolutionFailure";
@@ -154,12 +157,12 @@ export namespace PluginPackageResolution {
     const direct = path.join(projectRoot, "node_modules", ...name.split("/"));
     const directManifest = path.join(direct, "package.json");
     if (existingFile(directManifest)) {
-      return resolveRealPath(directManifest);
+      return realPath(directManifest);
     }
     const resolver =
       projectRequire ?? createRequire(path.join(projectRoot, "package.json"));
     try {
-      return resolveRealPath(resolver.resolve(`${name}/package.json`));
+      return realPath(resolver.resolve(`${name}/package.json`));
     } catch {
       let entry: string;
       try {
@@ -171,7 +174,7 @@ export namespace PluginPackageResolution {
         const directory = path.join(searchPath, ...name.split("/"));
         if (!moduleResolutionBaseSelects(directory, entry, [])) continue;
         const manifest = path.join(directory, "package.json");
-        return existingFile(manifest) ? resolveRealPath(manifest) : undefined;
+        return existingFile(manifest) ? realPath(manifest) : undefined;
       }
       return undefined;
     }
@@ -197,7 +200,7 @@ export namespace PluginPackageResolution {
     isFile: (file: string) => boolean = existingFile,
   ): string | undefined {
     const { manifest } = findNearestPackageJsonWithCandidates(location, isFile);
-    return manifest === undefined ? undefined : resolveRealPath(manifest);
+    return manifest === undefined ? undefined : realPath(manifest);
   }
 
   /**
@@ -261,6 +264,8 @@ export namespace PluginPackageResolution {
    * files the user did not author, which makes an unattributed `JSON.parse`
    * message worse here than anywhere else.
    *
+   * @param file The manifest.
+   * @param texts The files the caller's operation reads once.
    * @evidence contracts/common.md#principled-implementation Only a regular file containing non-null, non-array JSON object data is a manifest; malformed syntax retains the file-attributed parser error instead of becoming absence.
    * @evidence contracts/common.md#clear-and-simple-design File-kind checking and attributed JSON reading are delegated, then this boundary validates the manifest container shape.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Arrays and primitive JSON are not promoted to package records by a type cast; parser errors are not suppressed to fabricate missing configuration.
@@ -268,16 +273,17 @@ export namespace PluginPackageResolution {
    * @evidence contracts/portability.md#os-neutral-implementation Native file queries and the shared JSON reader interpret actual filesystem paths without POSIX-only parsing or shell invocation.
    * @evidence contracts/performance.md#efficient-algorithms Native regular-file preflight precedes the shared full UTF-8 read, optional BOM normalization and strict JSON parse. Path/metadata lookup, decode, text/value allocation and parse-error attribution accompany manifest bytes; no dependency traversal or duplicate JSON parse is added.
    *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Current manifest content is read per operation; no manifest-answer cache is owned here.
+   * @evidence contracts/performance.md#reuse-equivalent-work Without the caller's `texts` every call reads the manifest; with them the operation reads and parses it once.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Synchronous reads close their descriptors and the parsed record belongs to the caller.
    */
   export function readPackageManifest(
     file: string,
+    texts?: ParsedTexts,
   ): PackageManifest | undefined {
     if (!existingFile(file)) {
       return undefined;
     }
-    const parsed = readJsonFile(file);
+    const parsed = readJsonFile(file, texts);
     return isRecord(parsed) && !Array.isArray(parsed)
       ? (parsed as PackageManifest)
       : undefined;
@@ -328,10 +334,10 @@ export namespace PluginPackageResolution {
     projectRoot: string,
   ): string {
     if (path.isAbsolute(specifier)) {
-      return resolveRealPath(specifier);
+      return realPath(specifier);
     }
     if (isRelativePluginSpecifier(specifier)) {
-      return resolveRealPath(path.resolve(projectRoot, specifier));
+      return realPath(path.resolve(projectRoot, specifier));
     }
     // A package whose main `.` entry is a runtime barrel cannot double as a
     // plugin descriptor entry: loading it during plugin bootstrap drags the
@@ -347,7 +353,7 @@ export namespace PluginPackageResolution {
       const projectRequire = createRequire(
         path.join(projectRoot, "package.json"),
       );
-      return resolveRealPath(projectRequire.resolve(specifier));
+      return realPath(projectRequire.resolve(specifier));
     } catch (error) {
       throw pluginResolutionFailure(specifier, projectRoot, error);
     }
@@ -439,7 +445,7 @@ export namespace PluginPackageResolution {
         `ttsc: cannot find module ${file}, the plugin entry selected for "${specifier}" by ${packageJson}`,
       );
     }
-    return resolveRealPath(file);
+    return realPath(file);
   }
 
   /**
@@ -619,7 +625,7 @@ export namespace PluginPackageResolution {
         throw invalidPackageTarget(target, packageJson);
       }
       const file = fileURLToPath(new URL(target, pathToFileURL(packageJson)));
-      if (isOutsideDirectory(packageDir, file)) {
+      if (!isPathWithin(file, packageDir)) {
         throw invalidPackageTarget(target, packageJson);
       }
       return file;
@@ -668,7 +674,7 @@ export namespace PluginPackageResolution {
         );
       }
       for (const [key, value] of entries) {
-        if (key !== "default" && !conditions.has(key)) continue;
+        if (!conditions.has(key)) continue;
         const resolved = resolvePackageTarget(
           value,
           conditions,
@@ -690,15 +696,6 @@ export namespace PluginPackageResolution {
   const INVALID_TARGET_SEGMENT =
     /(^|\\|\/)((\.|%2e)(\.|%2e)?|(n|%6e|%4e)(o|%6f|%4f)(d|%64|%44)(e|%65|%45)(_|%5f)(m|%6d|%4d)(o|%6f|%4f)(d|%64|%44)(u|%75|%55)(l|%6c|%4c)(e|%65|%45)(s|%73|%53))(\\|\/|$)/i;
 
-  function isOutsideDirectory(directory: string, file: string): boolean {
-    const relative = path.relative(directory, file);
-    return (
-      relative === ".." ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative)
-    );
-  }
-
   function invalidPackageTarget(target: string, packageJson: string): Error {
     return packageResolutionError(
       "ERR_INVALID_PACKAGE_TARGET",
@@ -716,26 +713,5 @@ export namespace PluginPackageResolution {
   /** An error carrying the code Node's resolver reports for the same case. */
   function packageResolutionError(code: string, message: string): Error {
     return Object.assign(new Error(message), { code });
-  }
-
-  /**
-   * `location` through its symlinks, or unchanged when it does not resolve.
-   *
-   * @evidence contracts/common.md#principled-implementation Successful realpath yields physical selection; failure retains the original spelling for the owning resolver/load error rather than claiming it is physically proven.
-   * @evidence contracts/common.md#clear-and-simple-design This best-effort selection helper is distinct from nullable proof observation, because loading still needs an unresolved path to diagnose.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts The fallback preserves input data and does not fabricate a target or a cache-valid physical identity.
-   * @evidence contracts/common.md#meaningful-documentation Native JSDoc states link resolution and unchanged-on-failure behavior, with separate tags following the documentation skill.
-   * @evidence contracts/portability.md#os-neutral-implementation Node native realpath resolves actual links and Windows short-name aliases without separator parsing or blanket case folding. The resulting descriptor request and factory coordinates name the same physical module.
-   * @evidence contracts/performance.md#efficient-algorithms One Node realpath request avoids file-content reads; delegated component/link resolution and returned path text depend on native path/topology rather than a constant-time request count.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Targets are observed now; no canonical-path cache is owned here.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned string is caller-owned and no open resource or population remains.
-   */
-  export function resolveRealPath(location: string): string {
-    try {
-      return fs.realpathSync.native(location);
-    } catch {
-      return location;
-    }
   }
 }

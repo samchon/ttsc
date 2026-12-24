@@ -8,6 +8,11 @@ import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult"
 
 type WorkspaceHook = NonNullable<RunBuildOptions["checkWorkspaceProjects"]>;
 type Check<T> = (config: string, enqueue: WorkspaceHook) => T;
+type PhysicalPath = (config: string) => string;
+
+/** Resolve a config's physical path, or throw when no string can hold it. */
+const selectedConfigPath: PhysicalPath = (config) =>
+  resolvePhysicalProjectPath(config, "selected config");
 
 /**
  * Create the delegated project check operation for one CLI build cycle. Each
@@ -23,6 +28,8 @@ type Check<T> = (config: string, enqueue: WorkspaceHook) => T;
  * `check` runs one delegated config and forwards the configs it reaches to the
  * given hook. The default is an ordinary one-shot check; a watch supplies one
  * that reuses a project's result until that project's inputs change.
+ * `physicalPath` finds a config's physical path or throws; the default asks the
+ * file system.
  *
  * @evidence contracts/common.md#principled-implementation Native checks report reached projects. Each representable delegated config goes through the established check pipeline with emission disabled and no consumer compiler-option overlay. A path resolution failure affects its own queue entry.
  * @evidence contracts/common.md#clear-and-simple-design A per-cycle closure shares visited identities between transitively reached checks without involving runtime or bundler entry points.
@@ -50,10 +57,11 @@ export function createWorkspaceProjectChecks(
       singleThreaded,
       tsconfig: config,
     }),
+  physicalPath: PhysicalPath = selectedConfigPath,
 ): WorkspaceHook {
   const visited = new Set<string>();
   return (...args) => {
-    const checks = visitWorkspace(visited, args, check);
+    const checks = visitWorkspace(visited, args, check, physicalPath);
     let step = checks.next();
     while (!step.done) step = checks.next(step.value);
     return step.value;
@@ -83,15 +91,23 @@ export namespace createWorkspaceProjectChecks {
    * @param shouldStop Optional shutdown predicate checked before and after each
    *   delegated config so closing a watch stops remaining queued configs
    *   cleanly without starting new work or appending shutdown stderr.
+   * @param physicalPath Finds a config's physical path, or throws.
    * @returns An asynchronous delegated check hook for one watch cycle.
    */
   export function async(
     check: Check<Promise<TtscBuildResult>>,
     shouldStop?: () => boolean,
+    physicalPath: PhysicalPath = selectedConfigPath,
   ): NonNullable<RunBuildOptions["checkWorkspaceProjectsAsync"]> {
     const visited = new Set<string>();
     return async (...args) => {
-      const checks = visitWorkspace(visited, args, check, shouldStop);
+      const checks = visitWorkspace(
+        visited,
+        args,
+        check,
+        physicalPath,
+        shouldStop,
+      );
       let step = checks.next();
       while (!step.done) {
         let checked: TtscBuildResult;
@@ -113,13 +129,20 @@ function* visitWorkspace<T>(
   visited: Set<string>,
   [consumer, configs, owner, consumerReport]: Parameters<WorkspaceHook>,
   check: Check<T>,
+  physicalPath: PhysicalPath,
   shouldStop?: () => boolean,
 ): Generator<T, TtscBuildResult, TtscBuildResult> {
   const result = emptyWorkspaceResult();
   if (shouldStop?.()) return result;
-  const queue = beginWorkspaceQueue(visited, consumer, configs, owner);
+  const queue = beginWorkspaceQueue(
+    visited,
+    consumer,
+    configs,
+    owner,
+    physicalPath,
+  );
   if (queue.length === 0) return result;
-  const enqueue = createWorkspaceEnqueuer(visited, queue);
+  const enqueue = createWorkspaceEnqueuer(visited, queue, physicalPath);
   const reports = new CompilerDiagnosticReports();
   if (consumerReport)
     reports.keepNew(consumerReport.result, consumerReport.cwd);
@@ -166,29 +189,31 @@ function beginWorkspaceQueue(
   consumer: string,
   configs: readonly string[],
   owner: string | undefined,
+  physicalPath: PhysicalPath,
 ): WorkspaceCheck[] {
-  visited.add(resolvePhysicalProjectPath(consumer, "selected config"));
+  visited.add(physicalPath(consumer));
   visited.add(consumer);
   if (owner !== undefined && !visited.has(owner)) {
     visited.add(owner);
     try {
-      visited.add(resolvePhysicalProjectPath(owner, "selected config"));
+      visited.add(physicalPath(owner));
     } catch {
       // The default config is a cycle boundary. Its spelling is still
       // claimed when its physical path cannot cross the config protocol.
     }
   }
   const queue: WorkspaceCheck[] = [];
-  enqueueWorkspaceConfigs(visited, queue, configs);
+  enqueueWorkspaceConfigs(visited, queue, configs, physicalPath);
   return queue;
 }
 
 function createWorkspaceEnqueuer(
   visited: Set<string>,
   queue: WorkspaceCheck[],
+  physicalPath: PhysicalPath,
 ): WorkspaceHook {
   return (_, discovered) => {
-    enqueueWorkspaceConfigs(visited, queue, discovered);
+    enqueueWorkspaceConfigs(visited, queue, discovered, physicalPath);
     return emptyWorkspaceResult();
   };
 }
@@ -197,12 +222,13 @@ function enqueueWorkspaceConfigs(
   visited: Set<string>,
   queue: WorkspaceCheck[],
   configs: readonly string[],
+  physicalPath: PhysicalPath,
 ): void {
   for (const config of configs) {
     if (visited.has(config)) continue;
     visited.add(config);
     try {
-      const physical = resolvePhysicalProjectPath(config, "selected config");
+      const physical = physicalPath(config);
       if (physical !== config && visited.has(physical)) continue;
       visited.add(physical);
       queue.push({ config, diagnosticRoot: path.dirname(physical) });

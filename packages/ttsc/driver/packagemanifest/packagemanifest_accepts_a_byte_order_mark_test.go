@@ -17,6 +17,7 @@ import (
 //  1. Decode a marked manifest and read its fields.
 //  2. Find "module" through a marked nearest manifest, and "commonjs" for one
 //     without a type and for a malformed one, which still bounds the scope.
+//  3. Find "module" above the working directory for a relative location.
 //
 // @evidence contracts/testing.md#behavioral-verification Calls Unmarshal and NearestType on authored manifests and asserts the decoded fields and package types.
 // @evidence contracts/testing.md#independent-expectations Node's package-scope rule and the authored manifests define every expectation.
@@ -59,5 +60,15 @@ func TestPackageManifestAcceptsAByteOrderMark(t *testing.T) {
     if got := NearestType(location); got != want {
       t.Fatalf("NearestType(%q) = %q, want %q", location, got, want)
     }
+  }
+
+  // A relative location still climbs past the working directory.
+  nested := filepath.Join(root, "module", "nested")
+  if err := os.Mkdir(nested, 0o755); err != nil {
+    t.Fatal(err)
+  }
+  t.Chdir(nested)
+  if got := NearestType("banner.config.js"); got != "module" {
+    t.Fatalf("NearestType of a relative location = %q, want module", got)
   }
 }

@@ -1,19 +1,14 @@
 package linthost
 
 import (
-  "strings"
-
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
 )
 
 // printObjectLiteral renders an ObjectLiteralExpression with width-aware
-// fit-or-break. Members are emitted verbatim from the source — only
-// the outer braces and the comma layout participate in reflow. That
-// keeps the per-member behavior compatible with shapes the dispatcher
-// has not yet learned (computed property keys, accessor declarations,
-// spread elements, etc.), while still solving the headline use case:
-// long member lists that need to break across lines.
+// fit-or-break. Each member goes through PrintNode: a value or a body is
+// laid out behind its head, which stays as written, and a shorthand or a
+// spread is copied whole.
 //
 // Flat:    `{ a: 1, b: 2 }`
 //
@@ -23,7 +18,8 @@ import (
 //           }`
 //
 // The flat form uses a single space inside the braces, matching
-// Prettier's `bracketSpacing: true` default. Empty object literals
+// Prettier's `bracketSpacing: true` default, and none when
+// PrintOptions.TightBraces is set. Empty object literals
 // collapse to `{}` with no inner space, matching every formatter.
 //
 // The second return value is the `covered` flag: see PrintNode. It is
@@ -103,5 +99,5 @@ func objectHasNewlineAfterBrace(src string, node *shimast.Node, firstProp *shima
   if brace < 0 || propStart <= brace || propStart > len(src) {
     return false
   }
-  return strings.ContainsAny(src[brace:propStart], "\r\n\u2028\u2029")
+  return hasLineBreak(src[brace:propStart])
 }

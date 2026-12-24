@@ -14,12 +14,12 @@ import {
  * Verifies plugin resolution: without a `ttsc` export condition, resolution is
  * unchanged and falls back to the package's default entry.
  *
- * The negative twin of
- * `test_plugin_ttsc_export_condition_resolves_runtime_free_descriptor`. The
- * `ttsc`-condition branch in `PluginPackageResolution.ts::resolvePluginRequest`
- * is strictly opt-in: a package that does not declare a `ttsc` condition must
- * resolve exactly as before (through `require.resolve` to the default entry),
- * so the override cannot silently divert packages that never asked for it.
+ * The unit `test_plugin_export_targets_preserve_selection_and_rejection` owns
+ * the selection of a declared condition. The `ttsc`-condition branch in
+ * `PluginPackageResolution.ts::resolvePluginRequest` is strictly opt-in: a
+ * package that does not declare a `ttsc` condition must resolve exactly as
+ * before (through `require.resolve` to the default entry), so the override
+ * cannot silently divert packages that never asked for it.
  *
  * 1. A `node_modules/barrel-plugin` package exposes `exports["."] =
  *    "./barrel.cjs"` (no conditions) where `barrel.cjs` throws on load.

@@ -17,6 +17,16 @@ import { createCachedDeliveryUnitFixture } from "../../../../test-unplugin/src/i
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
+ * Verifies a worker compares an input that modules share once per generation.
+ *
+ * Every module of a program watches its global declarations, so a comparison
+ * per module would cost their product.
+ *
+ * 1. Deliver four modules that share two declarations, and require two comparisons
+ *    and an untainted snapshot.
+ * 2. Deliver them from a generation with other evidence, and require two more
+ *    comparisons and a tainted snapshot.
+ *
  * @evidence contracts/testing.md#behavioral-verification Count real baseline comparisons across distinct module deliveries through notifyWatchInputs.
  * @evidence contracts/testing.md#independent-expectations Two shared declarations each need one comparison per generation.
  * @evidence contracts/testing.md#distinguishing-cases Changed evidence in a new generation must refute the key even after earlier successful deliveries.

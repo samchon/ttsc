@@ -1,2 +1,0 @@
-package right
-const Value = 3

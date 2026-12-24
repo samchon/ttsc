@@ -4,14 +4,16 @@ package lspserver
 
 import (
   "os"
-  "os/exec"
   "path/filepath"
   "reflect"
   "slices"
   "strings"
   "testing"
+  "unsafe"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
+  "golang.org/x/sys/windows"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/windowsjunction"
 )
 
 // TestProjectInputPathKeyRespectsDirectoryCaseSemantics verifies the Go host
@@ -25,15 +27,15 @@ import (
 //  1. Enable case sensitivity on a disposable directory and create two real
 //     dependencies whose paths differ only by case.
 //  2. Compare stored-input aggregation and owner matching for both identities.
-//  3. Compare glob matching and reload containment at the owning directories.
-//  4. Compare missing suffixes under an opted-in directory.
-//  5. On an ordinary directory, compare existing and missing aliases.
-//  6. Change a live directory's flag and normalize UNC volume aliases.
+//     Compare glob matching and reload containment at the owning directories.
+//  3. Compare missing suffixes under an opted-in directory.
+//     On an ordinary directory, compare existing and missing aliases.
+//  4. Change a live directory's flag and normalize UNC volume aliases.
 //
 // @evidence contracts/testing.md#behavioral-verification Direct stored input aggregation, owner selection, glob and reload predicates distinguish case-sensitive siblings and insensitive aliases. Missing-suffix keys react to a directory flag change and recreation. Literal UNC volume assembly and conditional native extended-UNC/junction cases exercise separate path identities; no client publication or actual plugin reload is observed.
 // @evidence contracts/testing.md#independent-expectations Owned native files and observed directory semantics establish equality/inequality premises. Literal transport owner keys and the literal UNC key do not reuse the key helpers as expected values; shared normalization/digest helpers establish inputs and do not independently certify fingerprint correctness.
 // @evidence contracts/testing.md#distinguishing-cases Existing and missing paths, sensitive siblings, an insensitive child, ordinary aliases, live flag changes, recreation, literal UNC volumes, conditional extended UNC, physical junction ownership, junction creation, deletion and retarget are distinct lanes. Setup-error and unavailable-share skips leave those native lanes unverified on that run.
-// @evidence contracts/testing.md#execution-ownership This Windows-only discoverable Go unit directly calls owning native filesystem identity and stored-input policy operations. Owned fsutil and cmd mklink setup children use CombinedOutput once per invocation and private opt-in observation; setup failures retain existing skips without certifying their cause. No Go build, native plugin sidecar, installed consumer, editor or product host executes.
+// @evidence contracts/testing.md#execution-ownership This Windows-only discoverable Go unit directly calls owning native filesystem identity and stored-input policy operations. The case flag and the junctions are set through the Windows API in process; a volume that refuses the flag skips. No Go build, native plugin sidecar, installed consumer, editor or product host executes.
 func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
   sensitiveRoot := t.TempDir()
   enableProjectInputCaseSensitivity(t, sensitiveRoot)
@@ -89,7 +91,7 @@ func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
   }
   assertProjectInputOwners(t, source, firstInput, []string{"ttsc-case-sensitive-first\x000"})
   assertProjectInputOwners(t, source, secondInput, []string{"ttsc-case-sensitive-second\x000"})
-  if projectInputPathContains(firstDirectory, secondInput) {
+  if _, within := newProjectInputProbes().relative(firstDirectory, secondInput); within {
     t.Fatal("case-sensitive sibling was classified as a descendant")
   }
   reloadSource := &NativePluginSource{
@@ -401,62 +403,40 @@ func TestProjectInputPathKeyRespectsDirectoryCaseSemantics(t *testing.T) {
 
 func enableProjectInputCaseSensitivity(t *testing.T, directory string) {
   t.Helper()
-  command := exec.Command(
-    "fsutil.exe",
-    "file",
-    "setCaseSensitiveInfo",
-    directory,
-    "enable",
-  )
-  observation := e2etrace.BeginCommand(command, "CombinedOutput")
-  output, err := command.CombinedOutput()
-  observation.Result(err)
-  if err != nil {
-    t.Skipf(
-      "per-directory case-sensitivity fixture setup failed: %v\n%s",
-      err,
-      output,
-    )
+  if err := setDirectoryCaseSensitivity(directory, 1); err != nil {
+    t.Skipf("per-directory case-sensitivity fixture setup failed: %v", err)
   }
 }
 
 func disableProjectInputCaseSensitivity(t *testing.T, directory string) {
   t.Helper()
-  command := exec.Command(
-    "fsutil.exe",
-    "file",
-    "setCaseSensitiveInfo",
-    directory,
-    "disable",
-  )
-  observation := e2etrace.BeginCommand(command, "CombinedOutput")
-  output, err := command.CombinedOutput()
-  observation.Result(err)
-  if err != nil {
-    t.Fatalf("failed to disable per-directory case sensitivity: %v\n%s", err, output)
+  if err := setDirectoryCaseSensitivity(directory, 0); err != nil {
+    t.Fatalf("failed to disable per-directory case sensitivity: %v", err)
   }
 }
 
-func createProjectInputJunction(
-  t *testing.T,
-  junction string,
-  target string,
-) {
-  t.Helper()
-  command := exec.Command(
-    "cmd.exe",
-    "/d",
-    "/c",
-    "mklink",
-    "/J",
-    junction,
-    target,
-  )
-  observation := e2etrace.BeginCommand(command, "CombinedOutput")
-  output, err := command.CombinedOutput()
-  observation.Result(err)
+// setDirectoryCaseSensitivity sets a directory's case-sensitivity flag, 1 or 0.
+func setDirectoryCaseSensitivity(directory string, flags uint32) error {
+  name, err := windows.UTF16PtrFromString(directory)
   if err != nil {
-    t.Skipf("directory-junction fixture setup failed: %v\n%s", err, output)
+    return err
+  }
+  handle, err := windows.CreateFile(name,
+    windows.FILE_WRITE_ATTRIBUTES,
+    windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+    nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+  if err != nil {
+    return err
+  }
+  defer windows.CloseHandle(handle)
+  return windows.SetFileInformationByHandle(handle, windows.FileCaseSensitiveInfo,
+    (*byte)(unsafe.Pointer(&flags)), uint32(unsafe.Sizeof(flags)))
+}
+
+func createProjectInputJunction(t *testing.T, junction, target string) {
+  t.Helper()
+  if err := windowsjunction.Create(junction, target); err != nil {
+    t.Fatalf("directory-junction fixture setup failed: %v", err)
   }
 }
 

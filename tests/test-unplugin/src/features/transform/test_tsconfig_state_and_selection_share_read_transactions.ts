@@ -212,24 +212,29 @@ export function test_tsconfig_state_and_selection_share_read_transactions(): voi
   );
 
   // Bounded LRU eviction in PROJECT_SELECTION_ENTRIES: keep active entries, evict oldest.
-  const evictedCandidate = path.join(root, "lru-0", "tsconfig.json");
+  // The entries between are held under paths nothing asks for, so no file stands there.
+  const evictedCandidate = path.join(root, "lru", "tsconfig.json");
   fs.mkdirSync(path.dirname(evictedCandidate), { recursive: true });
   fs.writeFileSync(evictedCandidate, JSON.stringify({ include: ["src"] }));
+  PROJECT_SELECTION_ENTRIES.clear();
+  readProjectSelectionEntry(pkgAConfig);
   readProjectSelectionEntry(evictedCandidate);
-  for (let i = 1; i <= 265; i += 1) {
-    const file = path.join(root, `lru-${i}`, "tsconfig.json");
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify({ include: ["src"] }));
-    readProjectSelectionEntry(file);
-    if (i === 130) {
-      // Touch pkgAConfig mid-way so it stays newer than lru-0.
-      readProjectSelectionEntry(pkgAConfig);
-    }
-  }
-  assert.ok(
-    PROJECT_SELECTION_ENTRIES.size <= 256,
-    `expected bounded PROJECT_SELECTION_ENTRIES (<= 256), got ${PROJECT_SELECTION_ENTRIES.size}`,
+  const entry = PROJECT_SELECTION_ENTRIES.get(path.resolve(evictedCandidate))!;
+  for (let i = 0; i < 254; i += 1)
+    PROJECT_SELECTION_ENTRIES.set(
+      path.join(root, `lru-${i}`, "tsconfig.json"),
+      entry,
+    );
+  // The oldest entry becomes the newest one.
+  readProjectSelectionEntry(pkgAConfig);
+  assert.equal(PROJECT_SELECTION_ENTRIES.size, 256);
+  assert.equal(
+    PROJECT_SELECTION_ENTRIES.has(path.resolve(evictedCandidate)),
+    true,
+    "a full selection map must evict nothing",
   );
+  readProjectSelectionEntry(pkgBConfig);
+  assert.equal(PROJECT_SELECTION_ENTRIES.size, 256);
   assert.equal(
     PROJECT_SELECTION_ENTRIES.has(path.resolve(evictedCandidate)),
     false,

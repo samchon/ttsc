@@ -18,7 +18,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule evaluates a citation on Sale while price keeps the property claim active; host refusal and missing Price are required.
  * @evidence contracts/testing.md#independent-expectations The property selector admits public fields but does not make the containing class a property host.
  * @evidence contracts/testing.md#distinguishing-cases The selected field makes erroneous acceptance distinguishable from an inactive claim; the function-selector boundary belongs to ClassIsNotAHostOfAFunctionClaim.
- * @evidence contracts/testing.md#execution-ownership TestClassIsNotAHostOfAPropertyClaim is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestClassIsNotAHostOfAPropertyClaim is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestClassIsNotAHostOfAPropertyClaim(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

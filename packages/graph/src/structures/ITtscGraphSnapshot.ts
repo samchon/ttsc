@@ -65,10 +65,10 @@ export namespace ITtscGraphSnapshot {
    * Versioned content-addressed transaction emitted by `ttscgraph serve`.
    *
    * Sequence and generation name this commit and its optional preceding base.
-   * The complete manifest describes the resulting shard set; upserts and
-   * deletes specify the change needed to reach it.
+   * The generation is a digest over the resulting shard set and its build
+   * universe; upserts and deletes specify the change needed to reach it.
    *
-   * @evidence contracts/common.md#principled-implementation Base coordinates and a complete digest manifest permit atomic validation of a delta against its preceding generation.
+   * @evidence contracts/common.md#principled-implementation Base coordinates and a generation digest over the complete shard set permit atomic validation of a delta against its preceding generation, whether or not the manifest itself is sent.
    * @evidence contracts/common.md#clear-and-simple-design Transaction metadata and three shard-change collections separate generation authority from fact storage.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A delta cannot silently substitute an unrelated generation; its claimed base is explicit.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains base and manifest semantics, and member comments distinguish versions, generation coordinates and payload populations.
@@ -96,13 +96,25 @@ export namespace ITtscGraphSnapshot {
     /** Evidence capabilities reported for this generation. */
     capabilities: string[];
 
-    /** Complete configuration and root membership inputs. */
-    universe: ITtscGraphDump.IUniverse;
+    /**
+     * Complete configuration and root membership inputs. A delta answering a
+     * `compact` request leaves them out when they equal its base's.
+     */
+    universe?: ITtscGraphDump.IUniverse;
 
     /** Positive consecutive transaction number within the resident session. */
     sequence: number;
 
-    /** Content-derived identity of the resulting generation. */
+    /**
+     * Content-derived identity of the resulting generation.
+     *
+     * It is a hex SHA-256 over the Go JSON of `tsconfig`, `producer`,
+     * `capabilities` and two more fields. With a `manifest` these are the
+     * `universe` and the `manifest` themselves. Without one they are digests,
+     * so that naming an edit does not read the whole project: `universe` is the
+     * hex SHA-256 of its Go JSON, and `shards` the hex exclusive or, over every
+     * shard, of the SHA-256 of its key, a NUL and its digest.
+     */
     generation: string;
 
     /** Preceding transaction number, absent on the initial complete frame. */
@@ -117,8 +129,12 @@ export namespace ITtscGraphSnapshot {
     /** Keys removed from the preceding committed generation. */
     deletes: string[];
 
-    /** Complete key/digest set after applying this transaction. */
-    manifest: IShardReference[];
+    /**
+     * Complete key/digest set after applying this transaction. An answer to a
+     * `compact` request leaves it out: `generation` covers every key and digest,
+     * so the receiver proves its own set.
+     */
+    manifest?: IShardReference[];
   }
 
   /**

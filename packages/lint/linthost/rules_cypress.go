@@ -28,7 +28,7 @@ func (cypressNoAssigningReturnValues) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindVariableDeclaration:
     decl := node.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil || !isCypressChain(decl.Initializer) {
+    if decl == nil || decl.Initializer == nil || !isCypressCommandChain(decl.Initializer) {
       return
     }
     ctx.Report(node, "Do not assign the return value of a Cypress command.")
@@ -37,7 +37,7 @@ func (cypressNoAssigningReturnValues) Check(ctx *Context, node *shimast.Node) {
     if expr == nil || expr.OperatorToken == nil || expr.OperatorToken.Kind != shimast.KindEqualsToken {
       return
     }
-    if isCypressChain(expr.Right) {
+    if isCypressCommandChain(expr.Right) {
       ctx.Report(node, "Do not assign the return value of a Cypress command.")
     }
   }
@@ -120,10 +120,7 @@ func (cypressAssertionBeforeScreenshot) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (cypressAssertionBeforeScreenshot) Check(ctx *Context, node *shimast.Node) {
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if call == nil || cypressCallMethod(call) != "screenshot" || !hasCypressRoot(call.Expression) {
       return
@@ -182,7 +179,7 @@ func cypressStatementEndsWithAssertion(stmt *shimast.Node) bool {
 }
 
 func cypressExpressionEndsWithAssertion(node *shimast.Node) bool {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
     return false
   }
@@ -268,11 +265,7 @@ func (cypressRequireDataSelectors) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindSourceFile}
 }
 func (cypressRequireDataSelectors) Check(ctx *Context, node *shimast.Node) {
-  constants := cypressStringConstants(node)
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindCallExpression {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
     if cypressCallMethod(call) != "get" || !hasCypressRoot(call.Expression) {
       return
@@ -281,26 +274,26 @@ func (cypressRequireDataSelectors) Check(ctx *Context, node *shimast.Node) {
       return
     }
     arg := stripParens(call.Arguments.Nodes[0])
-    verdict, ok := cypressSelectorUsesDataAttribute(ctx.File, arg, constants)
-    if ok && !verdict {
+    selector, ok := cypressStaticSelectorText(ctx, arg, 0)
+    if ok && !cypressSelectorStringUsesDataAttribute(selector) {
       ctx.Report(arg, "Use data-* attribute selectors with cy.get().")
     }
   })
 }
 
 func cypressCallMethod(call *shimast.CallExpression) string {
-  if call == nil || call.Expression == nil || call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  if call == nil {
     return ""
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil {
+  callee := unwrapReferenceExpression(call.Expression)
+  if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
     return ""
   }
-  return identifierText(access.Name())
+  return identifierText(callee.Name())
 }
 
 func hasCypressRoot(node *shimast.Node) bool {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil {
     return false
   }
@@ -317,13 +310,15 @@ func hasCypressRoot(node *shimast.Node) bool {
   return false
 }
 
-func isCypressChain(node *shimast.Node) bool {
-  node = stripParens(node)
+// isCypressCommandChain reports whether node queues Cypress commands. `cy.stub()`
+// and `cy.spy()` are no commands: they return the function at once.
+func isCypressCommandChain(node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
     return false
   }
-  call := node.AsCallExpression()
-  return call != nil && hasCypressRoot(call.Expression)
+  chain := callChain(node)
+  return len(chain) > 1 && chain[0] == "cy" && chain[1] != "stub" && chain[1] != "spy"
 }
 
 var cypressForceActionMethods = map[string]bool{
@@ -402,7 +397,7 @@ func objectLiteralHasBooleanProperty(node *shimast.Node, property string, value 
       continue
     }
     assignment := prop.AsPropertyAssignment()
-    if assignment == nil || staticPropertyKey(nil, assignment.Name()) != property {
+    if assignment == nil || !namesKey(assignment.Name(), property) {
       continue
     }
     if actual, ok := isLiteralBoolean(stripParens(assignment.Initializer)); ok && actual == value {
@@ -413,12 +408,8 @@ func objectLiteralHasBooleanProperty(node *shimast.Node, property string, value 
 }
 
 func cypressCallIsChainedIntoAnotherCommand(node *shimast.Node) bool {
-  parent := node.Parent
-  if parent == nil || parent.Kind != shimast.KindPropertyAccessExpression {
-    return false
-  }
-  grand := parent.Parent
-  return grand != nil && grand.Kind == shimast.KindCallExpression
+  _, parent := outsideWrappers(node)
+  return parent != nil && parent.Kind == shimast.KindPropertyAccessExpression && isCalleeOfCall(parent)
 }
 
 func isMochaCall(call *shimast.CallExpression, names ...string) bool {
@@ -435,7 +426,7 @@ func isMochaCall(call *shimast.CallExpression, names ...string) bool {
 }
 
 func mochaRootName(node *shimast.Node) string {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil {
     return ""
   }
@@ -457,8 +448,8 @@ func lastFunctionArgument(call *shimast.CallExpression) *shimast.Node {
     return nil
   }
   for i := len(call.Arguments.Nodes) - 1; i >= 0; i-- {
-    arg := call.Arguments.Nodes[i]
-    if isFunctionLikeKind(arg) {
+    arg := unwrapReferenceExpression(call.Arguments.Nodes[i])
+    if arg != nil && isFunctionLikeKind(arg) {
       return arg
     }
   }
@@ -466,15 +457,11 @@ func lastFunctionArgument(call *shimast.CallExpression) *shimast.Node {
 }
 
 func previousCypressMethod(node *shimast.Node) string {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
     return ""
   }
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
-    return ""
-  }
-  receiver := stripParens(access.Expression)
+  receiver := unwrapReferenceExpression(node.Expression())
   if receiver == nil || receiver.Kind != shimast.KindCallExpression {
     return ""
   }
@@ -486,29 +473,19 @@ func previousChainHasMethod(node *shimast.Node, method string) bool {
 }
 
 func previousChainHasAnyMethod(node *shimast.Node, methods ...string) bool {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   for node != nil {
     switch node.Kind {
     case shimast.KindCallExpression:
-      call := node.AsCallExpression()
-      if call == nil {
-        return false
-      }
-      current := cypressCallMethod(call)
+      current := cypressCallMethod(node.AsCallExpression())
       for _, method := range methods {
         if current == method {
           return true
         }
       }
-      node = stripParens(call.Expression)
+      node = unwrapReferenceExpression(node.Expression())
     case shimast.KindPropertyAccessExpression:
-      access := node.AsPropertyAccessExpression()
-      if access == nil {
-        return false
-      }
-      node = stripParens(access.Expression)
-    case shimast.KindIdentifier:
-      return false
+      node = unwrapReferenceExpression(node.Expression())
     default:
       return false
     }
@@ -516,56 +493,25 @@ func previousChainHasAnyMethod(node *shimast.Node, methods ...string) bool {
   return false
 }
 
-func cypressStringConstants(node *shimast.Node) map[string]string {
-  constants := map[string]string{}
-  walkDescendants(node, func(child *shimast.Node) {
-    if child == nil || child.Kind != shimast.KindVariableDeclaration {
-      return
-    }
-    decl := child.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil || child.Parent == nil || child.Parent.Kind != shimast.KindVariableDeclarationList {
-      return
-    }
-    if !shimast.IsConst(child.Parent) {
-      return
-    }
-    name := identifierText(decl.Name())
-    if name == "" {
-      return
-    }
-    if value, ok := cypressStaticSelectorText(nil, stripParens(decl.Initializer), constants); ok {
-      constants[name] = value
-    }
-  })
-  return constants
-}
-
-func cypressSelectorUsesDataAttribute(file *shimast.SourceFile, node *shimast.Node, constants map[string]string) (bool, bool) {
-  value, ok := cypressStaticSelectorText(file, node, constants)
-  if !ok {
-    return false, false
-  }
-  return cypressSelectorStringUsesDataAttribute(value), true
-}
-
-func cypressStaticSelectorText(file *shimast.SourceFile, node *shimast.Node, constants map[string]string) (string, bool) {
-  node = stripParens(node)
-  if node == nil {
+// cypressStaticSelectorText returns the text of a selector that the source tells.
+// depth counts the constants already followed, since two can name each other.
+func cypressStaticSelectorText(ctx *Context, node *shimast.Node, depth int) (string, bool) {
+  node = unwrapReferenceExpression(node)
+  if node == nil || depth > 8 {
     return "", false
   }
   switch node.Kind {
   case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
     return stringLiteralText(node), true
   case shimast.KindIdentifier:
-    value, ok := constants[identifierText(node)]
-    return value, ok
+    return cypressStaticSelectorText(ctx, constantInitializer(ctx, node), depth+1)
   case shimast.KindConditionalExpression:
     cond := node.AsConditionalExpression()
     if cond == nil {
       return "", false
     }
-    left, leftOK := cypressStaticSelectorText(file, cond.WhenTrue, constants)
-    right, rightOK := cypressStaticSelectorText(file, cond.WhenFalse, constants)
+    left, leftOK := cypressStaticSelectorText(ctx, cond.WhenTrue, depth)
+    right, rightOK := cypressStaticSelectorText(ctx, cond.WhenFalse, depth)
     if !leftOK || !rightOK {
       return "", false
     }
@@ -574,7 +520,7 @@ func cypressStaticSelectorText(file *shimast.SourceFile, node *shimast.Node, con
     }
     return ".invalid", true
   case shimast.KindTemplateExpression:
-    text := strings.TrimSpace(nodeText(file, node))
+    text := strings.TrimSpace(nodeText(ctx.File, node))
     if strings.HasPrefix(text, "`") && strings.HasSuffix(text, "`") {
       return strings.Trim(text, "`"), true
     }

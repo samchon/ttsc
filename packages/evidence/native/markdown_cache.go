@@ -10,8 +10,8 @@ const markdownCacheLimit = 2048
 // markdownInventories remembers scanned Markdown inventories by address and
 // content digest across resident Check cycles.
 //
-// `scanMarkdownInventory` runs two full Goldmark CommonMark passes plus line
-// masking and SHA-256 section digests on every file. A watch cycle after a
+// `scanMarkdownInventory` runs one or two full Goldmark CommonMark passes plus
+// line masking and SHA-256 section digests on every file. A watch cycle after a
 // TypeScript edit would otherwise re-parse every unchanged contract document in
 // every project. Callers still read raw bytes through `evidenceInputReader`
 // before consulting this cache so host input observations remain exact, and any

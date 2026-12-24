@@ -12,6 +12,7 @@ import { settleProjectMutationEvents } from "../../../../../packages/unplugin/sr
 import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
 import { matchesExternalInputRealpaths } from "../../../../../packages/unplugin/src/core/transform/validation/matchesExternalInputRealpaths";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
@@ -38,6 +39,7 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  * @evidence contracts/testing.md#execution-ownership Unit test: literal tracker records run in process; no watcher, compiler or host starts.
  */
 export async function test_delivery_without_notifications_stays_narrow(): Promise<void> {
+  const ledger = new TestFailureLedger();
   for (const kind of ["failed", "withdrawn"] as const) {
     const fixture = createCachedDeliveryUnitFixture();
     const root = path.dirname(path.dirname(fixture.file));
@@ -174,9 +176,12 @@ export async function test_delivery_without_notifications_stays_narrow(): Promis
         false,
         `${kind}: a file replaced by a link`,
       );
+    } catch (cause) {
+      ledger.add(new Error(kind, { cause }));
     } finally {
       resetTtscTransformCache(cache);
       fixture.dispose();
     }
   }
+  ledger.throwIfFailed("a delivery without notifications went wrong");
 }

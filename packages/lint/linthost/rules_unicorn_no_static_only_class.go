@@ -11,7 +11,9 @@
 // index signatures, and any non-static member disqualify the class.
 // Classes with heritage clauses (`extends`, `implements`) are also
 // skipped — the inheritance IS the reason the class exists, so it
-// can't be replaced by a plain object.
+// can't be replaced by a plain object. A decorator on the class or a member
+// needs a class too, and so does a `private`, `protected`, `readonly`,
+// `declare` or `#name` member.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-static-only-class.md
 package linthost
 
@@ -24,7 +26,7 @@ func (unicornNoStaticOnlyClass) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindClassDeclaration, shimast.KindClassExpression}
 }
 func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
-  if classHasHeritage(node) {
+  if classHasHeritage(node) || len(node.Decorators()) != 0 {
     return
   }
   members := classMembers(node)
@@ -41,7 +43,7 @@ func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
       shimast.KindPropertyDeclaration,
       shimast.KindGetAccessor,
       shimast.KindSetAccessor:
-      if !hasModifier(member, shimast.KindStaticKeyword) {
+      if !hasModifier(member, shimast.KindStaticKeyword) || len(member.Decorators()) != 0 || needsClass(member) {
         return
       }
     default:
@@ -49,6 +51,22 @@ func (unicornNoStaticOnlyClass) Check(ctx *Context, node *shimast.Node) {
     }
   }
   ctx.Report(node, "A class with only static members can be replaced by a plain object or module namespace.")
+}
+
+// needsClass reports whether a member is something that no member of an object
+// literal can be.
+func needsClass(member *shimast.Node) bool {
+  if name := member.Name(); name != nil && name.Kind == shimast.KindPrivateIdentifier {
+    return true
+  }
+  for _, kind := range []shimast.Kind{
+    shimast.KindPrivateKeyword, shimast.KindProtectedKeyword, shimast.KindReadonlyKeyword, shimast.KindDeclareKeyword,
+  } {
+    if hasModifier(member, kind) {
+      return true
+    }
+  }
+  return false
 }
 
 func init() {

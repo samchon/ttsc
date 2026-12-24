@@ -79,7 +79,7 @@ Source `test_resident_check_planning_preserves_duplicate_entry_buffers`, `test_r
 
 `TestCheckServeUpdatesEachChangedSourceOnce` sends repeated path and file-URI notifications for two edited files. It also sends an alternate-case URI when the filesystem resolves it to the same file. The unit requires two updates, one initial load and zero additional updates on a subsequent empty request. `TestResidentCacheResolvesChangedSourceAliases` verifies that the editor keeps the warm Program for the same file and rebuilds for a missing path on a case-sensitive filesystem. `TestProjectIdentityMintsDistinctProgramLifecycles` and the project-rule state tests cover distinct lifecycle IDs and request-local failure and state in process.
 
-[Plugin-free incremental state](../src/features/ttsc/native-plugins/corpus-misc/test_ttsc_watch_plugin_free_check_keeps_private_incremental_state.ts) remains `watch-compiler-incremental-state`. Both process-scoped build-info directories, startup and saves, cold check parity, no post-startup listing, and actual cleanup remain. This is the representative real compiled project on Windows, macOS and Linux arm64. Two simultaneous sessions are required to observe state isolation.
+[Plugin-free incremental state](../src/features/ttsc/native-plugins/corpus-misc/test_ttsc_watch_plugin_free_check_keeps_private_incremental_state.ts) remains `watch-compiler-incremental-state`. Both process-scoped build-info directories, startup and saves, cold check parity, no post-startup listing, and actual cleanup remain. The emitting session installs a compiler, so it also requires one resident host that answers every save from its loaded Program and ends with the watch. This is the representative real compiled project on Windows, macOS and Linux arm64. Two simultaneous sessions are required to observe state isolation.
 
 ## Native watcher and IPC
 
@@ -97,7 +97,7 @@ Other original unplugin transform watcher cardinality/build-pass and fallback en
 
 ## Installed path identity
 
-`packaging.snapshot-merge`, `packaging.path-identity` and `packaging.directory-case` own the three `ttsc/os-boundaries/watch` callbacks across the 7.0 cells. The matching `test-ttsc` source units retain snapshot merge, native directory-case and exact absent/existing authority cases. The installed cases retain the candidate artifact's merge and path identity, including POSIX aliases, Windows junction/available short and namespaced paths, and scope of case-sensitive directories. OS name alone is an obsolete case-folding oracle. The direct observed-authority case instead checks the normal and absent suffixes under the actual resolved authority.
+`packaging.snapshot-merge` and `packaging.directory-case` own the `ttsc/os-boundaries/watch` callbacks across the 7.0 cells. The matching `test-ttsc` source units retain snapshot merge and the case authority of existing and absent directories. The installed cases retain the candidate artifact's merge and path identity, including POSIX aliases, Windows junction/available short and namespaced paths, and scope of case-sensitive directories. A third callback took the OS name for the volume's case behavior. It retired, and `packaging.directory-case` checks its empty and absent directories against the volume itself.
 
 ## Verification and unresolved proofs
 

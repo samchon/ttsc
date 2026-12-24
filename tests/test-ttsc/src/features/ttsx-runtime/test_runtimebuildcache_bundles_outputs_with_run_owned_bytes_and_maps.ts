@@ -7,6 +7,7 @@ import { EmitOwnershipIndex } from "../../../../../packages/ttsc/src/compiler/in
 import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeBuildCache";
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
 import { inlineServedSourceMap } from "../../../../../packages/ttsc/src/launcher/internal/inlineServedSourceMap";
+import { placeRunBundle } from "../../internal/placeRunBundle";
 
 /**
  * Verifies a warm generation serves owned JS and maps without individual output
@@ -39,12 +40,13 @@ export function test_runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_
     const run = (name: string, moving = false) => {
       const emitDir = path.join(root, name);
       fs.mkdirSync(emitDir);
-      let captures = 0;
+      let replays = 0;
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
         bundle: true,
-        capture: () => (moving && ++captures > 1 ? "changed" : "stable"),
+        identity: () => "stable",
+        replay: () => (moving && ++replays > 1 ? source : undefined),
         admit: () => true,
         build: () => {
           builds++;
@@ -65,6 +67,7 @@ export function test_runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_
                 fs.realpathSync.native(source),
               ],
             },
+            compilerObservations: {},
           };
         },
       });
@@ -126,9 +129,7 @@ export function test_runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_
     const mutable = path.join(root, "mutable");
     fs.mkdirSync(mutable);
     assert.equal(
-      RuntimeEmitBundle.write(mutable, [
-        ["main.js", Buffer.from("exports.value = 7;").toString("base64")],
-      ]),
+      placeRunBundle(mutable, [["main.js", "exports.value = 7;"]]),
       true,
     );
     const reader = RuntimeEmitBundle.open(mutable)!;

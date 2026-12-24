@@ -2,12 +2,12 @@ package utility
 
 import (
   "bytes"
-  "encoding/json"
   "os"
-  "os/exec"
   "path/filepath"
   "strings"
   "testing"
+
+  "github.com/samchon/ttsc/packages/ttsc/internal/libraryfixture"
 )
 
 // TestTransformServeAnswersAsOneShotTransform verifies the resident transform
@@ -25,23 +25,20 @@ import (
 //     a declaration moved down without changing its signature, and a request
 //     carrying a compilation-snapshot document. Every request names its own
 //     temporary directory in its environment.
-//  2. After each request run `transform` once over the same files in a child
-//     process whose environment is the request's, with the same starting
-//     snapshot document where one is used.
+//  2. After each request run `transform` once over the same files under the
+//     request's environment, with the same starting snapshot document where one
+//     is used.
 //  3. Require equal status, envelope, standard error and published document,
-//     and the host's environment restored after each request; after the first
+//     one write of that document, and the host's environment restored after each request; after the first
 //     request require an unchanged source and a default library to keep their
 //     parsed files, and incremental diagnostics.
 //
 // @evidence contracts/testing.md#behavioral-verification The real request handler answers each generation; its status, envelope text, framed standard error and published snapshot document are compared with RunTransformWithIO's over the same files and environment.
 // @evidence contracts/testing.md#independent-expectations The one-shot command run after each step is the oracle; reuse is observed through the committed Program's own SourceFile pointers, and the environment through os.LookupEnv after the request.
 // @evidence contracts/testing.md#distinguishing-cases The type error separates a failing from a passing generation, the moved declaration a reused diagnostic from a recomputed one, the snapshot document a request-scoped variable from inherited state, and the unchanged source and library lending from reparsing.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; the one-shot oracle runs in the test binary re-executed for this one test, with the request's variables given to the child as inputs, so the test process's own environment is untouched and no native binary is built.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; the one-shot oracle runs in the same process, with the request's variables set for its duration.
 func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
-  if answer := os.Getenv(transformServeOracleAnswer); answer != "" {
-    runTransformServeOracle(t, answer)
-    return
-  }
+  libraryfixture.ParseOwn(t)
   root := t.TempDir()
   write := func(name, text string) string {
     t.Helper()
@@ -49,7 +46,7 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
     writeCheckServeFile(t, file, text)
     return file
   }
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler","rootDir":"src","outDir":"dist"},"include":["src"]}`)
   write("src/provider.ts", "export interface Foo {\n  a: number;\n}\n")
   write("src/consumer.ts", "import type { Foo } from \"./provider\";\nexport const f: Foo = { a: 1 };\n")
   other := write("src/other.ts", "export const other = 1;\n")
@@ -80,9 +77,9 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
       t.Fatalf("%s: the request environment outlived the request: %q", label, value)
     }
     // The one-shot oracle runs under the same invocation environment.
-    variables := []string{"TMPDIR=" + scratch}
+    variables := map[string]string{"TMPDIR": scratch}
     if coldSnapshot != "" {
-      variables = append(variables, "TTSC_COMPILATION_SNAPSHOT="+coldSnapshot)
+      variables["TTSC_COMPILATION_SNAPSHOT"] = coldSnapshot
     }
     oneShot := transformServeOracle(t, root, variables)
     if response.Status != oneShot.Status || response.Stdout != oneShot.Stdout || stderr != oneShot.Stderr {
@@ -94,6 +91,14 @@ func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
       if string(served) == document || string(served) != string(cold) {
         t.Fatalf("%s: published snapshot %s, one-shot %s", label, served, cold)
       }
+    }
+    // The document is written once, however many stages answered from it.
+    writes := 0
+    if document != "" {
+      writes = 1
+    }
+    if response.Telemetry == nil || response.Telemetry.SnapshotWrites != writes {
+      t.Fatalf("%s: %+v, want %d snapshot writes", label, response.Telemetry, writes)
     }
   }
 
@@ -156,16 +161,6 @@ func committedLibrary(t *testing.T, state *transformServeState) any {
   return nil
 }
 
-// transformServeOracleAnswer names, in the re-executed test binary, the file
-// that receives the one-shot answer; transformServeOracleRoot names the
-// project it transforms.
-const (
-  transformServeOracleAnswer = "TTSC_TRANSFORM_SERVE_ORACLE_ANSWER"
-  transformServeOracleRoot   = "TTSC_TRANSFORM_SERVE_ORACLE_ROOT"
-  // transformServeOraclePlugins is the linked plugin manifest, when there is one.
-  transformServeOraclePlugins = "TTSC_TRANSFORM_SERVE_ORACLE_PLUGINS"
-)
-
 // transformServeOneShot is one `transform` run's status and output.
 type transformServeOneShot struct {
   Status int
@@ -173,44 +168,18 @@ type transformServeOneShot struct {
   Stderr string
 }
 
-// transformServeOracle runs `transform` over root once in the test binary
-// re-executed with variables added to this process's environment.
-func transformServeOracle(t *testing.T, root string, variables []string) transformServeOneShot {
+// transformServeOracle runs `transform` over root once, as a process started
+// with variables added to this process's environment would.
+func transformServeOracle(t *testing.T, root string, variables map[string]string) transformServeOneShot {
   t.Helper()
-  answer := filepath.Join(t.TempDir(), "answer.json")
-  command := exec.Command(os.Args[0], "-test.run=^TestTransformServeAnswersAsOneShotTransform$")
-  command.Env = append(append(os.Environ(), variables...),
-    transformServeOracleAnswer+"="+answer,
-    transformServeOracleRoot+"="+root,
-  )
-  if out, err := command.CombinedOutput(); err != nil {
-    t.Fatalf("one-shot oracle failed: %v: %s", err, out)
-  }
-  text, err := os.ReadFile(answer)
-  if err != nil {
-    t.Fatalf("one-shot oracle wrote no answer: %v", err)
-  }
   var result transformServeOneShot
-  if err := json.Unmarshal(text, &result); err != nil {
-    t.Fatalf("one-shot oracle answer %q: %v", text, err)
-  }
+  t.Run("one-shot", func(t *testing.T) {
+    for name, value := range variables {
+      t.Setenv(name, value)
+    }
+    var out, errOut bytes.Buffer
+    result.Status = RunTransformWithIO([]string{"--cwd", root, "--tsconfig", "tsconfig.json"}, &out, &errOut)
+    result.Stdout, result.Stderr = out.String(), errOut.String()
+  })
   return result
-}
-
-// runTransformServeOracle is the re-executed binary's side: one `transform`
-// run under the environment it was started with, written to answer.
-func runTransformServeOracle(t *testing.T, answer string) {
-  var out, errOut bytes.Buffer
-  args := []string{"--cwd", os.Getenv(transformServeOracleRoot), "--tsconfig", "tsconfig.json"}
-  if plugins := os.Getenv(transformServeOraclePlugins); plugins != "" {
-    args = append(args, "--plugins-json", plugins)
-  }
-  status := RunTransformWithIO(args, &out, &errOut)
-  text, err := json.Marshal(transformServeOneShot{Status: status, Stdout: out.String(), Stderr: errOut.String()})
-  if err == nil {
-    err = os.WriteFile(answer, text, 0o644)
-  }
-  if err != nil {
-    t.Fatal(err)
-  }
 }

@@ -152,7 +152,7 @@ func transformServeStderrFrame(nonce string) string {
 // @evidence contracts/portability.md#os-neutral-implementation Requests, answers and frames are explicit stream data; environment names pass to os.Setenv, which applies the platform's own name rules; the working directory changes through os.Chdir to the request's native path.
 // @evidence contracts/performance.md#efficient-algorithms A lendable request parses only files whose text changed and checks only files upstream marks affected, then prints every source as the one-shot command does; a mutating project costs a one-shot run without the process start.
 // @evidence contracts/performance.md#reuse-equivalent-work Compatible immutable projections can share a checked Program after the driver verifies compiler inputs. Other loads retain parsed-file and diagnostic lending under the driver's and upstream's proofs.
-// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most one Program per project, with its checker lease and incremental state, is kept between requests, and none for a project whose plugins mutate ASTs; the launcher names projects to release, which bounds the count. Each request's snapshot document is published and its content mappers stop before its answer, a project's replaced Program is closed when the next commits, and EOF closes the rest. The parse cache holds files weakly, so it keeps none alive. A residentmemory.Releaser returns the garbage of answers to the OS once the host idles, and between answers once its heap outgrew the last release.
 func RunTransformServe(in io.Reader, out, errOut io.Writer, args []string) int {
   return runTransformServe(in, out, errOut, args, nil)
 }
@@ -191,12 +191,16 @@ func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write
     current:   directory,
   }
   defer state.close()
+  // An idle host returns the garbage of its answers, as check-serve does
+  // (samchon/ttsc#2334).
+  memory := newAnswerMemory()
   // ReadString imposes no line-length limit; a cap would be an arbitrary
   // ceiling at which the resident host dies.
   reader := bufio.NewReader(in)
   for {
     raw, err := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
+      memory.BeforeRequest()
       var request transformServeRequest
       if decodeErr := json.Unmarshal([]byte(line), &request); decodeErr != nil || request.Nonce == "" {
         fmt.Fprintf(errOut, "ttsc utility transform-serve: invalid request: %q\n", line)
@@ -206,6 +210,7 @@ func runTransformServe(in io.Reader, out, errOut io.Writer, args []string, write
         fmt.Fprintf(errOut, "ttsc utility transform-serve: %v\n", answerErr)
         return 2
       }
+      memory.AfterAnswer()
     }
     if err != nil {
       if err != io.EOF {
@@ -320,11 +325,8 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
     // Until a generation succeeds the client keeps held's answer, so the
     // Program's distance from it carries over (see transformGeneration).
     next.id, next.answer = held.id, held.answer
-    if run.program != nil {
-      next.moved = run.moved
-    } else {
-      next.drifted = held.id != ""
-    }
+    next.moved = run.moved
+    next.drifted = held.id != "" && (run.program == nil || run.telemetry.ProgramLoads != 0)
     if request.Generation != "" && request.Generation == held.id {
       run.base, run.baseID, run.wholeGraph = &held.answer, held.id, request.WholeGraph
     }
@@ -342,6 +344,8 @@ func (s *transformServeState) transform(request transformServeRequest, out, errO
     var diagnostics []driver.Diagnostic
     var recovery *driver.TransformGraph
     if prog == nil {
+      // As in one-shot api-transform, no native plugin runs here, so there are
+      // no OnFailurePluginInputs to answer with.
       var err error
       prog, diagnostics, err = driver.LoadProgram(opts.cwd, opts.tsconfig, driver.LoadProgramOptions{
         ForceNoEmit:            true,
@@ -435,7 +439,6 @@ func (s *transformServeState) commit(project string, prog *driver.Program, next 
     return
   }
   _ = prog.ReleaseContentMappers()
-  prog.ResetSourceProjection()
   if s.committed == nil {
     s.committed = make(map[string]*driver.Program)
   }

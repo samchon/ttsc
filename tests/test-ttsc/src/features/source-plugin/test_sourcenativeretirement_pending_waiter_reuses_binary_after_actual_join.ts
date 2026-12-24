@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -13,16 +12,20 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
- * Verifies a real pending reader keeps a separate waiter from early adoption.
+ * Verifies a waiter does not adopt a published binary while a native process of
+ * the build that published it may still run.
  *
- * 1. Publish a binary while the original reader and exact generation remain held.
- * 2. Observe the worker's real fence registration and unchanged return cell.
- * 3. Join the original reader, settle/release, and reuse the same binary bytes.
+ * 1. Hold the build lock with one native process begun and not settled, and
+ *    publish the binary.
+ * 2. Let a waiter on another thread register its fence, and require that it has
+ *    not returned.
+ * 3. Settle the process as joined and release the lock: the waiter returns, takes
+ *    the lock and reads the published bytes.
  *
- * @evidence contracts/testing.md#behavioral-verification A real Node filesystem reader and held source generation outlive binary publication. A separate worker executes the actual synchronous waiter; observed fence registration and a zero shared return cell prove it did not adopt pending bytes. Original child close precedes certified settlement and lock release, after which the worker acquires the key and reads the same binary marker.
- * @evidence contracts/testing.md#independent-expectations Literal original reader input and binary marker bytes establish preservation and reuse. Actual ChildProcess close supplies closure; actual observer publication supplies waiter admission, and no startup sleep is treated as either proof.
- * @evidence contracts/testing.md#distinguishing-cases Published-but-pending contrasts with the identical published bytes after original closure. Exact held generation and a separate worker distinguish ordinary same-key fanout from same-scope reentrancy or unrelated shared-Go admission.
- * @evidence contracts/testing.md#execution-ownership One source unit owns real temporary files, one original Node reader handle and one actual waiter worker. Process/worker errors remain failures independently of actual CLOSE/EXIT joins; cleanup attempts both joins and releases the held lease once. Unconfirmed closure retains inputs. The typed settlement boundary does not claim a Go compiler, installed SDK or platform supervisor receipt test.
+ * @evidence contracts/testing.md#behavioral-verification The production synchronous waiter runs in a worker against a lock the test holds; its observer record and a shared cell show that it waits, its answer that it adopted the binary.
+ * @evidence contracts/testing.md#independent-expectations The authored order of publication, settlement and release fixes when the waiter may return, and the binary holds literal bytes.
+ * @evidence contracts/testing.md#distinguishing-cases The same published binary is refused while its producer is unsettled and adopted after it.
+ * @evidence contracts/testing.md#execution-ownership The test owns its temporary cache, one lock and one worker, joins the worker on every path and starts no process.
  */
 export async function test_sourcenativeretirement_pending_waiter_reuses_binary_after_actual_join(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -30,12 +33,9 @@ export async function test_sourcenativeretirement_pending_waiter_reuses_binary_a
   );
   const cache = path.join(root, "cache");
   fs.mkdirSync(cache);
-  const input = path.join(root, "input");
-  fs.writeFileSync(input, "original reader input");
-  const ready = path.join(root, "reader-ready");
   const binaryPath = path.join(cache, "plugin");
   const lockDir = `${cache}.lock`;
-  const scope = SourceNativeRetirement.createScope("normal-original-producer");
+  const scope = SourceNativeRetirement.createScope("producer");
   const lease = SourceNativeRetirement.run(scope, () =>
     acquirePluginBuildLock(lockDir),
   );
@@ -47,51 +47,6 @@ export async function test_sourcenativeretirement_pending_waiter_reuses_binary_a
   const record = (error: unknown): void => {
     if (!failures.includes(error)) failures.push(error);
   };
-  let child: ReturnType<typeof spawn>;
-  try {
-    child = spawn(
-      process.execPath,
-      [
-        "-e",
-        "const fs=require('node:fs');const [input,ready]=process.argv.slice(1);fs.readFileSync(input);fs.writeFileSync(ready,'ready');process.send({event:'ready',file:ready,pid:process.pid});setInterval(()=>fs.readFileSync(input),5);",
-        input,
-        ready,
-      ],
-      { stdio: ["ignore", "ignore", "ignore", "ipc"], windowsHide: true },
-    );
-  } catch (error) {
-    TestProject.retainTemporaryDirectory(
-      root,
-      "Reader admission did not return its original handle",
-    );
-    throw error;
-  }
-  const readerReady = new Promise<void>((resolve, reject) => {
-    child.once("message", (value) => {
-      try {
-        assert.deepEqual(value, {
-          event: "ready",
-          file: ready,
-          pid: child.pid,
-        });
-        resolve();
-      } catch (error) {
-        reject(error);
-      }
-    });
-    child.once("error", reject);
-    child.once("close", () =>
-      reject(new Error("reader closed before readiness")),
-    );
-  });
-  let childJoined = false;
-  child.on("error", record);
-  const childClosed = new Promise<void>((resolve) => {
-    child.once("close", () => {
-      childJoined = true;
-      resolve();
-    });
-  });
   let worker: Worker | undefined;
   let workerExit: Promise<number> | undefined;
   let workerJoined = false;
@@ -109,9 +64,7 @@ export async function test_sourcenativeretirement_pending_waiter_reuses_binary_a
   const returned = new SharedArrayBuffer(4);
   const protocol = PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
   try {
-    await readerReady;
-    assert.equal(fs.readFileSync(ready, "utf8"), "ready");
-    fs.writeFileSync(binaryPath, "original published binary");
+    fs.writeFileSync(binaryPath, "published binary");
     worker = new Worker(
       `const {parentPort,workerData:d}=require('node:worker_threads');
       (async()=>{await import(d.loader);const {waitForPluginBinary:wait}=await import(d.waiter);const {acquirePluginBuildLock:acquire}=await import(d.acquire);const {releasePluginBuildLock:release}=await import(d.release);const {waitFor:observe}=await import(d.condition);const fs=require('node:fs');
@@ -211,30 +164,12 @@ export async function test_sourcenativeretirement_pending_waiter_reuses_binary_a
       },
     );
     assert.equal(Atomics.load(new Int32Array(returned), 0), 0);
-    assert.equal(
-      childJoined,
-      false,
-      "reader closed before pending observation",
-    );
-    assert.equal(fs.readFileSync(input, "utf8"), "original reader input");
-    assert.equal(child.kill(), true);
-    await childClosed;
     release();
     assert.deepEqual(await answer, {
       result: { outcome: "published" },
-      bytes: "original published binary",
+      bytes: "published binary",
     });
     assert.equal(await workerExit, 0);
-    console.info(
-      "native-retention normal-fanout",
-      JSON.stringify({
-        originalPid: child.pid,
-        originalCloseJoined: childJoined,
-        pendingWaiterReturned: false,
-        waiterWorkerJoined: workerJoined,
-        reusedBinaryBytes: "original published binary",
-      }),
-    );
   } catch (error) {
     record(error);
   } finally {
@@ -246,30 +181,19 @@ export async function test_sourcenativeretirement_pending_waiter_reuses_binary_a
       }
       await workerExit;
     }
-    if (!childJoined) {
-      try {
-        child.kill();
-      } catch (error) {
-        record(error);
-      }
-      await childClosed;
-    }
-    if (childJoined) {
-      try {
-        release();
-      } catch (error) {
-        record(error);
-      }
+    try {
+      release();
+    } catch (error) {
+      record(error);
     }
     if (
-      !childJoined ||
       !releaseCompleted ||
       fs.existsSync(path.join(protocol, "current")) ||
       SourceNativeRetirement.isProtected(protocol)
     )
       TestProject.retainTemporaryDirectory(
         root,
-        "Original pending native reader closure was not confirmed",
+        "The pending retirement was not settled",
       );
   }
   if (failures.length !== 0)

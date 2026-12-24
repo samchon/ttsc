@@ -195,7 +195,14 @@ function capture(
     realpath: compilerInputRealpathObservation(file, filesystem),
     stat,
     ...(options.tree === true
-      ? { tree: pluginSourceState(file, undefined, options.projectRoot) }
+      ? {
+          tree: pluginSourceState(
+            file,
+            undefined,
+            options.projectRoot,
+            filesystem,
+          ),
+        }
       : {}),
   };
 }

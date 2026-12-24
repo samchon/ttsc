@@ -1,9 +1,5 @@
 import path from "node:path";
 import { PluginBuildEnvironmentWitness } from "ttsc/plugin-source";
-import {
-  PluginBuildEnvironmentReadings,
-  processPluginBuildEnvironment,
-} from "ttsc/plugin-source";
 
 import type { TtscCachedProjectTransform } from "../cache/TtscCachedProjectTransform";
 import { resultFilesystem } from "../cache/resultFilesystem";
@@ -19,6 +15,7 @@ import { hostInputStateHash } from "../inputs/hostInputStateHash";
 import { inputMetadataEvidence } from "../inputs/inputMetadataEvidence";
 import { inputMetadataSignature } from "../inputs/inputMetadataSignature";
 import { missingPathProbe } from "../inputs/missingPathProbe";
+import { pluginBuildEnvironments } from "../inputs/pluginBuildEnvironments";
 import { pluginSourceHolds } from "../inputs/pluginSourceHolds";
 import { usesPreparedPluginBuildEnvironments } from "../inputs/preparePluginBuildEnvironments";
 import { sameHostInputRealpath } from "../inputs/sameHostInputRealpath";
@@ -198,6 +195,7 @@ export function captureUniversalHostInputValidation(
           generationRealpaths[absoluteInput],
           hostInputRealpath(input, filesystem),
           state.identityContext,
+          filesystem,
         )
       ) {
         recordGenerationProofFailure(failures, {
@@ -336,12 +334,13 @@ export function captureUniversalHostInputValidation(
   // already gone (samchon/ttsc#1487).
   const sources = selectPluginSourceInputs(cached.result);
   const prepared = usesPreparedPluginBuildEnvironments(cached.result);
+  const readings = pluginBuildEnvironments(filesystem);
   // Plugin directories commonly share the thousands-file Go SDK. Qualify it
   // once for this synchronous proof, not once per directory (#1764). The map
   // must stay inside this call: an await or later delivery needs fresh native
   // authority, even when source watchers heard no change (#1712, #1516).
   const environments = prepared
-    ? PluginBuildEnvironmentReadings.cachedAll(sources.keys())
+    ? readings.cachedAll(sources.keys())
     : undefined;
   for (const [directory, digest] of sources) {
     // The environment is recorded as read before the proof, so it is never a
@@ -349,7 +348,7 @@ export function captureUniversalHostInputValidation(
     // next delivery prove the tree again.
     const environment = prepared
       ? environments!.get(directory)
-      : processPluginBuildEnvironment(directory, false, cached.projectRoot);
+      : readings.read(directory, false, cached.projectRoot);
     if (
       environment === undefined ||
       !pluginSourceHolds(

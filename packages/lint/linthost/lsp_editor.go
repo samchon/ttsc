@@ -1,9 +1,14 @@
 package linthost
 
 import (
+  "bytes"
   "context"
+  "encoding/json"
+  "errors"
   "fmt"
+  "maps"
   "path/filepath"
+  "slices"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -12,9 +17,13 @@ import (
 )
 
 // editorLintState is the one resident lint state of the lsp-serve process.
-// The daemon serves one project, so one engine, file cache, project-result
-// store, parse cache and overlay are enough. A nil state is every one-shot
-// verb: those builds a fresh engine and reads the operating system.
+// The daemon serves one project, so one parse cache and one overlay are
+// enough. A nil state is every one-shot verb: those build a fresh engine and
+// read the operating system.
+//
+// Linting and formatting run on two engines. A check state belongs to one
+// engine and drops its findings when that engine changes, so each engine has
+// a state of its own (#2271). The embedded one belongs to the lint engine.
 //
 // The overlay is the editor's unsaved text. Fix and format commands borrow the
 // resident Program, write their passes into the overlay, and put the previous
@@ -22,14 +31,37 @@ import (
 // editor has not saved (#2178).
 type editorLintState struct {
   LoadedProgramCheckState
-  overlay  *driver.OverlayFS
-  parsed   *shimcompiler.ParsedFileCache
-  overlaid map[string]string
+  overlay *driver.OverlayFS
+  parsed  *shimcompiler.ParsedFileCache
+  // overlaid holds the overlay's buffers by the path the editor names.
+  overlaid map[string]overlaidBuffer
 
-  lintEngine   *Engine
-  lintGen      uint64
+  lintEngine *Engine
+  lintGen    uint64
+
+  format       LoadedProgramCheckState
   formatEngine *Engine
   formatGen    uint64
+  // formatOptions are the format defaults formatEngine was built with. They
+  // follow the document's folder, its language and the editor settings, which
+  // the generation of the lint config does not cover.
+  formatOptions RuleOptionsMap
+  // settledFormats holds the texts a format command returned or left alone.
+  settledFormats *settledFormats
+}
+
+// overlaidBuffer is one buffer with every path the overlay holds it under. A
+// linked folder or a Windows 8.3 name gives the Program another spelling than
+// the editor's, and the overlay compares spellings (#2391).
+type overlaidBuffer struct {
+  text  string
+  paths []string
+}
+
+// followChanges applies the reported changes to the states of both engines.
+func (s *editorLintState) followChanges(complete bool, changed []string) {
+  s.LoadedProgramCheckState.followChanges(complete, changed)
+  s.format.followChanges(complete, changed)
 }
 
 // editorLint is installed only by RunLSPServe.
@@ -39,7 +71,9 @@ var editorLint *editorLintState
 // Production leaves it nil.
 var commandWork *lspCommandWork
 
-// lspCommandWork is one command's copy, load and per-pass parse counts.
+// lspCommandWork is one command's copy, load and per-pass parse counts. A
+// command on a Program counts the parses behind each writing pass, and one that
+// formats a text alone the parse in front of every pass.
 type lspCommandWork struct {
   Copied int
   Loads  int
@@ -77,9 +111,10 @@ type cascadePass struct {
 
 func beginEditorLint() {
   editorLint = &editorLintState{
-    overlay:  driver.NewOverlayFS(osvfs.FS()),
-    parsed:   shimcompiler.NewParsedFileCache(),
-    overlaid: map[string]string{},
+    overlay:        driver.NewOverlayFS(osvfs.FS()),
+    parsed:         shimcompiler.NewParsedFileCache(),
+    overlaid:       map[string]overlaidBuffer{},
+    settledFormats: newSettledFormats(),
   }
 }
 
@@ -98,76 +133,136 @@ func applyEditorLoadOptions(options loadProgramOptions) loadProgramOptions {
   return options
 }
 
-// engineFor returns the daemon's engine for this resolver generation, or a
-// fresh engine outside the daemon and whenever the generation cannot be
-// proved. format selects the resolver that includes format defaults.
-func engineFor(rules RuleResolver, generation uint64, format bool, cwd string) *Engine {
+// loadEditorRules loads the project's rules and, inside the daemon, the
+// generation that lets an engine be kept while they stand. A generation of
+// zero proves nothing, so an engine built from it serves one request.
+func loadEditorRules(opts *lspCommandOptions, format bool) (RuleResolver, uint64, error) {
+  var rules RuleResolver
+  var generation uint64
+  var err error
+  if residentRules == nil {
+    rules, err = loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  } else {
+    rules, generation, err = residentRules.acquire(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+  }
+  rules, err = orFormatDefaults(rules, err, format)
+  return rules, generation, err
+}
+
+// orFormatDefaults lets a format request run without a lint config, because the
+// documented format defaults need none. Every other load error stands.
+func orFormatDefaults(rules RuleResolver, err error, format bool) (RuleResolver, error) {
+  if format && errors.Is(err, errNoLintConfigFile) {
+    return RuleConfig{}, nil
+  }
+  return rules, err
+}
+
+// lintEngineFor returns the daemon's lint engine for this generation of rules,
+// or a fresh engine outside the daemon and without a proved generation.
+func lintEngineFor(rules RuleResolver, generation uint64, cwd string) *Engine {
   if editorLint == nil || generation == 0 {
-    return newDocumentEngine(rules, cwd)
+    return newDocumentEngine(rules, false, cwd)
   }
-  if format {
-    if editorLint.formatEngine != nil && editorLint.formatGen == generation {
-      return editorLint.formatEngine
-    }
-    editorLint.formatEngine = newDocumentEngine(rules, cwd)
-    editorLint.formatGen = generation
-    return editorLint.formatEngine
+  if editorLint.lintEngine == nil || editorLint.lintGen != generation {
+    editorLint.lintEngine = newDocumentEngine(rules, false, cwd)
+    editorLint.lintGen = generation
   }
-  if editorLint.lintEngine != nil && editorLint.lintGen == generation {
-    return editorLint.lintEngine
-  }
-  editorLint.lintEngine = newDocumentEngine(rules, cwd)
-  editorLint.lintGen = generation
   return editorLint.lintEngine
 }
 
-func newDocumentEngine(rules RuleResolver, cwd string) *Engine {
-  engine := NewEngineWithResolver(rules)
+// formatEngineFor returns the engine that formats target. The daemon keeps one
+// while both the rules and the format defaults of the document stand.
+//
+// target is the editor's document even when cwd is a temporary copy, because
+// the defaults follow the settings beside the document.
+func formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) (*Engine, error) {
+  resolver, err := newFormatCommandResolver(rules, filepath.Dir(target), vscodeLanguageID(target))
+  if err != nil {
+    return nil, err
+  }
+  if editorLint == nil || generation == 0 {
+    return newDocumentEngine(resolver, true, cwd), nil
+  }
+  if editorLint.formatEngine == nil || editorLint.formatGen != generation ||
+    !equalRuleOptions(editorLint.formatOptions, resolver.defaultOptions) {
+    editorLint.formatEngine = newDocumentEngine(resolver, true, cwd)
+    editorLint.formatGen = generation
+    editorLint.formatOptions = resolver.defaultOptions
+  }
+  return editorLint.formatEngine, nil
+}
+
+func equalRuleOptions(left, right RuleOptionsMap) bool {
+  return maps.EqualFunc(left, right, func(a, b json.RawMessage) bool {
+    return bytes.Equal(a, b)
+  })
+}
+
+func newDocumentEngine(rules RuleResolver, format bool, cwd string) *Engine {
+  engine := newEngineWithResolver(rules, format)
   engine.SetCurrentDirectory(cwd)
   return engine
 }
 
-// loadEditorRules loads the command resolver and, inside the daemon, the
-// generation that lets the engine be kept while that resolver stands.
-func loadEditorRules(
-  pluginsJSON string,
-  cwd string,
-  tsconfigPath string,
-  formatTarget string,
-  includeFormatDefaults bool,
-) (RuleResolver, uint64, error) {
-  if residentRules == nil || editorLint == nil {
-    rules, err := loadLSPCommandRules(pluginsJSON, cwd, tsconfigPath, formatTarget, includeFormatDefaults)
-    return rules, 0, err
+// commandEngine returns the engine of a fix or format command on target.
+func commandEngine(opts *lspCommandOptions, target string) (*Engine, error) {
+  format := opts.command == commandFormatDocument
+  rules, generation, err := loadEditorRules(opts, format)
+  if err != nil {
+    return nil, err
   }
-  rules, generation, err := residentRules.acquire(pluginsJSON, cwd, tsconfigPath)
-  if err != nil || !includeFormatDefaults {
-    return rules, generation, err
+  if !format {
+    engine := lintEngineFor(rules, generation, opts.cwd)
+    return engine, engine.ConfigError()
   }
-  wrapped, err := newFormatCommandResolver(rules, filepath.Dir(formatTarget), vscodeLanguageID(formatTarget))
-  return wrapped, generation, err
+  engine, err := formatEngineFor(rules, generation, target, opts.cwd)
+  if err != nil {
+    return nil, err
+  }
+  return engine, engine.ConfigError()
 }
 
-// bindEditorCycle attaches the daemon's file cache, project results and
-// dependency graph for one request. The returned function detaches them.
-// Outside the daemon it is a no-op.
-func bindEditorCycle(prog *program, engine *Engine) func() {
+// bindEditorCycle attaches the file cache, project results and dependency graph
+// the daemon keeps for one of its two engines. The returned function detaches
+// them. Outside the daemon it is a no-op.
+func bindEditorCycle(prog *program, engine *Engine, format bool) func() {
   if editorLint == nil || prog == nil || engine == nil {
     return func() {}
   }
-  editorLint.prepareLintCycle(prog, engine, nil)
-  return func() { editorLint.finishLintCycle(prog) }
+  state := &editorLint.LoadedProgramCheckState
+  if format {
+    state = &editorLint.format
+  }
+  state.prepareLintCycle(prog, engine, nil)
+  return func() { state.finishLintCycle(prog) }
 }
 
 // syncOverlays makes the resident overlay match the editor's dirty buffers.
 // A buffer whose text is already parsed does not build a generation. A path
 // the Program does not contain is kept on the overlay for the next load and
 // is not treated as a topology change.
-func (s *editorLintState) syncOverlays(overlays []serveOverlay) {
+//
+// held names further dirty buffers whose text an earlier request brought. The
+// result is false when one of them is not here, so its text is missing.
+func (s *editorLintState) syncOverlays(overlays []serveOverlay, held ...string) bool {
   if s == nil || s.overlay == nil {
-    return
+    return false
   }
-  want := make(map[string]string, len(overlays))
+  want := make(map[string]string, len(overlays)+len(held))
+  complete := true
+  for _, uri := range held {
+    path, err := filePathFromURI(uri)
+    if err != nil || path == "" {
+      continue
+    }
+    buffer, known := s.overlaid[path]
+    if !known {
+      complete = false
+      continue
+    }
+    want[path] = buffer.text
+  }
   for _, item := range overlays {
     path, err := filePathFromURI(item.URI)
     if err != nil || path == "" {
@@ -177,33 +272,104 @@ func (s *editorLintState) syncOverlays(overlays []serveOverlay) {
   }
   var changed []string
   for path := range s.overlaid {
-    if _, keep := want[path]; keep {
-      continue
+    if _, keep := want[path]; !keep {
+      changed = append(changed, s.discard(path)...)
     }
-    s.overlay.Unset(path)
-    delete(s.overlaid, path)
-    changed = append(changed, path)
   }
   for path, text := range want {
-    if s.overlaid[path] == text {
+    held, known := s.overlaid[path]
+    if known && held.text == text {
       continue
     }
-    s.overlay.Set(path, text)
-    s.overlaid[path] = text
-    changed = append(changed, path)
+    var spellings []string
+    if !known {
+      spellings = residentPrograms.spellings(path)
+    }
+    changed = append(changed, s.hold(path, text, spellings)...)
   }
   if len(changed) == 0 || residentPrograms == nil {
-    return
+    return complete
   }
   applied := residentPrograms.applyKnownSources(changed)
   if len(applied) > 0 {
     s.followChanges(true, applied)
   }
+  return complete
+}
+
+// heldText returns the unsaved text of the document at uri, and false when the
+// daemon holds none.
+func (s *editorLintState) heldText(uri string) (string, bool) {
+  path, err := filePathFromURI(uri)
+  if s == nil || err != nil {
+    return "", false
+  }
+  held, known := s.overlaid[path]
+  return held.text, known
+}
+
+// hold puts text over path and its other spellings, and returns all of them.
+func (s *editorLintState) hold(path, text string, spellings []string) []string {
+  paths := slices.Clone(s.overlaid[path].paths)
+  for _, spelling := range append([]string{path}, spellings...) {
+    if !slices.Contains(paths, spelling) {
+      paths = append(paths, spelling)
+    }
+  }
+  for _, spelling := range paths {
+    s.overlay.Set(spelling, text)
+  }
+  s.overlaid[path] = overlaidBuffer{text: text, paths: paths}
+  return paths
+}
+
+// discard removes the buffer of path under every spelling, and returns them.
+func (s *editorLintState) discard(path string) []string {
+  held := s.overlaid[path]
+  for _, spelling := range held.paths {
+    s.overlay.Unset(spelling)
+  }
+  delete(s.overlaid, path)
+  return held.paths
+}
+
+// alignOverlays puts the held buffers over the spellings of a Program that was
+// just loaded. Before the load nothing knew them, so the Program read the disk
+// there. It reports false when the Program must load again to read a buffer.
+func (s *editorLintState) alignOverlays(prog *program) bool {
+  if s == nil {
+    return true
+  }
+  var added []string
+  for path, held := range s.overlaid {
+    before := len(held.paths)
+    added = append(added, s.hold(path, held.text, overlayPathsForProgram(prog, path))[before:]...)
+  }
+  if len(added) == 0 {
+    return true
+  }
+  _, _, ok := prog.applyChangedSources(added, nil)
+  return ok
+}
+
+// spellings returns the names the cached Programs have for the file at path.
+func (c *residentProgramCache) spellings(path string) []string {
+  if c == nil {
+    return nil
+  }
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  var names []string
+  for _, prog := range c.entries {
+    names = append(names, overlayPathsForProgram(prog, path)[1:]...)
+  }
+  return names
 }
 
 // applyKnownSources updates cached programs for paths they already contain.
 // An unknown path stays on the overlay until a load can see it; it does not
-// drop the Program the way a config edit does.
+// drop the Program the way a config edit does. A buffer of a known file that
+// decides resolution, such as an imported package.json, does drop it.
 func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   if c == nil || len(paths) == 0 {
     return nil
@@ -212,7 +378,7 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   defer c.mu.Unlock()
   applied := make([]string, 0, len(paths))
   seen := map[string]struct{}{}
-  for _, prog := range c.entries {
+  for key, prog := range c.entries {
     known := make([]string, 0, len(paths))
     for _, path := range paths {
       if prog.sourceFileByPath(path) == nil {
@@ -224,8 +390,12 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
         seen[path] = struct{}{}
       }
     }
-    if len(known) > 0 {
-      prog.applyChangedSources(known, nil)
+    if len(known) == 0 {
+      continue
+    }
+    if _, _, ok := prog.applyChangedSources(known, nil); !ok {
+      prog.close()
+      delete(c.entries, key)
     }
   }
   return applied
@@ -234,40 +404,6 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
 // noteCopiedFile records one file the temp-workspace command copied.
 func noteCopiedFile() {
   commandWork.copyFile()
-}
-
-// lspTryOverlayCommand handles a command whose rules all declare a cache
-// scope. handled is false when a rule declares none, so the caller keeps the
-// temporary project those rules can read.
-func lspTryOverlayCommand(
-  opts *lspCommandOptions,
-  target string,
-  original string,
-  sourceOverlay *string,
-) (*lspWorkspaceEdit, int, bool) {
-  stderr := opts.stderrWriter()
-  rules, err := loadLSPCommandRules(
-    opts.pluginsJSON,
-    opts.cwd,
-    opts.tsconfig,
-    target,
-    opts.command == commandFormatDocument,
-  )
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2, true
-  }
-  engine := newEngineWithResolver(rules, opts.command == commandFormatDocument)
-  if err := engine.ConfigError(); err != nil {
-    fmt.Fprintln(stderr, err)
-    return nil, 2, true
-  }
-  engine.SetCurrentDirectory(opts.cwd)
-  if engine.hasUncacheableRules {
-    return nil, 0, false
-  }
-  edit, code := lspOverlayCommand(opts, target, original, sourceOverlay, engine)
-  return edit, code, true
 }
 
 // lspOverlayCommand runs a fix or format cascade on an overlay over the real
@@ -309,8 +445,9 @@ func lspOverlayCommand(
       fmt.Fprintf(stderr, "@ttsc/lint: LSP %s: target source file %s is not in the program\n", opts.command, target)
       return nil, 2
     }
-    if sourceOverlay != nil && pass == 0 &&
-      len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
+    // Every pass, saved or dirty: a broken text has only a guessed tree, and a
+    // rule's own edit can break one that arrived whole.
+    if len(prog.tsProgram.GetSyntacticDiagnostics(context.Background(), targetFile)) > 0 {
       state.finishLintCycle(prog)
       return nil, 0
     }
@@ -330,13 +467,11 @@ func lspOverlayCommand(
       fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
       return nil, 2
     }
-    before := append([]*shimast.SourceFile(nil), prog.tsProgram.SourceFiles()...)
+    before := prog.tsProgram
     prog.applyChange(target)
-    parsed := 0
-    if prog.tsProgram != nil {
-      parsed = replacedSources(before, prog.tsProgram.SourceFiles())
+    if commandWork != nil {
+      commandWork.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
     }
-    commandWork.parsed(parsed)
   }
   if !converged {
     fmt.Fprintf(stderr, "@ttsc/lint: LSP %s cascade did not converge after %d passes\n", opts.command, maxPasses)
@@ -363,6 +498,7 @@ func borrowOverlayProgram(
     acquired, diags, _, err := acquireProgram(opts, engine.needsStandalone)
     if err == nil && len(diags) == 0 && acquired != nil && acquired.sourceFS != nil {
       prev, had := editorLint.overlay.Get(target)
+      putBack := acquired.rememberGeneration()
       if err := setOverlayText(acquired, target, start); err != nil {
         return nil, restore, release, 2
       }
@@ -373,6 +509,8 @@ func borrowOverlayProgram(
         } else {
           unsetOverlayText(acquired, target)
         }
+        putBack()
+        // The saved text can have moved while the command ran.
         acquired.applyChange(target)
       }
       return acquired, restore, release, 0
@@ -455,11 +593,13 @@ func setOverlayText(prog *program, path string, text string) error {
   if !ok || overlay == nil {
     return errOverlayMissing
   }
-  for _, entry := range overlayPathsForProgram(prog, path) {
-    overlay.Set(entry, text)
-  }
+  paths := overlayPathsForProgram(prog, path)
   if editorLint != nil && editorLint.overlay == overlay {
-    editorLint.overlaid[path] = text
+    editorLint.hold(path, text, paths)
+    return nil
+  }
+  for _, entry := range paths {
+    overlay.Set(entry, text)
   }
   return nil
 }
@@ -473,11 +613,12 @@ func unsetOverlayText(prog *program, path string) {
   if !ok || overlay == nil {
     return
   }
+  if editorLint != nil && editorLint.overlay == overlay {
+    editorLint.discard(path)
+    return
+  }
   for _, entry := range overlayPathsForProgram(prog, path) {
     overlay.Unset(entry)
-  }
-  if editorLint != nil && editorLint.overlay == overlay {
-    delete(editorLint.overlaid, path)
   }
 }
 

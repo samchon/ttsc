@@ -214,3 +214,37 @@ type GraphRule interface {
   // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources GraphRule.GraphNodes is a method signature without a body; each implementation owns any retained state.
   GraphNodes(ctx *GraphContext) []GraphNode
 }
+
+// GraphPendingRule is an optional marker a GraphRule implements when the
+// Program's sources decide which artifacts it publishes.
+//
+// A consumer keeps a published set until one of the rule's inputs moves, and the
+// sources of the Program are no such input. A rule that withholds artifacts
+// until a source declares something names those sources here, so that a consumer
+// can ask again when one changes.
+//
+// @evidence contracts/common.md#principled-implementation The rule that withheld an artifact is the one that knows which sources bring it back, so it states them instead of the host inferring them from an empty answer.
+// @evidence contracts/common.md#clear-and-simple-design One optional method beside GraphNodes reuses the input vocabulary of ProjectInputRule.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A rule without the marker has a set the host treats as complete; nothing is guessed about it.
+// @evidence contracts/common.md#meaningful-documentation Native prose explains why sources are no input of a publication and when a rule implements the marker.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation GraphPendingRule is a declaration of data shape and performs no filesystem, path or process operation.
+// @evidenceExclude contracts/performance.md#efficient-algorithms GraphPendingRule is a declaration of data shape and chooses no algorithm or processing strategy.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work GraphPendingRule is a declaration of data shape and coordinates no computation that could be shared.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources GraphPendingRule is a declaration of data shape; the code that holds its values owns their lifetime.
+type GraphPendingRule interface {
+  GraphRule
+
+  // PendingGraphInputs names the sources whose change can make GraphNodes return
+  // an artifact it withheld from the same context. No input means that the set is
+  // complete.
+  //
+  // @evidence contracts/common.md#principled-implementation The answer belongs to the same checked state GraphNodes projects, so both describe one Program.
+  // @evidence contracts/common.md#clear-and-simple-design The method returns input declarations and leaves matching and scheduling to the consumer.
+  // @evidence contracts/common.md#prohibited-implementation-shortcuts An empty answer states a complete set rather than an unknown one.
+  // @evidence contracts/common.md#meaningful-documentation The native comment defines the relation to GraphNodes and the meaning of no input.
+  // @evidenceExclude contracts/portability.md#os-neutral-implementation GraphPendingRule.PendingGraphInputs is a method signature without a body; each implementation owns any filesystem or process behavior.
+  // @evidenceExclude contracts/performance.md#efficient-algorithms GraphPendingRule.PendingGraphInputs is a method signature without a body; each implementation chooses its own algorithm.
+  // @evidenceExclude contracts/performance.md#reuse-equivalent-work GraphPendingRule.PendingGraphInputs is a method signature without a body; each implementation decides what, if anything, to share.
+  // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources GraphPendingRule.PendingGraphInputs is a method signature without a body; each implementation owns any retained state.
+  PendingGraphInputs(ctx *GraphContext) []ProjectInput
+}

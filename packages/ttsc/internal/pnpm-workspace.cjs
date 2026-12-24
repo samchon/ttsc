@@ -148,7 +148,27 @@ function realPath(directory) {
   }
 }
 
+// What the native caller reads from stdout. The caller supplies the bytes it
+// observed, so a second read cannot pair a new member list with the old
+// manifest's input witness.
+function answer(root, content) {
+  const patterns = parsePatterns(content);
+  if (patterns === null) return null;
+  const inputs = discoveryInputs(root, patterns);
+  return {
+    manifestNames,
+    // A pattern naming a parent directory can list a package outside root, so
+    // the native caller then consults directories outside it.
+    leavesRoot: patterns.some(
+      (pattern) => !pattern.startsWith("!") && pattern.includes(".."),
+    ),
+    inputs,
+    packages: discoverPackages(root, patterns, inputs?.candidates),
+  };
+}
+
 module.exports = {
+  answer,
   discoveryInputs,
   discoverPackages,
   hasInstalledAncestor,
@@ -159,26 +179,8 @@ module.exports = {
 };
 
 if (require.main === module) {
-  // The native caller supplies the bytes it observed, so a second read cannot
-  // pair a new member list with the old manifest's input witness.
-  const root = process.argv[2];
   delete process.env.TINYGLOBBY_DEBUG;
-  const patterns = parsePatterns(fs.readFileSync(0, "utf8"));
-  const inputs = patterns && discoveryInputs(root, patterns);
   process.stdout.write(
-    JSON.stringify(
-      patterns === null
-        ? null
-        : {
-            manifestNames,
-            // A pattern naming a parent directory can list a package outside
-            // root, so the native caller then consults directories outside it.
-            leavesRoot: patterns.some(
-              (pattern) => !pattern.startsWith("!") && pattern.includes(".."),
-            ),
-            inputs,
-            packages: discoverPackages(root, patterns, inputs?.candidates),
-          },
-    ),
+    JSON.stringify(answer(process.argv[2], fs.readFileSync(0, "utf8"))),
   );
 }

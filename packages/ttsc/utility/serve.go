@@ -6,6 +6,7 @@ import (
   "fmt"
   "io"
   "os"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -96,9 +97,14 @@ type serveUpdateResponse struct {
 // @evidence contracts/portability.md#os-neutral-implementation Overlay keys use the compiler's native cwd resolution and actual filesystem case policy; input and output are explicit stream boundaries.
 // @evidence contracts/performance.md#efficient-algorithms A file request is one lookup by key and, the first time in a generation, one print; a generation's first request also indexes its sources. An update builds one Program for its whole batch, parses only files whose text no lending Program holds, checks the files upstream finds affected and applies the linked hooks to every file. A batch that changes nothing replays the recorded inputs instead.
 // @evidence contracts/performance.md#reuse-equivalent-work Repeated file requests share the committed text until an update replaces it, and an update proven to change no input keeps the generation. A rebuild takes the committed Program's parsed files whose text is unchanged, default libraries included, when its plugins left the ASTs clean; equivalent mutable AST work is not presumed safe across edits.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends, while its content-mapper processes stop once its rebuild commits; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The committed Program stays open, holding its checker lease, until a later rebuild commits or the stream ends, while its content-mapper processes stop once its rebuild commits; a failed rebuild closes its own Program. Only a successful rebuild replaces the prior text cache, while a failed edit restores its overlay entry and retains committed output. Current output and overlay values for all distinct edited paths live until the stream ends, with old/new cache and request/JSON buffers overlapping during updates. There is no line, edited-path or output-byte cap; callers retain stream and any writer-buffer ownership, and lease Close does not immediately destroy all graph memory. A residentmemory.Releaser returns garbage to the OS once the host idles after its first build or an answer, and between answers once its heap outgrew the last release.
 func RunServe(in io.Reader, out io.Writer, args []string) int {
-  opts, ok := parseHostOptions("serve", args, out, os.Stderr)
+  return serveSources(in, out, os.Stderr, args)
+}
+
+// serveSources is RunServe with its error stream as a value.
+func serveSources(in io.Reader, out, errOut io.Writer, args []string) int {
+  opts, ok := parseHostOptions("serve", args, out, errOut)
   if !ok {
     return 2
   }
@@ -112,6 +118,10 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
   if !state.build() {
     return 2
   }
+  // An idle host returns the garbage of its first build and of its answers, as
+  // check-serve does (samchon/ttsc#2334).
+  memory := newAnswerMemory()
+  memory.AfterAnswer()
   encoder := json.NewEncoder(out)
   // ReadString imposes no line-length limit. An update request carries a whole
   // file's content on one line, so the line is as large as that content; a
@@ -121,14 +131,16 @@ func RunServe(in io.Reader, out io.Writer, args []string) int {
   for {
     raw, err := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
+      memory.BeforeRequest()
       if writeErr := state.handle(line, encoder); writeErr != nil {
-        fmt.Fprintf(os.Stderr, "ttsc utility serve: write error: %v\n", writeErr)
+        fmt.Fprintf(errOut, "ttsc utility serve: write error: %v\n", writeErr)
         return 2
       }
+      memory.AfterAnswer()
     }
     if err != nil {
       if err != io.EOF {
-        fmt.Fprintf(os.Stderr, "ttsc utility serve: read error: %v\n", err)
+        fmt.Fprintf(errOut, "ttsc utility serve: read error: %v\n", err)
         return 2
       }
       return 0
@@ -182,34 +194,44 @@ func (s *serveState) handle(line string, encoder *json.Encoder) error {
 //
 // A batch that gives every file the text the committed Program already holds
 // keeps that generation when nothing else it read has changed on disk either.
+//
+// Any other batch loads a Program and does not move the committed one. The
+// request says nothing about the rest of the disk, so only a load that asks
+// every config, manifest and import again finds what else changed, and a
+// rejected batch needs the committed Program as it was.
 func (s *serveState) update(edits []serveFileEdit) serveUpdateResponse {
   type saved struct {
-    text string
-    had  bool
+    path, text string
+    had        bool
   }
-  previous := map[string]saved{}
+  previous := make([]saved, 0, len(edits))
+  paths := make([]string, 0, len(edits))
   for _, edit := range edits {
     path := resolveServePath(s.opts.cwd, edit.File)
-    if _, recorded := previous[path]; !recorded {
-      text, had := s.overlay.Get(path)
-      previous[path] = saved{text, had}
-    }
+    paths = append(paths, path)
+    text, had := s.overlay.Get(path)
+    previous = append(previous, saved{path, text, had})
     s.overlay.Set(path, edit.Content)
   }
   loads, prints := s.loads, s.prints
   checked := 0
-  updated := s.lender != nil && s.lender.InputsAreCurrent(s.overlay)
+  // Both the comparison and the load must meet the disk as it is now.
+  s.overlay.Renew()
+  updated := s.lender != nil && s.lender.InputsAreCurrent(s.overlay, paths...)
   if !updated {
     if updated = s.build(); updated {
       checked = s.lender.CheckedFiles()
     }
   }
   if !updated {
-    for path, value := range previous {
-      if value.had {
-        s.overlay.Set(path, value.text)
+    // Two edits may name one file, by one spelling or by two that the overlay
+    // takes for the same, so the earliest text goes back last
+    // (samchon/ttsc#2503).
+    for _, edit := range slices.Backward(previous) {
+      if edit.had {
+        s.overlay.Set(edit.path, edit.text)
       } else {
-        s.overlay.Unset(path)
+        s.overlay.Unset(edit.path)
       }
     }
   }
@@ -244,6 +266,10 @@ func (s *serveState) printed(key string) (string, bool) {
 // build transforms the whole project over the current overlay state, lending
 // it the committed generation's parsed files, and commits the result when it
 // succeeds. A failed build leaves the committed generation in place.
+//
+// It does not name what the plugins of a failed load had read, as check-serve
+// does (samchon/ttsc#2836), because nobody keeps the failure: the first one ends
+// the host, and after a later one the next update loads again.
 func (s *serveState) build() bool {
   opts := s.opts
   opts.lendFrom = s.lender
@@ -285,7 +311,7 @@ func transformServeProgram(opts hostOptions) (*driver.Program, bool) {
     return nil, false
   }
   if err := prog.ApplyLinkedPlugins(); err != nil {
-    fmt.Fprintln(os.Stderr, err)
+    fmt.Fprintln(opts.stderr, err)
     _ = prog.Close()
     return nil, false
   }

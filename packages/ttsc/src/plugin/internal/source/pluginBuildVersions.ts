@@ -1,24 +1,30 @@
 import path from "node:path";
 
 import { resolveNativeTypeScriptPackage } from "../../../compiler/internal/resolveNativeTypeScriptPackage";
+import { ttscBuildLabel } from "./ttscBuildLabel";
 import { ttscPackageVersion } from "./ttscPackageVersion";
 
 /**
- * Package-version labels used by plugin build keys (`computeCacheKey`) and
- * persisted transform identities. These are metadata inputs, not a measurement
- * of the executable actually selected for an invocation.
+ * Labels of the running ttsc and the selected compiler, for plugin build keys
+ * (`computeCacheKey`) and persisted transform identities. A build key takes
+ * `build` and `tsgo`: `build` is ttsc's package version, followed by a digest
+ * of the files edited in its installation (`packageBuildLabel`), so a patched
+ * ttsc never takes a binary the published one composed (samchon/ttsc#2707).
+ * `ttsc` is the plain package version, which names published artifacts. These
+ * are metadata inputs, not a measurement of the executable actually selected
+ * for an invocation.
  *
  * Transform reuse also depends on inputs, plugin sources, build environment and
  * the producer's declared proofs; these labels alone certify none of them. A
  * consumer that keeps a transform's output beyond the process that produced it,
  * as a persisted shared compile of `@ttsc/unplugin` is, names it by these
- * versions with the rule the build applies instead of a copy of it: ttsc's own
- * package version, and the version of the native TypeScript package the project
- * selects (declared npm aliases before `typescript`), or `"unknown"` when
- * resolution/read/parse fails or its version is absent. The host label falls
- * back to `"0.0.0"` and is cached even after an unsuccessful first read. The
- * host installation is assumed stable for the process lifetime; changing its
- * manifest does not refresh that label.
+ * labels with the rule the build applies instead of a copy of it. `tsgo` is the
+ * version of the native TypeScript package the project selects (declared npm
+ * aliases before `typescript`), or `"unknown"` when resolution/read/parse fails
+ * or its version is absent. The host version falls back to `"0.0.0"` and is
+ * cached even after an unsuccessful first read. The host installation is
+ * assumed stable for the process lifetime; changing its manifest does not
+ * refresh its labels.
  *
  * @param projectRoot The project base used to resolve the native TypeScript
  *   manifest.
@@ -34,8 +40,15 @@ import { ttscPackageVersion } from "./ttscPackageVersion";
 export function pluginBuildVersions(projectRoot: string): {
   tsgo: string;
   ttsc: string;
+
+  /** Names the running ttsc in a stored record; a patch moves it (#2625). */
+  build: string;
 } {
-  return { tsgo: readTsgoVersion(projectRoot), ttsc: ttscPackageVersion() };
+  return {
+    tsgo: readTsgoVersion(projectRoot),
+    ttsc: ttscPackageVersion(),
+    build: ttscBuildLabel(),
+  };
 }
 
 function readTsgoVersion(projectRoot: string): string {

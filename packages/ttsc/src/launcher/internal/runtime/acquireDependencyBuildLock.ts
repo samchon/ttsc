@@ -1,7 +1,8 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
+import { LockHolder } from "../../../internal/LockHolder";
+import { ProcessIdentity } from "../../../internal/ProcessIdentity";
 import { isContendedCandidateRename } from "../../../internal/isContendedCandidateRename";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import type { DependencyBuildLockLease } from "./DependencyBuildLockLease";
@@ -18,8 +19,13 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * candidate removal, and a cleanup error can propagate after current was
  * published but before a lease reaches the caller.
  *
+ * The holder then shows a first sign of life, so that waiters on another
+ * process table recover the lock if it is killed. Call `LockHolder.sustain`
+ * before work under the lock that may block this thread for minutes, as a build
+ * does.
+ *
  * @evidence contracts/common.md#principled-implementation The lock root and retirement directory refuse existing aliases before allocation. A private candidate contains its generation and owner before rename publishes current; a nonempty held directory prevents replacement.
- * @evidence contracts/common.md#clear-and-simple-design Candidate preparation, native rename publication and finally removal attempts define one acquisition operation; layout and contention classification use shared owners.
+ * @evidence contracts/common.md#clear-and-simple-design Candidate preparation, native rename publication and finally removal attempts define one acquisition operation; layout, signs of life and contention classification use shared owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Acquisition uses a real atomic filesystem boundary rather than an empty-owner window, fixture schedule or ignored unexpected error.
  * @evidence contracts/common.md#meaningful-documentation Native prose documents null contention and propagated errors, while the cleanup comment explains why the private candidate cannot select current or another contender.
  * @evidence contracts/portability.md#os-neutral-implementation Node fs/path supply native directory operations; isContendedCandidateRename owns supported Windows and POSIX contention codes instead of this operation guessing from an OS label.
@@ -27,7 +33,7 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Acquisition changes lock ownership and cannot reuse a past lease; the higher-level build coordinator owns shared compilation.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources Finally attempts candidate cleanup; returning a successful lease transfers current to its holder. Cleanup failure can leave a candidate or published current before caller lease transfer, and forced termination can strand state. Recovery/container removal own later reclamation; this call has no historical quota or cleanup deadline.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Finally attempts candidate cleanup; returning a successful lease transfers current to its holder, whose signs end with the retirement. Cleanup failure can leave a candidate or published current before caller lease transfer, and forced termination can strand state. Recovery/container removal own later reclamation; this call has no historical quota or cleanup deadline.
  */
 export function acquireDependencyBuildLock(
   lockDir: string,
@@ -61,6 +67,7 @@ export function acquireDependencyBuildLock(
       }
       throw error;
     }
+    LockHolder.hold(lockDir, generation);
     return { generation };
   } finally {
     // The candidate prefix cannot name `current`; exclusive ownership of this
@@ -93,8 +100,8 @@ function writeDependencyLockOwner(
     ),
     `${JSON.stringify({
       generation,
-      hostname: os.hostname(),
-      pid: process.pid,
+      ...ProcessIdentity.of(),
+      ...LockHolder.RECORD,
       startedAt: new Date().toISOString(),
     })}\n`,
     "utf8",

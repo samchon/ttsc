@@ -65,7 +65,6 @@ export namespace BatchWorkspace {
   }
   let preparation: Promise<Workspace> | undefined;
   let reuseFailure: Error | undefined;
-  let typescriptVersion: string | undefined;
 
   /** Borrow the immutable prepared input graph; preparation happens once. */
   export function open(): Promise<Workspace> {
@@ -351,31 +350,6 @@ export namespace BatchWorkspace {
       );
   }
 
-  /**
-   * Release the prepared inputs so later borrowers install another TypeScript
-   * line.
-   *
-   * The legacy TypeScript 7.1 lane installed the nightly across the whole
-   * repository, so its shared workspace declared 7.1. A cell that keeps the
-   * repository on 7.0 reopens the workspace on the given version for the
-   * consumers that need that compiler.
-   *
-   * 1. Refuse a workspace a consumer marked unreusable.
-   * 2. Close the current preparation, then forget it.
-   * 3. Record the version for the next preparation.
-   *
-   * @evidence contracts/common.md#clear-and-simple-design One override replaces only the declared compiler version; every other prepared input keeps its single recipe.
-   * @evidence contracts/portability.md#os-neutral-implementation The version reaches the same package manager invocation on every host.
-   * @evidence contracts/performance.md#reuse-equivalent-work A different compiler line is a different input, so the closed preparation cannot serve later borrowers. Borrowers after the reopen share the new preparation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The previous preparation releases its directories through the ordinary close before the next one allocates.
-   */
-  export async function reopen(typescript: string): Promise<void> {
-    if (reuseFailure !== undefined) throw reuseFailure;
-    await close();
-    preparation = undefined;
-    typescriptVersion = typescript;
-  }
-
   /** Release shared inputs only after all consumers have returned. */
   export async function close(): Promise<void> {
     if (reuseFailure !== undefined) return;
@@ -441,7 +415,7 @@ export namespace BatchWorkspace {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Output initialization neither warms a compiler nor substitutes a cached result. Exclusive creation refuses prior content rather than truncating evidence. Actual wrapper writes and a nonempty native completion-marker directory exercise strict witness rejection and lease cleanup failure without replacing foreign filesystem methods. Initial cold attempts require independent before/after tool metadata evidence for every discarded build and a stable final epoch; they are not accepted merely because a retry passed.
    * @evidence contracts/common.md#meaningful-documentation The setup comment distinguishes an empty owned output from an execution receipt and explains why its directory member exists before a reader snapshots it. It also identifies the Windows exit boundary needed by the self-rewriting adapter.
    * @evidence contracts/portability.md#os-neutral-implementation The canonical native root and Node path/file APIs author the same five output spellings on each supported OS. Exclusive wx creation uses filesystem ownership semantics. Windows wrappers return the Node child status with exit /b before appended batch lines after clearing its case-insensitive ERRORLEVEL environment shadow, while POSIX exec replaces the shell; both retain the underlying Go command verdict through the existing native quoting owner. Existing native lowercase aliasing is preserved; otherwise a supported directory link establishes that identity explicitly. No OS-wide case folding establishes project ownership, and explicit cts/mts inputs keep module-format inference out of the boundary experiment.
-   * @evidence contracts/performance.md#efficient-algorithms Preparation copies complete selected fixture and installed payloads, hashes candidate executable bytes, installs packages, prints the authored value matrix, and runs its real source-publication builds and toolchain observations. Compiler archives additionally stream their exact bytes at publication and actual reader boundaries; their immutable generation avoids another SDK/platform pack without scanning source trees or querying package configuration. Population and byte sizes drive IO, buffers and native subprocess cost. The status regression runs twelve real Go processes across absent/0/999 status shadows. The epoch matrix adds nine actual builds using the existing source and Go object storage, plus nine version observations for the persistently moving reader; the initial cold producer permits at most three independently witnessed build epochs. Each build receipt traverses selected SDK bin/tool metadata. These checks add no installation or native host profile.
+   * @evidence contracts/performance.md#efficient-algorithms Preparation copies complete selected fixture and installed payloads, hashes candidate executable bytes, installs packages, prints the authored value matrix, and runs its real source-publication builds and toolchain observations. Compiler archives additionally stream their exact bytes at publication and actual reader boundaries; their immutable generation avoids another SDK/platform pack without scanning source trees or querying package configuration. Population and byte sizes drive IO, buffers and native subprocess cost. The status regression runs twelve real Go processes across absent/0/999 status shadows. The epoch matrix adds nine actual builds using the existing source and Go object storage, plus the version observations of a launcher that gets its own bytes and time back at every query; the initial cold producer permits at most three independently witnessed build epochs. Each build receipt traverses selected SDK bin/tool metadata. These checks add no installation or native host profile.
    * @evidence contracts/performance.md#reuse-equivalent-work The process-owned preparation Promise shares this fixture population. Epoch cases isolate plugin namespaces while sharing the existing Go object root; only the first unique dependency action compiles cold, and a stable recovered publication is reused with zero additional Go builds. Native metadata and binary execution establish validity rather than expected retry counts alone.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Observation files and isolated epoch roots belong to the allocated project's cleanup/retention lifecycle. Each matrix case restores its owned launcher/source bytes in finally; ordinary paths assert removed scratch inputs, released current leases and absent pending candidates. The deliberately poisoned release retains its failed native coordination state for project cleanup and proves no second epoch begins. Reader tokens remain product process-owned until exit; partial failures retain actual receipts.
    */
@@ -798,15 +772,11 @@ export namespace BatchWorkspace {
         dependencies: {
           ttsc: "file:./.compiler-archives/ttsc.tgz",
           [`@ttsc/${target}`]: platformArchive,
-          // The workspace's own TypeScript unless a consumer reopened the
-          // workspace on another line, so that line's compiler target runs.
-          typescript:
-            typescriptVersion ??
-            (
-              createRequire(
-                path.join(TestProject.WORKSPACE_ROOT, "package.json"),
-              )("typescript/package.json") as { version: string }
-            ).version,
+          typescript: (
+            createRequire(
+              path.join(TestProject.WORKSPACE_ROOT, "package.json"),
+            )("typescript/package.json") as { version: string }
+          ).version,
         },
       }),
     );

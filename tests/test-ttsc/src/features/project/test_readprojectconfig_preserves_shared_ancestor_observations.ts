@@ -19,7 +19,7 @@ import {
  *
  * @evidence contracts/testing.md#behavioral-verification Direct reads assert exact lexical/missing configInputs, canonical postorder configPaths, completeness, inherited options, plugin origins, empty replacement and null reset. Further reads observe changed ancestor content, a different final configDir and a retargeted native alias.
  * @evidence contracts/testing.md#independent-expectations Authored alias targets, missing extensionless candidates, preset declarations and explicit array order determine literal path/value expectations. Native realpath supplies fixture identity; package.json mappings independently specify package and import-map targets.
- * @evidence contracts/testing.md#distinguishing-cases Contrasts shared physical presets reached under distinct spellings, reversed branches, an omitted plugins declaration, two consumers, package/import-map incomplete authority, changed bytes, newly created higher-priority candidates and redirected aliases. Ordinary chains and malformed presets remain owned by the existing reader family and the separate cycle/error test.
+ * @evidence contracts/testing.md#distinguishing-cases Contrasts shared physical presets reached under distinct spellings, reversed branches, an omitted plugins declaration, two consumers, complete package and incomplete import-map authority, a package lookup through a link, changed bytes, newly created higher-priority candidates and redirected aliases. Ordinary chains and malformed presets remain owned by the existing reader family and the separate cycle/error test.
  * @evidence contracts/testing.md#execution-ownership One source unit authors private files and native directory links (junctions on Windows), then calls readProjectConfig in process. No compiler, installed consumer or native producer is involved; the shared fixture helper owns exit cleanup.
  */
 export function test_readprojectconfig_preserves_shared_ancestor_observations(): void {
@@ -150,15 +150,18 @@ export function test_readprojectconfig_preserves_shared_ancestor_observations():
     name: "example-preset",
     tsconfig: "../../config/base.json",
   });
-  for (const specifier of ["example-preset", "#preset"]) {
+  for (const [specifier, complete] of [
+    ["example-preset", true],
+    ["#preset", false],
+  ] as const) {
     check(
-      `${specifier} keeps incomplete authority after an equivalent file branch`,
+      `${specifier} keeps its own authority after an equivalent file branch`,
       () => {
         write(project, "module.json", {
           extends: ["../config/base.json", specifier],
         });
         const result = read("module.json");
-        assert.equal(result.configInputsComplete, false);
+        assert.equal(result.configInputsComplete, complete);
         assert.equal(result.compilerOptions.outDir, path.join(project, "out"));
         assert.deepEqual(result.configPaths, [
           path.join(shared, "foundation.json"),
@@ -167,13 +170,50 @@ export function test_readprojectconfig_preserves_shared_ancestor_observations():
         ]);
         assert.ok(result.configInputs);
         assert.ok(result.configInputs.includes(path.join(shared, "base.json")));
-        if (specifier === "example-preset")
-          assert.ok(
-            result.configInputs.includes(path.join(preset, "package.json")),
-          );
+        if (!complete) return;
+        for (const [file, kind] of [
+          [path.join(preset, "package.json"), "read"],
+          [path.join(root, "package.json"), "scope"],
+          [path.join(project, "package.json"), "absent"],
+          // Read through the file branch too, so it is no package input.
+          [path.join(shared, "base.json"), undefined],
+        ] as const) {
+          assert.ok(result.configInputs.includes(file), file);
+          assert.equal(result.configPackageInputs?.get(file), kind, file);
+        }
       },
     );
   }
+  check("a package lookup from a linked directory proves nothing", () => {
+    write(shared, "packaged.json", { extends: "example-preset" });
+    write(project, "through.json", { extends: "../alias-a/packaged.json" });
+    for (const [tsconfig, complete] of [
+      [path.join(shared, "packaged.json"), true],
+      [path.join(aliasA, "packaged.json"), false],
+      [path.join(project, "through.json"), false],
+    ] as const)
+      assert.equal(
+        readProjectConfig({ tsconfig }).configInputsComplete,
+        complete,
+        tsconfig,
+      );
+  });
+  check(
+    "a manifest that selected a config counts whole wherever else it is a scope",
+    () => {
+      const inner = path.join(root, "node_modules", "inner");
+      fs.mkdirSync(inner);
+      write(inner, "package.json", { name: "inner", tsconfig: "./base.json" });
+      write(inner, "base.json", { extends: "example-preset" });
+      write(project, "nested.json", { extends: "inner" });
+      assert.equal(
+        read("nested.json").configPackageInputs?.get(
+          path.join(inner, "package.json"),
+        ),
+        "read",
+      );
+    },
+  );
   check("next invocation observes changed ancestor bytes", () => {
     write(shared, "foundation.json", { compilerOptions: { strict: false } });
     assert.equal(read().compilerOptions.strict, false);

@@ -71,7 +71,8 @@ func (todoRule) Check(ctx *rule.Context, node *shimast.Node) {
         continue
       }
       seen[doc.Pos()] = true
-      for _, entry := range todoEntries(content[doc.Pos():doc.End()]) {
+      comment, _ := documentationBlock(content, doc)
+      for _, entry := range todoEntries(comment) {
         reported = true
         ctx.Report(current, todoMessage(entry))
       }

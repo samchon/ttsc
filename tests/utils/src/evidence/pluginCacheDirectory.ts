@@ -23,7 +23,8 @@ import { suiteRoot } from "./suiteRoot";
  * to their fixture; an unresolved reader blocks aliases and later consumers.
  * Environment paths acquire no deletion or allocation-retention authority here.
  * The default uses the process's shared ownership registry. An explicit owner
- * serves separately owned inputs; it cannot reset the shared owner's state.
+ * serves separately owned inputs; it cannot reset the shared owner's state. The
+ * environment is an input too, and is the process's own when it is absent.
  *
  * @evidence contracts/common.md#principled-implementation Resolves one actual cache input before mkdir and process launch, checks unknown-reader admission and registers its native identity for the calling fixture.
  * @evidence contracts/common.md#clear-and-simple-design One helper selects environment or suite cache spelling, ensures the directory and connects it to the process-input owner.
@@ -41,9 +42,10 @@ export const pluginCacheDirectory = (
     ReturnType<typeof EvidenceProcessOwnership.create>,
     "assertAvailable" | "assertCacheAvailable" | "registerCache"
   > = EvidenceProcessOwnership,
+  env: NodeJS.ProcessEnv = process.env,
 ): string => {
   const location: string = path.resolve(
-    process.env.TTSC_TEST_CACHE_DIR || path.join(suiteRoot, ".cache", "ttsc"),
+    env.TTSC_TEST_CACHE_DIR || path.join(suiteRoot, ".cache", "ttsc"),
   );
   if (directory !== undefined) ownership.assertAvailable(directory);
   ownership.assertCacheAvailable(location);

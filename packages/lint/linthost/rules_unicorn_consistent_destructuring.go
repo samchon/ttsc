@@ -113,11 +113,18 @@ func (unicornConsistentDestructuring) Check(ctx *Context, root *shimast.Node) {
     memberWriteSeen: make(map[*shimast.Node]struct{}),
     rootWriteSeen:   make(map[*shimast.Node]struct{}),
   }
-  walkDescendants(root, state.collect)
+  forEachFileNodeOf(ctx, unicornConsistentDestructuringKinds, state.collect)
   for _, member := range state.members {
     state.checkMember(member)
   }
 }
+
+// unicornConsistentDestructuringKinds are the kinds collect reads.
+var unicornConsistentDestructuringKinds = append([]shimast.Kind{
+  shimast.KindVariableDeclaration,
+  shimast.KindDeleteExpression,
+  shimast.KindPropertyAccessExpression,
+}, writeKinds...)
 
 // collect records declarations, member reads, member writes, and root-binding
 // writes in one source-order pass, mirroring upstream's listener set.

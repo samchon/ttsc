@@ -45,6 +45,11 @@ func (noUselessEscape) Check(ctx *Context, node *shimast.Node) {
   if isTaggedTemplateElement(node) {
     return
   }
+  // A JSX attribute string has no escapes: its backslash is a character of the
+  // value, so `pattern="\d+"` without it is another pattern.
+  if node.Parent != nil && node.Parent.Kind == shimast.KindJsxAttribute {
+    return
+  }
   // tsgo's `node.Pos()` points at the start of leading trivia; the regex
   // scanner relies on `raw[0] == '/'`, so we have to anchor on the
   // post-trivia token start. String/template scans tolerate leading
@@ -84,7 +89,8 @@ const templateValidEscapes = stringValidEscapes
 // `/` are all literal in a class), so the in-class allowlist is narrower:
 // backslash, the class-delimiting `]`, the range operator `-`, and `^`
 // (which would otherwise turn the class into a negation if the escape
-// were stripped). Standard shorthand escapes (`\d`, `\w`, …) and the
+// were stripped). reportRegexEscapes judges the last two by their position.
+// Standard shorthand escapes (`\d`, `\w`, …) and the
 // Unicode/hex/control escapes are handled separately in
 // `isUselessRegexEscape` and apply in both contexts.
 const regexNonClassValidEscapes = "^$\\.*+?()[]{}|/-\n\r"
@@ -197,27 +203,45 @@ func reportRegexEscapes(ctx *Context, raw string, base int) {
   // Mirrors ESLint selecting REGEX_CLASSSET_CHARACTER_ESCAPES over
   // REGEX_GENERAL_ESCAPES on that flag.
   unicodeSets := strings.IndexByte(raw[closing+1:], 'v') >= 0
-  inClass := false
+  // Classes nest under `v` alone. Elsewhere `[` inside a class is a character.
+  classDepth, classStart := 0, 0
   for i := 0; i < len(body); i++ {
     ch := body[i]
-    if ch == '[' && !inClass {
-      inClass = true
+    if ch == '[' && (classDepth == 0 || unicodeSets) {
+      classDepth++
+      classStart = i + 1
       continue
     }
-    if ch == ']' && inClass {
-      inClass = false
+    if ch == ']' && classDepth > 0 {
+      classDepth--
       continue
     }
     if ch != '\\' || i+1 >= len(body) {
       continue
     }
     next := body[i+1]
-    if isUselessRegexEscape(next, inClass, unicodeSets) {
+    inClass := classDepth > 0
+    if inClass && unicodeSets && regexEscapeSplitsDoublePunctuator(body, i) {
+      i++
+      continue
+    }
+    useless := isUselessRegexEscape(next, inClass, unicodeSets)
+    if inClass {
+      // `^` negates a class only as its first character, and `-` spans a range
+      // only between two others. A `v`-flag class reserves `-` everywhere.
+      switch next {
+      case '^':
+        useless = i != classStart
+      case '-':
+        useless = !unicodeSets && (i == classStart || i+2 < len(body) && body[i+2] == ']')
+      }
+    }
+    if useless {
       // base + 1 (for the leading `/`) + i is the byte offset of the
       // backslash in the source.
       pos := base + 1 + i
       message := uselessEscapeMessage(body[i+1:])
-      if next < 0x80 {
+      if next < 0x80 && (inClass || !regexEscapeSplitsQuantifier(body, i)) {
         ctx.ReportRangeFix(
           pos,
           pos+1,
@@ -230,6 +254,39 @@ func reportRegexEscapes(ctx *Context, raw string, base int) {
     }
     i++ // consume the escaped character.
   }
+}
+
+// regexEscapeSplitsDoublePunctuator reports whether the backslash at `at` keeps
+// two equal punctuators of a `v`-flag class apart. The pair is reserved syntax
+// (ClassSetReservedDoublePunctuator), so `/[\&&]/v` needs the escape while
+// `/[\&]/v` does not. Mirrors the neighbor check of ESLint's no-useless-escape.
+func regexEscapeSplitsDoublePunctuator(body string, at int) bool {
+  escaped := body[at+1]
+  if strings.IndexByte("&!#$%*+,.:;<=>?@^`~", escaped) < 0 {
+    return false
+  }
+  return at > 0 && body[at-1] == escaped || at+2 < len(body) && body[at+2] == escaped
+}
+
+// regexEscapeSplitsQuantifier reports whether the backslash at `at` is the only
+// thing that keeps `{1\,2}` text. Without it the braces become a quantifier, so
+// the escape is reported and never deleted.
+func regexEscapeSplitsQuantifier(body string, at int) bool {
+  if body[at+1] != ',' {
+    return false
+  }
+  digits := at
+  for digits > 0 && body[digits-1] >= '0' && body[digits-1] <= '9' {
+    digits--
+  }
+  if digits == at || digits == 0 || body[digits-1] != '{' {
+    return false
+  }
+  end := at + 2
+  for end < len(body) && body[end] >= '0' && body[end] <= '9' {
+    end++
+  }
+  return end < len(body) && body[end] == '}'
 }
 
 // uselessEscapeMessage renders the diagnostic for one redundant backslash.

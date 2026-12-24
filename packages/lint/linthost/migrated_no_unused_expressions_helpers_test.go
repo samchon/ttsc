@@ -12,7 +12,7 @@ func assertMigratedNoUnusedExpressionRendering(t *testing.T, mainSource, jsxSour
   t.Helper()
   root := seedLintProject(t, mainSource)
   writeFile(t, filepath.Join(root, "src", "default-jsx.tsx"), jsxSource)
-  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true,"noEmit":true,"rootDir":"src","jsx":"preserve"},"include":["src"]}`)
+  writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","module":"commonjs","strict":true,"noEmit":true,"rootDir":"src","jsx":"preserve"},"include":["src"]}`)
   writeFile(t, filepath.Join(root, "package.json"), `{"private":true,"dependencies":{"@ttsc/lint":"*"}}`)
   seedLintRules(t, root, map[string]string{"no-unused-expressions": "error"})
   code, stdout, stderr := runCommand(t, []string{"check", "--cwd", root, "--plugins-json", lintManifest(t)})

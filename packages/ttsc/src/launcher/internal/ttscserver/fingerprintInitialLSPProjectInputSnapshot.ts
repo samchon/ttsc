@@ -1,3 +1,4 @@
+import { resolveProjectInputPath } from "../../../internal/pathIdentity/resolveProjectInputPath";
 import type { ITtscProjectInputSnapshot } from "../../../structures/internal/ITtscProjectInputSnapshot";
 import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
 
@@ -6,8 +7,9 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * startup baseline. These reads do not define one atomic selection instant.
  *
  * Reload directory digests describe immediate topology and physical identity;
- * reload file digests keep the leaf link while resolving its parent. The native
- * host can validate this startup baseline before accepting watcher coverage.
+ * reload file digests keep the leaf link, and the filesystem follows the links
+ * above it. The native host can validate this startup baseline before accepting
+ * watcher coverage.
  *
  * @evidence contracts/common.md#principled-implementation Attaching each reload input's framed digest to the unchanged declaration preserves the selection-time baseline; later validators compare against those observations instead of blessing a newly sampled state.
  * @evidence contracts/common.md#clear-and-simple-design Two explicit lanes delegate file and directory semantics to the shared digest namespace and retain the original snapshot's other dependency fields.
@@ -33,7 +35,7 @@ export function fingerprintInitialLSPProjectInputSnapshot(
   }
   for (const file of snapshot.reloadFiles ?? []) {
     reloadFileDigests[file] = LSPProjectInputDigest.lspProjectInputFileDigest(
-      LSPProjectInputDigest.realLSPProjectInputEntryPath(file),
+      resolveProjectInputPath(file),
     );
   }
   return {

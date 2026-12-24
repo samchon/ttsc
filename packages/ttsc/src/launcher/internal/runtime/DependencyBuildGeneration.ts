@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { RuntimeEmitBundle } from "../../../compiler/internal/build/RuntimeEmitBundle";
-import { resolvePhysicalPath as resolvePhysicalPathIdentity } from "../../../internal/pathIdentity/resolvePhysicalPath";
 import type { OwningModuleOptions } from "./OwningModuleOptions";
 import type { RuntimeProjectMarker } from "./RuntimeProjectMarker";
 
@@ -21,7 +20,7 @@ import type { RuntimeProjectMarker } from "./RuntimeProjectMarker";
  * @evidence contracts/common.md#clear-and-simple-design The namespace groups the built-project record, marker representation and generation filesystem helpers around one publication concern.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Generation identity and real emit presence replace in-place shared writes; no consumer name or expected output certifies a completed build.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish publication from immutable-retention and native-layout premises; record members explain source-root context, output records and format options without property tags.
- * @evidence contracts/portability.md#os-neutral-implementation Native path joins and fs queries preserve host paths; the shared physical-identity resolver handles links and filesystem case capabilities without deriving them from the OS label.
+ * @evidence contracts/portability.md#os-neutral-implementation Native path joins and fs queries preserve host paths.
  *
  * @evidenceExclude contracts/performance.md#efficient-algorithms This namespace defines publication helpers and records; algorithm choices belong to its individual operations and the producer.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This grouping owns no build-request cache; the generation marker and build coordinator determine when completed emit can be shared.
@@ -66,7 +65,7 @@ export namespace DependencyBuildGeneration {
     /** Actual producer proof refusals, retained solely for diagnostics. */
     emittedSourceProofFailures?: Readonly<Record<string, string>>;
 
-    /** The project's `module` and `target`, deciding each file's format. */
+    /** The project's `module`, deciding each file's format. */
     moduleOptions: OwningModuleOptions;
   }
 
@@ -187,31 +186,6 @@ export namespace DependencyBuildGeneration {
    */
   export function isDependencyGeneration(value: unknown): value is string {
     return typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
-  }
-
-  /**
-   * Resolve build-root metadata through the runtime's shared native identity
-   * owner.
-   *
-   * Existing roots use physical spelling. Missing paths use the surviving
-   * ancestor's observed case policy; failed identity observation retains a
-   * best-effort spelling so completed-build metadata remains usable.
-   *
-   * This root is build context, not proof of emitted source membership or
-   * recursive-cleanup authority. Exact ownership uses the compiler's captured
-   * emittedSources observations instead.
-   *
-   * @evidence contracts/common.md#principled-implementation Delegating to the launcher's shared filesystem-identity resolver aligns existing roots and its best-effort unresolved-tail rule with the served source spelling; unresolved fallback is not proof of deletion authority.
-   * @evidence contracts/common.md#clear-and-simple-design The adapter keeps runtime build metadata on the same identity policy instead of implementing another case or link resolver.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Filesystem observations establish identity; no OS-name lowercasing or source-name exception substitutes for the shared resolver.
-   * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish root metadata from actual emitted-source proof and deletion authority, explaining physical resolution and its best-effort fallback.
-   * @evidence contracts/portability.md#os-neutral-implementation The shared resolver observes native links and surviving-ancestor case capabilities; this adapter preserves the returned native spelling.
-   * @evidence contracts/performance.md#efficient-algorithms Delegation creates a fresh identity context; path text and ancestor observations grow its maps, and native case observations may scan directory entries or invoke a Windows query. Fixed adapter steps do not bound that native work, and emitted source trees are not traversed by this adapter.
-   * @evidence contracts/performance.md#reuse-equivalent-work The delegated context shares equivalent path and case observations within this invocation, then later invocations observe current filesystem state again. This adapter adds no historical identity cache or independent validity proof.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The delegated context owns call-local path/ancestor/case maps and native observations, including a possible Windows case-query child. Only the resulting string escapes after success or caught failure; the adapter holds no historical registry or directory handle.
-   */
-  export function resolvePhysicalPath(location: string): string {
-    return resolvePhysicalPathIdentity(location);
   }
 
   /**

@@ -191,26 +191,31 @@ func validateDefaultUpstreamOptions(opts LSPServerOptions) error {
   return nil
 }
 
-// defaultUpstreamRunner spawns `tsgo --lsp --stdio` as an external process and
-// waits for it to exit. Context cancellation causes the process to be killed
-// via CommandContext and the function returns ctx.Err() rather than the
-// (likely "signal: killed") process error.
-func defaultUpstreamRunner(ctx context.Context, in io.Reader, out io.Writer, opts LSPServerOptions) error {
-  cmd := exec.CommandContext(ctx, opts.TsgoBinary, "--lsp", "--stdio")
-  cmd.Dir = opts.Cwd
-  cmd.Stdin = in
-  cmd.Stdout = out
-  cmd.Stderr = opts.Err
+// nativeUpstreamRunner serves the session with `tsgo --lsp --stdio`, a separate
+// program that run starts and waits for. Cancellation kills it, and the result is
+// then ctx.Err() rather than the process error, which would say "signal: killed".
+func nativeUpstreamRunner(run func(*exec.Cmd) error) LSPUpstreamRunner {
+  return func(ctx context.Context, in io.Reader, out io.Writer, opts LSPServerOptions) error {
+    cmd := exec.CommandContext(ctx, opts.TsgoBinary, "--lsp", "--stdio")
+    cmd.Dir = opts.Cwd
+    cmd.Stdin = in
+    cmd.Stdout = out
+    cmd.Stderr = opts.Err
+    if err := run(cmd); err != nil {
+      if ctx.Err() != nil {
+        return ctx.Err()
+      }
+      return fmt.Errorf("tsgo --lsp --stdio: %w", err)
+    }
+    return nil
+  }
+}
+
+func runUpstreamProcess(cmd *exec.Cmd) error {
   observation := e2etrace.BeginCommand(cmd, "Run")
   err := cmd.Run()
   observation.Result(err)
-  if err != nil {
-    if ctx.Err() != nil {
-      return ctx.Err()
-    }
-    return fmt.Errorf("tsgo --lsp --stdio: %w", err)
-  }
-  return nil
+  return err
 }
 
 // RunLSPServer runs the selected upstream runner and byte-level proxy and waits
@@ -248,7 +253,7 @@ func RunLSPServer(ctx context.Context, opts LSPServerOptions) error {
     if upstream.Validator != nil {
       return ErrLSPUpstreamRunnerRequired
     }
-    upstream.Runner = defaultUpstreamRunner
+    upstream.Runner = nativeUpstreamRunner(runUpstreamProcess)
     upstream.Validator = validateDefaultUpstreamOptions
   }
   if upstream.Validator != nil {

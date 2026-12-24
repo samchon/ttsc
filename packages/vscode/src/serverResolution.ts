@@ -85,68 +85,85 @@ const PROJECT_CONFIG_PATTERN = /^(?:tsconfig|jsconfig)(?:\..*)?\.json$/;
 const WRAPPED_COMMAND_IDS = ["ttsc.lint.fixAll", "ttsc.format.document"];
 
 /**
- * Resolve the project-installed ttsc package anchor and return its existing
- * server launcher, or undefined on resolution/read failure.
+ * Resolve the project-installed ttsc package and return its existing server
+ * launcher and version, or undefined on resolution/read failure.
  *
- * The exported package.json anchor and bin.ttscserver declaration avoid
- * importing an unexported package-internal module path. The legacy launcher
- * path is used only when the manifest has no string bin entry.
+ * The package.json anchor and bin.ttscserver declaration avoid importing an
+ * unexported package-internal module path. The legacy launcher path is used
+ * only when the manifest has no string bin entry.
+ *
+ * Node keeps the real path of each package link that it resolved for the life
+ * of the process, so an editor would find the replaced version after a pnpm
+ * upgrade. The link is therefore read here, and Node resolves only what no
+ * `node_modules` directory holds. A flat install keeps its path when it is
+ * upgraded, which the version shows.
  *
  * @evidence contracts/common.md#principled-implementation
- *   Node createRequire resolves the workspace-owned exported package anchor;
- *   fs reads the bin declaration and checks the resolved launcher. This
+ *   Node names the node_modules directories to search; fs follows the link,
+ *   reads the bin declaration and checks the launcher as they are now. This
  *   operation neither executes the launcher nor patches module resolution.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   One resolver owns package-anchor lookup, manifest decoding and launcher
- *   existence. The caller receives a path or absence, not module internals.
+ *   existence. The caller receives a path and a version or absence, not module
+ *   internals.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   The existing legacy path is a package compatibility default, not a
- *   fixture-specific workaround.
+ *   fixture-specific workaround, and no cache of Node is cleared.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
- *   Node createRequire, dirname/join/resolve and existsSync retain native
- *   package paths on Windows and POSIX. No file path is parsed as a URL or
- *   interpolated into a command.
+ *   Node createRequire, realpath, dirname/join/resolve and existsSync retain
+ *   native package paths on Windows and POSIX, including junctions. No file
+ *   path is parsed as a URL or interpolated into a command.
  *
  * @evidence contracts/common.md#meaningful-documentation
- *   JSDoc states project package-anchor ownership, bin manifest selection,
- *   legacy-path conditions and undefined resolution/read failure. Purpose,
- *   conditions and reasons use separate native paragraphs under the
- *   documentation skill; member comments remain beside their fields.
+ *   JSDoc states project package-anchor ownership, bin manifest selection, why
+ *   the link and version are read, legacy-path conditions and undefined
+ *   resolution/read failure. Purpose, conditions and reasons use separate
+ *   native paragraphs under the documentation skill; member comments remain
+ *   beside their fields.
  *
- * @evidenceExclude contracts/performance.md#efficient-algorithms
- *   It does a fixed number of module resolutions and file reads.
+ * @evidence contracts/performance.md#efficient-algorithms
+ *   One existence check per ancestor directory finds the package, then one
+ *   manifest is read.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work
- *   This adapter coordinates no cross-request cache. Each call rereads the
- *   resolved manifest and checks the launcher; Node owns package-resolution
- *   policy and any resolution caching.
+ *   An answer kept across calls would miss an upgrade. The extension shares
+ *   one answer between the documents of a directory.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources
  *   Its synchronous reads release their handles before returning.
  */
 export function resolveTtscServerLauncher(
   resolveFrom: string,
-): string | undefined {
+): { launcher: string; version: string } | undefined {
   try {
-    const requireFromBase = createRequire(
+    const { resolve } = createRequire(
       path.join(resolveFrom, "__ttsc_vscode_resolve__.cjs"),
     );
-    const packageJson = requireFromBase.resolve("ttsc/package.json");
+    const installed = (resolve.paths("ttsc") ?? [])
+      .map((directory) => path.join(directory, "ttsc", "package.json"))
+      .find((file) => fs.existsSync(file));
+    const packageJson =
+      installed === undefined
+        ? resolve("ttsc/package.json")
+        : fs.realpathSync(installed);
     const packageRoot = path.dirname(packageJson);
     const manifest = ConfigJsonText.parse(
       fs.readFileSync(packageJson, "utf8"),
     ) as {
       bin?: { ttscserver?: unknown };
+      version?: unknown;
     };
     const bin =
       typeof manifest.bin?.ttscserver === "string"
         ? manifest.bin.ttscserver
         : path.join("lib", "launcher", "ttscserver.js");
     const launcher = path.resolve(packageRoot, bin);
-    return fs.existsSync(launcher) ? launcher : undefined;
+    return fs.existsSync(launcher)
+      ? { launcher, version: String(manifest.version) }
+      : undefined;
   } catch {
     return undefined;
   }
@@ -281,7 +298,7 @@ export function findProjectConfig(
 
 /**
  * Order resolution candidates with the active file first and workspace roots
- * afterward, deduplicating equal base/cwd pairs.
+ * afterward. One project can appear twice; root planning keeps its first.
  *
  * The active file resolves modules from its directory but launches from its
  * nearest project or workspace root. Config discovery uses the same workspace
@@ -289,13 +306,11 @@ export function findProjectConfig(
  *
  * @evidence contracts/common.md#principled-implementation
  *   Node dirname and the owning project finder supply cwd/tsconfig decisions.
- *   A Set deduplicates literal base/cwd pairs while preserving input order;
- *   later root planning applies physical identity.
+ *   Later root planning applies physical identity and removes repetitions.
  *
  * @evidence contracts/common.md#clear-and-simple-design
- *   One push helper preserves candidate order and pair deduplication. The
- *   owning finder handles project discovery, while this function keeps editor
- *   priority and workspace fallback construction together.
+ *   The owning finder handles project discovery, while this function keeps
+ *   editor priority and workspace fallback construction together.
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Both active-file and workspace paths use the same usable-file finder;
@@ -308,16 +323,14 @@ export function findProjectConfig(
  *   protocol URI or lowercased by OS name.
  *
  * @evidence contracts/common.md#meaningful-documentation
- *   JSDoc separates active-file module base from project cwd, describes
- *   ordered deduplication and identifies the discovery policy it inherits.
+ *   JSDoc separates active-file module base from project cwd, says who removes
+ *   repetitions and identifies the discovery policy it inherits.
  *   Purpose, conditions and reasons use separate native paragraphs under the
  *   documentation skill; member comments remain beside their fields.
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   W workspace entries plus the optional active file require O(W) local
- *   iteration and candidate/Set storage, with one delegated config walk per
- *   entry. Set membership preserves first-seen base/cwd order without
- *   rescanning the accumulated candidates.
+ *   iteration and candidate storage, with one delegated config walk per entry.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work
  *   This function keeps no result across calls. The extension owns
@@ -331,18 +344,10 @@ export function createResolutionCandidates(
   input: ResolutionCandidateInput,
 ): ResolutionCandidate[] {
   const candidates: ResolutionCandidate[] = [];
-  const seen = new Set<string>();
-  const push = (candidate: ResolutionCandidate) => {
-    const key = `${candidate.resolveFrom}\0${candidate.cwd}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    candidates.push(candidate);
-  };
-
   if (input.activeFile) {
     const resolveFrom = path.dirname(input.activeFile);
     const tsconfig = findProjectConfig(resolveFrom, input.activeWorkspaceRoot);
-    push({
+    candidates.push({
       cwd: tsconfig
         ? path.dirname(tsconfig)
         : (input.activeWorkspaceRoot ?? resolveFrom),
@@ -352,7 +357,7 @@ export function createResolutionCandidates(
   }
   for (const root of input.workspaceRoots ?? []) {
     const tsconfig = findProjectConfig(root, root);
-    push({
+    candidates.push({
       cwd: tsconfig ? path.dirname(tsconfig) : root,
       resolveFrom: root,
       tsconfig,
@@ -955,8 +960,8 @@ export function rootsToStopForTarget(
  * Select existing roots whose filesystem identity is absent from the complete
  * planned-root set.
  *
- * An empty plan selects every existing root for teardown. Identity aliases
- * already present in the plan remain active.
+ * An empty plan selects every existing root. Identity aliases already present
+ * in the plan remain active. The caller decides when each selected root ends.
  *
  * @evidence contracts/common.md#principled-implementation
  *   A set of planned physical keys implements exact plan membership. Existing

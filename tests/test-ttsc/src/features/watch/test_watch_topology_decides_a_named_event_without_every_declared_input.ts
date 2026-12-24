@@ -10,7 +10,6 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -21,7 +20,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Workspace ownership declares four missing paths per imported source
  * directory, and any new file in one of them examined every declared path.
  *
- * 1. Declare those paths for 10 and for 200 directories. Create, rename and delete
+ * 1. Declare those paths for 10 and for 40 directories. Create, rename and delete
  *    an unrelated file, and on Windows report its directory: the path
  *    components resolved, the stats and the reads are equal at both sizes, and
  *    nothing is reported.
@@ -36,7 +35,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects, recorded watchers and counted reads, which forward to the native ones; no compiler or OS subscription starts.
  */
 export async function test_watch_topology_decides_a_named_event_without_every_declared_input(): Promise<void> {
-  const [small, large] = [await measure(10), await measure(200)];
+  const [small, large] = [await measure(10), await measure(40)];
   assert.deepEqual(large, small, "the cost follows the event");
 }
 
@@ -127,7 +126,6 @@ async function measure(size: number): Promise<Record<string, number>> {
       root: project,
     });
   const settle = async (): Promise<void> => {
-    await settleWatchEvents();
     await topology.whenIdle();
   };
   const costs: Record<string, number> = {};

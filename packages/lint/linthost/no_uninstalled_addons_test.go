@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "encoding/json"
   "path/filepath"
   "testing"
 
@@ -15,8 +16,9 @@ import (
 // (samchon/ttsc#1945).
 //
 // 1. Write package.json with one declared Storybook addon dependency, plain and then with a byte order mark.
-// 2. Parse .storybook/main.ts containing one declared addon and one absent addon.
-// 3. Assert only storybook/no-uninstalled-addons reports the missing addon literal, for both manifests.
+// 2. Parse .storybook/main.ts containing one declared addon and one absent addon, and assert only storybook/no-uninstalled-addons reports the missing addon literal, for both manifests.
+// 3. List addons by subpath, object, path and ignored name, and assert only the absent package is reported.
+// 4. Name another manifest by a path relative to the project, which declares the absent addon only.
 //
 // @evidence contracts/testing.md#behavioral-verification Engine.Run resolves the nearest fixture package manifest and reports only missing addon-essentials, keeping manifest-declared addon-links clean.
 // @evidence contracts/testing.md#independent-expectations The authored devDependencies contains addon-links only; addon-essentials is independently absent, which determines the exact annotated rule/severity/line.
@@ -46,6 +48,28 @@ func TestRuleCorpusStorybookNoUninstalledAddons(t *testing.T) {
       // The real sibling package lookup crosses OS path semantics; recording only
       // after the exact finding comparison keeps the platform harness trustworthy.
       recordFindingBehavioralWitnesses(t, findings, behavioralWitnessPlatform)
+
+      // A subpath or a file name still names its package, and a path names none.
+      forms := "export const addons = ['@storybook/addon-links/register', '@storybook/addon-links/preset.js', { name: '@storybook/addon-links' }, './local', '/root/local', 'C:/local', 'skipped', { name: 'absent' }, name];"
+      engine, err := newRuleSnapshotEngine("storybook/no-uninstalled-addons", json.RawMessage(`{"ignore":["skipped"]}`))
+      if err != nil {
+        t.Fatal(err)
+      }
+      findings = engine.Run([]*shimast.SourceFile{parseTSFile(t, filepath.Join(dir, ".storybook", "main.ts"), forms)}, nil)
+      if len(findings) != 1 || forms[findings[0].Pos:findings[0].End] != "'absent'" {
+        t.Fatalf("the forms of an addon give %+v, want only the absent one", findings)
+      }
+
+      writeFile(t, filepath.Join(dir, "config", "package.json"), mark+`{"dependencies":{"@storybook/addon-essentials":"latest"}}`)
+      engine, err = newRuleSnapshotEngine("storybook/no-uninstalled-addons", json.RawMessage(`{"packageJsonLocation":"config/package.json"}`))
+      if err != nil {
+        t.Fatal(err)
+      }
+      engine.SetCurrentDirectory(dir)
+      findings = engine.Run([]*shimast.SourceFile{file}, nil)
+      if len(findings) != 1 || source[findings[0].Pos:findings[0].End] != `"@storybook/addon-links"` {
+        t.Fatalf("a manifest named relative to the project gives %+v, want only the addon it leaves out", findings)
+      }
     })
   }
 }

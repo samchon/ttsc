@@ -6,11 +6,12 @@
 // make without noticing the other.
 //
 // AST-only: walk every class declaration/expression and object literal,
-// group members by (name, static-ness), and for any group that contains
-// both a getter and a setter check that their member indices are
-// adjacent. The second-encountered half is the one reported, because the
-// first half reads correctly until the reader hits the second
-// declaration.
+// group members by (name, static-ness), and for any group of one getter and
+// one setter check that their member indices are adjacent. Computed names that
+// the source does not tell are equal when their tokens are. A repeated getter
+// or setter is a duplicate, not a pair. The second-encountered half is the one
+// reported, because the first half reads correctly until the reader hits the
+// second declaration.
 //
 // The optional order option (`anyOrder` (the default), `getBeforeSet`, or
 // `setBeforeGet`) additionally pins the relative order of an already
@@ -18,7 +19,11 @@
 // https://eslint.org/docs/latest/rules/grouped-accessor-pairs
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "slices"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type groupedAccessorPairs struct{ optionsRule }
 
@@ -38,8 +43,11 @@ func (groupedAccessorPairs) Check(ctx *Context, node *shimast.Node) {
   order := groupedAccessorOrder(ctx)
 
   type slot struct {
-    name   string
-    static bool
+    name string
+    // computed is the first expression with the tokens of an unknown name.
+    computed *shimast.Node
+    private  bool
+    static   bool
   }
   type entry struct {
     index int
@@ -50,6 +58,7 @@ func (groupedAccessorPairs) Check(ctx *Context, node *shimast.Node) {
   // a Go map's iteration order is randomized.
   groups := map[slot]*[]entry{}
   var groupOrder []slot
+  var computedNames []*shimast.Node
   for i, member := range members {
     if member == nil {
       continue
@@ -57,11 +66,28 @@ func (groupedAccessorPairs) Check(ctx *Context, node *shimast.Node) {
     if member.Kind != shimast.KindGetAccessor && member.Kind != shimast.KindSetAccessor {
       continue
     }
-    name := classMemberName(member)
-    if name == "" {
-      continue
+    // `get ["a"]` and `set a` are one property, `#a` and `"#a"` are two.
+    private := member.Name() != nil && member.Name().Kind == shimast.KindPrivateIdentifier
+    name, known := staticPropertyName(member.Name())
+    if private {
+      name, known = shimast.NodeText(member.Name()), true
     }
-    key := slot{name: name, static: hasModifier(member, shimast.KindStaticKeyword)}
+    var computed *shimast.Node
+    if !known {
+      if member.Name() == nil || member.Name().Kind != shimast.KindComputedPropertyName {
+        continue
+      }
+      computed = stripParens(member.Name().Expression())
+      equal := slices.IndexFunc(computedNames, func(other *shimast.Node) bool {
+        return equalTokens(ctx.File, other, computed)
+      })
+      if equal >= 0 {
+        computed = computedNames[equal]
+      } else {
+        computedNames = append(computedNames, computed)
+      }
+    }
+    key := slot{name: name, computed: computed, private: private, static: hasModifier(member, shimast.KindStaticKeyword)}
     if groups[key] == nil {
       groups[key] = &[]entry{}
       groupOrder = append(groupOrder, key)
@@ -70,26 +96,10 @@ func (groupedAccessorPairs) Check(ctx *Context, node *shimast.Node) {
   }
   for _, key := range groupOrder {
     entries := *groups[key]
-    if len(entries) < 2 {
+    if len(entries) != 2 || entries[0].kind == entries[1].kind {
       continue
     }
-    // Find a getter/setter pair within the group.
-    var get, set *entry
-    for i := range entries {
-      e := &entries[i]
-      if e.kind == shimast.KindGetAccessor && get == nil {
-        get = e
-      } else if e.kind == shimast.KindSetAccessor && set == nil {
-        set = e
-      }
-    }
-    if get == nil || set == nil {
-      continue
-    }
-    former, later := get, set
-    if set.index < get.index {
-      former, later = set, get
-    }
+    former, later := entries[0], entries[1]
     // Non-adjacent indices in the members list break the rule.
     if later.index-former.index > 1 {
       // Report on whichever half appears later — the earlier one

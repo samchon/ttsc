@@ -19,13 +19,60 @@ import (
 // residentGraph runs the graph rule the way a resident host does: it keeps a
 // result while the rule accepts the moved sources and the recorded reads stand.
 type residentGraph struct {
-  t        *testing.T
-  root     string
+  t    *testing.T
+  root string
+  // files holds the project in memory; nil leaves it on the disk.
+  files    memoryInputs
   options  json.RawMessage
   sources  map[string]*shimast.SourceFile
   changes  rule.ProjectSourceChanges
   trace    *rule.ProjectInputTrace
   reporter *capturedProjectReporter
+  // bridge answers for Prisma and Swagger. The zero value cannot be asked.
+  bridge evidenceBridgeEdge
+  // host receives the reads below the trace; nil reads the project alone.
+  host rule.ProjectInputReader
+  // unresolved leaves the host without physical paths.
+  unresolved bool
+  // modules maps a specifier to the file the Program resolved it to.
+  modules map[string]string
+}
+
+// newResidentGraph starts a project whose files exist in memory only.
+func newResidentGraph(t *testing.T) *residentGraph {
+  project := newMemoryProject("", nil)
+  return &residentGraph{t: t, root: project.root, files: project.inputs, sources: map[string]*shimast.SourceFile{}}
+}
+
+// stored reads the project itself, below every host; nil means the disk.
+func (g *residentGraph) stored() rule.ProjectInputReader {
+  if g.files == nil {
+    return nil
+  }
+  return g.files
+}
+
+func (g *residentGraph) reader() evidenceInputReader {
+  return evidenceInputReader{host: g.stored()}
+}
+
+func (g *residentGraph) schemaDigest(files []string) string {
+  return prismaContentDigest(g.root, files, newPrismaCapture(g.reader()))
+}
+
+func (g *residentGraph) documentDigest(source string) string {
+  return swaggerContentDigest(g.root, source, g.reader())
+}
+
+// resolved answers ProjectContext.ResolvedModule for the sources.
+func (g *residentGraph) resolved(importer, specifier string) (string, bool) {
+  target, ok := g.modules[specifier]
+  for _, source := range g.sources {
+    if string(source.FileName()) == importer {
+      return filepath.ToSlash(g.path(target)), ok
+    }
+  }
+  return "", false
 }
 
 func (g *residentGraph) path(relative string) string {
@@ -34,6 +81,10 @@ func (g *residentGraph) path(relative string) string {
 
 func (g *residentGraph) write(relative, content string) {
   g.t.Helper()
+  if g.files != nil {
+    g.files.write(g.path(relative), content)
+    return
+  }
   if err := os.MkdirAll(filepath.Dir(g.path(relative)), 0o755); err != nil {
     g.t.Fatal(err)
   }
@@ -43,16 +94,18 @@ func (g *residentGraph) write(relative, content string) {
 }
 
 func (g *residentGraph) remove(relative string) {
-  g.t.Helper()
-  if err := os.Remove(g.path(relative)); err != nil {
-    g.t.Fatal(err)
-  }
+  g.files.remove(g.path(relative))
 }
 
 // source writes a file and puts its new text into the Program.
 func (g *residentGraph) source(relative, content string) {
   g.t.Helper()
   g.write(relative, content)
+  g.overlay(relative, content)
+}
+
+// overlay puts a text into the Program alone, as an editor does before a save.
+func (g *residentGraph) overlay(relative, content string) {
   name := shimtspath.RootedFilePathFromAbsolute(g.path(relative))
   named := rule.ProjectSource{FileName: string(name), PhysicalName: g.path(relative)}
   if g.sources[relative] == nil {
@@ -65,12 +118,16 @@ func (g *residentGraph) source(relative, content string) {
 
 // leave deletes a file and takes it out of the Program.
 func (g *residentGraph) leave(relative string) {
-  g.t.Helper()
+  g.drop(relative)
+  g.remove(relative)
+}
+
+// drop takes a file out of the Program alone.
+func (g *residentGraph) drop(relative string) {
   g.changes.Left = append(g.changes.Left, rule.ProjectSource{
     FileName: string(g.sources[relative].FileName()), PhysicalName: g.path(relative),
   })
   delete(g.sources, relative)
-  g.remove(relative)
 }
 
 func (g *residentGraph) check() (*capturedProjectReporter, *rule.ProjectInputTrace) {
@@ -80,11 +137,18 @@ func (g *residentGraph) check() (*capturedProjectReporter, *rule.ProjectInputTra
     sources = append(sources, g.sources[relative])
     names[string(g.sources[relative].FileName())] = g.path(relative)
   }
-  reporter, trace := &capturedProjectReporter{}, rule.NewProjectInputTrace(nil)
+  host := g.host
+  if host == nil {
+    host = g.stored()
+  }
+  reporter, trace := &capturedProjectReporter{}, rule.NewProjectInputTrace(host)
   context := rule.NewProjectContext(rule.ProjectIdentity{PhysicalProjectRoot: g.root}, sources, nil, rule.SeverityError, g.options, reporter)
   context.Inputs = trace
-  context.PhysicalSource = func(name string) (string, bool) { path, ok := names[name]; return path, ok }
-  graphRule{}.Check(context)
+  context.ResolvedModule = g.resolved
+  if !g.unresolved {
+    context.PhysicalSource = func(name string) (string, bool) { path, ok := names[name]; return path, ok }
+  }
+  graphRule{bridge: g.bridge}.Check(context)
   return reporter, trace
 }
 
@@ -96,7 +160,7 @@ func (g *residentGraph) cycle(step string) (messages string, checks int, evaluat
   standing := false
   if g.reporter != nil {
     next, ok := graphRule{}.ReuseProjectState(g.reporter.state, g.changes)
-    if standing = ok && g.trace.Stands(nil); standing {
+    if standing = ok && g.trace.Stands(g.stored()); standing {
       g.reporter.state = next
     }
   }
@@ -127,15 +191,16 @@ func (g *residentGraph) cycle(step string) (messages string, checks int, evaluat
  * 2. Edit a module nothing selects and a private part of a claimed module.
  * 3. Move each kind of input: the rooted module's text, existence and re-export,
  *    the referenced Program module, the document, and the members of a claim.
+ *    Move modules that only the Program holds, which no read can show.
  * 4. Compare the findings of every step with a Check that finds no cache.
  *
- * @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over temporary files and parsed sources, and every kept result must report what a Check without a cached evaluation reports.
+ * @evidence contracts/testing.md#behavioral-verification graphRule.Check and ReuseProjectState run over files in memory and parsed sources, and every kept result must report what a Check without a cached evaluation reports.
  * @evidence contracts/testing.md#independent-expectations The citations and the files each step changes decide the findings and whether a Check or an evaluation is due.
- * @evidence contracts/testing.md#distinguishing-cases No change, an unselected module, an unselected new module and a private edit separate reuse from a renamed export, a deleted and a restored module, a new candidate beside a re-export, an edited reference, an edited document, and an entered and a left claim file.
- * @evidence contracts/testing.md#execution-ownership TestGraphReusesEvaluationsUntilAnInputMoves is a Go unit entry that calls the rule in process over t.TempDir; its project root keys the shared caches.
+ * @evidence contracts/testing.md#distinguishing-cases No change, an unselected module, an unselected new module and a private edit separate reuse from a renamed export, a deleted and a restored module, a new candidate beside a re-export, an edited reference, an edited document, and an entered and a left claim file. An unsaved module that only a re-export names must be noticed when it enters, changes and leaves, and so must the first module of a reference that matched none.
+ * @evidence contracts/testing.md#execution-ownership TestGraphReusesEvaluationsUntilAnInputMoves is a Go unit entry that calls the rule in process and writes nothing to the disk; its project root keys the shared caches.
  */
 func TestGraphReusesEvaluationsUntilAnInputMoves(t *testing.T) {
-  g := &residentGraph{t: t, root: linkedPopulationWorkspace(t), sources: map[string]*shimast.SourceFile{}}
+  g := newResidentGraph(t)
   g.options = json.RawMessage(`{"claims":[
     {"type":"markdown","files":["review.md"],"symbol":"h2","reference":{"type":"typescript","root":"api","files":["index.ts"],"symbol":"property"}},
     {"type":"typescript","files":["src/**/*.ts"],"symbol":"function","reference":[
@@ -198,4 +263,25 @@ func TestGraphReusesEvaluationsUntilAnInputMoves(t *testing.T) {
   expect("a file that enters a claim", "missing", 1, 1)
   g.leave("src/late.ts")
   expect("a file that leaves a claim", "", 1, 1)
+
+  // The next modules exist in the Program alone, no population selects them,
+  // and no recorded read can show that they moved.
+  g.source("lib/index.ts", "export type { Extra } from '../extra/extra';\n")
+  expect("a re-export of a missing module", "", 1, 1)
+  g.overlay("extra/extra.ts", "export interface Extra {}\n")
+  expect("the missing module entered the Program", "Missing acknowledgement for 'Extra'", 1, 1)
+  g.overlay("extra/extra.ts", "export const extra = 1;\n")
+  expect("an edited module that only a re-export reads", "", 1, 1)
+  g.overlay("extra/extra.ts", "export interface Extra {}\n")
+  expect("that module restored", "Missing acknowledgement for 'Extra'", 1, 1)
+  g.drop("extra/extra.ts")
+  expect("that module left the Program", "", 1, 1)
+
+  // No module is loaded for a reference that matches none, so only its own
+  // population can tell that one entered.
+  g.options = json.RawMessage(`{"claims":[{"type":"typescript","files":["other/*.ts"],"symbol":"property","reference":{"type":"typescript","files":["later/**/*.ts"],"symbol":"type"}}]}`)
+  g.reporter = nil
+  expect("a reference without a module", "matched no typescript files", 1, 1)
+  g.overlay("later/first.ts", "export interface Late {}\n")
+  expect("the first module of a reference", "Missing acknowledgement for 'Late'", 1, 1)
 }

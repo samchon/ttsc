@@ -149,9 +149,9 @@ export async function test_evidence_swagger_loader_preserves_url_scheme_and_loca
     );
     check(() =>
       assert.deepEqual(
-        requests.sort(),
-        Array(3).fill("/OpenAPI.JSON?Revision=1"),
-        "All scheme spellings must reach the same unchanged request target.",
+        requests,
+        ["/OpenAPI.JSON?Revision=1"],
+        "All scheme spellings name one document, which is fetched once with its path and query unchanged.",
       ),
     );
     await inspect(["Contract.JSON", "../Contract.JSON", local], "local");

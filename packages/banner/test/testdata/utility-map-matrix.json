@@ -1,7 +1,7 @@
 {
-  "tsconfig.base.json": "{\"compilerOptions\":{\"target\":\"ES2022\",\"module\":\"commonjs\",\"strict\":true}}\n",
+  "tsconfig.base.json": "{\"compilerOptions\":{\"target\":\"ES2022\",\"module\":\"commonjs\",\"lib\":[\"ES5\"],\"skipLibCheck\":true,\"strict\":true}}\n",
   "shared/main.ts": "export const alpha: number = 1;\nexport const beta: number = 2;\nexport function gamma(x: number): number {\n  return x + alpha + beta;\n}\n",
-  "shared/shebang.ts": "#!/usr/bin/env node\nexport const value = \"cli\";\nconsole.log(value);\n",
+  "shared/shebang.ts": "#!/usr/bin/env node\ndeclare const console: { log(value: string): void };\nexport const value = \"cli\";\nconsole.log(value);\n",
   "external-maps/tsconfig.json": "{\"extends\":\"../tsconfig.base.json\",\"compilerOptions\":{\"declaration\":true,\"declarationMap\":true,\"sourceMap\":true,\"inlineSources\":true,\"outDir\":\"dist\",\"rootDir\":\"../shared\"},\"include\":[\"../shared/main.ts\",\"../shared/shebang.ts\"]}\n",
   "inline-map/tsconfig.json": "{\"extends\":\"../tsconfig.base.json\",\"compilerOptions\":{\"inlineSourceMap\":true,\"outDir\":\"dist\",\"rootDir\":\"../shared\"},\"include\":[\"../shared/main.ts\"]}\n",
   "remove-comments/tsconfig.json": "{\"extends\":\"../tsconfig.base.json\",\"compilerOptions\":{\"removeComments\":true,\"declaration\":true,\"declarationMap\":true,\"sourceMap\":true,\"outDir\":\"dist\",\"rootDir\":\"../shared\"},\"include\":[\"../shared/main.ts\"]}\n",

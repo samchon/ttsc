@@ -1,15 +1,9 @@
-/** Answer one compiler listing for `listCompilerInputsInWorker` and exit. */
+/** Answer one compiler question for `runOnListingThread` and exit. */
 import { parentPort, workerData } from "node:worker_threads";
 
-import { serializeCompilerError } from "../../../internal/serializeCompilerError";
-import { listCompilerInputs } from "./listCompilerInputs";
+import { answerListingQuestion } from "./answerListingQuestion";
 
-try {
-  parentPort!.postMessage({
-    inputs: listCompilerInputs(
-      ...(workerData as Parameters<typeof listCompilerInputs>),
-    ),
-  });
-} catch (error) {
-  parentPort!.postMessage({ error: serializeCompilerError(error) });
-}
+answerListingQuestion(
+  workerData as Parameters<typeof answerListingQuestion>[0],
+  (reply) => parentPort!.postMessage(reply),
+);

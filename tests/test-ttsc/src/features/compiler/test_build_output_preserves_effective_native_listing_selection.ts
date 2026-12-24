@@ -16,15 +16,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * independent selection; observed response projection checks frame consumption
  * without running a compiler. The unit projects observed frames and calls the
  * direct effective reader; it does not exercise the native response-reader
- * branch or certify showConfig omissions. Actual selected-producer response
- * expansion and emission remain E2E-owned.
+ * branch or certify showConfig omissions. The listing of a whole build belongs
+ * to test_one_shot_build_follows_every_answer_of_its_programs.
  *
  * 1. Apply config, ordered CLI and observed response selections.
  * 2. Preserve metadata while hiding internal listing or displaying user listing.
  * 3. Retain failure facts, adjacent output and caller-owned input objects.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls actual BuildExecution.applyEmittedFileListing used by runTsgoBuild, actual effective option reader and actual observed argument inspector; TSFILE display changes while status, diagnostics, stderr and emitted paths remain intact.
- * @evidence contracts/testing.md#independent-expectations Literal config booleans and native last-assignment true/false/null rules define display selection. Literal TSFILE paths define reported metadata and existing listing-line removal trims trailing newlines; when no TSFILE exists, every original byte remains. Status 7 is independent of association success.
+ * @evidence contracts/testing.md#independent-expectations Literal config booleans and native last-assignment true/false/null rules define display selection. Literal TSFILE paths define reported metadata and only the listing lines may leave; every other original byte remains, with or without a TSFILE line. Status 7 is independent of association success.
  * @evidence contracts/testing.md#distinguishing-cases Config absent/false/true, bare and explicit booleans, null, repeated last winners, case/alias spelling, scalar dash operands, observed response true/false/bare/null/absence and cross-frame last winners plus independent empty/LF/CRLF reporting contrasts distinguish effective selection from spelling presence. Input objects and diagnostic identity remain unchanged.
  * @evidence contracts/testing.md#execution-ownership One source unit calls maintained operations directly with real temporary config/response files and literal captured streams; no foreign import binding, compiler process, SDK build or native ownership claim is supplied.
  */
@@ -100,7 +100,8 @@ export function test_build_output_preserves_effective_native_listing_selection()
         assert.equal(reader("listEmittedFiles") === true, expected);
         const diagnostics: [] = [];
         const output = path.join(root, "main.js");
-        const stdout = "ordinary message\nTSFILE: " + output + "\n";
+        const hidden = "ordinary message\r\n\nlast message\n";
+        const stdout = hidden.replace("last", `TSFILE: ${output}\r\nlast`);
         const source = {
           status: 7,
           stdout,
@@ -111,7 +112,7 @@ export function test_build_output_preserves_effective_native_listing_selection()
           source,
           reader("listEmittedFiles") === true,
         );
-        assert.equal(result.stdout, expected ? stdout : "ordinary message");
+        assert.equal(result.stdout, expected ? stdout : hidden);
         assert.deepEqual(result.emittedFiles, [output]);
         assert.equal(result.status, 7);
         assert.equal(result.stderr, "caller failure");

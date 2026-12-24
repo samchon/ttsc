@@ -4,7 +4,6 @@ import (
   "crypto/sha256"
   "encoding/hex"
   "io/fs"
-  "os"
   "path/filepath"
   "slices"
   "testing"
@@ -24,19 +23,17 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Direct graphRule.Check and Hints calls distinguish the first anchor from a post-consumption edit, then the next Check sees the replacement. Exact returned-byte SHA-256 witnesses, read counts, failed Corpus publication, repair and sticky Unavailable assertions exercise the supported reader boundary.
 // @evidence contracts/testing.md#independent-expectations Literal old/new anchors and independently hashed authored byte strings define the snapshot oracle. A failed first consumption cannot become a healthy inventory by a phase retry. Unavailable is one-way withdrawal; the graph cannot restore it merely because parsing succeeded.
 // @evidence contracts/testing.md#distinguishing-cases Successful content changes contrast with deletion before a broader traversal, an injected permission failure repaired after consumption and a successful read that withdraws observation authority. Reusing the same reader across fresh Checks makes accidental cross-Check inventory retention observable.
-// @evidence contracts/testing.md#execution-ownership This native Go unit owns its subtests, reader hooks and temporary files. It calls the real graph and Hints APIs in-process without a built host or consumer installation. The reader seam models explicit failures and records actual OS-returned bytes; native host publication and downstream proof replay remain independently tested by their owners.
+// @evidence contracts/testing.md#execution-ownership This native Go unit owns its subtests, reader hooks and files in memory. It calls the real graph and Hints APIs in-process without a built host or consumer installation. The reader seam models explicit failures and records the returned bytes; native host publication and downstream proof replay remain independently tested by their owners.
 func TestMarkdownCaptureRefreshesAfterConsumption(t *testing.T) {
   options := `{"claims":[{"type":"markdown","files":["doc.md"],"symbol":"h2","reference":{"type":"markdown","files":["doc.md"],"symbol":"h2"}}]}`
   oldContent := "## Original {#original}\n<!-- @evidence doc.md#original Original snapshot. -->\n"
   newContent := "## Changed {#changed}\n<!-- @evidence doc.md#changed Changed snapshot. -->\n"
   t.Run("changed after consumption", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
+    root, reader := newMarkdownCapture(map[string]string{"doc.md": oldContent})
     document := filepath.Join(root, "doc.md")
-    writeMarkdownCaptureFiles(t, root, map[string]string{"doc.md": oldContent})
-    reader := &markdownCaptureReader{}
     reader.afterRead = func(name string) {
       if name == document {
-        writeMarkdownCaptureFiles(t, root, map[string]string{"doc.md": newContent})
+        reader.edit("doc.md", newContent)
         reader.afterRead = nil
       }
     }
@@ -74,10 +71,9 @@ func TestMarkdownCaptureRefreshesAfterConsumption(t *testing.T) {
     }
   })
   t.Run("failed first observation stays failed", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
+    root, reader := newMarkdownCapture(map[string]string{"doc.md": oldContent})
     document := filepath.Join(root, "doc.md")
-    writeMarkdownCaptureFiles(t, root, map[string]string{"doc.md": oldContent})
-    reader := &markdownCaptureReader{failures: map[string]error{document: fs.ErrPermission}}
+    reader.failures = map[string]error{document: fs.ErrPermission}
     reader.afterRead = func(name string) { delete(reader.failures, name); reader.afterRead = nil }
     first := runMarkdownCaptureGraph(t, root, options, reader)
     assertProblemContains(t, first.messages, "could not read Markdown file 'doc.md'")
@@ -94,10 +90,8 @@ func TestMarkdownCaptureRefreshesAfterConsumption(t *testing.T) {
     }
   })
   t.Run("successful bytes cannot restore authority", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
+    root, reader := newMarkdownCapture(map[string]string{"doc.md": oldContent})
     document := filepath.Join(root, "doc.md")
-    writeMarkdownCaptureFiles(t, root, map[string]string{"doc.md": oldContent})
-    reader := &markdownCaptureReader{}
     reader.afterRead = func(string) { reader.Unavailable() }
     reporter := runMarkdownCaptureGraph(t, root, options, reader)
     assertNoProblems(t, reporter.messages)
@@ -106,19 +100,15 @@ func TestMarkdownCaptureRefreshesAfterConsumption(t *testing.T) {
     }
   })
   t.Run("expanded discovery retains a deleted captured claim", func(t *testing.T) {
-    root := linkedPopulationWorkspace(t)
-    document := filepath.Join(root, "docs", "claim.md")
-    writeMarkdownCaptureFiles(t, root, map[string]string{
+    root, reader := newMarkdownCapture(map[string]string{
       "docs/claim.md": "## Claim {#claim}\n<!-- @evidence docs/claim.md#claim Self. -->\n<!-- @evidence docs/other.md#other Adopts the other requirement. -->\n",
       "docs/other.md": "## Other {#other}\n",
     })
+    document := filepath.Join(root, "docs", "claim.md")
     options := `{"claims":[{"type":"markdown","files":["docs/claim.md"],"symbol":"h2","reference":{"type":"markdown","files":["docs/*.md"],"symbol":"h2"}}]}`
-    reader := &markdownCaptureReader{}
     reader.afterRead = func(name string) {
       if name == document {
-        if err := os.Remove(document); err != nil {
-          t.Fatal(err)
-        }
+        reader.remove(document)
         reader.afterRead = nil
       }
     }

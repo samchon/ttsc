@@ -24,7 +24,7 @@ func TestServePrintsOneFileAfterABatch(t *testing.T) {
     t.Helper()
     writeCheckServeFile(t, filepath.Join(root, name), text)
   }
-  write("tsconfig.json", `{"compilerOptions":{"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`)
+  write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"strict":true,"target":"ES2022","module":"esnext","moduleResolution":"bundler"},"include":["src"]}`)
   write("src/a.ts", "export const a = 1;\n")
   write("src/b.ts", "export const b = 1;\n")
   write("src/c.ts", "import { a } from \"./a\";\nexport const c = a;\n")

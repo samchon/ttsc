@@ -77,6 +77,9 @@ type boundaryDependenciesEntity struct {
   Entry   bool
   Private bool
   Unknown bool
+  // File is the path of the importing file, whose Source a selector may give
+  // by any suffix. It is empty for an imported entity.
+  File string
 }
 
 type boundaryDependenciesDescription struct {
@@ -120,7 +123,7 @@ func (boundariesDependencies) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || ctx.File == nil || node == nil {
     return
   }
-  decoded, err := boundaryDependenciesOptionsCache.get(ctx.Options)
+  decoded, err := boundaryDependenciesOptionsCache.getForContext(ctx)
   if err != nil {
     return
   }
@@ -131,7 +134,8 @@ func (boundariesDependencies) Check(ctx *Context, node *shimast.Node) {
   }
 
   for _, dependency := range collectBoundaryPolicyDependenciesCached(ctx, node) {
-    if boundaryDependenciesShadowedRequire(ctx, dependency) {
+    // A `require` of the file's own loads what that function decides.
+    if dependency.nodeKind == "RequireCall" && !namesGlobal(ctx, dependency.node.Parent.Expression()) {
       continue
     }
     description := describeBoundaryDependency(ctx, decoded, source, dependency)
@@ -614,6 +618,7 @@ func describeBoundaryDependency(
   dependency boundaryDependency,
 ) boundaryDependenciesDescription {
   from := boundaryDependenciesEntityFromFile(source, string(ctx.File.FileName()), "local")
+  from.File = string(ctx.File.FileName())
   resolvedPath, resolved := resolveBoundaryDependencyPath(ctx, dependency)
   local := dependency.relative || (resolved && boundaryDependenciesProjectLocalPath(ctx.CurrentDirectory, resolvedPath))
   if local {
@@ -628,7 +633,7 @@ func describeBoundaryDependency(
       From:       from,
       To:         to,
       Dependency: dependency,
-      Internal:   target != nil && source.RootPath != "" && source.RootPath == target.RootPath,
+      Internal:   target != nil && sameBoundaryElement(source, target),
     }
   }
 
@@ -721,27 +726,6 @@ func boundaryDependenciesOrigin(specifier string) string {
   return "external"
 }
 
-func boundaryDependenciesShadowedRequire(ctx *Context, dependency boundaryDependency) bool {
-  if ctx == nil || ctx.Checker == nil || dependency.nodeKind != "RequireCall" || dependency.node == nil || dependency.node.Parent == nil {
-    return false
-  }
-  call := dependency.node.Parent.AsCallExpression()
-  if call == nil || call.Expression == nil {
-    return false
-  }
-  symbol := ctx.Checker.GetSymbolAtLocation(call.Expression)
-  if symbol == nil {
-    return false
-  }
-  for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
-    source := sourceFileForBoundaryDeclaration(declaration)
-    if source != nil && boundaryDependenciesProjectLocalPath(ctx.CurrentDirectory, string(source.FileName())) {
-      return true
-    }
-  }
-  return false
-}
-
 func evaluateBoundaryDependencies(
   options boundaryDependenciesOptions,
   description boundaryDependenciesDescription,
@@ -817,7 +801,7 @@ func boundaryDependenciesEntityMatches(selector boundaryDependenciesEntitySelect
     selector.Sources,
     entity.Source,
     boundaryPackageName(entity.Source),
-  ) {
+  ) && (entity.File == "" || !matchAnyBoundaryPattern(selector.Sources, boundaryPathCandidates(entity.File)...)) {
     return false
   }
   if len(selector.Paths) > 0 && !matchAnyBoundaryPattern(

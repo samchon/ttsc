@@ -20,7 +20,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects a live function but an absent Markdown file; matched-no-files must be present and per-host exactly-one cardinality must be absent.
  * @evidence contracts/testing.md#independent-expectations An empty reference owns its population diagnostic rather than asking each host to cite nonexistent units.
  * @evidence contracts/testing.md#distinguishing-cases An unmatched glob differs from a successfully loaded headingless document; this entry does not compare their complete messages directly.
- * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolAnswersAnUnmatchedGlobTheSameWay is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolAnswersAnUnmatchedGlobTheSameWay is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestSingleEvidencePerSymbolAnswersAnUnmatchedGlobTheSameWay(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

@@ -15,11 +15,13 @@ import (
 //
 //  1. Decode empty, valid non-empty, and malformed JSON payloads concurrently.
 //  2. Assert empty payloads parse once and distinct payloads isolate results.
-//  3. Exceed the cache limit and verify retained entries stay bounded and valid.
+//  3. Ask three times through one Context while the shared entries are emptied, and
+//     once through a second cache, and require one lookup and separate values.
+//  4. Exceed the cache limit and verify retained entries stay bounded and valid.
 //
 // @evidence contracts/testing.md#behavioral-verification Exercises ruleOptionsCache.get, getForContext and boundedMap.getOrCompute directly across concurrent callers and overflow transitions.
 // @evidence contracts/testing.md#independent-expectations JSON parsing semantics and bounded cardinality (<= limit) independently define the decoded value, error preservation and maximum retained entry count.
-// @evidence contracts/testing.md#distinguishing-cases Covers empty default fast path, valid non-empty hit/miss, malformed error retention, concurrent reads/writes and overflow eviction.
+// @evidence contracts/testing.md#distinguishing-cases Covers empty default fast path, valid non-empty hit/miss, malformed error retention, repeated requests of one Context, two caches over one Context, concurrent reads/writes and overflow eviction.
 // @evidence contracts/testing.md#execution-ownership Pure in-process Go unit test exercising the cache primitives directly without filesystem, compiler or host setup.
 func TestOptionsCacheReusesAndBoundsEntries(t *testing.T) {
   var emptyParses atomic.Int64
@@ -76,6 +78,23 @@ func TestOptionsCacheReusesAndBoundsEntries(t *testing.T) {
   }
   if got := payloadParses.Load(); got != beforeWarm {
     t.Fatalf("warm lookups re-parsed options: before=%d after=%d", beforeWarm, got)
+  }
+
+  // A rule asks at every node. Emptying the shared entries shows whether a later
+  // request of the same Context went back to them.
+  bound := &Context{Options: json.RawMessage(`{"value":7}`)}
+  other := newRuleOptionsCache(func(json.RawMessage) (int, error) { return 9, nil })
+  for range 3 {
+    if v, err := cache.getForContext(bound); err != nil || v != 7 {
+      t.Fatalf("bound get: got (%d, %v), want (7, nil)", v, err)
+    }
+    clear(cache.entries)
+  }
+  if got := payloadParses.Load(); got != beforeWarm {
+    t.Fatalf("one Context decoded its options again: before=%d after=%d", beforeWarm, got)
+  }
+  if v, err := other.getForContext(bound); err != nil || v != 9 {
+    t.Fatalf("a second cache read the first one's value: got (%d, %v), want (9, nil)", v, err)
   }
 
   for i := range 10 {

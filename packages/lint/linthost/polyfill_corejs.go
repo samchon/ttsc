@@ -432,37 +432,35 @@ func polyfillCompatList(targets []polyfillTargetEntry) ([]string, error) {
   return list, nil
 }
 
-// polyfillUnavailableFeatureSet resolves and caches the unavailable-feature
-// set for one targets value, mirroring the upstream rule's module-level
-// `unavailableFeatureSetByTargets` cache (failed resolutions cache too). The
-// key derives from the resolved targets content, so editing a Browserslist
-// config or package.json always produces a fresh entry.
-func polyfillUnavailableFeatureSet(cacheKey string, targets interface{}, cwd string, now func() time.Time) map[string]struct{} {
-  polyfillUnavailableCacheMutex.Lock()
-  cached, hit := polyfillUnavailableCache[cacheKey]
-  polyfillUnavailableCacheMutex.Unlock()
-  if hit {
-    return cached
+// polyfillUnavailableFeatureSet returns the unavailable-feature set of one
+// targets value, or nil when the targets do not resolve.
+//
+// A `browsers` query can read the statistics beside cwd and the clock, so the
+// value alone does not name its set. The versions it resolves to do, and
+// comparing them with every module is the part worth keeping.
+func polyfillUnavailableFeatureSet(targets interface{}, cwd string, now func() time.Time) map[string]struct{} {
+  entries, err := polyfillParseTargets(targets, cwd, now)
+  if err != nil {
+    return nil
   }
-  var set map[string]struct{}
-  if entries, err := polyfillParseTargets(targets, cwd, now); err == nil {
-    if list, listErr := polyfillCompatList(entries); listErr == nil {
-      set = make(map[string]struct{}, len(list))
-      for _, module := range list {
-        set[module] = struct{}{}
-      }
+  var key strings.Builder
+  for _, entry := range entries {
+    key.WriteString(entry.engine + " " + entry.version + "\x00")
+  }
+  return polyfillUnavailableSets.getOrCompute(key.String(), func() map[string]struct{} {
+    list, err := polyfillCompatList(entries)
+    if err != nil {
+      return nil
     }
-  }
-  polyfillUnavailableCacheMutex.Lock()
-  polyfillUnavailableCache[cacheKey] = set
-  polyfillUnavailableCacheMutex.Unlock()
-  return set
+    set := make(map[string]struct{}, len(list))
+    for _, module := range list {
+      set[module] = struct{}{}
+    }
+    return set
+  })
 }
 
-var (
-  polyfillUnavailableCacheMutex sync.Mutex
-  polyfillUnavailableCache      = map[string]map[string]struct{}{}
-)
+var polyfillUnavailableSets = newBoundedMap[string, map[string]struct{}](defaultRuleOptionsCacheLimit)
 
 // --- polyfill pattern / token tables ----------------------------------------------
 

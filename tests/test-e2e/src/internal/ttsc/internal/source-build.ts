@@ -102,19 +102,21 @@ function createFakeGoBinary(
       "  console.log(JSON.stringify(parseGoMod(goMod)));",
       "  process.exit(0);",
       "}",
-      // `go mod edit -replace=old=new`, as Go applies it: the directive for the
-      // replaced module is dropped and the new one added.
-      'if (args[0] === "mod" && args[1] === "edit" && args[2]?.startsWith("-replace=")) {',
-      '  const spec = args[2].slice("-replace=".length);',
-      '  const split = spec.indexOf("=");',
-      "  const old = spec.slice(0, split);",
-      '  const module = old.split("@")[0];',
+      // `go mod edit -replace=old=new ...`, as Go applies each flag in order: the
+      // directive for the replaced module is dropped and the new one added.
+      'if (args[0] === "mod" && args[1] === "edit" && args.length > 2 && args.slice(2).every((flag) => flag.startsWith("-replace="))) {',
       '  const file = path.join(process.cwd(), "go.mod");',
-      '  const kept = fs.readFileSync(file, "utf8").split("\\n").filter((line) => {',
-      "    const trimmed = line.trim();",
-      '    return !(trimmed.startsWith("replace " + module + " ") || trimmed.startsWith("replace " + module + "@") || trimmed.startsWith(module + " ") || trimmed.startsWith(module + "@"));',
-      "  });",
-      '  fs.writeFileSync(file, kept.join("\\n") + "\\nreplace " + old + " => " + spec.slice(split + 1) + "\\n");',
+      "  for (const flag of args.slice(2)) {",
+      '    const spec = flag.slice("-replace=".length);',
+      '    const split = spec.indexOf("=");',
+      "    const old = spec.slice(0, split);",
+      '    const module = old.split("@")[0];',
+      '    const kept = fs.readFileSync(file, "utf8").split("\\n").filter((line) => {',
+      "      const trimmed = line.trim();",
+      '      return !(trimmed.startsWith("replace " + module + " ") || trimmed.startsWith("replace " + module + "@") || trimmed.startsWith(module + " ") || trimmed.startsWith(module + "@"));',
+      "    });",
+      '    fs.writeFileSync(file, kept.join("\\n") + "\\nreplace " + old + " => " + spec.slice(split + 1) + "\\n");',
+      "  }",
       "  process.exit(0);",
       "}",
       // `go work use` sets the scratch workspace's `go` directive; a fake
@@ -272,8 +274,10 @@ function fakeGoScript(root: string): string {
 }
 
 /**
- * Give a scripted Go lock fixture a stable local SDK and version observation.
- * The caller shares the returned environment across key and build actors.
+ * Give a scripted Go fixture a stable local SDK and version observation. The
+ * caller shares the returned environment across key and build actors. Without
+ * it the scripted tool reports no `GOROOT`, and the loader then runs `go env`
+ * and `go mod edit` again for every module file it reads.
  */
 function fakeLocalGoEnvironment(root: string): Record<string, string> {
   const sdk = path.join(root, "fake-go-sdk");

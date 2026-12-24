@@ -6,22 +6,22 @@ import (
 )
 
 // TestSecurityNameBasedNodeApiFindingsStayUntagged verifies the security rules
-// whose syntactic matches admit user-defined objects do not stamp every
-// finding with a Node deprecation tag.
+// that report a global by its name do not stamp the finding with a Node
+// deprecation tag.
 //
-// `detect-new-buffer` and `detect-pseudoRandomBytes` perform syntactic,
-// name-based detection. A local constructor named `Buffer` or object
-// named `crypto` is therefore still reported, but it is not necessarily Node's
-// DEP0005 / DEP0115 API. The rule-level tag grain cannot distinguish those
-// findings, so leaving the rules untagged is the sound classification.
+// `detect-new-buffer` and `detect-pseudoRandomBytes` report a `Buffer` or a
+// `crypto` that the file does not declare. Another script or a runtime other
+// than Node can define that global, so it is not necessarily the DEP0005 /
+// DEP0115 API. The rule-level tag grain cannot distinguish those findings, so
+// leaving the rules untagged is the sound classification.
 //
-//  1. Report user-defined `Buffer` and `crypto` shapes and assert no tags.
+//  1. Report an undeclared `Buffer` and `crypto` and assert no tags.
 //  2. Assert each range remains the exact construct the diagnostic names.
 //  3. Keep `detect-buffer-noassert` untagged over its existing whole-call range.
 //
-// @evidence contracts/testing.md#behavioral-verification Security findings on local Buffer and crypto lookalikes have no Node deprecation tags, and their spans cover exactly the named construction/property; the noAssert call also has no tags and a whole-call span.
+// @evidence contracts/testing.md#behavioral-verification Security findings on an undeclared Buffer and crypto have no Node deprecation tags, and their spans cover exactly the named construction/property; the noAssert call also has no tags and a whole-call span.
 // @evidence contracts/testing.md#independent-expectations DEP0005 and DEP0115 classify actual Node APIs, not merely the same lexical names. Expected spans come from authored marker strings and literal source offsets, not findings.
-// @evidence contracts/testing.md#distinguishing-cases Local constructor and object lookalikes distinguish name detection from proven Node identity; the Buffer noAssert call pins the separate whole-call range and empty-tag classification.
+// @evidence contracts/testing.md#distinguishing-cases Undeclared names distinguish detection by name from proven Node identity; the Buffer noAssert call pins the separate whole-call range and empty-tag classification.
 // @evidence contracts/testing.md#execution-ownership runRuleFindingsSnapshot executes each local Buffer/crypto fixture and the separate noAssert fixture through the engine, loading a Program/checker if the rule requests one. This Test owns all tag and literal-marker range checks in the Go process.
 func TestSecurityNameBasedNodeApiFindingsStayUntagged(t *testing.T) {
   cases := []struct {
@@ -31,12 +31,12 @@ func TestSecurityNameBasedNodeApiFindingsStayUntagged(t *testing.T) {
   }{
     {
       rule:   "security/detect-new-buffer",
-      source: "class Buffer { constructor(value: unknown) {} }\nconst buffer = new Buffer(input);\nconsole.log(buffer);\n",
+      source: "const buffer = new Buffer(input);\nconsole.log(buffer);\n",
       marker: "new Buffer(input)",
     },
     {
       rule:   "security/detect-pseudoRandomBytes",
-      source: "const crypto = { pseudoRandomBytes: (size: number) => size };\nconst bytes = crypto.pseudoRandomBytes(16);\nconsole.log(bytes);\n",
+      source: "const bytes = crypto.pseudoRandomBytes(16);\nconsole.log(bytes);\n",
       marker: "crypto.pseudoRandomBytes",
     },
   }

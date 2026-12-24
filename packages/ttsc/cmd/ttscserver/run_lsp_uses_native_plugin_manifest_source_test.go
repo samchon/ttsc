@@ -17,22 +17,23 @@ import (
 //
 // These fixtures contain no plugin entries. They observe the captured source
 // class, parent environment and file presence, not plugin entry transfer,
-// sidecar inheritance, maximum-byte limits, or a second editor launch.
+// sidecar inheritance or a second editor launch.
 //
 //  1. Set the legacy TTSC_LSP_PLUGINS_JSON fallback to a valid manifest.
-//  2. Substitute runLSPServer and capture its LSPServerOptions.
-//  3. Run `ttscserver --stdio` and assert the native source is selected, and
+//     Substitute runLSPServer and capture its LSPServerOptions.
+//     Run `ttscserver --stdio` and assert the native source is selected, and
 //     that the legacy payload is cleared from this process environment.
-//  4. Put a valid manifest in TTSC_LSP_PLUGINS_FILE while making the legacy
+//  2. Put a valid manifest in TTSC_LSP_PLUGINS_FILE while making the legacy
 //     environment payload invalid, and prove file precedence, environment
 //     clearing, and continued file presence after this one invocation.
-//  5. Pass a manifest through --lsp-plugins-file while both environment forms
+//  3. Pass a manifest through --lsp-plugins-file while both environment forms
 //     are invalid, and prove the flag transport takes precedence and is
 //     consumed, because the launcher created that file for this process alone.
-//  6. Point the flag at a missing manifest and prove the command fails instead
+//  4. Point the flag at a missing manifest and prove the command fails instead
 //     of silently serving a project without its declared plugins.
+//     Give a malformed manifest and require a refusal before any host starts.
 //
-// @evidence contracts/testing.md#behavioral-verification The authored empty manifests yield a captured NativePluginSource and cleared parent manifest variables. The environment file wins over invalid JSON and remains present; the flag file wins over both invalid environment forms and is removed; a missing flag file gives a nonzero result naming the flag. Actual plugin entries, sidecars, size limits, file readability, and repeat launches are not asserted.
+// @evidence contracts/testing.md#behavioral-verification The authored empty manifests yield a captured NativePluginSource and cleared parent manifest variables. The environment file wins over invalid JSON and remains present; the flag file wins over both invalid environment forms and is removed; a missing flag file gives a nonzero result naming the flag. TestLSPPluginManifestIsReadUpToItsLimit owns the size limit. Actual plugin entries, sidecars, file readability, and repeat launches are not asserted.
 // @evidence contracts/testing.md#independent-expectations The expected source selection, environment state and file transport are checked against literal manifests and variables the test sets.
 // @evidence contracts/testing.md#distinguishing-cases Legacy JSON, environment file and flag file use authored empty manifests; invalid competing transports distinguish precedence, and a missing flag target distinguishes admission failure. Environment-file retention contrasts with flag-file consumption.
 // @evidence contracts/testing.md#execution-ownership This Go unit replaces the owning runLSPServer seam and captures package-owned writers. It directly creates/inspects private manifest files and restores authored environment transports through t.Setenv. Empty plugin lists select no native query, and the host seam starts no process; foreign methods and process streams are unchanged.
@@ -124,5 +125,11 @@ func TestRunLSPUsesNativePluginManifestSource(t *testing.T) {
   }
   if !strings.Contains(stderrText, "--lsp-plugins-file") {
     t.Fatalf("expected the failing transport to be named, got %q", stderrText)
+  }
+
+  t.Setenv("TTSC_LSP_PLUGINS_JSON", "{invalid")
+  captured = lspserver.LSPServerOptions{}
+  if code, stderrText := invoke(); code != 2 || stderrText == "" || captured.Source != nil {
+    t.Fatalf("a malformed manifest started a host without its plugins: %d %q", code, stderrText)
   }
 }

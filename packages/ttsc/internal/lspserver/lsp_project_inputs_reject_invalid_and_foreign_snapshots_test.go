@@ -2,6 +2,7 @@ package lspserver
 
 import (
   "path/filepath"
+  "strings"
   "testing"
 )
 
@@ -19,7 +20,7 @@ import (
 //     retaining fixed drive and UNC paths.
 //  4. Reject incomplete and malformed launcher-owned reload fingerprints.
 //
-// @evidence contracts/testing.md#behavioral-verification A selected-root snapshot retains one entry in each of four lists; supplied valid reload digests are accepted and preserved, while six invalid snapshots and three malformed fingerprint cases return errors. Separate explicit-Windows predicate calls distinguish twelve path-syntax rows, and one explicit-Linux absolute input is accepted. No actual watcher or cross-platform filesystem is exercised.
+// @evidence contracts/testing.md#behavioral-verification A selected-root snapshot retains one entry in each of four lists; supplied valid reload digests are accepted and preserved, while invalid snapshots and missing or malformed fingerprints return errors. Separate explicit-Windows predicate calls distinguish twelve path-syntax rows, and one explicit-Linux absolute input is accepted. No actual watcher or cross-platform filesystem is exercised.
 // @evidence contracts/testing.md#independent-expectations Counts, a literal 64-hex digest and boolean syntax outcomes are authored independently. Rejection assertions require an error without asserting its message; accepted list cardinalities do not certify every normalized path value or capture provenance of a supplied digest.
 // @evidence contracts/testing.md#distinguishing-cases Valid and each invalid category are separate rows.
 // @evidence contracts/testing.md#execution-ownership The discoverable Go unit directly calls normalizeLSPProjectInputSnapshot and isAbsoluteLocalLSPProjectInputPath. An owned temporary root permits real native ancestor/path and missing-reload observations; explicit windows/linux strings select predicate syntax only. It starts no child or product host, installs no consumer and substitutes no operation.
@@ -93,6 +94,22 @@ func TestLSPProjectInputsRejectInvalidAndForeignSnapshots(t *testing.T) {
       ReloadFiles:       valid.ReloadFiles,
       ReloadFileDigests: map[string]string{},
     },
+  }
+  for _, digest := range []string{
+    "",
+    suppliedDigest[1:],
+    suppliedDigest + "a",
+    strings.ToUpper(suppliedDigest),
+    "g" + suppliedDigest[1:],
+    "/" + suppliedDigest[1:],
+    ":" + suppliedDigest[1:],
+    "`" + suppliedDigest[1:],
+  } {
+    malformedFingerprintCases = append(malformedFingerprintCases, LSPProjectInputSnapshot{
+      Root:              root,
+      ReloadFiles:       valid.ReloadFiles,
+      ReloadFileDigests: map[string]string{valid.ReloadFiles[0]: digest},
+    })
   }
   for _, snapshot := range malformedFingerprintCases {
     if _, err := normalizeLSPProjectInputSnapshot(snapshot, root); err == nil {

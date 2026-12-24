@@ -2,49 +2,27 @@ package evidence
 
 import (
   "bytes"
-  "context"
-  "encoding/json"
   "errors"
   "net/url"
   "os"
-  "os/exec"
   "regexp"
   "sort"
   "strings"
+  "sync"
   "time"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-const swaggerBridgeTimeout = 60 * time.Second
-const swaggerBridgeOutputLimit = 64 * 1024 * 1024
-const swaggerBridgeErrorLimit = 64 * 1024
-
-const swaggerBridgeScript = `
-const path = require("node:path");
-const { createRequire } = require("node:module");
-
-const root = process.argv[1];
-const projectRequire = createRequire(path.join(root, "package.json"));
-const manifest = projectRequire.resolve("@ttsc/evidence/package.json");
-const pluginRequire = createRequire(manifest);
-const normalizer = pluginRequire(
-  path.join(path.dirname(manifest), "lib", "internal", "loadSwaggerOperations.js"),
-);
-
-let input = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => { input += chunk; });
-process.stdin.on("end", async () => {
-  try {
-    const result = await normalizer.loadSwaggerOperations(JSON.parse(input));
-    process.stdout.write(JSON.stringify(result));
-  } catch (error) {
-    process.stderr.write(error instanceof Error ? error.message : String(error));
-    process.exitCode = 1;
-  }
-});
-`
+// swaggerBridge reads and normalizes Swagger and OpenAPI documents.
+var swaggerBridge = evidenceBridge{
+  kind:        "swagger",
+  label:       "Swagger normalizer",
+  loader:      "loadSwaggerOperations",
+  timeout:     60 * time.Second,
+  outputLimit: 64 * 1024 * 1024,
+  errorLimit:  64 * 1024,
+}
 
 type swaggerNormalizationRequest struct {
   Root    string   `json:"root"`
@@ -54,6 +32,7 @@ type swaggerNormalizationRequest struct {
 type swaggerNormalizationResult struct {
   Documents []swaggerDocumentInventory `json:"documents"`
   Problems  []swaggerDocumentProblem   `json:"problems"`
+  Observed  bridgeObservation          `json:"observed"`
 }
 
 // swaggerDocumentInventory is one normalized document.
@@ -72,15 +51,28 @@ type swaggerDocumentInventory struct {
   Source     string             `json:"source"`
   Operations []swaggerOperation `json:"operations"`
   Digest     string             `json:"digest"`
+  References []swaggerReference `json:"references"`
+}
+
+// swaggerReference is another document an answer was read from, because a path
+// item refers to it.
+//
+// Location is an absolute native path or a URL. Digest is the SHA-256 of the
+// bytes the normalizer read there, and empty for a URL and for a file that
+// could not be read.
+type swaggerReference struct {
+  Location string `json:"location"`
+  Digest   string `json:"digest"`
 }
 
 // swaggerDocumentProblem is one source the normalizer refused. Digest carries
 // the same meaning as on an inventory, so a document that cannot be normalized
 // is remembered as a failure rather than re-normalized on every later cycle.
 type swaggerDocumentProblem struct {
-  Source  string `json:"source"`
-  Message string `json:"message"`
-  Digest  string `json:"digest"`
+  Source     string             `json:"source"`
+  Message    string             `json:"message"`
+  Digest     string             `json:"digest"`
+  References []swaggerReference `json:"references"`
 }
 
 type swaggerOperation struct {
@@ -117,7 +109,17 @@ func loadSwaggerInventories(
   // this every cycle, so an unchanged document is re-normalized on every
   // TypeScript keystroke that triggers a rebuild.
   config.inputs.Unavailable()
-  digests := swaggerContentDigests(root, sources, config.inputs)
+  digests := map[string]string{}
+  refusals := map[string]string{}
+  for _, source := range sources {
+    digest, refusal := readSwaggerSource(root, source, config.inputs)
+    if digest != "" {
+      digests[source] = digest
+    }
+    if refusal != "" {
+      refusals[source] = refusal
+    }
+  }
   trace := newEvidenceBridgeTrace("swagger")
   if trace != nil {
     trace.nativeLookup = true
@@ -128,13 +130,29 @@ func loadSwaggerInventories(
   }
   pending := []string{}
   problems := graphDiagnostics{}
-  severity := artifactSeverity(config, artifactSwagger)
+  // Opened by the first document that memory does not hold.
+  kept := sync.OnceValue(func() *bridgeAnswers {
+    return openBridgeAnswers(config.bridge, swaggerBridge, root)
+  })
   for _, source := range sources {
     // A remote answer expires with time, which no read shows.
     if isRemoteSwaggerSource(source) {
       config.inputs.unrepeatable()
     }
-    outcome, hit := lookupSwaggerDocument(source, digests[source])
+    if refusal, refused := refusals[source]; refused {
+      problems = problems.add(
+        swaggerSeverity(config, source),
+        swaggerUnitsFromOutcome(source, inventories[source], swaggerDocumentOutcome{
+          Rejected: true,
+          Problem:  refusal,
+        })...,
+      )
+      continue
+    }
+    outcome, hit := lookupSwaggerDocument(root, source, digests[source], config.inputs)
+    if !hit && digests[source] != "" && recallSwaggerDocument(kept(), root, source, digests[source]) {
+      outcome, hit = lookupSwaggerDocument(root, source, digests[source], config.inputs)
+    }
     if !hit {
       if trace != nil {
         _, present := digests[source]
@@ -163,7 +181,7 @@ func loadSwaggerInventories(
   // loader that failed is asked again.
   config.inputs.unrepeatable()
 
-  result, err := normalizeSwaggerSources(root, pending, trace)
+  result, err := normalizeSwaggerSources(config.bridge, root, pending, trace)
   if err != nil {
     reason := causeText(err)
     for _, source := range pending {
@@ -183,7 +201,26 @@ func loadSwaggerInventories(
     }
     return inventories, problems.add(pendingSeverity, message)
   }
+  kept().keep(result.Observed, lastingSwaggerOutcomes(root, result))
+  return inventories, append(problems, settleSwaggerAnswer(root, config, inventories, pending, result)...)
+}
 
+// settleSwaggerAnswer files one normalizer answer under the sources that were
+// asked for, and remembers each settled one under the digest it came with.
+//
+// The answer comes from another process, so it can name a source nobody asked
+// for, name one twice or leave one out. Each of these is a contract drift that
+// names the installation, because a source without an answer must never read
+// like a document without operations.
+func settleSwaggerAnswer(
+  root string,
+  config graphConfig,
+  inventories map[string]*artifactInventory,
+  pending []string,
+  result swaggerNormalizationResult,
+) graphDiagnostics {
+  problems := graphDiagnostics{}
+  severity := artifactSeverity(config, artifactSwagger)
   seen := map[string]bool{}
   for _, document := range result.Documents {
     inventory := inventories[document.Source]
@@ -202,12 +239,15 @@ func loadSwaggerInventories(
       continue
     }
     seen[document.Source] = true
-    outcome := swaggerDocumentOutcome{Operations: document.Operations}
+    outcome := swaggerDocumentOutcome{
+      Operations: document.Operations,
+      References: document.References,
+    }
     problems = problems.add(
       swaggerSeverity(config, document.Source),
       swaggerUnitsFromOutcome(document.Source, inventory, outcome)...,
     )
-    rememberSwaggerDocument(document.Source, document.Digest, outcome)
+    rememberSwaggerDocument(root, document.Source, document.Digest, outcome)
   }
   for _, problem := range result.Problems {
     inventory := inventories[problem.Source]
@@ -220,14 +260,15 @@ func loadSwaggerInventories(
     }
     seen[problem.Source] = true
     outcome := swaggerDocumentOutcome{
-      Rejected: true,
-      Problem:  problem.Message,
+      Rejected:   true,
+      Problem:    problem.Message,
+      References: problem.References,
     }
     problems = problems.add(
       swaggerSeverity(config, problem.Source),
       swaggerUnitsFromOutcome(problem.Source, inventory, outcome)...,
     )
-    rememberSwaggerDocument(problem.Source, problem.Digest, outcome)
+    rememberSwaggerDocument(root, problem.Source, problem.Digest, outcome)
   }
   for _, source := range pending {
     if seen[source] {
@@ -241,7 +282,7 @@ func loadSwaggerInventories(
     )
     problems = problems.add(swaggerSeverity(config, source), message)
   }
-  return inventories, problems
+  return problems
 }
 
 func configuredSwaggerSources(config graphConfig) []string {
@@ -263,88 +304,33 @@ func configuredSwaggerSources(config graphConfig) []string {
   return sources
 }
 
-// normalizeSwaggerSources retains the real Node request/Run/unmarshal boundary.
-// Optional private trace context pairs the caller's existing local digest map;
-// direct calls remain unpaired and do not invent native lookup values. Actual
-// pending source order, wire bytes, returned outcomes and cache keys are kept.
+// normalizeSwaggerSources asks the Swagger bridge for the operations of every
+// given source in one request.
 func normalizeSwaggerSources(
+  edge evidenceBridgeEdge,
   root string,
   sources []string,
-  traces ...*evidenceBridgeTrace,
+  trace *evidenceBridgeTrace,
 ) (swaggerNormalizationResult, error) {
-  var trace *evidenceBridgeTrace
-  if len(traces) != 0 {
-    trace = traces[0]
-  } else {
-    trace = newEvidenceBridgeTrace("swagger")
-  }
-  request, err := json.Marshal(swaggerNormalizationRequest{
-    Root:    root,
-    Sources: sources,
-  })
-  if err != nil {
-    trace.preparationFailure(err)
-    return swaggerNormalizationResult{}, err
-  }
-  if trace != nil {
-    trace.record("bridge-request", os.Getpid(), map[string]any{
-      "bridge": "swagger", "root": root, "sources": sources, "nativeLookup": trace.nativeLookup,
-    })
-  }
-  node := os.Getenv("TTSC_NODE_BINARY")
-  if node == "" {
-    node, err = exec.LookPath("node")
-    if err != nil {
-      failure := errors.New("Node.js executable was not found")
-      trace.preparationFailure(failure)
-      return swaggerNormalizationResult{}, failure
-    }
-  }
-  ctx, cancel := context.WithTimeout(context.Background(), swaggerBridgeTimeout)
-  defer cancel()
-  command := exec.CommandContext(ctx, node, "-e", swaggerBridgeScript, root)
-  command.Dir = root
-  command.Stdin = bytes.NewReader(request)
-  stdout := &limitedBuffer{Limit: swaggerBridgeOutputLimit}
-  stderr := &limitedBuffer{Limit: swaggerBridgeErrorLimit}
-  command.Stdout = stdout
-  command.Stderr = stderr
-  start := trace.attempt(command)
-  runErr := command.Run()
-  deadlineExceeded := false
-  if runErr != nil {
-    deadlineExceeded = ctx.Err() == context.DeadlineExceeded
-  }
-  end := time.Time{}
-  if trace != nil {
-    end = time.Now().UTC()
-  }
-  if runErr != nil {
-    trace.result(command, stdout, stderr, start, end, runErr, "not-attempted", nil, nil, nil)
-    if deadlineExceeded {
-      return swaggerNormalizationResult{}, errors.New("Swagger normalizer exceeded its 60 second timeout")
-    }
-    detail := strings.TrimSpace(stderr.String())
-    if detail == "" {
-      detail = runErr.Error()
-    }
-    return swaggerNormalizationResult{}, errors.New(detail)
-  }
   var result swaggerNormalizationResult
-  if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
-    trace.result(command, stdout, stderr, start, end, nil, "failed", err, nil, nil)
-    return swaggerNormalizationResult{}, errors.New("Swagger normalizer returned invalid JSON: " + err.Error())
-  }
-  if trace != nil {
-    documents := make([]string, 0, len(result.Documents))
-    problems := make([]string, 0, len(result.Problems))
-    for _, document := range result.Documents {
-      documents = append(documents, document.Source)
-    }
-    for _, problem := range result.Problems {
-      problems = append(problems, problem.Source)
-    }
-    trace.result(command, stdout, stderr, start, end, nil, "succeeded", nil, documents, problems)
+  err := swaggerBridge.ask(
+    edge, root,
+    swaggerNormalizationRequest{Root: root, Sources: sources},
+    &result, trace,
+    map[string]any{"sources": sources},
+    func() (documents []string, problems []string) {
+      documents, problems = []string{}, []string{}
+      for _, document := range result.Documents {
+        documents = append(documents, document.Source)
+      }
+      for _, problem := range result.Problems {
+        problems = append(problems, problem.Source)
+      }
+      return documents, problems
+    },
+  )
+  if err != nil {
+    return swaggerNormalizationResult{}, err
   }
   return result, nil
 }
@@ -440,8 +426,14 @@ func redactSwaggerError(source string, message string) string {
   return swaggerErrorURL.ReplaceAllStringFunc(message, displaySwaggerSource)
 }
 
+// errOutputLimit ends the copy of a stream that outgrew its limitedBuffer.
+var errOutputLimit = errors.New("process output exceeded its limit")
+
+// limitedBuffer keeps the first Limit bytes of a stream and refuses the rest.
 type limitedBuffer struct {
-  bytes.Buffer
+  // kept is no embedded field: its ReadFrom and WriteString, which io.Copy and
+  // io.WriteString prefer, would let every byte past the limit.
+  kept  bytes.Buffer
   Limit int
   // Exceeded observes the existing failure boundary without changing its bytes
   // or return error. A captured prefix cannot be a complete wire observation.
@@ -449,13 +441,17 @@ type limitedBuffer struct {
 }
 
 func (buffer *limitedBuffer) Write(content []byte) (int, error) {
-  if buffer.Len()+len(content) > buffer.Limit {
+  if buffer.kept.Len()+len(content) > buffer.Limit {
     buffer.Exceeded = true
-    remaining := buffer.Limit - buffer.Len()
+    remaining := buffer.Limit - buffer.kept.Len()
     if remaining > 0 {
-      _, _ = buffer.Buffer.Write(content[:remaining])
+      _, _ = buffer.kept.Write(content[:remaining])
     }
-    return len(content), errors.New("process output exceeded its limit")
+    return len(content), errOutputLimit
   }
-  return buffer.Buffer.Write(content)
+  return buffer.kept.Write(content)
 }
+
+func (buffer *limitedBuffer) Bytes() []byte { return buffer.kept.Bytes() }
+
+func (buffer *limitedBuffer) String() string { return buffer.kept.String() }

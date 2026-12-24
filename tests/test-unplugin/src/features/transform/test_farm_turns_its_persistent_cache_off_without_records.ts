@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
 import { PROJECT_RECORD_DIRECTORY } from "../../../../../packages/unplugin/src/core/bridge/PROJECT_RECORD_DIRECTORY";
 import { fallbackToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/fallbackToolDirectory";
+import { fallbackToolDirectoryLocation } from "../../../../../packages/unplugin/src/core/bridge/fallbackToolDirectoryLocation";
 import { hostToolDirectory } from "../../../../../packages/unplugin/src/core/bridge/hostToolDirectory";
 import { prepareProjectRecordDirectory } from "../../../../../packages/unplugin/src/core/bridge/prepareProjectRecordDirectory";
 import { farmPersistentCacheWithoutRecords } from "../../../../../packages/unplugin/src/core/farm/farmPersistentCacheWithoutRecords";
+import { farmRecordFallback } from "../../../../../packages/unplugin/src/core/farm/farmRecordFallback";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -26,32 +29,45 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    without writing into the project.
  * 2. Block a root's fallback with a file and verify its own record directory still
  *    keeps the cache; block that too, with a file at `node_modules`, and verify
- *    the cache turns off, stays off and warns once.
- * 3. Block the record directory of a root whose fallback is usable, and verify the
- *    fallback keeps the cache.
- * 4. Put a directory link at the root's `node_modules/.cache`, and one in the
+ *    the cache turns off, stays off and warns once. Block the record directory
+ *    of a root whose fallback is usable, and verify the fallback keeps the
+ *    cache.
+ * 3. Put a directory link at the root's `node_modules/.cache`, and one in the
  *    fallback ancestry. The probe and the record writer must refuse each
  *    without changing its destination.
- * 5. Verify a writable POSIX fallback directory without search or read permission
+ * 4. Verify a writable POSIX fallback directory without search or read permission
  *    is refused by both owners when the current user cannot use it.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls farmPersistentCacheWithoutRecords, prepareProjectRecordDirectory and fallbackToolDirectory on real roots; asserts the root's record directory or the fallback each preserves caching without touching the project, a root where both refuse disables caching, an already disabled cache stays disabled, and one warning names the root.
  * @evidence contracts/testing.md#independent-expectations A host cache cannot validate output without a writable project record. Exact preserved configuration and persistentCache false are independent consequences of that storage contract; no Farm host is launched.
  * @evidence contracts/testing.md#distinguishing-cases Covers an empty root, a blocked fallback with a usable record directory, a blocked record directory with a usable fallback, both blocked, repeated warnings, a linked `.cache`, linked fallback ancestors and POSIX record directories lacking effective traversal.
- * @evidence contracts/testing.md#execution-ownership The unit uses real project and temporary roots and restores TEMP, TMP, TMPDIR, the links and the warning listener in finally. No Farm host starts.
+ * @evidence contracts/testing.md#execution-ownership The unit uses real project and temporary roots, passes the location of the fallback as a parameter and removes the links and its warning listener in finally. No Farm host starts.
  */
 export async function test_farm_turns_its_persistent_cache_off_without_records(): Promise<void> {
   const config = { compilation: { persistentCache: { cacheDir: "x" } } };
+  // The user's private state lies below a directory of the test's own.
+  const temporary = fs.realpathSync.native(
+    TestProject.tmpdir("ttsc-unplugin-farm-tmp-"),
+  );
+  const user = process.getuid?.();
+  const locate = (root: string): string =>
+    path.join(
+      temporary,
+      `ttsc-unplugin-sessions${user === undefined ? "" : `-${user}`}`,
+      "hosts",
+      createHash("sha256").update(root).digest("hex").slice(0, 32),
+    );
+  const configure = <Config extends { root?: string }>(input: Config) =>
+    farmPersistentCacheWithoutRecords(input, "/", (root) =>
+      farmRecordFallback(root, locate),
+    );
   const kept = (root: string) =>
-    assert.deepEqual(
-      farmPersistentCacheWithoutRecords({ ...config, root }, "/"),
-      { ...config, root },
-    );
+    assert.deepEqual(configure({ ...config, root }), { ...config, root });
   const off = (root: string) =>
-    assert.deepEqual(
-      farmPersistentCacheWithoutRecords({ ...config, root }, "/"),
-      { compilation: { persistentCache: false }, root },
-    );
+    assert.deepEqual(configure({ ...config, root }), {
+      compilation: { persistentCache: false },
+      root,
+    });
   // A file where `node_modules` belongs refuses the root's record directory.
   const blockRecordDirectory = (root: string) =>
     fs.writeFileSync(path.join(root, "node_modules"), "");
@@ -66,38 +82,28 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
     if (warning.code === "TTSC_PROJECT_RECORD_UNWRITABLE")
       warnings.push(warning);
   };
-  // The system temporary directory is the test's own throughout, so the
-  // fallback it probes is removed with it.
-  const saved = ["TEMP", "TMP", "TMPDIR"].map((key) => [key, process.env[key]]);
-  const temporary = TestProject.tmpdir("ttsc-unplugin-farm-tmp-");
   const nowhere = TestProject.tmpdir("ttsc-unplugin-farm-blocked-");
   process.on("warning", listen);
   try {
-    for (const [key] of saved) process.env[key!] = temporary;
-    const usable = fallbackToolDirectory(withFallback);
-    assert.ok(usable);
+    const usable = locate(withFallback);
+    assert.equal(fallbackToolDirectory(withFallback, locate), usable);
+    assert.deepEqual(
+      fallbackToolDirectoryLocation(withFallback)?.split(path.sep).slice(-3),
+      usable.split(path.sep).slice(-3),
+      "the default location has the same name below the system directory",
+    );
 
     // 2. The fallback refuses; the root's own record directory still serves.
-    const unusable = fallbackToolDirectory(nowhere);
-    assert.ok(unusable);
-    const relative = path.relative(
-      TestProject.physicalPath(temporary),
-      unusable,
-    );
-    assert.ok(
-      relative && !path.isAbsolute(relative) && !relative.startsWith(".."),
-    );
+    const unusable = locate(nowhere);
+    assert.equal(fallbackToolDirectory(nowhere, locate), unusable);
     fs.mkdirSync(path.dirname(unusable), { mode: 0o700, recursive: true });
     fs.writeFileSync(unusable, "");
     kept(nowhere);
     blockRecordDirectory(nowhere);
     off(nowhere);
-    const disabled = farmPersistentCacheWithoutRecords(
-      { ...config, root: nowhere },
-      "/",
-    );
+    const disabled = configure({ ...config, root: nowhere });
     assert.deepEqual(
-      farmPersistentCacheWithoutRecords(disabled, "/"),
+      configure(disabled),
       disabled,
       "a cache already off stays off",
     );
@@ -105,11 +111,11 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
     assert.equal(warnings.length, 1, "warned once");
     assert.ok(warnings[0]!.message.includes(nowhere), warnings[0]!.message);
 
-    // 3. The root's record directory refuses; the fallback serves.
+    // The root's record directory refuses; the fallback serves.
     blockRecordDirectory(withFallback);
     kept(withFallback);
 
-    // 4. A link at `.cache` is refused, not followed.
+    // 3. A link at `.cache` is refused, not followed.
     const linkedRoot = TestProject.tmpdir("ttsc-unplugin-farm-linked-");
     const elsewhere = TestProject.tmpdir("ttsc-unplugin-farm-elsewhere-");
     fs.mkdirSync(path.join(linkedRoot, "node_modules"));
@@ -162,7 +168,7 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
       fs.renameSync(parked, hosts);
     }
 
-    // 5. POSIX permissions the current user lacks refuse the fallback.
+    // 4. POSIX permissions the current user lacks refuse the fallback.
     if (process.platform !== "win32" && process.getuid?.() !== 0) {
       const records = path.join(usable, PROJECT_RECORD_DIRECTORY);
       fs.mkdirSync(records, { recursive: true, mode: 0o700 });
@@ -185,10 +191,6 @@ export async function test_farm_turns_its_persistent_cache_off_without_records()
       }
     }
   } finally {
-    for (const [key, value] of saved) {
-      if (value === undefined) delete process.env[key!];
-      else process.env[key!] = value;
-    }
     process.off("warning", listen);
   }
 }

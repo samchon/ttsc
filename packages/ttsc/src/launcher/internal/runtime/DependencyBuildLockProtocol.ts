@@ -1,22 +1,24 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 
-import { HeldTerminationSignals } from "../../../internal/HeldTerminationSignals";
+import { LockHolder } from "../../../internal/LockHolder";
+import { LockRecord } from "../../../internal/LockRecord";
+import { ProcessIdentity } from "../../../internal/ProcessIdentity";
+import { createLockPause } from "../../../internal/createLockPause";
 import { retireLockDirectory } from "../../../internal/retireLockDirectory";
 import { DependencyBuildGeneration } from "./DependencyBuildGeneration";
 import { RuntimeFilesystem } from "./RuntimeFilesystem";
-import { isLocalProcessGone } from "./isLocalProcessGone";
 
 /**
  * The on-disk layout of the fenced dependency-build lock, and the one operation
  * that frees it.
  *
  * `<lockDir>/current` is the held generation: a directory carrying its id and
- * its owner. It is only ever freed by renaming it to its deterministic
- * tombstone `<lockDir>/retired/<generation>`, so a late or duplicate retire of
- * an old generation finds the tombstone occupied and fails instead of moving a
+ * its owner, with the owner's signs of life beside it (`LockHolder`). It is
+ * only ever freed by renaming it to its deterministic tombstone
+ * `<lockDir>/retired/<generation>`, so a late or duplicate retire of an old
+ * generation finds the tombstone occupied and fails instead of moving a
  * successor under a stable cooperative namespace, noncolliding generation
  * identities and retained tombstones for outstanding fences. The protocol does
  * not authenticate a supplied identifier or pin the namespace with a filesystem
@@ -56,13 +58,6 @@ export namespace DependencyBuildLockProtocol {
   export const DEP_BUILD_LOCK_OBSERVERS_DIR = "observers";
 
   /**
-   * How long one wait of the lock protocol yields: a waiter's poll of the
-   * holder, and a retire's wait for a peer's read of the held generation to end
-   * (`retireLockDirectory`).
-   */
-  export const DEP_BUILD_LOCK_POLL_MS = 50;
-
-  /**
    * Elapsed-time policy threshold checked between runtime acquisition attempts;
    * not a native IO or retirement deadline.
    */
@@ -74,21 +69,28 @@ export namespace DependencyBuildLockProtocol {
   /**
    * Retire a caller-acquired or observed `generation` by renaming `current`
    * onto its tombstone. With stable cooperative layout, noncolliding ids and
-   * retained tombstones, an old fence cannot move a successor. The operation
-   * validates spelling but does not reread or authenticate current ownership.
-   * Invalid spelling, missing layout or an occupied destination returns false;
-   * unexpected filesystem errors propagate. Eligible Windows refusals retry
-   * after a sibling probe without an independent retirement deadline. When a
-   * collector removed the emptied retired directory between its creation and
-   * the rename while `current` still holds this generation, the directory is
-   * created again and the rename retried, at most three times.
+   * retained tombstones, an old fence cannot move a successor. A `current` that
+   * names another generation is not touched either: the tombstone of a holder
+   * in another process table is given up after a month, and a holder that stood
+   * still for longer must not free the lock of its successor. Invalid spelling,
+   * missing layout, another generation or an occupied destination returns
+   * false; unexpected filesystem errors propagate. Eligible Windows refusals
+   * retry after a sibling probe without an independent retirement deadline.
+   * When a collector removed the emptied retired directory between its creation
+   * and the rename while `current` still holds this generation, the directory
+   * is created again and the rename retried, at most three times. The
+   * generation's signs of life end with an answer, since it is not held any
+   * more then; an error keeps them.
    *
-   * @evidence contracts/common.md#principled-implementation A caller-acquired or observed generation selects its fixed tombstone; an occupied historical destination rejects stale rename under the stable namespace, noncollision and retained-history premises rather than authenticating a supplied string.
+   * @param lockDir The lock directory.
+   * @param generation The generation to retire.
+   * @param makeDirectory Creates the retired directory.
+   * @evidence contracts/common.md#principled-implementation A caller-acquired or observed generation selects its fixed tombstone; an occupied historical destination rejects stale rename under the stable namespace, noncollision and retained-history premises, and the generation current names rejects it once that history was given up.
    * @evidence contracts/common.md#clear-and-simple-design The operation validates the identifier and prepares retired before delegating one native rename boundary; polling behavior is supplied explicitly to the shared owner.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing layout returns false and unexpected errors propagate; no unconditional deletion bypasses the deterministic destination fence.
    * @evidence contracts/common.md#meaningful-documentation Native prose describes input authority premises, actual false/error branches and sampled Windows retry eligibility instead of certifying current ownership or bounded cleanup.
    * @evidence contracts/portability.md#os-neutral-implementation Node path/fs construct current and destination in the caller's native namespace. The shared helper isolates platform rename errors and sampled Windows retry eligibility; a successful sibling probe does not certify a peer actor or pin the source namespace.
-   * @evidence contracts/performance.md#efficient-algorithms Generation validation and path construction scale with supplied text; mkdir and delegated rename/existence/random sibling probe/removal perform native work. Each eligible retry allocates a four-byte wait view and yields 50 milliseconds, with no attempt cap or explicit retired-history scan; recursive probe removal remains delegated work.
+   * @evidence contracts/performance.md#efficient-algorithms Generation validation and path construction scale with supplied text; mkdir and delegated rename/existence/random sibling probe/removal perform native work. Each eligible retry yields the shared growing pause, from one to 50 milliseconds, with no attempt cap or explicit retired-history scan; recursive probe removal remains delegated work.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Retirement changes generation ownership and cannot reuse a past boolean as authority for a new effect.
    *
@@ -97,106 +99,45 @@ export namespace DependencyBuildLockProtocol {
   export function retireDependencyBuildLock(
     lockDir: string,
     generation: string,
+    makeDirectory: (directory: string) => void = (directory) =>
+      fs.mkdirSync(directory),
   ): boolean {
     if (!DependencyBuildGeneration.isDependencyGeneration(generation)) {
       return false;
     }
-    const retiredDir = path.join(lockDir, DEP_BUILD_LOCK_RETIRED_DIR);
-    const currentDir = path.join(lockDir, DEP_BUILD_LOCK_CURRENT_DIR);
-    // A collector removes an emptied retired directory, which can happen
-    // between its creation here and the rename; that rename is tried again.
-    for (let attempt = 0; ; ++attempt) {
-      try {
-        fs.mkdirSync(retiredDir);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-          if (RuntimeFilesystem.isMissingPathError(error)) {
-            return false;
-          }
-          throw error;
-        }
-      }
-      if (
-        retireLockDirectory(currentDir, path.join(retiredDir, generation), () =>
-          HeldTerminationSignals.wait(
-            new Int32Array(new SharedArrayBuffer(4)),
-            0,
-            0,
-            DEP_BUILD_LOCK_POLL_MS,
-          ),
-        )
-      )
-        return true;
-      if (
-        attempt === 2 ||
-        fs.existsSync(retiredDir) ||
-        readGeneration(currentDir) !== generation
-      )
-        return false;
-    }
+    const retired = entomb(lockDir, generation, makeDirectory);
+    LockHolder.drop(lockDir, generation);
+    return retired;
   }
 
   /**
    * A holder or observer record: the process that may still use a fence.
    *
-   * @evidence contracts/common.md#principled-implementation Host and pid identify the process whose liveness decides whether a fence is still usable; the holder's generation ties its record to one tombstone.
+   * @evidence contracts/common.md#principled-implementation The shared process identity names the process whose liveness decides whether a fence is still usable; the holder's generation ties its record to one tombstone.
    * @evidence contracts/common.md#clear-and-simple-design One shape serves holder and observer records; only the optional members differ.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The record names a process to probe rather than encoding a timeout or an assumed death.
    * @evidence contracts/common.md#meaningful-documentation Member comments state which records carry each optional field.
-   * @evidence contracts/portability.md#os-neutral-implementation The record carries a host label and a numeric pid; the shared liveness owner interprets them per platform.
+   * @evidence contracts/portability.md#os-neutral-implementation The identity's owner interprets it per platform; the held member tells which platform's proof the writer gives.
    * @evidenceExclude contracts/performance.md#efficient-algorithms A type declaration chooses no processing strategy.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A type declaration computes nothing, so there is no work to share.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A type declaration acquires and holds no runtime resource.
    */
-  export interface IOwner {
-    /** The `os.hostname()` of the machine the process ran on. */
-    hostname: string;
-
-    /** The process id. */
-    pid: number;
-
+  export interface IOwner extends ProcessIdentity.IOwner {
     /** The held generation; holder records carry it, observer records omit it. */
     generation?: string;
 
     /** When the holder acquired the generation, for diagnostics. */
     startedAt?: string;
-  }
 
-  /**
-   * Read the generation id recorded in a generation directory, or `null` when
-   * it is missing, unreadable or not a well-formed id.
-   *
-   * @evidence contracts/common.md#principled-implementation The id is accepted only after the shared generation grammar validates it, so an unreadable or malformed record never names a tombstone or fence.
-   * @evidence contracts/common.md#clear-and-simple-design One reader serves inspection and collection; every failure collapses into the single null answer both callers treat as unknown identity.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Read failures are reported as unknown identity rather than guessed from the directory name.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the null cases callers must treat as unknown.
-   * @evidence contracts/portability.md#os-neutral-implementation Node path/fs read the record in its native spelling; trimming removes either line ending.
-   * @evidence contracts/performance.md#efficient-algorithms One record read and an anchored fixed-width grammar check; record bytes are read before validation without a byte cap.
-   *
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A generation directory can move between calls, so an earlier read cannot answer a later one.
-   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The synchronous read retains no handle.
-   */
-  export function readGeneration(generationDir: string): string | null {
-    try {
-      const generation = fs
-        .readFileSync(
-          path.join(generationDir, DEP_BUILD_LOCK_GENERATION_FILE),
-          "utf8",
-        )
-        .trim();
-      return DependencyBuildGeneration.isDependencyGeneration(generation)
-        ? generation
-        : null;
-    } catch {
-      return null;
-    }
+    /** Whether the system frees the holder's file with it (`LockHolder`). */
+    held?: boolean;
   }
 
   /**
    * Read the holder or observer record in `directory`, or `null` when it is
    * missing, unreadable or lacks a host and a positive integer pid.
    *
-   * @evidence contracts/common.md#principled-implementation Host and positive integer pid are required before a record can feed a liveness decision; optional generation and start time are kept only when they have their recorded types.
+   * @evidence contracts/common.md#principled-implementation The shared identity reader requires host and pid before a record can feed a liveness decision; the optional members are kept only when they have their recorded types.
    * @evidence contracts/common.md#clear-and-simple-design One reader parses holder and observer records alike, since both name a process that may still use a fence.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed or unreadable records return null, which every caller treats as a process it cannot prove gone.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the required fields and the null cases.
@@ -214,20 +155,15 @@ export namespace DependencyBuildLockProtocol {
           "utf8",
         ),
       ) as Record<string, unknown>;
-      if (
-        typeof parsed.hostname !== "string" ||
-        typeof parsed.pid !== "number" ||
-        !Number.isInteger(parsed.pid) ||
-        parsed.pid <= 0
-      )
-        return null;
+      const identity = ProcessIdentity.read(parsed);
+      if (identity === null) return null;
       return {
-        hostname: parsed.hostname,
-        pid: parsed.pid,
+        ...identity,
         generation:
           typeof parsed.generation === "string" ? parsed.generation : undefined,
         startedAt:
           typeof parsed.startedAt === "string" ? parsed.startedAt : undefined,
+        held: parsed.held === true,
       };
     } catch {
       return null;
@@ -279,7 +215,7 @@ export namespace DependencyBuildLockProtocol {
       try {
         fs.writeFileSync(
           path.join(candidate, DEP_BUILD_LOCK_OWNER_FILE),
-          `${JSON.stringify({ hostname: os.hostname(), pid: process.pid })}\n`,
+          `${JSON.stringify(ProcessIdentity.of())}\n`,
           { encoding: "utf8", flag: "wx" },
         );
         try {
@@ -298,7 +234,7 @@ export namespace DependencyBuildLockProtocol {
         fs.rmSync(candidate, { force: true, recursive: true });
       }
     }
-    return readGeneration(generationDir) === generation;
+    return LockRecord.generation(generationDir) === generation;
   }
 
   /**
@@ -307,29 +243,32 @@ export namespace DependencyBuildLockProtocol {
    * A tombstone guards its holder's lease and the fences of the observers it
    * records. `released` names the generation the caller just retired from its
    * own lease; release consumes a lease once, so that holder's fence is spent.
-   * Any other holder must be provably gone, and so must every recorded
-   * observer. A tombstone is first renamed to a `.collected` name, so the fence
-   * disappears in one step, then removed; a removal that fails is finished by a
-   * later collection. Records that cannot be read, a remote host, a live or
-   * reused pid, and entries that are not ordinary directories all keep their
+   * Any other holder must have ended, and so must every recorded observer; one
+   * of another process table counts as ended after a month
+   * (`ProcessIdentity.expired`), and one whose record a machine crash emptied
+   * at once (`LockRecord.lost`). A tombstone is first renamed to a `.collected`
+   * name, so the fence disappears in one step, then removed; a removal that
+   * fails is finished by a later collection. Records that cannot be read, live
+   * processes, and entries that are not ordinary directories all keep their
    * tombstone. Failures never escape.
    *
    * @param lockDir The lock directory whose `retired` history is collected.
-   * @param released The generation the caller retired from its own lease.
-   * @evidence contracts/common.md#principled-implementation A tombstone is removed only when its holder's lease is spent or its holder is provably gone and every recorded observer is provably gone; retirement closed the observer set, so nobody else can still use the fence.
+   * @param released The generation the caller retired from its own lease, if it
+   *   held one.
+   * @evidence contracts/common.md#principled-implementation A tombstone is removed only when its holder's lease is spent or its holder ended and every recorded observer ended; retirement closed the observer set, so nobody else can still use the fence.
    * @evidence contracts/common.md#clear-and-simple-design One pass over the retired directory applies the same holder and observer proof to every tombstone; the collected suffix separates proved removal from the proof.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Age never stands in for liveness; unknown records, remote hosts and aliases retain their tombstone.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Age never stands in for the liveness of a process that can be probed; unknown records and aliases retain their tombstone.
    * @evidence contracts/common.md#meaningful-documentation Native prose names both fence holders, the spent-lease rule, the retention cases and the two-step removal.
-   * @evidence contracts/portability.md#os-neutral-implementation Node lstat/realpath reject links and junctions before traversal; liveness uses the shared host and pid probe, which reports a remote host alive.
+   * @evidence contracts/portability.md#os-neutral-implementation Node lstat/realpath reject links and junctions before traversal; liveness uses the shared process identity, which never probes another process table.
    * @evidence contracts/performance.md#efficient-algorithms One directory listing, then per tombstone a few record reads and one process probe per recorded process; history stays bounded by live processes, so the pass stays small.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Liveness changes between passes, so no earlier proof is reused.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Proven tombstones are removed and failed removals are finished by later passes; tombstones of live, remote or unknown processes stay until their owners are proven gone.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Proven tombstones are removed with any holder file a killed release left, and failed removals are finished by later passes; tombstones of live or unknown processes stay until their owners ended, those of another process table for a month.
    */
   export function collectRetiredGenerations(
     lockDir: string,
-    released: string,
+    released?: string,
   ): void {
     const retired = path.join(lockDir, DEP_BUILD_LOCK_RETIRED_DIR);
     let physical: string;
@@ -357,6 +296,7 @@ export namespace DependencyBuildLockProtocol {
           continue;
         const collected = `${location}${COLLECTED_SUFFIX}`;
         fs.renameSync(location, collected);
+        if (name !== released) LockHolder.drop(lockDir, name);
         fs.rmSync(collected, { force: true, recursive: true });
       } catch {
         // Kept for a later collection.
@@ -403,6 +343,52 @@ const COLLECTED_SUFFIX = ".collected";
 
 const COLLECTED = /^[0-9a-f]{32}\.collected$/;
 
+/** Move the held `generation` onto its tombstone; false when it is not held. */
+function entomb(
+  lockDir: string,
+  generation: string,
+  makeDirectory: (directory: string) => void,
+): boolean {
+  const retiredDir = path.join(
+    lockDir,
+    DependencyBuildLockProtocol.DEP_BUILD_LOCK_RETIRED_DIR,
+  );
+  const currentDir = path.join(
+    lockDir,
+    DependencyBuildLockProtocol.DEP_BUILD_LOCK_CURRENT_DIR,
+  );
+  // A collector removes an emptied retired directory, which can happen
+  // between its creation here and the rename; that rename is tried again.
+  for (let attempt = 0; ; ++attempt) {
+    const held = LockRecord.generation(currentDir);
+    if (held !== null && held !== generation) return false;
+    try {
+      makeDirectory(retiredDir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+        if (RuntimeFilesystem.isMissingPathError(error)) {
+          return false;
+        }
+        throw error;
+      }
+    }
+    if (
+      retireLockDirectory(
+        currentDir,
+        path.join(retiredDir, generation),
+        createLockPause(),
+      )
+    )
+      return true;
+    if (
+      attempt === 2 ||
+      fs.existsSync(retiredDir) ||
+      LockRecord.generation(currentDir) !== generation
+    )
+      return false;
+  }
+}
+
 /** Require an ordinary directory that is physically the named child. */
 function isOrdinaryChild(
   physicalParent: string,
@@ -418,15 +404,26 @@ function isOrdinaryChild(
   );
 }
 
-/** Whether the holder recorded in tombstone `name` is provably gone. */
+/** Whether the holder recorded in tombstone `name` has ended. */
 function holderGone(location: string, name: string): boolean {
-  if (DependencyBuildLockProtocol.readGeneration(location) !== name)
-    return false;
   const owner = DependencyBuildLockProtocol.readOwner(location);
-  return owner?.generation === name && isLocalProcessGone(owner);
+  return owner?.generation === name && LockRecord.generation(location) === name
+    ? ownerExpired(owner, location)
+    : LockRecord.lost(location);
 }
 
-/** Whether every observer recorded in a tombstone is provably gone. */
+/** {@link ProcessIdentity.expired} for the owner recorded in `directory`. */
+function ownerExpired(
+  owner: DependencyBuildLockProtocol.IOwner,
+  directory: string,
+): boolean {
+  return ProcessIdentity.expired(
+    owner,
+    path.join(directory, DependencyBuildLockProtocol.DEP_BUILD_LOCK_OWNER_FILE),
+  );
+}
+
+/** Whether every observer recorded in a tombstone has ended. */
 function observersGone(location: string): boolean {
   const observers = path.join(
     location,
@@ -440,7 +437,12 @@ function observersGone(location: string): boolean {
     const observer = path.join(observers, name);
     if (!isOrdinaryChild(physical, observer, name)) return false;
     const owner = DependencyBuildLockProtocol.readOwner(observer);
-    if (owner === null || !isLocalProcessGone(owner)) return false;
+    if (
+      owner === null
+        ? !LockRecord.lost(observer)
+        : !ownerExpired(owner, observer)
+    )
+      return false;
   }
   return true;
 }

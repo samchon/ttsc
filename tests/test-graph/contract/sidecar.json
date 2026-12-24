@@ -1,0 +1,67 @@
+{
+  "files": {
+    "tsconfig.json": "{\"compilerOptions\":{\"lib\":[\"es5\"],\"types\":[],\"target\":\"es2022\",\"module\":\"commonjs\",\"strict\":true},\"include\":[\"src\"]}\n",
+    "lint.config.json": "{\"rules\":{\"test/graph-contract\":\"error\"}}\n",
+    "src/model.ts": "export const model = 1;\n",
+    "docs/model.md": "# Model\n\n## Reading\n"
+  },
+  "serve": [
+    "lsp-serve",
+    "--cwd=/project",
+    "--tsconfig=tsconfig.json",
+    "--plugins-json=[{\"config\":{},\"name\":\"@ttsc/lint\",\"stage\":\"check\"}]",
+    "--project-context-json={\"lifecycleId\":\"\",\"invocationCwd\":\"/project\",\"logicalConfigPath\":\"/project/tsconfig.json\",\"logicalProjectRoot\":\"/project\",\"physicalConfigPath\":\"/project/tsconfig.json\",\"physicalProjectRoot\":\"/project\"}"
+  ],
+  "exchange": [
+    {
+      "request": "{\"invalidate\":true,\"verb\":\"project-inputs\"}",
+      "command": ["project-inputs", "--cwd", "/project", "--tsconfig", "tsconfig.json"],
+      "reply": {
+        "result": {
+          "root": "/project",
+          "files": ["/project/docs/model.md", "/project/lint.config.json"],
+          "globs": [],
+          "reloadFiles": ["/project/lint.config.json"],
+          "reloadDirectories": ["/project"],
+          "reloadDirectoryEntries": {
+            "/project": [
+              "lint.config.cjs",
+              "lint.config.cts",
+              "lint.config.js",
+              "lint.config.json",
+              "lint.config.mjs",
+              "lint.config.mts",
+              "lint.config.ts",
+              "ttsc-lint.config.cjs",
+              "ttsc-lint.config.cts",
+              "ttsc-lint.config.js",
+              "ttsc-lint.config.json",
+              "ttsc-lint.config.mjs",
+              "ttsc-lint.config.mts",
+              "ttsc-lint.config.ts"
+            ]
+          }
+        },
+        "code": 0,
+        "keepsOverlays": true
+      }
+    },
+    {
+      "request": "{\"invalidate\":false,\"verb\":\"graph-nodes\"}",
+      "command": ["graph-nodes", "--cwd", "/project", "--tsconfig", "tsconfig.json"],
+      "reply": {
+        "result": [
+          { "address": "docs/model.md", "kind": "markdown_document", "readable": "Model", "file": "docs/model.md", "line": 1 },
+          { "address": "docs/model.md#reading", "kind": "markdown_section", "readable": "Reading", "parent": "docs/model.md", "file": "docs/model.md", "line": 3 }
+        ],
+        "code": 0,
+        "pendingSources": ["/project/src/events/**/*.ts"],
+        "keepsOverlays": true
+      }
+    },
+    {
+      "request": "{\"invalidate\":true,\"verb\":\"\"}",
+      "reply": { "result": null, "code": 0, "keepsOverlays": true }
+    }
+  ]
+}

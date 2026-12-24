@@ -27,6 +27,8 @@ type consultedWorkspaceInputs struct {
   // ownership holds what the retained ownership index consulted, in this check
   // or an earlier one it still stands for.
   ownership *consultedWorkspaceInputs
+  // configs holds what this check found for the inputs of the lint configs.
+  configs configProofs
   // stats counts the paths whose kind was asked of the filesystem.
   stats int
 }

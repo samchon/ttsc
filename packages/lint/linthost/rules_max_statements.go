@@ -2,10 +2,11 @@
 // almost always doing more than one job. Splitting it into smaller
 // helpers usually improves both readability and testability. ESLint's
 // default is `{ max: 10 }`, which @ttsc/lint mirrors as the only
-// built-in threshold (option-decoding is deferred). Only the function's
-// own block-body statement list is counted — nested function-like
-// declarations contribute exactly one statement (themselves) regardless
-// of how many statements they internally contain.
+// built-in threshold (option-decoding is deferred). The statements of
+// every block in the function count, those of an `if` or a loop
+// included. A nested function-like declaration contributes exactly one
+// statement (itself) regardless of how many statements it internally
+// contains, and so does a class with static blocks.
 // https://eslint.org/docs/latest/rules/max-statements
 package linthost
 
@@ -29,6 +30,9 @@ func (maxStatements) Visits() []shimast.Kind {
     shimast.KindFunctionExpression,
     shimast.KindArrowFunction,
     shimast.KindMethodDeclaration,
+    shimast.KindGetAccessor,
+    shimast.KindSetAccessor,
+    shimast.KindConstructor,
   }
 }
 func (maxStatements) Check(ctx *Context, node *shimast.Node) {
@@ -39,16 +43,19 @@ func (maxStatements) Check(ctx *Context, node *shimast.Node) {
   if body == nil || body.Kind != shimast.KindBlock {
     return
   }
-  block := body.AsBlock()
-  if block == nil || block.Statements == nil {
-    return
-  }
   count := 0
-  for _, stmt := range block.Statements.Nodes {
-    if stmt != nil {
-      count++
+  var walk func(*shimast.Node) bool
+  walk = func(child *shimast.Node) bool {
+    if isFunctionLikeKind(child) || child.Kind == shimast.KindClassStaticBlockDeclaration {
+      return false
     }
+    if child.Kind == shimast.KindBlock {
+      count += len(child.Statements())
+    }
+    child.ForEachChild(walk)
+    return false
   }
+  walk(body)
   if count > maxStatementsLimit {
     ctx.Report(node, fmt.Sprintf("Function has too many statements (%d). Maximum allowed is %d.", count, maxStatementsLimit))
   }

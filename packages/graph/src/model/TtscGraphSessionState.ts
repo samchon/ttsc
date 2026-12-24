@@ -50,6 +50,13 @@ export class TtscGraphSessionState {
     | undefined;
   private current: TtscGraphMemory | undefined;
   private shardStore = new TtscGraphShardStore();
+  /**
+   * What names the sources of the last accepted generation, whose peer may be
+   * gone. It is kept unread, because reading writes the whole list out.
+   */
+  private provenance: SourceList = { sources: [] };
+  /** Changes that arrived and that the host has not been told about. */
+  private changes: TtscGraphSessionState.IChange[] = [];
   private closed = false;
   private closing: Promise<void> | undefined;
   private readonly retirements = new Set<Promise<void>>();
@@ -179,12 +186,11 @@ export class TtscGraphSessionState {
     const error = new Error("@ttsc/graph: native session closed");
     if (this.child !== undefined) this.failChild(this.child, error);
     else this.failPending(error);
+    // No peer opens any more, and an ended retirement leaves the set.
+    const retirements = [...this.retirements];
     this.closing = (async () => {
       await this.queue;
-      const results = await Promise.allSettled([
-        hostClose,
-        ...this.retirements,
-      ]);
+      const results = await Promise.allSettled([hostClose, ...retirements]);
       const failures = results
         .filter(
           (result): result is PromiseRejectedResult =>
@@ -203,13 +209,24 @@ export class TtscGraphSessionState {
 
   private async refresh(signal?: AbortSignal): Promise<TtscGraphMemory> {
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
-    await Promise.all(this.retirements);
+    await this.joinRetired();
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
     // The protocol version and envelope shape were settled by the host decoder,
     // before this frame was ever routed here.
     await this.host.beforeRequest(signal);
+    const graph = await this.advance(signal);
+    if (this.changes.length === 0) return graph;
+    // The host asks after the native session read the sources, so its answer is
+    // of them or newer. A failure leaves the question to the next request.
+    const replaced = await this.host.afterChange(this.changes, signal);
+    this.changes = [];
+    return replaced ? this.advance(signal) : graph;
+  }
+
+  /** Ask the native session once and apply what it answers. */
+  private async advance(signal?: AbortSignal): Promise<TtscGraphMemory> {
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
-    const response = await this.request(signal);
+    const response = await this.exchange(signal);
     this.assertResponseSemantics(response);
     if (response.error !== undefined) {
       throw new Error(`@ttsc/graph: ${response.error}`);
@@ -217,31 +234,66 @@ export class TtscGraphSessionState {
     if (response.changed) {
       if (response.snapshot !== undefined) {
         try {
+          const project = response.snapshot.project;
           this.current = this.shardStore.applyProjection(
             response.snapshot,
-            (dump) => TtscGraphMemory.fromResident(dump, this.current),
+            (dump, delta) => {
+              const graph = TtscGraphMemory.fromResident(
+                dump,
+                this.current,
+                delta,
+              );
+              if (delta === undefined)
+                this.replaceSources(project, dump.provenance);
+              else {
+                this.provenance = dump.provenance;
+                this.changes.push({
+                  project,
+                  complete: false,
+                  sources: [...delta.removed, ...delta.added].flatMap(
+                    (shard) =>
+                      shard.source === undefined ? [] : [shard.source.file],
+                  ),
+                });
+              }
+              return graph;
+            },
           );
         } catch (error) {
           const failure = asError(error);
           if (this.child !== undefined) this.failChild(this.child, failure);
           throw failure;
         }
-      } else if (response.dump !== undefined) {
+      } else {
         // A serve-protocol-v1 binary predating graph shard negotiation ignores
         // the optional request field and retains the complete-dump response.
-        this.current = TtscGraphMemory.from(response.dump);
-      } else {
-        throw new Error(
-          `@ttsc/graph: native ${response.mode} response omitted both graph snapshot protocol v${String(GRAPH_SNAPSHOT_PROTOCOL_VERSION)} data and a compatible dump`,
-        );
+        const dump = response.dump!;
+        this.current = TtscGraphMemory.from(dump);
+        this.replaceSources(dump.project, dump.provenance);
       }
     }
-    if (this.current === undefined) {
-      throw new Error(
-        "@ttsc/graph: native session returned no initial graph snapshot",
-      );
-    }
-    return this.current;
+    return this.current!;
+  }
+
+  /**
+   * Record the sources of a complete generation, and apart from them the ones
+   * it lost: it names no deleted source, and the peer that would have reported
+   * the deletion may be gone.
+   */
+  private replaceSources(project: string, provenance: SourceList): void {
+    const files = provenance.sources.map((source) => source.file);
+    this.changes.push({ project, complete: true, sources: files });
+    const kept = new Set(files);
+    const lost = this.provenance.sources.filter(
+      (source) => !kept.has(source.file),
+    );
+    if (lost.length !== 0)
+      this.changes.push({
+        project,
+        complete: false,
+        sources: lost.map((source) => source.file),
+      });
+    this.provenance = provenance;
   }
 
   private assertResponseSemantics(response: ITtscGraphSnapshot): void {
@@ -261,13 +313,42 @@ export class TtscGraphSessionState {
       }
     } else if (response.mode !== "unchanged" || bodies !== 0) {
       problem = "an unchanged response carried changed mode or snapshot state";
+    } else if (this.current === undefined) {
+      // It would answer every later request the same way.
+      problem = "no initial graph snapshot";
     }
     if (problem === undefined) return;
     const error = new Error(`@ttsc/graph: native session returned ${problem}`);
     if (this.child !== undefined) this.failChild(this.child, error);
     throw error;
   }
-  private request(signal?: AbortSignal): Promise<ITtscGraphSnapshot> {
+
+  /**
+   * Ask the peer, and once more a fresh one when a peer that had answered
+   * before turns out dead: it may have ended since the last request. A peer
+   * that dies on its first request would die again, so that request fails and
+   * the next one decides anew.
+   */
+  private async exchange(signal?: AbortSignal): Promise<ITtscGraphSnapshot> {
+    const answered = this.current !== undefined;
+    try {
+      return await this.request(signal);
+    } catch (error) {
+      if (!answered || !(error instanceof LostPeerError)) throw error;
+    }
+    await this.joinRetired();
+    return this.request(signal);
+  }
+
+  /**
+   * Wait until no retired peer runs beside its successor. How one ended was the
+   * error of the request it left, and decides nothing for the next request.
+   */
+  private async joinRetired(): Promise<void> {
+    await Promise.allSettled(this.retirements);
+  }
+
+  private async request(signal?: AbortSignal): Promise<ITtscGraphSnapshot> {
     if (signal?.aborted) throw cancelledError(signal);
     const child = this.ensureChild();
     const id = ++this.nextId;
@@ -279,19 +360,17 @@ export class TtscGraphSessionState {
         signal,
       };
       if (signal !== undefined) {
-        pending.abort = () =>
-          this.failChild(child, cancelledError(signal, child));
+        pending.abort = () => this.failChild(child, cancelledError(signal));
         signal.addEventListener("abort", pending.abort, { once: true });
       }
       this.pending.set(id, pending);
-      if (signal?.aborted) {
-        pending.abort!();
-        return;
-      }
       child.write(
         `${JSON.stringify({
           id,
           graphSnapshotVersion: GRAPH_SNAPSHOT_PROTOCOL_VERSION,
+          // The store derives what grows with the project instead of reading
+          // it. A binary that does not know the field sends all of it.
+          compact: true,
           // Empty when the project publishes nothing, which withdraws whatever
           // the server holds: a publisher the user removed must stop being
           // answered with, and omitting the field instead would say only that
@@ -304,7 +383,7 @@ export class TtscGraphSessionState {
           if (this.pending.get(id) !== pending) return;
           this.failChild(
             child,
-            new Error(
+            new LostPeerError(
               `@ttsc/graph: could not request native snapshot: ${error.message}`,
             ),
           );
@@ -315,7 +394,9 @@ export class TtscGraphSessionState {
 
   private ensureChild(): TtscGraphLinePeer.Connection {
     if (this.closed) throw new Error("@ttsc/graph: native session is closed");
-    if (this.child !== undefined && this.child.alive()) return this.child;
+    // A dead peer is retired by its exit or its failed write, never replaced
+    // here: its generation would outlive it.
+    if (this.child !== undefined) return this.child;
     const child = this.host.open({
       line: (line) => {
         if (this.child !== child) return;
@@ -328,12 +409,14 @@ export class TtscGraphSessionState {
       error: (error) =>
         this.failChild(
           child,
-          new Error(`@ttsc/graph: native session failed: ${error.message}`),
+          new LostPeerError(
+            `@ttsc/graph: native session failed: ${error.message}`,
+          ),
         ),
       exit: (code, signal) =>
         this.failChild(
           child,
-          new Error(
+          new LostPeerError(
             `@ttsc/graph: native session exited (code=${String(code)}, signal=${String(signal)})${stderrSuffix(child)}`,
           ),
         ),
@@ -407,10 +490,8 @@ export class TtscGraphSessionState {
     // Even an exited process must join its stdio before release is known.
     const retirement = Promise.resolve(child.close(true));
     this.retirements.add(retirement);
-    void retirement.then(
-      () => this.retirements.delete(retirement),
-      () => undefined,
-    );
+    const forget = () => void this.retirements.delete(retirement);
+    void retirement.then(forget, forget);
   }
 
   private failPending(
@@ -441,6 +522,32 @@ export class TtscGraphSessionState {
 
 /** Host operations separate compiler/schema production from state transitions. */
 export namespace TtscGraphSessionState {
+  /**
+   * The sources one accepted native generation changed.
+   *
+   * @evidence contracts/common.md#principled-implementation The sources come from the validated transaction, so they are exactly those whose facts moved.
+   * @evidence contracts/common.md#clear-and-simple-design A project root, its files and one qualifier describe either kind of generation.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A complete generation says that it names every source instead of claiming that all of them changed.
+   * @evidence contracts/common.md#meaningful-documentation Native member prose states the path base and what a complete generation can tell.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms data shape only: it contains no loop or algorithm.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work data shape only: it computes nothing another request could share.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources data shape only: it holds no handle, task or retained state.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation data shape only: it touches no file, path or process.
+   */
+  export interface IChange {
+    /** Absolute project root the source paths are relative to. */
+    project: string;
+
+    /** The changed sources, a removed one included. */
+    sources: readonly string[];
+
+    /**
+     * Whether these are all sources, which of them moved being unknown. The
+     * ones a complete generation lost follow as a change of their own.
+     */
+    complete: boolean;
+  }
+
   /**
    * Actual session dependencies, provided once by its facade.
    *
@@ -497,6 +604,25 @@ export namespace TtscGraphSessionState {
     beforeRequest(signal?: AbortSignal): Promise<void>;
 
     /**
+     * Complete the artifacts after the native session reported changes, and say
+     * whether it must be asked again to read them. Changes whose completion
+     * failed are given again.
+     *
+     * @evidence contracts/common.md#principled-implementation The question follows the native generation that saw the change, so the answer cannot describe older sources than that generation.
+     * @evidence contracts/common.md#clear-and-simple-design State decides when a change arrived; the facade alone knows whether its artifacts depend on it.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts The declared operation requires the real capability; no canned response or substitute validator belongs to this contract.
+     * @evidence contracts/common.md#meaningful-documentation The native member comment states when it is asked and what its answer causes.
+     * @evidenceExclude contracts/performance.md#efficient-algorithms This capability signature declares its result; its actual host implementation and graph operation own processing cost.
+     * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature describes a dependency; the actual artifact owner decides when a published set is asked for again.
+     * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource itself; its actual implementation and state close control lifetime.
+     * @evidenceExclude contracts/portability.md#os-neutral-implementation signature only: the implementer owns any path or process work.
+     */
+    afterChange(
+      changes: readonly IChange[],
+      signal?: AbortSignal,
+    ): Promise<boolean>;
+
+    /**
      * Current artifact answer; an empty string explicitly withdraws it.
      *
      * @evidence contracts/common.md#principled-implementation Undefined, empty and file-path artifact answers retain their distinct wire meanings.
@@ -525,14 +651,18 @@ export namespace TtscGraphSessionState {
     close(): void | Promise<void>;
   }
 }
-function cancelledError(
-  signal?: AbortSignal,
-  child?: TtscGraphLinePeer.Connection,
-): Error {
+
+/** The part of a generation's provenance that names its sources. */
+interface SourceList {
+  readonly sources: readonly { readonly file: string }[];
+}
+
+/** The peer ended or can no longer be written to; nothing it said is wrong. */
+class LostPeerError extends Error {}
+
+function cancelledError(signal?: AbortSignal): Error {
   const error = new Error(
-    `@ttsc/graph: native snapshot request cancelled${abortDetail(signal)}${
-      child === undefined ? "" : stderrSuffix(child)
-    }`,
+    `@ttsc/graph: native snapshot request cancelled${abortDetail(signal)}`,
   );
   error.name = "AbortError";
   return error;

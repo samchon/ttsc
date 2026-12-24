@@ -1,3 +1,4 @@
+import type { TtscSharedBuildTransformCache } from "../transform/cache/TtscSharedBuildTransformCache";
 import type { TtscTransformCache } from "../transform/cache/TtscTransformCache";
 import { createTransformCacheLease } from "../transform/cache/createTransformCacheLease";
 import { resetTtscTransformCache } from "../transform/cache/resetTtscTransformCache";
@@ -16,8 +17,9 @@ interface ViteBuildWatchConfiguration {
  * registered identities decrement ownership; the last serve end resets, an
  * ordinary build releases its grace lease, and a watching build retains until
  * watcher close. Closing replaces the identity set so a late end cannot
- * decrement below zero. An unstarted end still performs the original idle
- * action when no owner exists.
+ * decrement below zero. A serve end without an owner still resets, while a
+ * build end releases only a lease this controller holds, because builds of
+ * other instances hold the same one (samchon/ttsc#2568).
  *
  * Server watching is disabled only by null; build watching requires a non-null
  * value. Configuration retains the resolved object and reads its settled modes
@@ -50,8 +52,9 @@ interface ViteBuildWatchConfiguration {
  *   serve ends and watcher close delegate reset over cached promises; ordinary
  *   release delegates grace scheduling and eventual reset to the cache lease.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Overlapping containers and ordinary-build grace share the same cache, whose
- *   delivery and pass owners still establish whether a generation can be reused.
+ *   Overlapping containers share one cache, and ordinary builds share theirs with
+ *   every instance of equal options; delivery and pass owners still establish
+ *   whether a generation can be reused.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   The weak set does not retain owner objects, but owners must deliver matching
  *   ends to reduce the count. Close replaces bookkeeping. The delegated lease
@@ -60,8 +63,17 @@ interface ViteBuildWatchConfiguration {
  *   or the controller is collected. There is no deadline
  *   for unresolved generations or delayed timer callbacks.
  */
-export function createViteBuildLifecycle(cache: TtscTransformCache) {
-  const lease = createTransformCacheLease(cache);
+export function createViteBuildLifecycle(
+  /** The instance's own cache, which a server or a watching build resets. */
+  own: TtscTransformCache,
+  /** Open what ordinary builds with equal options share; `own` if omitted. */
+  openShared: () => TtscSharedBuildTransformCache = () => ({
+    cache: own,
+    lease: createTransformCacheLease(own),
+  }),
+) {
+  let shared: TtscSharedBuildTransformCache | undefined;
+  let held = false;
   let command: string | undefined;
   let watching = true;
   let buildWatching = false;
@@ -69,7 +81,18 @@ export function createViteBuildLifecycle(cache: TtscTransformCache) {
   let refreshModes = (): void => {};
   let owners = new WeakSet<object>();
   let lifecycles = 0;
+  const release = (): void => {
+    if (!held) return;
+    held = false;
+    shared?.lease.release();
+  };
   return {
+    /** The cache the current modes deliver from. */
+    get cache(): TtscTransformCache {
+      return command === "build" && !buildWatching
+        ? (shared ??= openShared()).cache
+        : own;
+    },
     /** Current configured command; absent until the first resolution. */
     get command(): string | undefined {
       return command;
@@ -136,8 +159,9 @@ export function createViteBuildLifecycle(cache: TtscTransformCache) {
       if (command !== undefined && !owners.has(owner)) {
         owners.add(owner);
         lifecycles += 1;
-        if (lifecycles === 1 && command === "build" && !buildWatching) {
-          lease.acquire();
+        if (!held && command === "build" && !buildWatching) {
+          held = true;
+          (shared ??= openShared()).lease.acquire();
         }
       }
     },
@@ -145,15 +169,16 @@ export function createViteBuildLifecycle(cache: TtscTransformCache) {
     end(owner: object): boolean {
       if (owners.delete(owner)) lifecycles -= 1;
       if (lifecycles !== 0) return false;
-      if (command === "serve") resetTtscTransformCache(cache);
-      else if (!buildWatching) lease.release();
+      if (command === "serve") resetTtscTransformCache(own);
+      release();
       return true;
     },
     /** Reset at watcher teardown and forget identities before any late end. */
     close(): void {
       owners = new WeakSet<object>();
       lifecycles = 0;
-      resetTtscTransformCache(cache);
+      resetTtscTransformCache(own);
+      release();
     },
   };
 }

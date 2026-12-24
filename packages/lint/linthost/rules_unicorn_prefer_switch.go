@@ -7,8 +7,8 @@
 // readable.
 //
 // AST-only minimum-viable port: visit `IfStatement` and only fire on
-// the outermost `if` of a chain. Walk the else-chain and require it to
-// contain THREE OR MORE `else if` clauses whose condition is a
+// the outermost `if` of a chain. Walk the else-chain and require THREE OR
+// MORE branches, the outermost `if` included, whose condition is a
 // `BinaryExpression` with `===` (or `==`) AND whose left operand is
 // textually identical to the outermost if's left operand AND whose
 // right operand is a string-or-numeric literal. The outermost `if`
@@ -61,7 +61,7 @@ func (unicornPreferSwitch) Check(ctx *Context, node *shimast.Node) {
     cur = inner.ElseStatement
   }
   if branches >= 3 {
-    ctx.Report(node, "Three or more `else if` clauses comparing the same value should be a `switch`.")
+    ctx.Report(node, "Three or more `if` / `else if` branches comparing the same value should be a `switch`.")
   }
 }
 

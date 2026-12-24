@@ -23,7 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Actual source topology parses changed configs and survives deletion, recreation, replacement and ordinary editing in one session; refresh errors remain observable. Additional real-file replacements independently deliver target, unnamed and vanished-old-name attention through recorded subscriptions and require a new config callback after the owned decision queue drains. Malformed old-name-only replacements retain the original parse error and actual config attention, then recover through the same owner.
  * @evidence contracts/testing.md#independent-expectations Authored source membership and literal config bytes establish independent expected config transitions and failed-refresh errors. Distinct native bigint identities establish a real same-byte replacement; the reload-file contract requires a new config callback. Supplied compiler-reader refusals require the exact original Error or undefined and cannot create config attention without movement or a selected fallback path. Explicit callback delivery proves source classification, not native event delivery.
- * @evidence contracts/testing.md#distinguishing-cases Missing config parsing, restored config, rename replacement and ordinary changed bytes remain separate stimuli and retain every original assertion. Target rename, unnamed attention and vanished-old-name rename/change each contrast unchanged config attention with a distinct same-byte owner replacement and a later ordinary write. Old-name-only malformed replacement also contrasts its first changed state, unchanged failed refresh, valid recovery and later ordinary edit. POSIX must retire and replace the config's per-file handle, then retain that new handle on unchanged change attention and ordinary editing; Windows retains directory-only ownership. Each native-platform branch is executed only on that platform, and every acquired recorded watcher closes.
+ * @evidence contracts/testing.md#distinguishing-cases Missing config parsing, restored config, rename replacement and ordinary changed bytes remain separate stimuli and retain every original assertion. Target rename, unnamed attention and vanished-old-name rename/change each contrast unchanged config attention with a distinct same-byte owner replacement and a later ordinary write. Old-name-only malformed replacement also contrasts its first changed state, unchanged failed refresh, valid recovery and later ordinary edit. The config is heard through its directory on every platform, so no replacement, failure or edit moves a subscription, and every acquired recorded watcher closes.
  * @evidence contracts/testing.md#execution-ownership Source topology and adapter consume recorded callbacks with independently supplied compiler membership; no native compiler or OS subscription executes here. The existing configured CLI boundary owns real membership and native session survival.
  */
 export const test_watch_topology_reports_deleted_config_and_recreation =
@@ -64,14 +64,11 @@ export const test_watch_topology_reports_deleted_config_and_recreation =
       topology.refresh(false);
       fs.rmSync(config);
       deliverWatchEvent(watchers, config, "rename");
-      await waitFor(
-        () => changes.some((change) => change.kind === "config"),
+      await topology.whenIdle();
+      assert.ok(
+        changes.some((change) => change.kind === "config"),
         "config deletion",
       );
-      // A POSIX per-file watcher reports the deletion as it hears it; the
-      // refresh that fails on the missing config runs with the directory
-      // notification's decision.
-      await topology.whenIdle();
       assert.ok(errors.length > 0, "the failed refresh must remain observable");
 
       const deletionCount = changes.filter(
@@ -79,17 +76,15 @@ export const test_watch_topology_reports_deleted_config_and_recreation =
       ).length;
       fs.writeFileSync(config, configText, "utf8");
       deliverWatchEvent(watchers, config, "rename");
-      await waitFor(
-        () =>
-          changes.filter((change) => change.kind === "config").length >
+      await topology.whenIdle();
+      assert.ok(
+        changes.filter((change) => change.kind === "config").length >
           deletionCount,
         "config recreation",
       );
-      await settle();
 
       const replacement = path.join(root, "tsconfig.next.json");
       fs.writeFileSync(replacement, configText, "utf8");
-      await settle();
       const beforeReplacement = configChangeCount(changes);
       const previousOwner = fs.statSync(config, { bigint: true });
       const replacementOwner = fs.statSync(replacement, { bigint: true });
@@ -100,17 +95,18 @@ export const test_watch_topology_reports_deleted_config_and_recreation =
       );
       fs.renameSync(replacement, config);
       deliverWatchEvent(watchers, config, "rename");
-      await waitFor(
-        () => configChangeCount(changes) > beforeReplacement,
+      await topology.whenIdle();
+      assert.ok(
+        configChangeCount(changes) > beforeReplacement,
         "atomic config replacement",
       );
-      await settle();
 
       const beforeOrdinaryWrite = configChangeCount(changes);
       fs.appendFileSync(config, "\n", "utf8");
       deliverWatchEvent(watchers, config, "change");
-      await waitFor(
-        () => configChangeCount(changes) > beforeOrdinaryWrite,
+      await topology.whenIdle();
+      assert.ok(
+        configChangeCount(changes) > beforeOrdinaryWrite,
         "post-replacement config edit",
       );
       assert.ok(
@@ -196,12 +192,10 @@ async function verifyReplacementAttention(
     fs.writeFileSync(replacement, configText);
     const previousOwner = fs.statSync(config, { bigint: true });
     const replacementOwner = fs.statSync(replacement, { bigint: true });
-    const previousFileWatchers = watchers.filter(
-      (watcher) => watcher.active && watcher.location === config,
-    );
-    assert.equal(
-      previousFileWatchers.length,
-      process.platform === "win32" ? 0 : 1,
+    const subscriptions = watchers.filter((watcher) => watcher.active);
+    assert.ok(
+      subscriptions.every((watcher) => watcher.location !== config),
+      "the config is heard through its directory",
     );
     assert.notEqual(
       `${previousOwner.dev}:${previousOwner.ino}`,
@@ -216,16 +210,6 @@ async function verifyReplacementAttention(
       1,
       `${delivery}: same-byte config replacement must report its owner change`,
     );
-    assert.ok(
-      previousFileWatchers.every((watcher) => !watcher.active),
-      `${delivery}: a replaced config must retire its previous per-file owner`,
-    );
-    assert.equal(
-      watchers.filter(
-        (watcher) => watcher.active && watcher.location === config,
-      ).length,
-      process.platform === "win32" ? 0 : 1,
-    );
 
     deliver();
     await topology.whenIdle();
@@ -234,9 +218,6 @@ async function verifyReplacementAttention(
       1,
       `${delivery}: repeated attention must not repeat the replacement`,
     );
-    const replacementFileWatchers = watchers.filter(
-      (watcher) => watcher.active && watcher.location === config,
-    );
     deliverWatchEvent(watchers, config, "change");
     await topology.whenIdle();
     assert.equal(
@@ -244,28 +225,16 @@ async function verifyReplacementAttention(
       1,
       `${delivery}: unchanged change attention must remain quiet`,
     );
-    assert.deepEqual(
-      watchers.filter(
-        (watcher) => watcher.active && watcher.location === config,
-      ),
-      replacementFileWatchers,
-      `${delivery}: unchanged change attention must retain its existing per-file owner`,
-    );
     fs.appendFileSync(config, "\n");
-    deliverWatchEvent(watchers, config, "change");
-    await topology.whenIdle();
-    assert.equal(
-      configChangeCount(changes),
-      2,
-      `${delivery}: the ordinary edit must remain observable`,
-    );
-    assert.deepEqual(
-      watchers.filter(
-        (watcher) => watcher.active && watcher.location === config,
-      ),
-      replacementFileWatchers,
-      `${delivery}: an ordinary edit must retain its existing per-file owner`,
-    );
+    for (const heard of ["once", "twice"]) {
+      deliverWatchEvent(watchers, config, "change");
+      await topology.whenIdle();
+      assert.equal(
+        configChangeCount(changes),
+        2,
+        `${delivery}: an ordinary edit heard ${heard} must report once`,
+      );
+    }
     assert.ok(
       changes.every(
         (change) => change.kind === "config" && change.path === config,
@@ -279,9 +248,6 @@ async function verifyReplacementAttention(
       assert.notEqual(
         `${validOwner.dev}:${validOwner.ino}`,
         `${malformedOwner.dev}:${malformedOwner.ino}`,
-      );
-      const validFileWatchers = watchers.filter(
-        (watcher) => watcher.active && watcher.location === config,
       );
       fs.renameSync(replacement, config);
       deliver();
@@ -300,17 +266,6 @@ async function verifyReplacementAttention(
         3,
         `${delivery}: failed refresh must report the replaced config`,
       );
-      assert.ok(
-        validFileWatchers.every((watcher) => !watcher.active),
-        `${delivery}: failed refresh must retire the replaced per-file owner`,
-      );
-      const malformedFileWatchers = watchers.filter(
-        (watcher) => watcher.active && watcher.location === config,
-      );
-      assert.equal(
-        malformedFileWatchers.length,
-        process.platform === "win32" ? 0 : 1,
-      );
 
       deliver();
       await topology.whenIdle();
@@ -324,12 +279,6 @@ async function verifyReplacementAttention(
         3,
         `${delivery}: unchanged failed attention must not repeat config change`,
       );
-      assert.deepEqual(
-        watchers.filter(
-          (watcher) => watcher.active && watcher.location === config,
-        ),
-        malformedFileWatchers,
-      );
 
       fs.writeFileSync(config, configText);
       deliver();
@@ -340,12 +289,6 @@ async function verifyReplacementAttention(
         `${delivery}: valid recovery must report changed config bytes`,
       );
       assert.equal(errors.length, 2);
-      assert.deepEqual(
-        watchers.filter(
-          (watcher) => watcher.active && watcher.location === config,
-        ),
-        malformedFileWatchers,
-      );
       fs.appendFileSync(config, "\n");
       deliverWatchEvent(watchers, config, "change");
       await topology.whenIdle();
@@ -355,12 +298,6 @@ async function verifyReplacementAttention(
         `${delivery}: the recovered config must retain ordinary editing`,
       );
       assert.equal(errors.length, 2);
-      assert.deepEqual(
-        watchers.filter(
-          (watcher) => watcher.active && watcher.location === config,
-        ),
-        malformedFileWatchers,
-      );
       for (const failure of [
         new Error("compiler-input listing refused"),
         undefined,
@@ -384,12 +321,6 @@ async function verifyReplacementAttention(
           5,
           `${delivery}: failure alone must not invent unchanged config attention`,
         );
-        assert.deepEqual(
-          watchers.filter(
-            (watcher) => watcher.active && watcher.location === config,
-          ),
-          malformedFileWatchers,
-        );
       }
       compilerFailure = undefined;
       const previousErrors = errors.length;
@@ -398,6 +329,11 @@ async function verifyReplacementAttention(
       assert.equal(errors.length, previousErrors);
       assert.equal(configChangeCount(changes), 5);
     }
+    assert.deepEqual(
+      watchers.filter((watcher) => watcher.active),
+      subscriptions,
+      `${delivery}: no replacement or failure may move a subscription`,
+    );
   } finally {
     topology.close();
     assert.ok(watchers.every((watcher) => !watcher.active));
@@ -406,17 +342,4 @@ async function verifyReplacementAttention(
 
 function configChangeCount(changes: readonly WatchInputChange[]): number {
   return changes.filter((change) => change.kind === "config").length;
-}
-
-function settle(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 250));
-}
-
-async function waitFor(predicate: () => boolean, label: string): Promise<void> {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-  assert.fail(`timed out waiting for ${label}`);
 }

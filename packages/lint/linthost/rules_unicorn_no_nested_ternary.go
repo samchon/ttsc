@@ -1,13 +1,11 @@
 // unicorn/no-nested-ternary: `a ? b : c ? d : e` packs two decision
 // points into one expression and forces the reader to track operator
 // precedence to know which branch each value belongs to. Unlike the
-// core ESLint rule of the same name, the unicorn variant fires on every
-// nested level rather than only the outermost — each inner conditional
-// is its own offense and is reported in place.
+// core ESLint rule of the same name, the unicorn variant allows one nested
+// level when parentheses show where it starts: `a ? b : (c ? d : e)`.
 //
-// AST-only: visit every `ConditionalExpression` and report on it when
-// its parent is also a `ConditionalExpression`. `stripParens` makes the
-// match insensitive to grouping parens.
+// The innermost conditional of a chain is reported, so each chain has one
+// finding.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/no-nested-ternary.md
 package linthost
 
@@ -21,21 +19,25 @@ func (unicornNoNestedTernary) Visits() []shimast.Kind {
 }
 func (unicornNoNestedTernary) Check(ctx *Context, node *shimast.Node) {
   cond := node.AsConditionalExpression()
-  if cond == nil {
-    return
+  for _, part := range []*shimast.Node{cond.Condition, cond.WhenTrue, cond.WhenFalse} {
+    if stripParens(part).Kind == shimast.KindConditionalExpression {
+      return
+    }
   }
-  if hasUnicornNestedConditional(cond.WhenTrue) {
-    ctx.Report(stripParens(cond.WhenTrue), "Do not nest ternary expressions.")
-    return
+  level := 0
+  for outer := node.Parent; outer != nil; outer = outer.Parent {
+    if outer.Kind == shimast.KindConditionalExpression {
+      level++
+    } else if outer.Kind != shimast.KindParenthesizedExpression {
+      break
+    }
   }
-  if hasUnicornNestedConditional(cond.WhenFalse) {
-    ctx.Report(stripParens(cond.WhenFalse), "Do not nest ternary expressions.")
+  switch {
+  case level > 1:
+    ctx.Report(node, "Do not nest ternary expressions more than one level.")
+  case level == 1 && node.Parent.Kind != shimast.KindParenthesizedExpression:
+    ctx.Report(node, "Put a nested ternary expression in parentheses.")
   }
-}
-
-func hasUnicornNestedConditional(node *shimast.Node) bool {
-  expr := stripParens(node)
-  return expr != nil && expr.Kind == shimast.KindConditionalExpression
 }
 
 func init() {

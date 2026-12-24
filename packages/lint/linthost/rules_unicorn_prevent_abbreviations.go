@@ -235,18 +235,26 @@ func (unicornPreventAbbreviations) Check(ctx *Context, node *shimast.Node) {
     return
   }
 
-  bindings, bySymbol, byDeclaration, occupied := collectUnicornPreventAbbreviationsBindings(ctx, node)
-  collectUnicornPreventAbbreviationsReferences(ctx, node, bySymbol, byDeclaration)
+  // The types of JSDoc comments use the names of the code, and the node list of
+  // the file leaves them out.
+  var identifiers []*shimast.Node
+  walkDescendantsWithJSDoc(node, func(candidate *shimast.Node) {
+    if candidate.Kind == shimast.KindIdentifier {
+      identifiers = append(identifiers, candidate)
+    }
+  })
+  bindings, bySymbol, byDeclaration, occupied := collectUnicornPreventAbbreviationsBindings(ctx, identifiers)
+  collectUnicornPreventAbbreviationsReferences(ctx, identifiers, bySymbol, byDeclaration)
 
   generated := make(map[string][]*unicornPreventAbbreviationsBinding)
   if options.checkVariables {
-    comments := collectUnicornPreventAbbreviationsComments(ctx.File)
+    comments := collectUnicornPreventAbbreviationsComments(ctx)
     for _, binding := range bindings {
       reportUnicornPreventAbbreviationsBinding(ctx, binding, options, occupied, generated, comments)
     }
   }
   if options.checkProperties {
-    walkDescendants(node, func(candidate *shimast.Node) {
+    forEachFileNode(ctx, shimast.KindIdentifier, func(candidate *shimast.Node) {
       reportUnicornPreventAbbreviationsProperty(ctx, candidate, options)
     })
   }
@@ -527,7 +535,7 @@ func applyUnicornPreventAbbreviationsReplacementPatches(
 
 func collectUnicornPreventAbbreviationsBindings(
   ctx *Context,
-  root *shimast.Node,
+  identifiers []*shimast.Node,
 ) (
   []*unicornPreventAbbreviationsBinding,
   map[*shimast.Symbol]*unicornPreventAbbreviationsBinding,
@@ -540,7 +548,7 @@ func collectUnicornPreventAbbreviationsBindings(
   occupied := make(map[string][]unicornPreventAbbreviationsOccupiedName)
   seenNames := make(map[*shimast.Node]struct{})
 
-  walkDescendants(root, func(node *shimast.Node) {
+  forEachFileNodeOf(ctx, unicornPreventAbbreviationsBindingKinds, func(node *shimast.Node) {
     nameNode := unicornPreventAbbreviationsBindingIdentifier(node)
     if nameNode == nil {
       return
@@ -581,7 +589,7 @@ func collectUnicornPreventAbbreviationsBindings(
   })
   collectUnicornPreventAbbreviationsOccupiedReferences(
     ctx,
-    root,
+    identifiers,
     occupied,
   )
   return bindings, bySymbol, byDeclaration, occupied
@@ -593,16 +601,16 @@ func collectUnicornPreventAbbreviationsBindings(
 // property-like syntax as a lexical collision.
 func collectUnicornPreventAbbreviationsOccupiedReferences(
   ctx *Context,
-  root *shimast.Node,
+  identifiers []*shimast.Node,
   occupied map[string][]unicornPreventAbbreviationsOccupiedName,
 ) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindIdentifier || !unicornPreventAbbreviationsIsNameReference(node) {
-      return
+  for _, node := range identifiers {
+    if !unicornPreventAbbreviationsIsNameReference(node) {
+      continue
     }
     symbol := unicornPreventAbbreviationsCanonicalSymbol(ctx, node)
     if symbol != nil {
-      return
+      continue
     }
     name := identifierText(node)
     if name != "" {
@@ -611,7 +619,7 @@ func collectUnicornPreventAbbreviationsOccupiedReferences(
         reference: true,
       })
     }
-  })
+  }
 }
 
 // GetExportSymbolOfSymbol normalizes both value and type exports. The shared
@@ -781,6 +789,27 @@ func unicornPreventAbbreviationsExportSpecifierHasModuleSource(specifier *shimas
   return false
 }
 
+// unicornPreventAbbreviationsBindingKinds are the kinds
+// unicornPreventAbbreviationsBindingIdentifier names.
+var unicornPreventAbbreviationsBindingKinds = []shimast.Kind{
+  shimast.KindVariableDeclaration,
+  shimast.KindParameter,
+  shimast.KindBindingElement,
+  shimast.KindFunctionDeclaration,
+  shimast.KindFunctionExpression,
+  shimast.KindClassDeclaration,
+  shimast.KindClassExpression,
+  shimast.KindEnumDeclaration,
+  shimast.KindModuleDeclaration,
+  shimast.KindInterfaceDeclaration,
+  shimast.KindTypeAliasDeclaration,
+  shimast.KindTypeParameter,
+  shimast.KindImportClause,
+  shimast.KindNamespaceImport,
+  shimast.KindImportSpecifier,
+  shimast.KindImportEqualsDeclaration,
+}
+
 func unicornPreventAbbreviationsBindingIdentifier(node *shimast.Node) *shimast.Node {
   if node == nil {
     return nil
@@ -907,17 +936,14 @@ func unicornPreventAbbreviationsEnclosingParameter(declaration *shimast.Node) *s
 
 func collectUnicornPreventAbbreviationsReferences(
   ctx *Context,
-  root *shimast.Node,
+  identifiers []*shimast.Node,
   bySymbol map[*shimast.Symbol]*unicornPreventAbbreviationsBinding,
   byDeclaration map[*shimast.Node]*unicornPreventAbbreviationsBinding,
 ) {
-  walkDescendants(root, func(node *shimast.Node) {
-    if node.Kind != shimast.KindIdentifier {
-      return
-    }
+  for _, node := range identifiers {
     symbol := unicornPreventAbbreviationsReferenceSymbol(ctx, node)
     if symbol == nil {
-      return
+      continue
     }
     binding := bySymbol[symbol]
     if binding == nil {
@@ -929,14 +955,14 @@ func collectUnicornPreventAbbreviationsReferences(
       }
     }
     if binding == nil {
-      return
+      continue
     }
     if _, duplicate := binding.seen[node]; duplicate {
-      return
+      continue
     }
     binding.seen[node] = struct{}{}
     binding.references = append(binding.references, node)
-  })
+  }
 }
 
 // The checker binds an export specifier's written name to the exported alias,
@@ -1139,7 +1165,7 @@ func unicornPreventAbbreviationsStaticRequireModule(node *shimast.Node) (string,
     return "", false
   }
   call := node.AsCallExpression()
-  if call == nil || call.QuestionDotToken != nil || callCalleeName(call) != "require" ||
+  if call == nil || call.QuestionDotToken != nil || !readsRequire(call.Expression) ||
     call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
     return "", false
   }
@@ -1255,9 +1281,9 @@ func unicornPreventAbbreviationsDeclarationIsExportedOrAmbient(declaration *shim
   return namedExport || flags&shimast.ModifierFlagsAmbient != 0
 }
 
-func collectUnicornPreventAbbreviationsComments(file *shimast.SourceFile) map[int]commentToken {
+func collectUnicornPreventAbbreviationsComments(ctx *Context) map[int]commentToken {
   comments := make(map[int]commentToken)
-  forEachCommentToken(file, func(kind shimast.Kind, pos, end int) {
+  forEachFileComment(ctx, func(kind shimast.Kind, pos, end int) {
     comments[end] = commentToken{kind: kind, pos: pos, end: end}
   })
   return comments

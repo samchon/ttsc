@@ -15,6 +15,7 @@ import { evidencedWatchInput } from "./evidencedWatchInput";
 import { handWatchInputs } from "./handWatchInputs";
 import { notifyProjectRecord } from "./notifyProjectRecord";
 import { projectMembershipInput } from "./projectMembershipInput";
+import { routedWatchInputs } from "./routedWatchInputs";
 import { selectionInputs } from "./selectionInputs";
 
 /**
@@ -158,11 +159,7 @@ export function notifyFailedGenerationInputs(
       append(path.resolve(cached.projectRoot, diagnostic));
     }
   }
-  const routedInputs = selectionInputs(
-    [...new Set([...selection.consulted, selection.tsconfig])],
-    selection.filesystem,
-    (input) => input,
-  );
+  const routedInputs = routedWatchInputs(selection);
   for (const entryToAppend of routedInputs.map((input) => ({
     ...input,
     file: spell(input.file),

@@ -10,7 +10,8 @@ import { openHostWatchBridge } from "../bridge/openHostWatchBridge";
 import { registerProjectRecord } from "../bridge/registerProjectRecord";
 import type { ResolvedTtscUnpluginOptions } from "../options/ResolvedTtscUnpluginOptions";
 import { typescriptTransformSourcePattern } from "../source/typescriptTransformSourcePattern";
-import { createTtscTransformCache } from "../transform/cache/createTtscTransformCache";
+import type { TtscSharedBuildTransformCache } from "../transform/cache/TtscSharedBuildTransformCache";
+import { sharedBuildTransformCache } from "../transform/cache/sharedBuildTransformCache";
 import { transformTtsc } from "../transform/transformTtsc";
 import { inlineSourceMap } from "../transform/utils/inlineSourceMap";
 import type { TtscProjectRegistration } from "../transform/watch/TtscProjectRegistration";
@@ -63,8 +64,8 @@ import { createEsbuildBuildLifecycle } from "./createEsbuildBuildLifecycle";
  *   Previous maps follow M loaded file keys and their dependency populations;
  *   path/error/message text and input proof bytes are not bounded by M alone.
  * @evidence contracts/performance.md#reuse-equivalent-work
- *   Concurrent contexts of one plugin share its cache; build start opens a new
- *   delivery pass that re-proves the retained generation, and transform validity
+ *   Contexts with equal options share one cache, also one after another. Build
+ *   start opens a delivery pass that re-proves its generation, and transform validity
  *   uses generation inputs. Each setup owns its own root-anchored bridge and
  *   pass token so concurrent contexts with distinct working directories never
  *   clobber each other's pass tokens or share an observer anchored at another
@@ -74,9 +75,9 @@ import { createEsbuildBuildLifecycle } from "./createEsbuildBuildLifecycle";
  *   Active started contexts own shared cache retention, while each setup owns
  *   and closes its own root-anchored bridge on `onDispose` (with rejection
  *   suppressed) so disposing one context releases its observer immediately
- *   without waiting for unrelated sibling contexts. The last started `onDispose`
- *   resets the shared cache; hooks do not await native cleanup or cancel running
- *   compiles. Previous lists remain with host-owned setup closures, without a
+ *   without waiting for unrelated sibling contexts. After the last started
+ *   `onDispose` the lease reclaims the shared cache; hooks do not await native
+ *   cleanup or cancel running compiles. Previous lists remain with host-owned setup closures, without a
  *   fixed entry or byte cap. A setup that never started acquires no counted
  *   cache ownership or bridge and its dispose cannot release another context's
  *   cache.
@@ -86,9 +87,13 @@ export function createEsbuildOptions(
   includes: (file: string) => boolean,
   openBridge: typeof openHostWatchBridge = openHostWatchBridge,
   transform: typeof transformTtsc = transformTtsc,
+  /** The cache and lease every esbuild plugin with equal options shares. */
+  shared: TtscSharedBuildTransformCache = sharedBuildTransformCache(
+    JSON.stringify(options),
+  ),
 ): UnpluginOptions {
-  const cache = createTtscTransformCache();
-  const lifecycle = createEsbuildBuildLifecycle(cache);
+  const { cache } = shared;
+  const lifecycle = createEsbuildBuildLifecycle(shared);
   return {
     name: "ttsc-unplugin",
     esbuild: {

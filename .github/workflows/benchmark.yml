@@ -20,3 +20,49 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter "./benchmarks/*" -r --no-bail run check
+
+  # The last release against this commit, in turns on one machine. A measure that
+  # became worse is a warning; benchmarks/performance/README.md says how it is
+  # judged.
+  release:
+    name: release (${{ matrix.lane }}, ${{ matrix.runner }})
+    needs: benchmark
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [launch, lint, watch]
+        runner: [ubuntu-latest, macos-15, windows-2025]
+        include:
+          - { lane: bundler, runner: ubuntu-latest }
+          - { lane: metro, runner: ubuntu-latest }
+          - { lane: plugin-strip, runner: ubuntu-latest }
+          - { lane: plugin-lint, runner: ubuntu-latest }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build --host
+      - run: pnpm --dir benchmarks/performance run release ${{ matrix.lane }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: benchmark-release-${{ matrix.lane }}-${{ matrix.runner }}
+          path: benchmarks/performance/.work/release-*.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 30

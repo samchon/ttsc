@@ -25,7 +25,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects public price under singleEvidencePerSymbol; assertReported requires only the uncited section.
  * @evidence contracts/testing.md#independent-expectations Public data is a property host; private ledger is outside that selector, so it must not add a zero-unit cardinality failure.
  * @evidence contracts/testing.md#distinguishing-cases The uncited H2 keeps the claim demonstrably active while the private field challenges erroneous host admission.
- * @evidence contracts/testing.md#execution-ownership TestPublicClassFieldSatisfiesAPropertyClaim is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestPublicClassFieldSatisfiesAPropertyClaim is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestPublicClassFieldSatisfiesAPropertyClaim(t *testing.T) {
   assertReported(t, runIndexRule(t, map[string]string{

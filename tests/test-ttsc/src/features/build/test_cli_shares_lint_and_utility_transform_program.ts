@@ -5,20 +5,24 @@ import { BuildExecution } from "../../../../../packages/ttsc/src/compiler/intern
 import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/internal/build/RunBuildOptions";
 import { COMPILER_OPTIONS } from "../../../../../packages/ttsc/src/flags/COMPILER_OPTIONS";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies that a CLI check prepares one command for lint and a linked
  * transform. A different compiler input requires separate checks.
  *
- * 1. Give the planner an admitted check and its linked transform host.
- * 2. Verify command order, lint arguments and one output projection.
- * 3. Exercise every pinned compiler spelling and alias at the forwarding boundary.
- * 4. Vary the command, compiler options and incremental state.
+ * 1. Give the planner an admitted check and its linked transform host. Verify
+ *    command order, lint arguments and one output projection.
+ * 2. Exercise every pinned compiler spelling and alias at the forwarding boundary.
+ * 3. Vary the command, compiler options and incremental state.
+ * 4. Plan an executable host alone and beside a linked transform, without each
+ *    capability that delegated projects need, and with a check it does not
+ *    link.
  *
  * @evidence contracts/testing.md#behavioral-verification The CLI planner chooses the host and builds the command, linked registrations and compiler arguments. The output getter counts destination projections.
  * @evidence contracts/testing.md#independent-expectations The native protocol puts transforms before the check. Authored argv and file paths specify forwarding order and the separate lint options.
- * @evidence contracts/testing.md#distinguishing-cases A shared state file permits one check. A separate recovery file, a build-only flag, a write command or a missing registration prevents sharing.
+ * @evidence contracts/testing.md#distinguishing-cases A shared state file permits one check. A separate recovery file, a build-only flag, a write command or a missing registration prevents sharing. A linked and an executable host differ in where their entries travel, and one missing capability refuses delegated projects alone.
  * @evidence contracts/testing.md#execution-ownership This test-ttsc unit prepares descriptors without loading plugins or launching a compiler. TestUtilityTransformRunsLinkedChecksBeforeApply covers both native commands in process.
  */
 export function test_cli_shares_lint_and_utility_transform_program(): void {
@@ -109,6 +113,7 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
     state,
   ]);
   assert.equal(projections, 1);
+  const ledger = new TestFailureLedger();
   // The planner receives tokens after launcher selection. Resetting an
   // option with null exercises every kind without inventing enum values.
   for (const [spelling, option] of COMPILER_OPTIONS) {
@@ -121,20 +126,21 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
         : [["null"]];
     for (const value of values) {
       const passthrough = [flag, ...value];
-      const shared = BuildExecution.planSharedNativeCheck(
-        { emit: false, passthrough },
-        execution,
-      );
-      const enabled = value.length === 0 || value[0] === "true";
-      if (timing && enabled) assert.equal(shared, undefined, flag);
-      else {
-        assert.ok(shared, flag);
-        assert.equal(
-          shared.tsgoArgs,
-          timing ? undefined : JSON.stringify(passthrough),
-          flag,
+      ledger.row(passthrough.join(" "), () => {
+        const shared = BuildExecution.planSharedNativeCheck(
+          { emit: false, passthrough },
+          execution,
         );
-      }
+        const enabled = value.length === 0 || value[0] === "true";
+        if (timing && enabled) assert.equal(shared, undefined);
+        else {
+          assert.ok(shared);
+          assert.equal(
+            shared.tsgoArgs,
+            timing ? undefined : JSON.stringify(passthrough),
+          );
+        }
+      });
     }
   }
   const terminal = BuildExecution.planSharedNativeCheck(
@@ -158,20 +164,93 @@ export function test_cli_shares_lint_and_utility_transform_program(): void {
     },
   ];
   for (const options of separate)
-    assert.equal(
-      BuildExecution.planSharedNativeCheck(
-        { emit: false, ...options },
-        execution,
+    ledger.row(`apart: ${JSON.stringify(options)}`, () =>
+      assert.equal(
+        BuildExecution.planSharedNativeCheck(
+          { emit: false, ...options },
+          execution,
+        ),
+        undefined,
       ),
-      undefined,
-      JSON.stringify(options),
     );
-  for (const nativePlugins of [[check], [transform]])
-    assert.equal(
-      BuildExecution.planSharedNativeCheck(
-        { emit: false },
-        { ...context, nativePlugins },
+  for (const plugin of [check, transform])
+    ledger.row(`${plugin.name} alone`, () =>
+      assert.equal(
+        BuildExecution.planSharedNativeCheck(
+          { emit: false },
+          { ...context, nativePlugins: [plugin] },
+        ),
+        undefined,
       ),
-      undefined,
     );
+
+  // An executable host reads every transform from its command. Only linked
+  // registrations travel in the environment, in the order they initialize.
+  const executable: ITtscLoadedNativePlugin = {
+    name: "host",
+    stage: "transform",
+    kind: "executable",
+    binary: path.join(root, "host-binary"),
+    source: path.join(root, "host"),
+    config: { transform: "host" },
+    capabilities: { checkObservations: true, workspaceProjectChecks: true },
+  };
+  const delegating: ITtscLoadedNativePlugin = {
+    ...check,
+    capabilities: { ...check.capabilities, ...executable.capabilities },
+  };
+  const delegated = (
+    nativePlugins: ITtscLoadedNativePlugin[],
+    workspace = true,
+  ) =>
+    BuildExecution.planSharedNativeCheck(
+      {
+        emit: false,
+        ...(workspace
+          ? {
+              checkWorkspaceProjects: () => ({
+                diagnostics: [],
+                status: 0,
+                stderr: "",
+                stdout: "",
+              }),
+            }
+          : {}),
+      },
+      { ...context, nativePlugins },
+    );
+  const entries = (plugins: ITtscLoadedNativePlugin[]) =>
+    plugins.map(({ name, stage, config }) => ({ name, stage, config }));
+  for (const linked of [[], [transform]])
+    ledger.row(`an executable host and ${linked.length} linked`, () => {
+      const shared = delegated([delegating, executable, ...linked]);
+      assert.ok(shared);
+      assert.equal(shared.host, executable);
+      assert.equal(shared.workspaceProjects, true);
+      assert.deepEqual(
+        JSON.parse(shared.manifest),
+        entries([executable, ...linked]),
+      );
+      assert.deepEqual(
+        JSON.parse(shared.linked),
+        entries([...linked, delegating]),
+      );
+    });
+  // Delegated projects need both capabilities of the host.
+  for (const capabilities of [
+    { checkObservations: true as const },
+    { workspaceProjectChecks: true as const },
+  ])
+    ledger.row(`a host with ${Object.keys(capabilities)} alone`, () => {
+      const partial = { ...executable, capabilities };
+      assert.equal(delegated([delegating, partial]), undefined);
+      assert.ok(delegated([delegating, partial], false));
+    });
+  ledger.row("a check its host does not link keeps its own command", () =>
+    assert.equal(
+      delegated([{ ...delegating, linkedCheck: undefined }, executable], false),
+      undefined,
+    ),
+  );
+  ledger.throwIfFailed("shared checks");
 }

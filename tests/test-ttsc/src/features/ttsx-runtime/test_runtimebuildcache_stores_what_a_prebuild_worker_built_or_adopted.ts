@@ -50,7 +50,6 @@ export async function test_runtimebuildcache_stores_what_a_prebuild_worker_built
       const result = RuntimeBuildCache.run({
         directory,
         emitDir,
-        capture: () => undefined,
         admit: () => true,
         identity: () => "dependency",
         replay: (stored) =>

@@ -46,6 +46,7 @@ export async function test_runtimebuildcache_parks_a_build_over_the_document_lim
       outcome: string;
       reason?: string;
       outputReads: number;
+      documentReads: number;
     }[] = [];
     const request = async (program: "long" | "short"): Promise<string> => {
       let publication: RuntimeBuildCache.Publication | undefined;
@@ -57,7 +58,6 @@ export async function test_runtimebuildcache_parks_a_build_over_the_document_lim
         emitDir,
         maxBytes: 64,
         onDecision: (decision) => decisions.push(decision),
-        capture: () => undefined,
         admit: () => true,
         identity: () => "build",
         replay: (stored) =>
@@ -125,6 +125,7 @@ export async function test_runtimebuildcache_parks_a_build_over_the_document_lim
           outcome: "not-recorded",
           reason: "output-byte-limit",
           outputReads: 0,
+          documentReads: 0,
         },
       ],
       "the size refusal reads no output",
@@ -171,7 +172,6 @@ export async function test_runtimebuildcache_parks_a_build_over_the_document_lim
             : undefined,
         emitDir,
         maxBytes: 64,
-        capture: () => undefined,
         admit: () => true,
         identity: () => `system-${mode}`,
         replay: () => undefined,

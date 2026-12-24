@@ -38,6 +38,8 @@ export function nativeInputPredicateMatches(
   predicate: Predicate,
   filesystem: TtscTransformFilesystemOperations,
   identities: FilesystemPathIdentityContext,
+  /** Names the trace root of a refusal; this process's by default. */
+  environment?: NodeJS.ProcessEnv,
 ): boolean {
   let currentPhysical: string | null | undefined;
   let digest: string | undefined;
@@ -45,7 +47,7 @@ export function nativeInputPredicateMatches(
   const refuse = (refusalStage: string, error?: unknown): false => {
     if (predicate.kind === "directory") {
       try {
-        traceInvocation()?.("native-directory-replay-refused", {
+        traceInvocation(environment)?.("native-directory-replay-refused", {
           data: {
             file,
             version: predicate.version,
@@ -83,7 +85,12 @@ export function nativeInputPredicateMatches(
   const current = nativeInputPredicateState(file, predicate.kind, filesystem, {
     realpath(value) {
       currentPhysical = value;
-      return sameHostInputRealpath(predicate.realpath, value, identities);
+      return sameHostInputRealpath(
+        predicate.realpath,
+        value,
+        identities,
+        filesystem,
+      );
     },
     refuse(at, error) {
       stage = at;

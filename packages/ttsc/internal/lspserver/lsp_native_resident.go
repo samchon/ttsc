@@ -5,21 +5,17 @@ import (
   "context"
   "encoding/json"
   "fmt"
-  "io"
   "os"
   "os/exec"
   "strings"
   "sync"
   "sync/atomic"
   "time"
-
-  "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
 
-// The serve verbs below are routed to the resident daemon because they load a
-// Program.
-// lsp-command-ids / lsp-code-action-kinds run once at startup and never load one
-// (routing them would spawn the daemon on the initialize path);
+// The verbs that load a Program. The resident daemon answers every other read
+// verb too: the static lists, asked once at startup, start the daemon that the
+// first hints refresh needs anyway, and project-inputs uses its rule memo.
 // lsp-execute-command is sent here as well. The daemon borrows its Program
 // for rules that declare a cache scope and falls back inside the daemon when
 // a rule does not.
@@ -33,18 +29,40 @@ const (
 // serveClientRequest mirrors linthost's serveLSPRequest: the base project
 // options travel as the daemon's argv, only the per-verb fields per request.
 type serveClientRequest struct {
-  Verb          string                 `json:"verb"`
-  URI           string                 `json:"uri,omitempty"`
-  RangeJSON     string                 `json:"rangeJson,omitempty"`
-  ContextJSON   string                 `json:"contextJson,omitempty"`
-  Invalidate    bool                   `json:"invalidate,omitempty"`
-  Changed       []string               `json:"changed,omitempty"`
-  External      []string               `json:"external,omitempty"`
-  Command       string                 `json:"command,omitempty"`
-  ArgumentsJSON string                 `json:"argumentsJson,omitempty"`
-  Content       string                 `json:"content,omitempty"`
-  HasContent    bool                   `json:"hasContent,omitempty"`
-  Overlays      []serveDocumentOverlay `json:"overlays,omitempty"`
+  Verb           string                 `json:"verb"`
+  URI            string                 `json:"uri,omitempty"`
+  RangeJSON      string                 `json:"rangeJson,omitempty"`
+  ContextJSON    string                 `json:"contextJson,omitempty"`
+  Invalidate     bool                   `json:"invalidate,omitempty"`
+  Changed        []string               `json:"changed,omitempty"`
+  External       []string               `json:"external,omitempty"`
+  Command        string                 `json:"command,omitempty"`
+  ArgumentsJSON  string                 `json:"argumentsJson,omitempty"`
+  Content        string                 `json:"content,omitempty"`
+  HasContent     bool                   `json:"hasContent,omitempty"`
+  ContentOverlay string                 `json:"contentOverlay,omitempty"`
+  Overlays       []serveDocumentOverlay `json:"overlays,omitempty"`
+  HeldOverlays   []string               `json:"heldOverlays,omitempty"`
+}
+
+// nameContent replaces the content of a command by the name of the unsaved
+// document that carries the same text in this request. The document is the one
+// the command's first argument names. A text that differs, because the editor
+// changed the document in between, stays in the request.
+func (req *serveClientRequest) nameContent(buffers []serveDocumentOverlay) {
+  if !req.HasContent {
+    return
+  }
+  var arguments []string
+  if err := json.Unmarshal([]byte(req.ArgumentsJSON), &arguments); err != nil || len(arguments) == 0 {
+    return
+  }
+  for _, buffer := range buffers {
+    if buffer.URI == arguments[0] && buffer.Text == req.Content {
+      req.ContentOverlay, req.Content, req.HasContent = buffer.URI, "", false
+      return
+    }
+  }
 }
 
 // serveDocumentOverlay is one dirty editor buffer sent to the resident daemon.
@@ -71,10 +89,14 @@ type DocumentOverlay struct {
 // serveClientResponse mirrors linthost's serveLSPResponse: the verb's JSON
 // result verbatim, the exit code the one-shot verb would have returned, and
 // the stderr text of a failed verb, which a daemon before it omits.
+// KeepsOverlays says that the daemon holds the text of every overlay the request
+// named, if any; a daemon that cannot be told of an unchanged one by name omits
+// it.
 type serveClientResponse struct {
-  Result json.RawMessage `json:"result"`
-  Code   int             `json:"code"`
-  Error  string          `json:"error,omitempty"`
+  Result        json.RawMessage `json:"result"`
+  Code          int             `json:"code"`
+  Error         string          `json:"error,omitempty"`
+  KeepsOverlays bool            `json:"keepsOverlays,omitempty"`
 }
 
 // residentSidecar is one long-lived `@ttsc/lint lsp-serve` child. It answers a
@@ -83,13 +105,20 @@ type serveClientResponse struct {
 type residentSidecar struct {
   mu               sync.Mutex
   pendingMu        sync.Mutex
-  cmd              *exec.Cmd
-  stdin            io.WriteCloser
+  process          *residentProcess
   stdout           *bufio.Reader
   everServed       atomic.Bool
-  output           io.ReadCloser
   stopClosingPipes func() bool
-  observation      *e2etrace.Command
+
+  // overlays holds the unsaved texts the running child has, by URI. It is empty
+  // while the child has not said that it keeps them. mu guards it.
+  overlays map[string]string
+
+  // keepsOverlays is what the plugin's child last said: it holds the texts of
+  // unsaved documents and can be told of one by name. That is a property of the
+  // plugin binary, so it outlives the child, and the first request to the next
+  // one relies on it for a text the same request carries. mu guards it.
+  keepsOverlays bool
 
   // invalidate piggybacks a full "drop the warm Program" onto the next request,
   // set for a change the proxy cannot localize.
@@ -113,12 +142,12 @@ type residentSidecar struct {
 // mid-session all degrade to exec rather than losing the verb. served=true with
 // an error mirrors a nonzero one-shot exit — the daemon answered and the verb
 // failed — so the caller logs and skips exactly as it does for exec.
-func (s *NativePluginSource) serveRun(plugin NativeLSPPluginEntry, verb string, args []string) ([]byte, bool, error) {
-  return s.servePrepared(plugin, serveRequestFromArgs(verb, args))
+func (s *NativePluginSource) serveRun(request context.Context, plugin NativeLSPPluginEntry, verb string, args []string) ([]byte, bool, error) {
+  return s.servePrepared(request, plugin, serveRequestFromArgs(verb, args))
 }
 
 // servePrepared sends one already built request through the resident daemon.
-func (s *NativePluginSource) servePrepared(plugin NativeLSPPluginEntry, req serveClientRequest) ([]byte, bool, error) {
+func (s *NativePluginSource) servePrepared(request context.Context, plugin NativeLSPPluginEntry, req serveClientRequest) ([]byte, bool, error) {
   if s == nil || strings.TrimSpace(plugin.Binary) == "" {
     return nil, false, nil
   }
@@ -141,17 +170,21 @@ func (s *NativePluginSource) servePrepared(plugin NativeLSPPluginEntry, req serv
     s.residents[key] = sc
   }
   s.residentMu.Unlock()
-  return s.finishServe(plugin, key, sc, req)
+  return s.finishServe(request, plugin, key, sc, req)
 }
 
 func (s *NativePluginSource) finishServe(
+  request context.Context,
   plugin NativeLSPPluginEntry,
   key string,
   sc *residentSidecar,
   req serveClientRequest,
 ) ([]byte, bool, error) {
   s.attachOverlays(&req)
-  response, err := sc.call(s, plugin, req)
+  response, err := sc.call(request, s, plugin, req)
+  if request.Err() != nil {
+    return nil, true, request.Err()
+  }
   if err != nil {
     // Could not talk to the daemon. If it never once answered, treat lsp-serve
     // as unsupported and stop trying — every sidecar built before this verb
@@ -176,10 +209,16 @@ func (s *NativePluginSource) finishServe(
 // to the single pipe. It spawns the child on first use or after a death. The
 // computation has no deadline, but replies have a byte limit and session
 // cancellation closes the pipes independently of this mutex.
-func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEntry, req serveClientRequest) (serveClientResponse, error) {
+// A request whose editor gave it up while it waited for the pipe is not sent
+// (samchon/ttsc#2300); one that is being answered runs to its end, since the
+// next reply on the pipe is its own.
+func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, plugin NativeLSPPluginEntry, req serveClientRequest) (serveClientResponse, error) {
   sc.mu.Lock()
   defer sc.mu.Unlock()
-  if sc.cmd == nil {
+  if err := request.Err(); err != nil {
+    return serveClientResponse{}, err
+  }
+  if sc.process == nil {
     if err := sc.spawn(s, plugin); err != nil {
       return serveClientResponse{}, err
     }
@@ -200,12 +239,17 @@ func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEnt
   sc.changedSet = nil
   sc.externalSet = nil
   sc.pendingMu.Unlock()
+  buffers := req.Overlays
+  if sc.keepsOverlays {
+    req.nameContent(buffers)
+  }
+  req.Overlays, req.HeldOverlays = sc.unsentOverlays(buffers)
   line, err := json.Marshal(req)
   if err != nil {
     return serveClientResponse{}, err
   }
   line = append(line, '\n')
-  if _, err := sc.stdin.Write(line); err != nil {
+  if _, err := sc.process.stdin.Write(line); err != nil {
     sc.kill()
     return serveClientResponse{}, err
   }
@@ -236,7 +280,28 @@ func (sc *residentSidecar) call(s *NativePluginSource, plugin NativeLSPPluginEnt
     return serveClientResponse{}, err
   }
   sc.everServed.Store(true)
+  sc.overlays = nil
+  sc.keepsOverlays = response.KeepsOverlays
+  if response.KeepsOverlays {
+    sc.overlays = make(map[string]string, len(buffers))
+    for _, buffer := range buffers {
+      sc.overlays[buffer.URI] = buffer.Text
+    }
+  }
   return response, nil
+}
+
+// unsentOverlays parts the dirty buffers into those whose text the child does
+// not have and the URIs of those it already holds. The caller holds sc.mu.
+func (sc *residentSidecar) unsentOverlays(buffers []serveDocumentOverlay) (unsent []serveDocumentOverlay, held []string) {
+  for _, buffer := range buffers {
+    if text, known := sc.overlays[buffer.URI]; known && text == buffer.Text {
+      held = append(held, buffer.URI)
+    } else {
+      unsent = append(unsent, buffer)
+    }
+  }
+  return unsent, held
 }
 
 // spawn starts the resident child with the base project args and the lsp-serve
@@ -252,6 +317,9 @@ func (sc *residentSidecar) spawn(s *NativePluginSource, plugin NativeLSPPluginEn
     allArgs = append(allArgs, "--project-context-json="+s.projectContextJSON)
   }
   ctx := s.commandContext()
+  if err := ctx.Err(); err != nil {
+    return err
+  }
   cmd := exec.CommandContext(ctx, plugin.Binary, allArgs...)
   cmd.WaitDelay = time.Second
   cmd.Dir = s.cwd
@@ -259,31 +327,15 @@ func (sc *residentSidecar) spawn(s *NativePluginSource, plugin NativeLSPPluginEn
   // Drain the child's stderr to the source log so its pipe cannot fill and block
   // the child, and so a resident rule panic is still visible.
   cmd.Stderr = residentStderr{s: s, label: pluginLabel(plugin)}
-  stdin, err := cmd.StdinPipe()
+  process, err := s.operations().start(cmd)
   if err != nil {
     return err
   }
-  stdout, err := cmd.StdoutPipe()
-  if err != nil {
-    _ = stdin.Close()
-    return err
-  }
-  observation := e2etrace.BeginCommand(cmd, "Start")
-  err = cmd.Start()
-  observation.Result(err)
-  if err != nil {
-    _ = stdin.Close()
-    _ = stdout.Close()
-    return err
-  }
-  sc.cmd = cmd
-  sc.observation = observation
-  sc.stdin = stdin
-  sc.stdout = bufio.NewReader(stdout)
-  sc.output = stdout
+  sc.process = process
+  sc.stdout = bufio.NewReader(process.stdout)
   sc.stopClosingPipes = context.AfterFunc(ctx, func() {
-    _ = stdin.Close()
-    _ = stdout.Close()
+    _ = process.stdin.Close()
+    _ = process.stdout.Close()
   })
   return nil
 }
@@ -295,23 +347,14 @@ func (sc *residentSidecar) kill() {
     sc.stopClosingPipes()
     sc.stopClosingPipes = nil
   }
-  if sc.stdin != nil {
-    _ = sc.stdin.Close()
+  if sc.process != nil {
+    _ = sc.process.stdin.Close()
+    _ = sc.process.stdout.Close()
+    sc.process.retire()
   }
-  if sc.output != nil {
-    _ = sc.output.Close()
-  }
-  if sc.cmd != nil && sc.cmd.Process != nil {
-    _ = sc.cmd.Process.Kill()
-    sc.observation.BeginWait()
-    waitErr := sc.cmd.Wait()
-    sc.observation.Result(waitErr)
-  }
-  sc.cmd = nil
-  sc.observation = nil
-  sc.stdin = nil
+  sc.process = nil
   sc.stdout = nil
-  sc.output = nil
+  sc.overlays = nil
 }
 
 // InvalidateResidentPrograms queues supplied changed URIs for existing residents,
@@ -327,7 +370,7 @@ func (sc *residentSidecar) kill() {
 // @evidence contracts/portability.md#os-neutral-implementation Protocol URIs pass to the native daemon unchanged; daemon processing owns native file updates and executable argv remains platform-neutral exec input.
 // @evidence contracts/performance.md#efficient-algorithms The resident table is copied once, then every resident examines the supplied URI list under its pending lock. Hashing depends on URI bytes even for repeated entries; absent dedup maps can also reindex existing queue contents. Full invalidation clears a fixed set of fields per resident and neither branch waits on the rule-execution lock.
 // @evidence contracts/performance.md#reuse-equivalent-work Pending notifications piggyback on a later read; exact URI-string deduplication is not physical alias merging or proof of fresh Program state. Caller notification coverage and daemon update semantics authorize any retained Program reuse.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Lists/sets are detached when a request is prepared, not after an acknowledged update, or cleared by full invalidation. Unique URI bytes/count have no independent cap; repeated entries are still processed without accumulating duplicate keys. Detached requests can retain their strings while waiting. Close requests cancellation and resident cleanup rather than certifying all work has terminated.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Lists/sets are detached when a request is prepared, not after an acknowledged update, or cleared by full invalidation. queuedChangeLimit caps the unique URIs; repeated entries are still processed without accumulating duplicate keys. Detached requests can retain their strings while waiting. Close requests cancellation and resident cleanup rather than certifying all work has terminated.
 func (s *NativePluginSource) InvalidateResidentPrograms(changedURIs ...string) {
   if s == nil {
     return
@@ -343,11 +386,7 @@ func (s *NativePluginSource) InvalidateResidentPrograms(changedURIs ...string) {
       sc.queueChanges(changedURIs, nil)
     } else {
       sc.pendingMu.Lock()
-      sc.invalidate = true
-      sc.changed = nil
-      sc.external = nil
-      sc.changedSet = nil
-      sc.externalSet = nil
+      sc.queueInvalidation()
       sc.pendingMu.Unlock()
     }
   }
@@ -394,7 +433,7 @@ func (s *NativePluginSource) InvalidateResidentProgramsForWatchedChanges(
 // @evidence contracts/portability.md#os-neutral-implementation file URI parsing and native extension APIs classify inputs while the daemon resolves filesystem identity; no blind OS-based path folding is used.
 // @evidence contracts/performance.md#efficient-algorithms Costs include descriptor/context-mode keys, URI/owner string hashing, URI parsing/extension scans, resident-map copies and per-resident ordinary-list copies plus external routing scans. queueChanges reprocesses selected URI bytes even when duplicate keys are already retained; the method uses pending locks rather than the native rule-execution lock.
 // @evidence contracts/performance.md#reuse-equivalent-work Unselected external notifications leave unrelated queues untouched; selected lists are transmitted with a later read. Native freshness still depends on complete caller notifications and daemon processing, not merely on owner-map membership or equal URI strings.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Local owner/routing maps and copied lists grow with descriptors, URI bytes, owner pairs and resident count. Pending unique URI bytes have no independent cap and are detached before an update is acknowledged; in-flight requests can retain them. Source.Close requests cancellation and resident cleanup without an overall join of all callers or descendants.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Local owner/routing maps and copied lists grow with descriptors, URI bytes, owner pairs and resident count. Pending unique URIs are capped by queuedChangeLimit and are detached before an update is acknowledged; in-flight requests can retain them. Source.Close requests cancellation and resident cleanup without an overall join of all callers or descendants.
 func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   changedURIs []string,
   externalURIs []string,
@@ -461,9 +500,14 @@ func (s *NativePluginSource) InvalidateResidentProgramsForOwnedWatchedChanges(
   }
 }
 
+// queuedChangeLimit is the most URIs a sidecar keeps for its next request.
+const queuedChangeLimit = 1024
+
 // queueChanges records first-seen URI order without blocking on an executing
 // rule. A queued full invalidation supersedes incremental notifications; actual
 // disk capture and reload success belong to the daemon handling that request.
+// More URIs than queuedChangeLimit become a full invalidation, so an editor that
+// asks nothing for long does not gather them without end (samchon/ttsc#2877).
 func (sc *residentSidecar) queueChanges(changed, external []string) {
   sc.pendingMu.Lock()
   defer sc.pendingMu.Unlock()
@@ -494,6 +538,17 @@ func (sc *residentSidecar) queueChanges(changed, external []string) {
       sc.external = append(sc.external, uri)
     }
   }
+  if len(sc.changed)+len(sc.external) > queuedChangeLimit {
+    sc.queueInvalidation()
+  }
+}
+
+// queueInvalidation makes the next request reload everything, for which no name
+// is needed. The caller holds sc.pendingMu.
+func (sc *residentSidecar) queueInvalidation() {
+  sc.invalidate = true
+  sc.changed, sc.external = nil, nil
+  sc.changedSet, sc.externalSet = nil, nil
 }
 
 // shutdownResidents revokes starts and requests cancellation before attempting

@@ -1,254 +1,202 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { createRequire } from "node:module";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { TestProject } from "../../../../utils/src/TestProject";
+
 /**
- * Verifies the shared build dependency releases queued compiler updates when
- * its watch program closes, while live watch programs keep emitting changes.
+ * Verifies the build's Rollup plugin cancels every update its watch program
+ * still has queued when that program closes.
  *
- * TypeScript 6 can leave a 250 ms update queued after close; executing it
- * recreates watchers. The real compiler runs against recorded system watchers
- * and host timers so lifecycle assertions do not depend on filesystem timing.
+ * TypeScript 6 leaves a 250 ms update queued after a close. It reopens the
+ * watchers, so the build never exits. `patches/README.md` names the backport,
+ * and this case guards the behavior with or without it.
  *
- * 1. Run both published entries with quiet, queued and timer-free updates.
- * 2. Preserve live watch updates, then close normally and repeatedly.
- * 3. Verify a failing watcher close preserves its error and cancels updates.
+ * 1. Queue updates before and during a close, and require their cancellation.
+ * 2. Deliver, clear and replace updates as an unpatched host would.
+ * 3. Keep a live watch open until its own stop, and close repeatedly.
+ * 4. Close a program that throws, and a host without one of the timer functions.
  *
- * @evidence contracts/testing.md#behavioral-verification Calls the installed shared Rollup TypeScript plugin's lifecycle hooks and actual classic compiler. After closing, draining real compiler callbacks must create no watchers; the live watch case must emit changed values before close.
- * @evidence contracts/testing.md#independent-expectations Closing ends ownership of pending work; literal zero pending timers and watchers distinguish the known reopen defect. Replacing a timer first requires an actual queued initial timer. Literal emitted values 42, 43 and 44 follow the authored source, independently of timer tracking.
- * @evidence contracts/testing.md#distinguishing-cases Covers no event, queued update, replaced timer, already completed update, continuing watch rebuilds, repeated close, absent timer capabilities, original close failure and a fresh subsequent program. Failed native watcher closure remains observable rather than claiming that foreign failure released its handle.
- * @evidence contracts/testing.md#execution-ownership TestExecutor discovers this direct in-process build-dependency unit. A private temporary project and supported compiler System injection exercise actual TypeScript and plugin hooks without installation, native compilation, child process or real filesystem subscription; separate local child experiments verify natural process exit.
+ * @evidence contracts/testing.md#behavioral-verification The hooks of both published entries of the installed plugin run; the case passes the watch program and the system timers through the plugin's `typescript` option and observes queued, cancelled and delivered updates.
+ * @evidence contracts/testing.md#independent-expectations A closed program owns no update, a live one owns all of them, and an update arrives with the arguments it was queued with. No expectation reads the plugin's own bookkeeping.
+ * @evidence contracts/testing.md#distinguishing-cases A delivered or cleared update is not cancelled again. `buildEnd` closes a one-off build and leaves a watch open. A failing close still cancels and keeps its own error.
+ * @evidence contracts/testing.md#execution-ownership The authored watch program compiles nothing and opens no watcher, so the case starts no process and waits for no timer.
  */
-export const test_rollup_typescript_releases_queued_program_updates =
-  async (): Promise<void> => {
-    const requireConfig = createRequire(
-      fileURLToPath(
-        new URL("../../../../../config/package.json", import.meta.url),
-      ),
-    );
-    const ts: typeof import("ts-legacy") = requireConfig("typescript");
-    type Context = {
-      meta: { watchMode: boolean };
-      warn(): void;
-      error(message: unknown): never;
-      addWatchFile(): void;
-    };
-    type Plugin = {
-      buildStart(this: Context, options: object): void;
-      buildEnd(this: Context): void;
-      closeWatcher(this: Context): void;
-      load(this: Context, id: string): Promise<{ code: string } | null>;
-    };
-    const commonjs: (options: object) => Plugin = requireConfig(
-      "@rollup/plugin-typescript",
-    );
-    const moduleEntry = new URL(
-      "../es/index.js",
-      pathToFileURL(requireConfig.resolve("@rollup/plugin-typescript")),
-    );
-    const esm: { default: (options: object) => Plugin } = await import(
-      moduleEntry.href
-    );
-    const scenarios = [
-      "quiet",
-      "queued",
-      "rescheduled",
-      "completed",
-      "watch",
-      "repeated-close",
-      "no-timers",
-      "close-error",
-      "subsequent-program",
-    ];
-    const failures: Error[] = [];
-    for (const [format, createPlugin] of [
-      ["CommonJS", commonjs],
-      ["ESM", esm.default],
-    ] as const) {
-      for (const scenario of scenarios) {
-        const directory = fs.mkdtempSync(
-          path.join(os.tmpdir(), "ttsc-build-timers-"),
-        );
-        try {
-          const entry = path.join(directory, "input.ts");
-          fs.writeFileSync(entry, "export const answer: number = 42;\n");
-          const config = path.join(directory, "tsconfig.json");
-          fs.writeFileSync(
-            config,
-            JSON.stringify({
-              files: ["input.ts"],
-              compilerOptions: {
-                target: "esnext",
-                module: "esnext",
-                noLib: true,
-                types: [],
-                outDir: "out",
-              },
-            }),
-          );
-          const watches = new Set<{
-            file: string;
-            callback: (file: string, event: number) => void;
-          }>();
-          const timers = new Set<{
-            callback: (...args: unknown[]) => void;
-            args: unknown[];
-          }>();
-          const closeFailure = new Error("owned watcher close failed");
-          const system: typeof ts.sys = {
-            ...ts.sys,
-            getCurrentDirectory: () => directory,
-            watchFile(file, callback) {
-              const watch = { file, callback };
-              watches.add(watch);
-              return {
-                close() {
-                  if (scenario === "close-error") throw closeFailure;
-                  watches.delete(watch);
-                },
-              };
-            },
-            watchDirectory(file, callback) {
-              const watch = { file, callback };
-              watches.add(watch);
-              return {
-                close: () => {
-                  watches.delete(watch);
-                },
-              };
-            },
-            setTimeout(callback, _milliseconds, ...args) {
-              const timer = { callback, args };
-              timers.add(timer);
-              return timer;
-            },
-            clearTimeout(timer) {
-              timers.delete(timer);
-            },
-          };
-          if (scenario === "no-timers") {
-            delete system.setTimeout;
-            delete system.clearTimeout;
-          }
-          const plugin = createPlugin({
-            typescript: { ...ts, sys: system },
-            tsconfig: config,
-            include: [entry],
-            filterRoot: false,
+export async function test_rollup_typescript_releases_queued_program_updates(): Promise<void> {
+  const require = createRequire(
+    fileURLToPath(
+      new URL("../../../../../config/package.json", import.meta.url),
+    ),
+  );
+  const ts: typeof import("ts-legacy") = require("typescript");
+  const published = require.resolve("@rollup/plugin-typescript");
+  const root = TestProject.tmpdir("ttsc-build-timers-");
+  const tsconfig = path.join(root, "tsconfig.json");
+  fs.writeFileSync(path.join(root, "input.ts"), "export {};\n");
+  fs.writeFileSync(
+    tsconfig,
+    JSON.stringify({
+      files: ["input.ts"],
+      compilerOptions: { module: "esnext", noLib: true, types: [] },
+    }),
+  );
+
+  for (const create of [
+    require("@rollup/plugin-typescript"),
+    (await import(new URL("../es/index.js", pathToFileURL(published)).href))
+      .default,
+  ] as ((options: object) => IPlugin)[]) {
+    /** Start one build whose program and timers belong to this case. */
+    const open = (
+      props: {
+        close?: (host: IHost) => void;
+        missing?: "setTimeout" | "clearTimeout";
+        watchMode?: boolean;
+      } = {},
+    ) => {
+      const queued = new Map<object, () => void>();
+      const cancelled: object[] = [];
+      const hosts: IHost[] = [];
+      let closed = 0;
+      const sys: Record<string, unknown> = {
+        ...ts.sys,
+        setTimeout: (
+          callback: (...args: unknown[]) => void,
+          _milliseconds: number,
+          ...args: unknown[]
+        ) => {
+          const timer = {};
+          queued.set(timer, () => {
+            queued.delete(timer);
+            callback(...args);
           });
-          const context: Context = {
-            meta: { watchMode: scenario === "watch" },
-            warn() {},
-            error(message) {
-              throw new Error(String(message));
-            },
-            addWatchFile() {},
-          };
-          let value = 42;
-          const change = (): void => {
-            const watch = [...watches].find(
-              (candidate) => path.resolve(candidate.file) === entry,
-            );
-            assert.ok(
-              watch,
-              `${scenario}: compiler watches the selected source`,
-            );
-            fs.writeFileSync(
-              entry,
-              `export const answer: number = ${++value};\n`,
-            );
-            watch.callback(entry, ts.FileWatcherEventKind.Changed);
-          };
-          const drain = (): void => {
-            for (const timer of [...timers]) {
-              timers.delete(timer);
-              timer.callback(...timer.args);
-            }
-          };
-          await plugin.buildStart.call(context, {});
-          const initial = await plugin.load.call(context, entry);
-          assert.ok(initial);
-          assert.match(initial.code, /answer = 42/);
-          if (!["quiet", "repeated-close"].includes(scenario)) change();
-          if (scenario === "rescheduled") {
-            const previous = [...timers][0];
-            assert.ok(previous, "rescheduled: first update queued a timer");
-            change();
-            assert.equal(timers.has(previous), false);
-            assert.equal(timers.size, 1);
-          }
-          if (["completed", "watch", "no-timers"].includes(scenario)) {
-            drain();
-            const output = await plugin.load.call(context, entry);
-            assert.ok(output);
-            assert.match(
-              output.code,
-              scenario === "no-timers" ? /answer = 42/ : /answer = 43/,
-            );
-          }
-          if (scenario === "close-error") {
-            assert.throws(
-              () => plugin.buildEnd.call(context),
-              (error) => error === closeFailure,
-            );
-            assert.equal(
-              timers.size,
-              0,
-              "failed close still releases pending work",
-            );
-            assert.ok(
-              watches.size > 0,
-              "foreign close failure remains observable",
-            );
-            continue;
-          }
-          plugin.buildEnd.call(context);
-          if (scenario === "watch") {
-            assert.ok(
-              watches.size > 0,
-              "buildEnd preserves a live watch program",
-            );
-            change();
-            drain();
-            const output = await plugin.load.call(context, entry);
-            assert.ok(output);
-            assert.match(output.code, /answer = 44/);
-            plugin.closeWatcher.call(context);
-          }
-          if (scenario === "repeated-close") plugin.closeWatcher.call(context);
-          assert.equal(
-            timers.size,
-            0,
-            `${scenario}: close cancels queued timers`,
-          );
-          drain();
-          assert.equal(watches.size, 0, `${scenario}: no post-close watchers`);
-          if (scenario === "subsequent-program") {
-            await plugin.buildStart.call(context, {});
-            assert.ok(watches.size > 0);
-            change();
-            plugin.buildEnd.call(context);
-            assert.equal(timers.size, 0);
-            drain();
-            assert.equal(watches.size, 0);
-          }
-        } catch (error) {
-          failures.push(
-            new Error(`${format}/${scenario}: lifecycle regression`, {
-              cause: error,
-            }),
-          );
-        } finally {
-          fs.rmSync(directory, { recursive: true, force: true });
-        }
-      }
+          return timer;
+        },
+        clearTimeout: (timer: object) => {
+          cancelled.push(timer);
+          queued.delete(timer);
+        },
+      };
+      if (props.missing !== undefined) delete sys[props.missing];
+      const plugin = create({
+        filterRoot: false,
+        tsconfig,
+        typescript: {
+          ...ts,
+          sys,
+          createWatchProgram: (host: IHost) => {
+            hosts.push(host);
+            return {
+              close: () => {
+                ++closed;
+                props.close?.(host);
+              },
+            };
+          },
+        },
+      });
+      const context = {
+        addWatchFile: () => {},
+        error: (message: unknown): never => {
+          throw new Error(String(message));
+        },
+        meta: { watchMode: props.watchMode === true },
+        warn: () => {},
+      };
+      const start = () => {
+        plugin.buildStart.call(context, {});
+        return hosts.at(-1)!;
+      };
+      return {
+        cancelled,
+        closed: () => closed,
+        end: () => plugin.buildEnd.call(context),
+        host: start(),
+        queued,
+        start,
+        stop: () => plugin.closeWatcher.call(context),
+      };
+    };
+    const never = () => assert.fail("a closed program updates nothing");
+
+    // 1. What a close leaves behind.
+    const build = open({ close: (host) => void host.setTimeout!(never, 250) });
+    build.host.setTimeout!(never, 250);
+    build.host.setTimeout!(never, 0);
+    build.end();
+    assert.equal(build.closed(), 1);
+    assert.equal(build.queued.size, 0);
+    assert.equal(build.cancelled.length, 3, "one of them queued by the close");
+
+    // 2. Updates of a live program.
+    const live = open();
+    const received: unknown[][] = [];
+    const update = (...args: unknown[]) => void received.push(args);
+    live.host.setTimeout!(update, 250, "program", 1);
+    const replaced = live.host.setTimeout!(never, 250);
+    live.host.clearTimeout!(replaced);
+    assert.deepEqual(live.cancelled, [replaced]);
+    for (const deliver of [...live.queued.values()]) deliver();
+    assert.deepEqual(received, [["program", 1]]);
+    live.end();
+    assert.deepEqual(live.cancelled, [replaced], "neither is cancelled again");
+
+    // 3. A watch owns its updates until it stops, and a new build owns new ones.
+    const watch = open({ watchMode: true });
+    watch.host.setTimeout!(never, 250);
+    watch.end();
+    assert.equal(watch.start(), watch.host, "one program serves the watch");
+    assert.equal(watch.closed(), 0);
+    assert.equal(watch.queued.size, 1);
+    watch.stop();
+    watch.stop();
+    assert.equal(watch.queued.size, 0);
+    assert.equal(watch.cancelled.length, 1);
+    const twice = open();
+    twice.host.setTimeout!(never, 250);
+    const second = twice.start();
+    assert.notEqual(second, twice.host);
+    assert.equal(
+      twice.queued.size,
+      0,
+      "the next build closes the previous one",
+    );
+    second.setTimeout!(never, 250);
+    twice.end();
+    assert.equal(twice.queued.size, 0);
+
+    // 4. Failures and systems without timers.
+    const failure = new Error("owned watcher close failed");
+    const failing = open({
+      close: () => {
+        throw failure;
+      },
+    });
+    failing.host.setTimeout!(never, 250);
+    assert.throws(failing.end, (error) => error === failure);
+    assert.equal(failing.queued.size, 0);
+    for (const missing of ["setTimeout", "clearTimeout"] as const) {
+      const bare = open({ missing });
+      bare.host.setTimeout?.(update, 250);
+      bare.end();
+      assert.equal(bare.closed(), 1, `a system without ${missing} closes`);
     }
-    if (failures.length)
-      throw new AggregateError(
-        failures,
-        "Rollup compiler lifecycle regressions",
-      );
-  };
+  }
+}
+
+interface IHost {
+  clearTimeout?(timer: object): void;
+  setTimeout?(
+    callback: (...args: unknown[]) => void,
+    milliseconds: number,
+    ...args: unknown[]
+  ): object;
+}
+
+interface IPlugin {
+  buildEnd(this: object): void;
+  buildStart(this: object, options: object): void;
+  closeWatcher(this: object): void;
+}

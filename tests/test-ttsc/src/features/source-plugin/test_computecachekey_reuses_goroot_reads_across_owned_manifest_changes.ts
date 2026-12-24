@@ -8,15 +8,17 @@ import { ensureExecutableGoToolchain } from "../../../../../packages/ttsc/src/pl
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies SDK byte-reading reuse follows the actual selected file manifest.
+ * Verifies the key follows an SDK's content, and its reads the file manifest.
  *
  * 1. Read independently authored SDK files cold, then reuse unchanged inputs.
  * 2. Repeat actual tool permission repair without changing its established mode.
- * 3. Edit, add, rename and delete selected files, checking reads and key changes.
+ * 3. Require the key of a copied SDK to equal the first, and two missing SDKs to
+ *    have keys of their own.
+ * 4. Edit, add, rename and delete selected files, checking reads and key changes.
  *
- * @evidence contracts/testing.md#behavioral-verification Official computeCacheKey executes the SDK identity owner with a real readFile counter. Unchanged SDK files read zero bytes again; each of four manifest changes rereads content and changes the key. Repeated actual permission repair also preserves established reuse.
- * @evidence contracts/testing.md#independent-expectations Literal alpha/bravo contents and authored added/renamed/removed paths distinguish unchanged and changed inputs. The adapter counts actual filesystem reads, independently of key construction; no expected digest is computed by production code.
- * @evidence contracts/testing.md#distinguishing-cases Cold and warm identity, repeated tool permission repair, content edit, file addition, path rename and deletion retain the original distinctions. This unit does not claim a POSIX permission transition on Windows or certify compiler execution.
+ * @evidence contracts/testing.md#behavioral-verification Official computeCacheKey executes the SDK identity owner with a real readFile counter. Unchanged SDK files read zero bytes again; each of four manifest changes rereads content and changes the key. Repeated actual permission repair also preserves established reuse, and a copy of the SDK shares its key until the original changes.
+ * @evidence contracts/testing.md#independent-expectations Literal alpha/bravo contents and authored added/renamed/removed paths distinguish unchanged and changed inputs. Equal bytes build equal binaries wherever the SDK lies, while a root nobody could read proves no content. The adapter counts actual filesystem reads, independently of key construction; no expected digest is computed by production code.
+ * @evidence contracts/testing.md#distinguishing-cases Cold and warm identity, repeated tool permission repair, an equal SDK in another place, one missing root asked twice, two different missing roots, content edit, file addition, path rename and deletion. Every change also parts the SDK from its untouched copy. This unit does not claim a POSIX permission transition on Windows or certify compiler execution.
  * @evidence contracts/testing.md#execution-ownership The source operations use explicit env.GOROOT and no goBinary; the plugin has no replace directives, so no Go metadata, compiler, native observer or build starts. The read adapter performs actual fs.readFileSync and finally removes only this invocation's allocated tree. Canonical publication owns builder call order and actual compiler connection separately.
  */
 export function test_computecachekey_reuses_goroot_reads_across_owned_manifest_changes(): void {
@@ -71,11 +73,11 @@ export function test_computecachekey_reuses_goroot_reads_across_owned_manifest_c
     // repeated repair must not dirty the SDK manifest it has already repaired.
     ensureExecutableGoToolchain(go, true);
     let reads = 0;
-    const key = (): string =>
+    const key = (goroot = sdk): string =>
       computeCacheKey({
         dir: plugin,
         entry: ".",
-        env: { GOROOT: sdk },
+        env: { GOROOT: goroot },
         filesystem: {
           readFile: (file) => {
             const relative = path.relative(sdk, path.resolve(file));
@@ -120,6 +122,26 @@ export function test_computecachekey_reuses_goroot_reads_across_owned_manifest_c
         reads,
         0,
         "unchanged repaired tool modes must preserve SDK reuse",
+      );
+    });
+    const copy = path.join(root, "copy", "go-root");
+    verify("equal SDK in another place", () => {
+      fs.cpSync(sdk, copy, { recursive: true });
+      assert.ok(previous, "cold key prerequisite");
+      assert.equal(key(copy), previous);
+      // A second SDK must not take the first one's place.
+      reads = 0;
+      assert.equal(key(), previous);
+      assert.equal(reads, 0);
+    });
+    verify("SDKs that do not exist", () => {
+      const missing = path.join(root, "missing-a");
+      assert.equal(key(missing), key(missing));
+      assert.equal(
+        new Set([previous, key(missing), key(path.join(root, "missing-b"))])
+          .size,
+        3,
+        "an unread root must not claim the content of another",
       );
     });
     const added = path.join(sdk, "src", "fmt", "added.go");
@@ -172,6 +194,11 @@ export function test_computecachekey_reuses_goroot_reads_across_owned_manifest_c
         assert.ok(previous, "previous successful key prerequisite");
         assert.notEqual(current, previous, `${name} must change the key`);
         assert.ok(reads > 0, `${name} must reread selected SDK bytes`);
+        assert.notEqual(
+          current,
+          key(copy),
+          `${name} must part the SDK from its unchanged copy`,
+        );
         previous = current;
       });
     }

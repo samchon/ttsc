@@ -96,7 +96,7 @@ func (noRestrictedImports) Check(ctx *Context, node *shimast.Node) {
   if ctx == nil || node == nil {
     return
   }
-  options, err := noRestrictedImportsOptionsCache.get(ctx.Options)
+  options, err := noRestrictedImportsOptionsCache.getForContext(ctx)
   if err != nil || (len(options.paths) == 0 && len(options.patterns) == 0) {
     return
   }

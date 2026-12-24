@@ -24,8 +24,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createAliasPaths; asserts root-relative ordering, wildcard targets, native/absolute paths, rootless absolute meaning and withholding of relative/bare replacements with one explanatory warning per alias.
  * @evidence contracts/testing.md#independent-expectations Vite root-relative aliases try the project root before the filesystem; relative and package replacements cannot be represented as one project-wide paths mapping. Native path literals follow that documented resolution contract independently of translation.
- * @evidence contracts/testing.md#distinguishing-cases Owns rooted/rootless, inside/outside, slash/native and unsupported relative/bare forms, including repeated warning deduplication. stderr.write is restored in finally; no Vite resolver or native compiler runs.
- * @evidence contracts/testing.md#execution-ownership Unit test: calls the real createAliasPaths with alias lists carrying a Vite root (and one rootless object form) and replaces process.stderr.write temporarily to capture the one-time notices, restoring it in finally. No Vite resolver, filesystem lookup beyond a temporary root path, or compiler is involved.
+ * @evidence contracts/testing.md#distinguishing-cases Owns rooted/rootless, inside/outside, slash/native and unsupported relative/bare forms, including repeated warning deduplication; no Vite resolver or native compiler runs.
+ * @evidence contracts/testing.md#execution-ownership Unit test: calls the real createAliasPaths with alias lists carrying a Vite root (and one rootless object form) and takes the one-time notices through its parameter. No Vite resolver, filesystem lookup beyond a temporary root path, or compiler is involved.
  */
 export async function test_vite_aliases_translate_with_vite_semantics(): Promise<void> {
   const root = fs.realpathSync.native(TestProject.tmpdir("ttsc-vite-alias-"));
@@ -65,24 +65,20 @@ export async function test_vite_aliases_translate_with_vite_semantics(): Promise
     "without a Vite root, a POSIX absolute replacement means itself",
   );
 
-  const original = process.stderr.write;
   let captured = "";
-  process.stderr.write = ((chunk: unknown) => {
-    captured += String(chunk);
-    return true;
-  }) as typeof process.stderr.write;
-  let withheld: Record<string, string[]>;
-  try {
-    const aliases = [
-      { find: "@relative-1399", replacement: "./src", root },
-      { find: "@bare-1399", replacement: "lodash-es", root },
-    ];
-    withheld = createAliasPaths(aliases);
-    createAliasPaths(aliases);
-  } finally {
-    process.stderr.write = original;
-  }
-  assert.deepEqual(withheld, {}, "neither form is forwarded");
+  const notice = (text: string): void => {
+    captured += text;
+  };
+  const aliases = [
+    { find: "@relative-1399", replacement: "./src", root },
+    { find: "@bare-1399", replacement: "lodash-es", root },
+  ];
+  assert.deepEqual(
+    createAliasPaths(aliases, notice),
+    {},
+    "neither form is forwarded",
+  );
+  createAliasPaths(aliases, notice);
   assert.equal(captured.split("@relative-1399").length - 1, 1);
   assert.match(
     captured,

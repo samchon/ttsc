@@ -2,6 +2,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 
+import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 
 /**
@@ -33,8 +34,27 @@ export class FseventsStreams {
   public constructor(private readonly binding: FseventsBinding) {}
 
   /**
-   * Load the optional binding, or warn and return `null` without it. The
-   * selecting watchDirectory owner calls this once for the process.
+   * The registry every macOS directory watch of this thread joins, or
+   * `undefined` where the optional binding is absent and directory watches go
+   * through `fs.watch`, which can lose events there without notice.
+   *
+   * @evidence contracts/common.md#principled-implementation Whether directory watches report what they lose follows from the binding that serves them, so the backend choice and its consequence share one answer.
+   * @evidence contracts/common.md#clear-and-simple-design One lazily loaded registry answers the selecting dispatcher and the owner deciding whether a second source is needed.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An absent binding stays absent; no registry is invented for it.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what an undefined answer means for the caller.
+   * @evidence contracts/portability.md#os-neutral-implementation Callers ask on macOS alone; no other platform loads the binding.
+   * @evidence contracts/performance.md#efficient-algorithms A field read after the first call.
+   * @evidence contracts/performance.md#reuse-equivalent-work The binding loads once per thread, and an absent one is not tried again.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One registry lives with its thread; each watch owns its subscription.
+   */
+  public static shared(): FseventsStreams | undefined {
+    if (registry === undefined) registry = FseventsStreams.load();
+    return registry ?? undefined;
+  }
+
+  /**
+   * Load the optional binding, or warn and return `null` without it. `shared`
+   * calls this once for the thread.
    *
    * @evidence contracts/common.md#principled-implementation A binding must expose the required watch function before the registry can use it; unavailable optional support is surfaced by a warning.
    * @evidence contracts/common.md#clear-and-simple-design One shape check constructs the registry or returns explicit unavailability.
@@ -219,6 +239,9 @@ type Stream = {
   watches: Map<string, Set<Watch>>;
 };
 
+/** The registry `shared` answers, `null` once the binding proved absent. */
+let registry: FseventsStreams | null | undefined;
+
 /** FSEvents flags that say the stream may have lost events. */
 const GAP = 0x1 | 0x2 | 0x4 | 0x8 | 0x20 | 0x40 | 0x80;
 const MODIFIED = 0x400 | 0x1000 | 0x2000 | 0x4000 | 0x8000;
@@ -249,7 +272,7 @@ function deliver(stream: Stream, file: string, flags: number): void {
     return;
   }
   const target = path.resolve(file);
-  if (!isWithin(stream.root, target)) {
+  if (!isPathWithin(target, stream.root)) {
     // The stream reported a path it cannot place, so its observations may be
     // incomplete. The unplugin broker treats the same case as a gap.
     deliverGap(stream);
@@ -275,7 +298,7 @@ function deliver(stream: Stream, file: string, flags: number): void {
   const deliveries: Array<{ name: string; watch: Watch }> = [];
   let directory = path.dirname(target);
   let depth = 0;
-  while (isWithin(stream.root, directory)) {
+  while (isPathWithin(directory, stream.root)) {
     const watches = stream.watches.get(directory);
     if (watches !== undefined) {
       const name = path.relative(directory, target);
@@ -312,14 +335,4 @@ function* strictAncestors(location: string): Iterable<string> {
     if (parent === ancestor) break;
     ancestor = parent;
   }
-}
-
-function isWithin(parent: string, child: string): boolean {
-  const relative = path.relative(parent, child);
-  return (
-    relative === "" ||
-    (relative !== ".." &&
-      !relative.startsWith(`..${path.sep}`) &&
-      !path.isAbsolute(relative))
-  );
 }

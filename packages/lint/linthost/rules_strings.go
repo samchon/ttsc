@@ -43,6 +43,10 @@ type noMultiStr struct{}
 func (noMultiStr) Name() string           { return "no-multi-str" }
 func (noMultiStr) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindStringLiteral} }
 func (noMultiStr) Check(ctx *Context, node *shimast.Node) {
+  // A JSX attribute string has no escapes, so its backslash continues nothing.
+  if node.Parent != nil && node.Parent.Kind == shimast.KindJsxAttribute {
+    return
+  }
   src := nodeText(ctx.File, node)
   // Look for `\` immediately before a newline in the *raw* source text.
   if hasBackslashLineContinuation(src) {
@@ -65,8 +69,9 @@ func hasBackslashLineContinuation(src string) bool {
   return false
 }
 
-// noUselessConcat: `"a" + "b"` of two literals. The compiler can't
-// constant-fold every case, but this catches the obvious shapes.
+// noUselessConcat: `"a" + "b"` of two literals on one line. A string split over
+// lines for its length keeps the operator, as in ESLint. In a longer chain the
+// operands beside each `+` decide.
 // https://eslint.org/docs/latest/rules/no-useless-concat
 type noUselessConcat struct{}
 
@@ -74,15 +79,35 @@ func (noUselessConcat) Name() string           { return "no-useless-concat" }
 func (noUselessConcat) Visits() []shimast.Kind { return []shimast.Kind{shimast.KindBinaryExpression} }
 func (noUselessConcat) Check(ctx *Context, node *shimast.Node) {
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
+  if expr == nil || expr.OperatorToken == nil || expr.OperatorToken.Kind != shimast.KindPlusToken {
     return
   }
-  if expr.OperatorToken.Kind != shimast.KindPlusToken {
+  left := noUselessConcatOperand(expr.Left, func(chain *shimast.BinaryExpression) *shimast.Node { return chain.Right })
+  right := noUselessConcatOperand(expr.Right, func(chain *shimast.BinaryExpression) *shimast.Node { return chain.Left })
+  if left == nil || right == nil {
     return
   }
-  if isStringLikeLiteral(stripParens(expr.Left)) && isStringLikeLiteral(stripParens(expr.Right)) {
-    ctx.Report(node, "Unexpected string concatenation of literals.")
+  start, _ := tokenRange(ctx.File, right)
+  if start < left.End() || strings.ContainsAny(ctx.File.Text()[left.End():start], "\r\n") {
+    return
   }
+  ctx.Report(node, "Unexpected string concatenation of literals.")
+}
+
+// noUselessConcatOperand returns the string or template at the near end of a
+// chain of `+`, or nil when something else stands there.
+func noUselessConcatOperand(node *shimast.Node, near func(*shimast.BinaryExpression) *shimast.Node) *shimast.Node {
+  for node = stripParens(node); node != nil && node.Kind == shimast.KindBinaryExpression; node = stripParens(node) {
+    chain := node.AsBinaryExpression()
+    if chain.OperatorToken == nil || chain.OperatorToken.Kind != shimast.KindPlusToken {
+      return nil
+    }
+    node = near(chain)
+  }
+  if isStringLikeLiteral(node) || node != nil && node.Kind == shimast.KindTemplateExpression {
+    return node
+  }
+  return nil
 }
 
 // isStringLikeLiteral reports whether `node` is a string literal or a

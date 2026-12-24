@@ -180,27 +180,29 @@ func (resolver *typeScriptExportResolver) lookup(entry string, segments []string
 
 func (resolver *typeScriptExportResolver) resolve(module string, name string) []reachedSymbol {
   key := scopedTargetKey{path: module, target: name}
-  if cached, exists := resolver.bindings[key]; exists {
-    return cached
-  }
-  resolved := resolver.resolveFrom(key, map[scopedTargetKey]bool{})
+  resolved, _ := resolver.resolveFrom(key, map[scopedTargetKey]bool{})
+  // Nothing was active above this walk, so a cycle below it lost no candidate.
   resolver.bindings[key] = resolved
   return resolved
 }
 
-func (resolver *typeScriptExportResolver) resolveFrom(key scopedTargetKey, visited map[scopedTargetKey]bool) []reachedSymbol {
+// resolveFrom also reports whether the answer is complete. A walk that met one
+// of its own active names misses the candidates that name still collects, so
+// only a complete answer is kept for the next walk that arrives here.
+func (resolver *typeScriptExportResolver) resolveFrom(key scopedTargetKey, visited map[scopedTargetKey]bool) ([]reachedSymbol, bool) {
   if visited[key] {
-    return nil
+    return nil, false
   }
   if cached, exists := resolver.bindings[key]; exists {
-    return cached
+    return cached, true
   }
   module := resolver.modules[key.path]
   if module == nil {
-    return nil
+    return nil, true
   }
   visited[key] = true
   defer delete(visited, key)
+  complete := true
   result := []reachedSymbol{}
   byBinding := map[scopedTargetKey]int{}
   add := func(binding reachedSymbol, typeOnly bool) {
@@ -227,7 +229,8 @@ func (resolver *typeScriptExportResolver) resolveFrom(key scopedTargetKey, visit
       continue
     }
     target := module.targets[export.Specifier]
-    if resolver.modules[target] == nil {
+    offered := resolver.modules[target]
+    if offered == nil {
       continue
     }
     if export.Namespace {
@@ -238,11 +241,21 @@ func (resolver *typeScriptExportResolver) resolveFrom(key scopedTargetKey, visit
     if export.Imported != "" {
       imported = export.Imported
     }
-    for _, binding := range resolver.resolveFrom(scopedTargetKey{path: target, target: imported}, visited) {
+    // The names of every module are complete, and a wide barrel stars many
+    // modules of which one offers the name.
+    if !offered.names[imported] {
+      continue
+    }
+    bindings, whole := resolver.resolveFrom(scopedTargetKey{path: target, target: imported}, visited)
+    complete = complete && whole
+    for _, binding := range bindings {
       add(binding, export.TypeOnly)
     }
   }
-  return result
+  if complete {
+    resolver.bindings[key] = result
+  }
+  return result, complete
 }
 
 func (resolver *typeScriptExportResolver) traverse(entry string, prefix []string, visited map[string]bool, typeOnly bool) []reachedSymbol {

@@ -1,6 +1,7 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 
 import { createBareProject, prepareSnapshot } from "./metro-cache";
@@ -121,9 +122,10 @@ export async function assertMissingUpstreamThrows(): Promise<void> {
 
 /**
  * Asserts `getCacheKey` is a stable 64-char hex digest, equal across calls for
- * the same options and different when the options differ. The project carries a
- * prepared snapshot: key stability is only guaranteed on the `withTtsc` setup
- * path (without a snapshot the key soundly folds a per-run nonce).
+ * the same options and different when the options or the compiler arguments the
+ * worker inherited differ. The project carries a prepared snapshot: key
+ * stability is only guaranteed on the `withTtsc` setup path (without a snapshot
+ * the key soundly folds a per-run nonce).
  */
 export async function assertCacheKeyIsDeterministicAndOptionSensitive(): Promise<void> {
   const root = createBareProject();
@@ -141,11 +143,19 @@ export async function assertCacheKeyIsDeterministicAndOptionSensitive(): Promise
     { upstreamTransformer: fake, exclude: ["b"] },
     (mod) => mod.getCacheKey({ projectRoot: root }),
   );
+  const inherited = await TestMetroRuntime.withTransformerEnv(
+    { upstreamTransformer: fake, exclude: ["a"] },
+    (mod) => mod.getCacheKey({ projectRoot: root }),
+    undefined,
+    { environment: { TTSC_TSGO_ARGS: '["--strict"]' } },
+  );
   assert.equal(typeof first, "string");
   assert.equal(first.length, 64);
   assert.match(first, /^[0-9a-f]{64}$/);
   assert.equal(first, repeat);
   assert.notEqual(first, other);
+  assert.match(inherited, /^[0-9a-f]{64}$/);
+  assert.notEqual(first, inherited);
 }
 
 /**
@@ -245,20 +255,24 @@ interface GatedOutCase {
  * absolute path contains an include word is still outside that include.
  */
 export async function assertGatedOutFilesReachTheUpstreamAsTheOriginalParams(): Promise<void> {
-  const KEY = "__ttscMetroRecordedUpstreamParams";
   const dir = TestProject.tmpdir("ttsc-metro-upstream-recording-");
   const upstream = path.join(dir, "upstream.cjs");
   fs.writeFileSync(
     upstream,
     [
+      "exports.received = [];",
       "exports.transform = async function (params) {",
-      `  globalThis[${JSON.stringify(KEY)}] = params;`,
+      "  exports.received.push(params);",
       "  return { ast: { __recording: true } };",
       "};",
       "",
     ].join("\n"),
     "utf8",
   );
+  // The transformer loads the same instance: Node keeps one per file.
+  const { received } = createRequire(upstream)(upstream) as {
+    received: unknown[];
+  };
   const cases: GatedOutCase[] = [
     {
       name: "javascript",
@@ -306,21 +320,16 @@ export async function assertGatedOutFilesReachTheUpstreamAsTheOriginalParams(): 
       },
     },
   ];
-  const holder = globalThis as unknown as Record<string, unknown>;
-  try {
-    for (const { name, options, params } of cases) {
-      delete holder[KEY];
-      await TestMetroRuntime.withTransformerEnv(
-        { upstreamTransformer: upstream, ...options },
-        (mod) => mod.transform(params),
-      );
-      assert.equal(
-        holder[KEY],
-        params,
-        `${name}: the upstream must receive the original params object`,
-      );
-    }
-  } finally {
-    delete holder[KEY];
+  for (const { name, options, params } of cases) {
+    await TestMetroRuntime.withTransformerEnv(
+      { upstreamTransformer: upstream, ...options },
+      (mod) => mod.transform(params),
+    );
+    assert.equal(
+      received.pop(),
+      params,
+      `${name}: the upstream must receive the original params object`,
+    );
+    assert.equal(received.length, 0, `${name}: one delivery`);
   }
 }

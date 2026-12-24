@@ -21,10 +21,10 @@ import (
 //     has ended.
 //  4. Block a file of one package until a file of the other package ran.
 //
-// @evidence contracts/testing.md#behavioral-verification Each rule waits for work the scheduler has to run beside it, so a scheduler that serializes the two cannot pass.
+// @evidence contracts/testing.md#behavioral-verification Each rule waits for work the scheduler has to run beside it, so a scheduler that serializes the two never ends, and the limit of go test prints where it stands.
 // @evidence contracts/testing.md#independent-expectations Channels closed by the awaited rules decide each case; no duration is compared.
 // @evidence contracts/testing.md#distinguishing-cases Syntax against typed work, syntax against syntax work, a busy checker against a free one, and two packages cover each dependency the scheduler must not have.
-// @evidence contracts/testing.md#execution-ownership Parsed virtual files and zero-value checkers with an explicit worker count need no Program or process; waits end after thirty seconds.
+// @evidence contracts/testing.md#execution-ownership Parsed virtual files and zero-value checkers with an explicit worker count need no Program or process.
 func TestLintPackagesRunFilesBesideBlockedOnes(t *testing.T) {
   lint := func(engine *Engine, files []*shimast.SourceFile, checkers fileCheckers) *packageLint {
     return &packageLint{engine: engine, files: files, checkers: checkers, affected: allFilesAffected(), cycle: &cycleMemo{}}
@@ -39,7 +39,7 @@ func TestLintPackagesRunFilesBesideBlockedOnes(t *testing.T) {
     engine := newPassRuleEngine(t,
       &passRule{name: "test/beside-syntax", check: func(ctx *Context, _ *shimast.Node) {
         if ctx.File == files[0] {
-          awaitPass(t, done, "a typed rule")
+          <-done
         }
       }},
       &passRule{name: "test/beside-typed", typed: true, check: func(*Context, *shimast.Node) { typedFiles.Done() }},
@@ -57,7 +57,7 @@ func TestLintPackagesRunFilesBesideBlockedOnes(t *testing.T) {
     engine := newPassRuleEngine(t,
       &passRule{name: "test/walks-syntax", check: func(*Context, *shimast.Node) {
         active.Done()
-        awaitPass(t, done, "a further syntax walk")
+        <-done
       }},
       &passRule{name: "test/walks-typed", typed: true, check: func(*Context, *shimast.Node) {}},
     )
@@ -81,7 +81,7 @@ func TestLintPackagesRunFilesBesideBlockedOnes(t *testing.T) {
       if pool.owners[ctx.File] == 1 {
         others.Done()
       } else if ctx.File == files[0] {
-        awaitPass(t, done, "a file of the free checker")
+        <-done
       }
     }})
     lintPackages([]*packageLint{lint(engine, files, pool.fileCheckers())}, 4)
@@ -94,7 +94,7 @@ func TestLintPackagesRunFilesBesideBlockedOnes(t *testing.T) {
       if strings.Contains(string(ctx.File.FileName()), "second") {
         close(done)
       } else {
-        awaitPass(t, done, "a file of the second package")
+        <-done
       }
     }})
     lintPackages([]*packageLint{lint(engine, first, fileCheckers{}), lint(engine, second, fileCheckers{})}, 2)

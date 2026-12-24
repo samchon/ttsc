@@ -1,11 +1,13 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import { type Interface, createInterface } from "node:readline";
 
 import { E2ETrace } from "../../internal/E2ETrace";
+import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentReplyKind } from "./ResidentReplyKind";
 import type { ResidentTransformProcessOptions } from "./ResidentTransformProcessOptions";
 import type { ResidentTransformRequestOptions } from "./ResidentTransformRequestOptions";
 import { ResidentTransformRequests } from "./ResidentTransformRequests";
+import type { StartHostProcess } from "./StartHostProcess";
 
 /**
  * Async client for the long-lived `utility-host serve` process.
@@ -22,7 +24,10 @@ import { ResidentTransformRequests } from "./ResidentTransformRequests";
  * not await startup compilation or certify a custom host's caching behavior.
  *
  * The caller owns disposal. Live requests have no deadline; queue population
- * and reply-line size depend on the caller and host, without a fixed cap.
+ * and reply-line size depend on the caller and host, without a fixed cap. When
+ * a pipe of the host ends or breaks, the waiting requests settle at the child's
+ * close with its panic text, exit code or signal, or after one second when no
+ * close comes.
  *
  * @evidence contracts/common.md#principled-implementation FIFO ownership follows the host's ordered request loop; malformed framing retires all slots, while a valid object with an invalid operation shape consumes and rejects only its own slot.
  * @evidence contracts/common.md#clear-and-simple-design The client owns one child, line reader, queue and terminal state; reply validation and settlement are private transport responsibilities distinct from the service's project policy.
@@ -31,15 +36,21 @@ import { ResidentTransformRequests } from "./ResidentTransformRequests";
  * @evidence contracts/portability.md#os-neutral-implementation Node receives the executable, separate argv, native cwd and environment directly; supported pipe APIs carry protocol text without platform-specific shell quoting.
  * @evidence contracts/performance.md#efficient-algorithms A cursor advances through the FIFO with amortized constant queue settlement; consumed prefixes compact only when at least half the array has been consumed, and retirement drains outstanding calls once. Request serialization and reply parsing cost observed data/text volume, with caller serialization callbacks adding arbitrary work. Stderr conversion and concatenation scan each chunk plus the retained tail before truncation; native startup and host processing remain delegated.
  * @evidence contracts/performance.md#reuse-equivalent-work One startup-selected host is shared across requests; the client does not memoize responses across edits. Transformed-text state and ordered update behavior belong to the serve producer, not a custom-host cache guarantee established by this client.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Consumed slots release callbacks, settlement removes abort listeners, and retirement clears outstanding state and closes pipes. Stderr has a fixed tail cap, but pending calls and line bytes are uncapped and OS signaling may fail to terminate the child.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Consumed slots release callbacks, settlement removes abort listeners, and retirement clears outstanding state, the ending timer and closes pipes. Stderr has a fixed tail cap, but pending calls and line bytes are uncapped and OS signaling may fail to terminate the child.
  */
 export class ResidentTransformProcess {
   private readonly child: ChildProcess;
   private readonly reader: Interface;
   private readonly requests = new ResidentTransformRequests();
   private stderr = "";
+  /** Set while the client waits for the cause of a host's end. */
+  private ending: NodeJS.Timeout | undefined;
 
-  public constructor(options: ResidentTransformProcessOptions) {
+  public constructor(
+    options: ResidentTransformProcessOptions,
+    start: StartHostProcess = HostProcessStart.alone(HostProcessStart.lock),
+    private readonly grace: number = TERMINATION_GRACE_MS,
+  ) {
     // Default stdio is "pipe" for stdin/stdout/stderr, which is exactly what the
     // line protocol needs; spelling it out as a string[] would not narrow to
     // StdioOptions, so it is left implicit.
@@ -50,7 +61,7 @@ export class ResidentTransformProcess {
       options,
       "resident-transform",
     );
-    this.child = spawn(options.binary, nativeArgs, {
+    this.child = start(options.binary, nativeArgs, {
       cwd: options.cwd,
       env: options.env,
       windowsHide: true,
@@ -63,12 +74,14 @@ export class ResidentTransformProcess {
       throw new Error("ttsc: resident transform host has no stdio pipes");
     }
     this.reader = createInterface({ input: stdout });
+    // Readline repeats an error of its input, which nobody else would hear.
+    this.reader.on("error", (error) => this.end(error));
     this.reader.on("line", (line) => this.onLine(line));
     // Drive completion off stdout's end, not the process "exit" event: every
     // buffered "line" is delivered before "close", so a reply that arrived just
     // before the host exited still resolves its request instead of racing the
     // exit-time rejection.
-    this.reader.on("close", () => this.onReaderClose());
+    this.reader.on("close", () => this.end());
     this.child.stderr?.on("data", (chunk: Buffer | string) => {
       const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
       // Keep only the tail: stderr is consulted for the crash message, and a
@@ -79,10 +92,10 @@ export class ResidentTransformProcess {
     // A dead host's pipes emit "error" (EPIPE on POSIX, often ECONNRESET on
     // Windows). Without these listeners Node turns a pipe error into an uncaught
     // exception that crashes the whole consumer process; route them through
-    // fail() (stderr is non-critical) so a pipe death fails in-flight requests
+    // end() (stderr is non-critical) so a pipe death fails in-flight requests
     // instead, and also closes the window where stdin.destroyed has not flipped.
-    stdin.on("error", (error) => this.fail(error));
-    stdout.on("error", (error) => this.fail(error));
+    stdin.on("error", (error) => this.end(error));
+    stdout.on("error", (error) => this.end(error));
     this.child.stderr?.on("error", () => {});
   }
 
@@ -120,12 +133,9 @@ export class ResidentTransformProcess {
     if (options.signal?.aborted) {
       return Promise.reject(cancelledError(options.signal));
     }
-    const stdin = this.child.stdin;
-    if (stdin === null || stdin.destroyed) {
-      const error = new Error("ttsc: resident transform host stdin is closed");
-      this.fail(error);
-      return Promise.reject(error);
-    }
+    const stdin = this.child.stdin!;
+    if (stdin.destroyed)
+      this.end(new Error("ttsc: resident transform host stdin is closed"));
     let line: string;
     try {
       line = `${JSON.stringify(payload)}\n`;
@@ -144,27 +154,22 @@ export class ResidentTransformProcess {
         pending.abort!();
         return;
       }
-      try {
-        stdin.write(line, (error) => {
-          if (error === null || error === undefined || pending.settled) {
-            return;
-          }
-          this.requests.settle(pending, error);
-          this.fail(
-            new Error(
-              `ttsc: resident transform host could not write a request: ${error.message}`,
-            ),
-          );
-        });
-      } catch (error) {
-        if (pending.settled) return;
-        const reason = asError(error);
-        this.requests.settle(pending, reason);
-        this.fail(
+      // An ending host reads nothing. The request waits with the others for the
+      // cause.
+      if (this.ending !== undefined) return;
+      const unwritten = (error: Error): void =>
+        this.end(
           new Error(
-            `ttsc: resident transform host could not write a request: ${reason.message}`,
+            `ttsc: resident transform host could not write a request: ${error.message}`,
           ),
         );
+      try {
+        stdin.write(line, (error) => {
+          if (error !== null && error !== undefined && !pending.settled)
+            unwritten(error);
+        });
+      } catch (error) {
+        unwritten(asError(error));
       }
     });
   }
@@ -200,8 +205,28 @@ export class ResidentTransformProcess {
     if (this.requests.accept(line)) this.terminate();
   }
 
-  private onReaderClose(): void {
-    if (this.requests.failure === undefined) this.fail(this.exitError());
+  /**
+   * Fail with the host's own cause after one of its pipes ended or broke.
+   *
+   * A dying host closes its pipes before Node learns its exit code, and stdout
+   * can end before the panic text is read from stderr. The child's `close`
+   * comes after all of them, so the waiting requests settle there. A host that
+   * lives on, or a descendant that holds its stderr, never lets `close` come;
+   * the grace period bounds the wait for those.
+   *
+   * @param broken The pipe's error, which stays the cause unless the host turns
+   *   out to have died of something else.
+   */
+  private end(broken?: Error): void {
+    if (this.requests.failure !== undefined || this.ending !== undefined)
+      return;
+    const settle = (): void => {
+      const died =
+        this.child.signalCode !== null || (this.child.exitCode ?? 0) !== 0;
+      this.fail(broken === undefined || died ? this.exitError() : broken);
+    };
+    this.ending = setTimeout(settle, this.grace);
+    this.child.once("close", settle);
   }
 
   private fail(error: Error): void {
@@ -222,6 +247,7 @@ export class ResidentTransformProcess {
   }
 
   private terminate(): void {
+    clearTimeout(this.ending);
     this.reader.close();
     this.child.stdout?.destroy();
     this.child.stderr?.destroy();
@@ -242,7 +268,7 @@ export class ResidentTransformProcess {
       } catch {
         // The host exited between the liveness check and the forced signal.
       }
-    }, TERMINATION_GRACE_MS);
+    }, this.grace);
     force.unref();
     this.child.once("exit", () => clearTimeout(force));
   }
@@ -256,6 +282,8 @@ export class ResidentTransformProcess {
     // message is accurate even before this instance's "exit" handler would run.
     const code = this.child.exitCode;
     const signalCode = this.child.signalCode;
+    if (code === null && signalCode === null)
+      return new Error("ttsc: resident transform host closed its output");
     const signal = signalCode === null ? "" : `, signal ${signalCode}`;
     return new Error(
       `ttsc: resident transform host exited (code ${code ?? "null"}${signal})`,
@@ -266,7 +294,10 @@ export class ResidentTransformProcess {
 /** Cap on retained stderr so a long-lived host cannot grow it without bound. */
 const STDERR_TAIL_LIMIT = 64 * 1024;
 
-/** Allow a cooperative host a short shutdown window before forcing it down. */
+/**
+ * How long an ending host may take to tell its cause, and a cooperative one to
+ * shut down before it is forced.
+ */
 const TERMINATION_GRACE_MS = 1_000;
 
 type PendingRequest = ReturnType<ResidentTransformRequests["add"]>;

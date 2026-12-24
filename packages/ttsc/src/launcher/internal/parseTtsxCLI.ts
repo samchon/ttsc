@@ -177,6 +177,11 @@ function ttsxOptionWidth(argv: readonly string[], index: number): 1 | 2 {
   ) {
     const next = argv[index + 1];
     if (next === undefined) return 1;
+    if (
+      next === "null" &&
+      readCompilerOptionOccurrence(argv, index).option !== undefined
+    )
+      return 2;
     if (flag.kind === "boolean")
       return next === "true" || next === "false" ? 2 : 1;
     return next.startsWith("-") ? 1 : 2;

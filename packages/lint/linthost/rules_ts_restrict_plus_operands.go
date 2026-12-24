@@ -14,10 +14,8 @@ import (
 )
 
 // restrictPlusOperands fires on `<lhs> + <rhs>` when the operands are
-// not both number-like, both string-like, or both bigint-like. The
-// rule is type-aware: without a Checker it cannot prove the operand
-// kinds, so it bails out to avoid false positives on plain JS or on
-// files that opt out of typechecking. `any` / `unknown` / `never`
+// not both number-like, both string-like, or both bigint-like.
+// `any` / `unknown` / `never`
 // operands are treated as unrestricted to keep false positives off
 // generic helpers; the upstream rule does the same.
 type restrictPlusOperands struct{}
@@ -30,29 +28,15 @@ func (restrictPlusOperands) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression}
 }
 func (restrictPlusOperands) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
-    return
-  }
   expr := node.AsBinaryExpression()
-  if expr == nil || expr.OperatorToken == nil {
+  // `a += b` coerces like `a + b`.
+  if expr.OperatorToken.Kind != shimast.KindPlusToken && expr.OperatorToken.Kind != shimast.KindPlusEqualsToken {
     return
   }
-  if expr.OperatorToken.Kind != shimast.KindPlusToken {
-    return
-  }
-  if expr.Left == nil || expr.Right == nil {
-    return
-  }
-  left := ctx.Checker.GetTypeAtLocation(expr.Left)
-  right := ctx.Checker.GetTypeAtLocation(expr.Right)
-  if left == nil || right == nil {
-    return
-  }
-  leftKind := restrictPlusOperandsKind(left)
-  rightKind := restrictPlusOperandsKind(right)
-  // Skip when either side is unconstrained (any / unknown / never /
-  // generic) — the rule would otherwise fire on every generic helper
-  // that accepts `T extends number | string`.
+  leftKind := restrictPlusOperandsKind(ctx.Checker, ctx.Checker.GetTypeAtLocation(expr.Left))
+  rightKind := restrictPlusOperandsKind(ctx.Checker, ctx.Checker.GetTypeAtLocation(expr.Right))
+  // Skip when the type of either side says nothing: any, unknown, never
+  // or a type parameter without a constraint.
   if leftKind == restrictPlusOperandsAny || rightKind == restrictPlusOperandsAny {
     return
   }
@@ -66,7 +50,10 @@ func (restrictPlusOperands) Check(ctx *Context, node *shimast.Node) {
 // rule cares about. A union is accepted only when every constituent
 // lands in the same primitive bucket — `string | number` is
 // deliberately rejected because each branch would coerce the other
-// side differently at runtime.
+// side differently at runtime. A constituent whose type says nothing does not
+// count, so for an unconstrained `T` the union `string | T` is judged as
+// `string`. One part of an intersection is enough, so a branded string is a
+// string.
 type restrictPlusOperandsBucket int
 
 const (
@@ -77,47 +64,24 @@ const (
   restrictPlusOperandsBigInt
 )
 
-func restrictPlusOperandsKind(t *shimchecker.Type) restrictPlusOperandsBucket {
-  if t == nil {
-    return restrictPlusOperandsOther
-  }
-  flags := t.Flags()
-  if flags&(shimchecker.TypeFlagsAny|shimchecker.TypeFlagsUnknown|shimchecker.TypeFlagsNever) != 0 {
-    return restrictPlusOperandsAny
-  }
-  if flags&shimchecker.TypeFlagsStringLike != 0 {
+func restrictPlusOperandsKind(checker *shimchecker.Checker, t *shimchecker.Type) restrictPlusOperandsBucket {
+  is := func(flags shimchecker.TypeFlags) bool { return typeIsAlwaysOf(checker, t, flags) }
+  switch {
+  case is(shimchecker.TypeFlagsStringLike):
     return restrictPlusOperandsString
-  }
-  if flags&shimchecker.TypeFlagsNumberLike != 0 {
+  case is(shimchecker.TypeFlagsNumberLike):
     return restrictPlusOperandsNumber
-  }
-  if flags&shimchecker.TypeFlagsBigIntLike != 0 {
+  case is(shimchecker.TypeFlagsBigIntLike):
     return restrictPlusOperandsBigInt
-  }
-  if flags&shimchecker.TypeFlagsUnion != 0 {
-    var seen restrictPlusOperandsBucket
-    for _, part := range t.Types() {
-      if part == nil {
-        continue
-      }
-      kind := restrictPlusOperandsKind(part)
-      if kind == restrictPlusOperandsAny {
-        return restrictPlusOperandsAny
-      }
-      if kind == restrictPlusOperandsOther {
-        return restrictPlusOperandsOther
-      }
-      if seen == 0 {
-        seen = kind
-        continue
-      }
-      if seen != kind {
-        return restrictPlusOperandsOther
-      }
-    }
-    if seen != 0 {
-      return seen
-    }
+  case is(typeFlagsOpen):
+    return restrictPlusOperandsAny
+  // The open members of a union leave the others to decide.
+  case is(shimchecker.TypeFlagsStringLike | typeFlagsOpen):
+    return restrictPlusOperandsString
+  case is(shimchecker.TypeFlagsNumberLike | typeFlagsOpen):
+    return restrictPlusOperandsNumber
+  case is(shimchecker.TypeFlagsBigIntLike | typeFlagsOpen):
+    return restrictPlusOperandsBigInt
   }
   return restrictPlusOperandsOther
 }

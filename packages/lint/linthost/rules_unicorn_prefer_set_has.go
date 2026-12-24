@@ -1,14 +1,13 @@
-// unicorn/prefer-set-has: `[a, b, c].includes(x)` is `O(n)` per lookup,
-// while `new Set([a, b, c]).has(x)` is `O(1)` after a single `O(n)`
-// construction. For repeated membership lookups against a fixed
-// collection the `Set` form is meaningfully faster and clearer about
-// intent.
+// unicorn/prefer-set-has: a kept array that is only ever asked
+// `items.includes(x)` is searched from its start each time, while `Set#has`
+// looks the value up. The rule reports the array where it is declared.
 //
-// AST-only minimum-viable port: only the literal-array-receiver shape
-// (`[…].includes(x)`) is reported. The upstream rule also reasons
-// about typed variable receivers, which requires type-flow analysis
-// out of scope for this slice; expanding to typed receivers is a
-// follow-up.
+// The variable must start as an array by the file's own words: an array
+// literal, `new Array(...)`, `Array.from(...)`, `Array.of(...)` or a method that
+// only arrays have, such as `.flat()`. Every use must be `items.includes(x)`
+// with one argument, and there must be more than one, or one inside a function
+// or a loop: a `Set` built for a single lookup costs more than the search. An
+// exported array has uses the file does not show.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-set-has.md
 package linthost
 
@@ -18,23 +17,103 @@ type unicornPreferSetHas struct{}
 
 func (unicornPreferSetHas) Name() string { return "unicorn/prefer-set-has" }
 func (unicornPreferSetHas) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindCallExpression}
+  return []shimast.Kind{shimast.KindVariableDeclaration}
 }
 func (unicornPreferSetHas) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || call.Expression == nil ||
-    call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  declaration := node.AsVariableDeclaration()
+  name := declaration.Name()
+  if name.Kind != shimast.KindIdentifier || declaration.Initializer == nil ||
+    !unicornStartsAsArray(ctx, stripParens(declaration.Initializer)) {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "includes" {
+  if statement := node.Parent.Parent; statement.Kind == shimast.KindVariableStatement && hasModifier(statement, shimast.KindExportKeyword) {
     return
   }
-  receiver := stripParens(access.Expression)
-  if receiver == nil || receiver.Kind != shimast.KindArrayLiteralExpression {
+  scopes := lexicalScopesOf(ctx, name)
+  binding := scopes.bindingOf(name)
+  if binding == nil || binding.name != name {
     return
   }
-  ctx.Report(node, "Prefer `Set#has()` over `Array#includes()` for repeated membership lookups against a constant collection.")
+  lookups, repeated, only := 0, false, true
+  forEachFileNode(ctx, shimast.KindIdentifier, func(reference *shimast.Node) {
+    if !only || reference == name || identifierText(reference) != identifierText(name) {
+      return
+    }
+    // An export specifier and `typeof items` are uses, though no value is read.
+    parent := reference.Parent.Kind
+    if !isValueReference(reference) && parent != shimast.KindExportSpecifier && parent != shimast.KindTypeQuery ||
+      scopes.bindingOf(reference) != binding {
+      return
+    }
+    only = unicornIsLookup(reference)
+    lookups++
+    repeated = repeated || unicornRunsRepeatedly(reference, node)
+  })
+  if only && (lookups > 1 || repeated) {
+    ctx.Report(name, "`"+identifierText(name)+"` is only searched, so it should be a `Set` that is asked with `has()`.")
+  }
+}
+
+// unicornStartsAsArray reports whether the expression makes an array, by a form
+// that no string and no typed array has.
+func unicornStartsAsArray(ctx *Context, expression *shimast.Node) bool {
+  switch expression.Kind {
+  case shimast.KindArrayLiteralExpression:
+    return true
+  case shimast.KindNewExpression:
+    return readsGlobal(ctx, expression.Expression(), "Array") != ""
+  case shimast.KindCallExpression:
+    callee := stripParens(expression.Expression())
+    if readsGlobal(ctx, callee, "Array") != "" || readsGlobalMember(ctx, callee, "Array", "from") || readsGlobalMember(ctx, callee, "Array", "of") {
+      return true
+    }
+    if callee.Kind != shimast.KindPropertyAccessExpression {
+      return false
+    }
+    switch identifierText(callee.Name()) {
+    case "flat", "flatMap", "toSpliced":
+      return true
+    }
+  }
+  return false
+}
+
+// unicornIsLookup reports whether the identifier is the receiver of
+// `items.includes(x)`.
+func unicornIsLookup(reference *shimast.Node) bool {
+  access := reference.Parent
+  if access.Kind != shimast.KindPropertyAccessExpression || identifierText(access.Name()) != "includes" ||
+    access.AsPropertyAccessExpression().QuestionDotToken != nil {
+    return false
+  }
+  call := access.Parent
+  return call.Kind == shimast.KindCallExpression && call.Expression() == access &&
+    call.AsCallExpression().QuestionDotToken == nil &&
+    len(call.Arguments()) == 1 && call.Arguments()[0].Kind != shimast.KindSpreadElement
+}
+
+// unicornRunsRepeatedly reports whether a function or a loop around the
+// reference, but not around the declaration, may run it more than once.
+func unicornRunsRepeatedly(reference, declaration *shimast.Node) bool {
+  for child, parent := reference, reference.Parent; parent != nil && !nodeHolds(parent, declaration); child, parent = parent, parent.Parent {
+    switch parent.Kind {
+    case shimast.KindWhileStatement, shimast.KindDoStatement:
+      return true
+    case shimast.KindForStatement:
+      if child != parent.AsForStatement().Initializer {
+        return true
+      }
+    case shimast.KindForInStatement, shimast.KindForOfStatement:
+      if child == parent.AsForInOrOfStatement().Statement {
+        return true
+      }
+    default:
+      if isFunctionLikeKind(parent) {
+        return true
+      }
+    }
+  }
+  return false
 }
 
 func init() {

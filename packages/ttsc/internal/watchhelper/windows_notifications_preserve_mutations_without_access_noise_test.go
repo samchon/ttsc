@@ -107,24 +107,14 @@ func TestWindowsNotificationsPreserveMutationsWithoutAccessNoise(t *testing.T) {
     if err := os.Remove(root); err != nil {
       t.Fatal(err)
     }
-    until := time.Now().Add(10 * time.Second)
-    for {
-      if err := h.drain(); err != nil {
+    for failed := false; !failed; {
+      if _, err := h.completion(windows.INFINITE); err != nil {
         t.Fatal(err)
       }
       _ = h.out.Flush()
-      rows := decodeWindowsTestRows(t, output)
-      failed := false
-      for _, row := range rows {
+      for _, row := range decodeWindowsTestRows(t, output) {
         failed = failed || row["failed"] == true
       }
-      if failed {
-        break
-      }
-      if time.Now().After(until) {
-        t.Fatalf("deleted native directory retained silent authority: %+v", rows)
-      }
-      time.Sleep(time.Millisecond)
     }
     if len(h.locations) != 0 {
       t.Fatal("failed native watch remained live")
@@ -236,20 +226,12 @@ func TestWindowsNotificationsPreserveMutationsWithoutAccessNoise(t *testing.T) {
       // failure. Join both owned goroutines before temporary cleanup.
       if !joined {
         _ = responses.Close()
-        select {
-        case <-finished:
-        case <-time.After(10 * time.Second):
-          t.Error("streaming native owner did not retire after caller closure")
-        }
+        <-finished
       }
       close(stopScan)
       _ = responses.Close()
       if !scannerJoined {
-        select {
-        case <-scanResult:
-        case <-time.After(10 * time.Second):
-          t.Error("protocol scanner did not retire after caller closure")
-        }
+        <-scanResult
       }
     })
     encoder := json.NewEncoder(requests)
@@ -262,25 +244,16 @@ func TestWindowsNotificationsPreserveMutationsWithoutAccessNoise(t *testing.T) {
     observed := []map[string]any{}
     until := func(predicate func(map[string]any) bool) {
       t.Helper()
-      deadline := time.NewTimer(10 * time.Second)
-      defer deadline.Stop()
-      for {
-        select {
-        case row, open := <-rows:
-          if !open {
-            t.Fatal("protocol output ended before its positive frontier")
-          }
-          observed = append(observed, row)
-          if row["failed"] == true || row["gap"] == true {
-            t.Fatalf("unexpected native coverage loss: %+v", row)
-          }
-          if predicate(row) {
-            return
-          }
-        case <-deadline.C:
-          t.Fatalf("streaming native frontier stalled: %+v", observed)
+      for row := range rows {
+        observed = append(observed, row)
+        if row["failed"] == true || row["gap"] == true {
+          t.Fatalf("unexpected native coverage loss: %+v", row)
+        }
+        if predicate(row) {
+          return
         }
       }
+      t.Fatal("protocol output ended before its positive frontier")
     }
     ready := func(id int64) {
       t.Helper()
@@ -334,14 +307,10 @@ func TestWindowsNotificationsPreserveMutationsWithoutAccessNoise(t *testing.T) {
     if err := requests.Close(); err != nil {
       t.Fatal(err)
     }
-    select {
-    case code := <-finished:
-      joined = true
-      if code != 0 {
-        t.Fatalf("actual armed protocol did not retire successfully: %d", code)
-      }
-    case <-time.After(10 * time.Second):
-      t.Fatal("EOF did not retire the actual native loop")
+    code := <-finished
+    joined = true
+    if code != 0 {
+      t.Fatalf("actual armed protocol did not retire successfully: %d", code)
     }
     err := <-scanResult
     scannerJoined = true
@@ -439,7 +408,7 @@ func newWindowsTestBroker(t *testing.T) (*windowsBroker, *bytes.Buffer) {
 }
 
 // windowsTestFrontier waits for an actual marker from every live registration,
-// collecting all earlier native rows. Its deadline only refuses stalled delivery.
+// collecting all earlier native rows. Each round waits for the next completion.
 func windowsTestFrontier(t *testing.T, h *windowsBroker, output *bytes.Buffer, root, marker string) []map[string]any {
   t.Helper()
   if err := os.WriteFile(filepath.Join(root, marker), []byte("frontier"), 0600); err != nil {
@@ -447,9 +416,8 @@ func windowsTestFrontier(t *testing.T, h *windowsBroker, output *bytes.Buffer, r
   }
   rows := []map[string]any{}
   seen := map[int64]bool{}
-  until := time.Now().Add(10 * time.Second)
   for {
-    if err := h.drain(); err != nil {
+    if _, err := h.completion(windows.INFINITE); err != nil {
       t.Fatal(err)
     }
     if err := h.out.Flush(); err != nil {
@@ -468,10 +436,6 @@ func windowsTestFrontier(t *testing.T, h *windowsBroker, output *bytes.Buffer, r
     if len(seen) == len(h.registrations) {
       return rows
     }
-    if time.Now().After(until) {
-      t.Fatalf("native frontier stalled: %+v", rows)
-    }
-    time.Sleep(time.Millisecond)
   }
 }
 

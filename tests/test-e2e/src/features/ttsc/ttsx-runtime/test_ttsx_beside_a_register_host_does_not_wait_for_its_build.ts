@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+import { ProjectFixtures } from "../../../internal/ttsc/internal/ProjectFixtures";
 import {
   TTSX_REGISTER,
   linkTtscPackage,
@@ -33,7 +34,7 @@ import {
  * @evidence contracts/e2e.md#preserved-coverage Execution output is asserted for the host and each run alongside the decisions.
  */
 export async function test_ttsx_beside_a_register_host_does_not_wait_for_its_build(): Promise<void> {
-  const root = TestProject.createProject({
+  const root = ProjectFixtures.create({
     "package.json": JSON.stringify({ name: "register-beside", private: true }),
     "tsconfig.json": JSON.stringify({
       compilerOptions: {

@@ -5,6 +5,9 @@ import (
   "encoding/json"
   "os"
   "slices"
+  "sync"
+  "sync/atomic"
+  "weak"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 
@@ -19,8 +22,9 @@ import (
 // is relative to its answer, so it omits a file that went back to the text
 // the answer saw. moved therefore names every file the Program advanced by
 // since that answer, and the next advance reads them again too. A failed
-// generation that loaded a Program drifted: no change set relative to the
-// answer describes that Program, and the next generation loads one.
+// generation that loaded or reconstructed a Program drifted: that Program
+// depends on inputs the answer did not name, so no change set relative to the
+// answer describes it, and the next generation loads one.
 type transformGeneration struct {
   session *driver.Session
   args    []string
@@ -33,7 +37,8 @@ type transformGeneration struct {
   answer transformAnswer
 
   // moved holds the Program's names of the files it advanced by since the
-  // answer named id, and drifted marks a Program loaded since then.
+  // answer named id, and drifted marks a Program loaded or reconstructed since
+  // then.
   moved   []string
   drifted bool
 }
@@ -48,9 +53,10 @@ type transformAnswer struct {
 }
 
 // printedSource is the tree one output was printed from and a digest of its
-// text and source map.
+// text and source map. The tree is only compared, so an idle host does not keep
+// it for that (samchon/ttsc#2789).
 type printedSource struct {
-  file   *shimast.SourceFile
+  file   weak.Pointer[shimast.SourceFile]
   digest [sha256.Size]byte
 }
 
@@ -91,37 +97,75 @@ type transformDelta struct {
   Same    []string            `json:"same,omitempty"`
 }
 
-// printSource prints file, or reports that the client already holds its output.
-// The printer is a function of the tree, so a tree that was printed before, one
-// a source projection kept included, needs no print; any other output is left
-// out when its digest is the held one (samchon/ttsc#2162).
-func (run *transformRun) printSource(prog *driver.Program, key string, file *shimast.SourceFile, sourceOnly bool) (text string, sourceMap json.RawMessage, publish bool) {
-  var held printedSource
-  known := false
+// transformOutput is one source of an answer under its envelope key, with the
+// text and source map printed from its tree.
+type transformOutput struct {
+  key       string
+  file      *shimast.SourceFile
+  text      string
+  sourceMap json.RawMessage
+  digest    [sha256.Size]byte
+}
+
+// printSources returns the outputs the client does not hold yet, in the order
+// of sources. The printer is a function of the tree, so a tree that was printed
+// before, one a source projection kept included, needs no print; any other
+// output is left out when its digest is the held one (samchon/ttsc#2162).
+//
+// print fills an output's text and source map from its tree. It is called on
+// several workers at once, as the compiler emits its files.
+func (run *transformRun) printSources(sources []transformOutput, workers int, print func(*transformOutput)) []transformOutput {
+  pending := sources
   if run != nil && run.base != nil {
-    if held, known = run.base.prints[key]; known && held.file == file {
-      run.next.prints[key] = held
-      return "", nil, false
+    pending = make([]transformOutput, 0, len(sources))
+    for _, source := range sources {
+      if held, known := run.base.prints[source.key]; known && held.file == weak.Make(source.file) {
+        run.next.prints[source.key] = held
+      } else {
+        pending = append(pending, source)
+      }
     }
   }
-  if sourceOnly {
-    text = file.Text()
-  } else {
-    text, sourceMap = printTransformedSource(prog, file)
+  var taken atomic.Int64
+  var group sync.WaitGroup
+  for range min(workers, len(pending)) {
+    group.Go(func() {
+      for index := taken.Add(1) - 1; index < int64(len(pending)); index = taken.Add(1) - 1 {
+        output := &pending[index]
+        print(output)
+        if run != nil {
+          output.digest = output.sum()
+        }
+      }
+    })
   }
+  group.Wait()
   if run == nil {
-    return text, sourceMap, true
+    return pending
   }
-  run.telemetry.Prints++
+  run.telemetry.Prints += len(pending)
+  published := pending[:0]
+  for _, output := range pending {
+    run.next.prints[output.key] = printedSource{file: weak.Make(output.file), digest: output.digest}
+    if run.base != nil {
+      if held, known := run.base.prints[output.key]; known && held.digest == output.digest {
+        continue
+      }
+    }
+    published = append(published, output)
+  }
+  return published
+}
+
+// sum digests the text and source map.
+func (output *transformOutput) sum() (sum [sha256.Size]byte) {
   digest := sha256.New()
   // JSON holds no NUL byte, so the separator keeps the pair unambiguous.
-  digest.Write(sourceMap)
+  digest.Write(output.sourceMap)
   digest.Write([]byte{0})
-  digest.Write([]byte(text))
-  printed := printedSource{file: file}
-  digest.Sum(printed.digest[:0])
-  run.next.prints[key] = printed
-  return text, sourceMap, !known || printed.digest != held.digest
+  digest.Write([]byte(output.text))
+  digest.Sum(sum[:0])
+  return sum
 }
 
 // settle records the answer out holds and, when the client holds an earlier
@@ -204,6 +248,13 @@ func (s *transformServeState) advance(generation *transformGeneration, request t
     return nil
   }
   prog := generation.session.Program()
+  // A named source can also be what the source preamble was made from, as a
+  // banner configuration inside the project is. The certificate counts it as an
+  // edit, and an advance keeps the preamble the Program was loaded with. The
+  // comparison reads only what the preamble hooks read.
+  if !prog.PreambleIsCurrent() {
+    return nil
+  }
   before := prog.ParsedFiles()
   // A file the Program moved by since the client's answer is read again: the
   // certificate, relative to that answer, omits it once it is back to the
@@ -213,12 +264,9 @@ func (s *transformServeState) advance(generation *transformGeneration, request t
   if !ok {
     return nil
   }
-  run := &transformRun{program: prog, changed: map[string]struct{}{}, graph: generation.graph}
+  run := &transformRun{program: prog, changed: map[string]struct{}{}, moved: moved, graph: generation.graph}
   for _, name := range moved {
-    if _, seen := run.changed[apiOutputKey(opts.cwd, name)]; !seen {
-      run.changed[apiOutputKey(opts.cwd, name)] = struct{}{}
-      run.moved = append(run.moved, name)
-    }
+    run.changed[apiOutputKey(opts.cwd, name)] = struct{}{}
   }
   run.telemetry = transformServeTelemetry{
     ProgramLoads: loads, ProgramUpdates: updates, SourceReads: reads,

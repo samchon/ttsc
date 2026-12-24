@@ -39,9 +39,9 @@ export interface ITtscLintPlaywrightRules {
   "playwright/max-expects"?: TtscLintRuleSetting;
 
   /**
-   * Reject recognized expect calls under if, switch, or ternary syntax before
-   * the nearest function boundary inside test/describe calls. Try/catch and
-   * loop kinds are not included in this native conditional check.
+   * Reject `expect(...)` calls in a branch of a Playwright test: `if`,
+   * `switch`, a conditional expression, `catch`, the callback of `.catch(...)`,
+   * or the right side of `&&`, `||` and `??`.
    *
    * A branch that never executes turns the assertion into a silent no-op, so
    * the test passes without verifying anything.
@@ -63,8 +63,7 @@ export interface ITtscLintPlaywrightRules {
 
   /**
    * Reject duplicate Playwright setup/teardown hook calls
-   * (`test.beforeEach`/`test.afterEach`/etc.) by hook name across the whole
-   * file, including different test.describe blocks.
+   * (`test.beforeEach`/`test.afterEach`/etc.) in the same `test.describe`.
    *
    * Playwright runs both copies in declaration order, almost always a
    * copy-paste mistake.
@@ -191,8 +190,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/no-page-pause"?: TtscLintRuleSetting;
 
   /**
-   * Reject `test.skip`, `test.describe.skip`, and the conditional `test.skip()`
-   * annotation.
+   * Reject `test.skip`, `test.describe.skip`, `test.step.skip`, and the
+   * conditional `test.skip()` annotation.
    *
    * Skipped tests appear green in CI but quietly drop coverage for the feature
    * they were meant to pin.
@@ -212,8 +211,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/no-slowed-test"?: TtscLintRuleSetting;
 
   /**
-   * Reject recognized expect calls with no enclosing test or test.describe
-   * call. The native check does not separately permit lifecycle hooks.
+   * Reject `expect(...)` calls outside the body of a Playwright test or
+   * lifecycle hook. A helper function is skipped, since a test may call it.
    *
    * Top-level assertions execute at module load before any test starts, so
    * failures never attach to a named case in the runner's report.
@@ -268,7 +267,7 @@ export interface ITtscLintPlaywrightRules {
 
   /**
    * Prefer `expect(locator).toHaveCount(n)` over asserting on `await
-   * locator.count()`.
+   * locator.count()` or on the length of `await locator.all()`.
    *
    * The web-first matcher retries until the count stabilizes, while the awaited
    * value is a one-shot snapshot that races against ongoing renders.
@@ -278,9 +277,8 @@ export interface ITtscLintPlaywrightRules {
   "playwright/prefer-to-have-count"?: TtscLintRuleSetting;
 
   /**
-   * Prefer toHaveLength for the native-recognized shape `expect(await
-   * value.length()).toBe(n)`. Ordinary `.length` property reads are not
-   * recognized by this implementation.
+   * Prefer `expect(value).toHaveLength(n)` over asserting on `value.length`
+   * with `toBe`, `toEqual` or `toStrictEqual`.
    *
    * The dedicated matcher reports the actual length on failure instead of a
    * bare number mismatch.
@@ -291,7 +289,8 @@ export interface ITtscLintPlaywrightRules {
 
   /**
    * Prefer Playwright web-first assertions (`expect(locator).toBeVisible()`,
-   * `.toHaveText(...)`) over composed manual waits.
+   * `.toHaveText(...)`) over asserting on a value that the locator returned
+   * once, such as `await locator.isVisible()`.
    *
    * Web-first matchers retry until the predicate holds, which is how Playwright
    * keeps tests stable under animation and network jitter.
@@ -323,29 +322,40 @@ export interface ITtscLintPlaywrightRules {
   /**
    * Validate the shape of Playwright `test.describe` callbacks.
    *
-   * The native check requires a function callback without an async modifier. It
-   * does not validate parameter count or infer returned Promise types.
+   * The callback must be synchronous, take no parameters and return no value.
    *
    * @reference https://github.com/playwright-community/eslint-plugin-playwright/blob/main/docs/rules/valid-describe-callback.md
    */
   "playwright/valid-describe-callback"?: TtscLintRuleSetting;
 
   /**
-   * Validate exactly one argument for calls recognized as expect. The native
-   * check does not validate matcher chaining or asynchronous handling.
+   * Validate the arguments of `expect(...)`, `expect.soft(...)` and
+   * `expect.poll(...)`: a value, then an optional message or options. The
+   * matcher and the handling of its Promise are not checked.
    *
-   * Malformed expects either throw at runtime or pass without asserting
-   * anything.
+   * An `expect` without a value checks nothing.
    *
    * @reference https://github.com/playwright-community/eslint-plugin-playwright/blob/main/docs/rules/valid-expect.md
    */
   "playwright/valid-expect"?: TtscLintRuleSetting;
 
   /**
-   * Require non-empty static Playwright test and `describe` titles.
+   * Require non-empty Playwright test and `describe` titles. A title that a
+   * template or a concatenation with a text completes at run time passes. So
+   * does a variable or a property, unless it is a `const` with an invalid
+   * title. A call and a concatenation without a text are reported.
    *
-   * Empty or dynamically-built titles produce unreadable reports and break
-   * filter-by-name flags like `--grep`.
+   * A title may not start or end with a space, nor start with the name of its
+   * function, as in `test("test a", f)`. The title of a `test.step` is read
+   * when it is a plain text.
+   *
+   * Unlike upstream, a text inside parentheses counts, as in `a + ("b" + c)`,
+   * because grouping does not remove it. Upstream also follows a `let` to its
+   * last assignment above the call. Here it passes, because a loop or another
+   * call may have changed it.
+   *
+   * Empty titles produce unreadable reports and break filter-by-name flags like
+   * `--grep`.
    *
    * @reference https://github.com/playwright-community/eslint-plugin-playwright/blob/main/docs/rules/valid-title.md
    */

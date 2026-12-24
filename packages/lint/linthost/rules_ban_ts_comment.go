@@ -250,7 +250,7 @@ func (banTsComment) Check(ctx *Context, node *shimast.Node) {
     firstStatementLine = shimscanner.GetECMALineOfPosition(ctx.File, pos)
   }
 
-  forEachCommentToken(ctx.File, func(kind shimast.Kind, pos, end int) {
+  forEachFileComment(ctx, func(kind shimast.Kind, pos, end int) {
     matched := findTsDirectiveInComment(kind, text[pos:end])
     if matched == nil {
       return

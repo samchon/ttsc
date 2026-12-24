@@ -15,10 +15,12 @@ import (
  *  1. Store one more document than the limit allows.
  *  2. Assert the first is gone and the last is present.
  *  3. Assert the map never exceeds the limit.
+ *  4. Replace one entry more often than the limit, and require its latest
+ *     outcome and the entry beside it.
  *
- * @evidence contracts/testing.md#behavioral-verification swaggerCache evicts digest0,retains newest and stays within swaggerCacheLimit.
+ * @evidence contracts/testing.md#behavioral-verification swaggerCache evicts digest0, retains newest and stays within swaggerCacheLimit. A replacement evicts nothing.
  * @evidence contracts/testing.md#independent-expectations Ordered inserted keys and capacity limit establish retention expectations.
- * @evidence contracts/testing.md#distinguishing-cases Crossing capacity releases the oldest retained payload.
+ * @evidence contracts/testing.md#distinguishing-cases Crossing capacity releases the oldest retained payload. As many stores under one key cross nothing.
  * @evidence contracts/testing.md#execution-ownership TestSwaggerCacheIsBoundedAndEvictsTheOldest is a selectable native Go unit entry. It stores swaggerCacheLimit+1 entries into an isolated swaggerCache and looks them up in-process; no consumer, Node process, native build or product host is started.
  */
 func TestSwaggerCacheIsBoundedAndEvictsTheOldest(t *testing.T) {
@@ -39,5 +41,17 @@ func TestSwaggerCacheIsBoundedAndEvictsTheOldest(t *testing.T) {
   }
   if len(cache.entries) > swaggerCacheLimit {
     t.Fatalf("the cache must stay bounded, got %d entries", len(cache.entries))
+  }
+
+  cache = newSwaggerCache()
+  cache.store("beside", swaggerDocumentOutcome{})
+  for index := range swaggerCacheLimit + 1 {
+    cache.store("edited", swaggerDocumentOutcome{Problem: decimal(index)})
+  }
+  if _, hit := cache.lookup("beside"); !hit {
+    t.Fatal("a replaced entry must not evict another one")
+  }
+  if latest, _ := cache.lookup("edited"); latest.Problem != decimal(swaggerCacheLimit) {
+    t.Fatalf("the latest outcome must be kept, got %q", latest.Problem)
   }
 }

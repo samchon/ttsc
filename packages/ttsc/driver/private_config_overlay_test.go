@@ -29,7 +29,7 @@ func TestPrivateConfigOverlayKeepsOwnerTypeDiscovery(t *testing.T) {
       overlay := filepath.Join(store, ".ttsx-root.tsconfig.json")
       source := filepath.Join(root, "entry.ts")
       files := map[string]string{
-        owner:                            fmt.Sprintf(`{"compilerOptions":{%s},"files":["normal.ts"]}`, tc.options),
+        owner:                            fmt.Sprintf(`{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,%s},"files":["normal.ts"]}`, tc.options),
         source:                           `export const entry: string = ambientValue;`,
         filepath.Join(root, "normal.ts"): `const failure: string = 0;`,
         filepath.Join(root, filepath.FromSlash(tc.packageDir), "fixture", "index.d.ts"): `declare const ambientValue: string;`,

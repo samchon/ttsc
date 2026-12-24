@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { PluginFailureDiagnostics } from "../../../../../packages/ttsc/src/compiler/internal/build/PluginFailureDiagnostics";
 import { appendBuildOutput } from "../../../../../packages/ttsc/src/compiler/internal/build/appendBuildOutput";
 import { normalizeBuildOutput } from "../../../../../packages/ttsc/src/compiler/internal/build/normalizeBuildOutput";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 
 /**
  * Verifies recovery requires a complete transform-host report, rather than an
@@ -15,7 +16,7 @@ import { normalizeBuildOutput } from "../../../../../packages/ttsc/src/compiler/
  *
  * @evidence contracts/testing.md#behavioral-verification Exercises actual normalization, receipt admission, native argv fingerprinting and phase merging; accepting an error, another PID/command, a bare token or a preceding phase's proof fails an assertion.
  * @evidence contracts/testing.md#independent-expectations The protocol requires a fresh token, actual spawned PID and SHA-256 of NUL-terminated UTF-8 argv. Digest constants were derived independently with Python hashlib; authored LF and CRLF strings specify preserved output without depending on the admission implementation.
- * @evidence contracts/testing.md#distinguishing-cases Covers pretty/plain/plugin errors, warning/empty/panic reports, both streams, repeated/unterminated receipts, bare/stale/embedded tokens, malformed/missing fields, another PID/command, empty argv versus an empty argument, argument boundaries and Unicode. The E2E owns producer PID/argv wiring and secondary Program/descendant failures.
+ * @evidence contracts/testing.md#distinguishing-cases Covers pretty/plain/plugin errors, warning/empty/panic reports, both streams, repeated/unterminated receipts, bare/stale/embedded tokens, malformed/missing fields, another PID/command, empty argv versus an empty argument, argument boundaries and Unicode. The PID and argv of a started host belong to test_one_shot_build_follows_every_answer_of_its_programs.
  * @evidence contracts/testing.md#execution-ownership This source unit calls maintained operations with authored output and launches no producer.
  */
 export const test_plugin_failure_recheck_follows_the_transform_host_report =
@@ -34,56 +35,63 @@ export const test_plugin_failure_recheck_follows_the_transform_host_report =
       "panic: transform host crashed\n\ngoroutine 1 [running]:\nmain.main()\n\t/plugin/main.go:29 +0x24",
       "",
     ];
+    const ledger = new TestFailureLedger();
     for (const stderr of reported) {
       const host = normalizeBuildOutput({ status: 2, stdout: "", stderr });
-      const partial = PluginFailureDiagnostics.consumeHostReport(
-        host,
-        token,
-        invocation,
-      );
-      assert.equal(partial.typeScriptDiagnosticsReported, undefined, stderr);
-      assert.equal(partial.stderr, stderr);
-      assert.deepEqual(partial.diagnostics, host.diagnostics);
-      for (const newline of ["\n", "\r\n"]) {
-        const text = stderr === "" ? "" : stderr + newline;
-        const complete = PluginFailureDiagnostics.consumeHostReport(
-          { ...host, stderr: text + receipt + newline },
+      ledger.row(`no receipt after ${JSON.stringify(stderr)}`, () => {
+        const partial = PluginFailureDiagnostics.consumeHostReport(
+          host,
           token,
           invocation,
         );
-        assert.equal(complete.typeScriptDiagnosticsReported, true, stderr);
-        assert.equal(complete.stderr, text);
-        assert.equal(complete.status, 2);
-        assert.deepEqual(complete.diagnostics, host.diagnostics);
+        assert.equal(partial.typeScriptDiagnosticsReported, undefined);
+        assert.equal(partial.stderr, stderr);
+        assert.deepEqual(partial.diagnostics, host.diagnostics);
+      });
+      for (const newline of ["\n", "\r\n"]) {
+        const text = stderr === "" ? "" : stderr + newline;
+        ledger.row(`a receipt after ${JSON.stringify(text)}`, () => {
+          const complete = PluginFailureDiagnostics.consumeHostReport(
+            { ...host, stderr: text + receipt + newline },
+            token,
+            invocation,
+          );
+          assert.equal(complete.typeScriptDiagnosticsReported, true);
+          assert.equal(complete.stderr, text);
+          assert.equal(complete.status, 2);
+          assert.deepEqual(complete.diagnostics, host.diagnostics);
+        });
       }
     }
-    for (const text of [receipt + "\n" + receipt + "\n", receipt]) {
-      const complete = PluginFailureDiagnostics.consumeHostReport(
-        normalizeBuildOutput({
-          status: 2,
-          stdout: text,
-          stderr: "error HOST_EMIT: emission failed",
-        }),
-        token,
-        invocation,
-      );
-      assert.equal(complete.typeScriptDiagnosticsReported, true);
-      assert.equal(complete.stdout, "");
-      assert.equal(complete.stderr, "error HOST_EMIT: emission failed");
-    }
+    for (const text of [receipt + "\n" + receipt + "\n", receipt])
+      ledger.row(`standard output ${JSON.stringify(text)}`, () => {
+        const complete = PluginFailureDiagnostics.consumeHostReport(
+          normalizeBuildOutput({
+            status: 2,
+            stdout: text,
+            stderr: "error HOST_EMIT: emission failed",
+          }),
+          token,
+          invocation,
+        );
+        assert.equal(complete.typeScriptDiagnosticsReported, true);
+        assert.equal(complete.stdout, "");
+        assert.equal(complete.stderr, "error HOST_EMIT: emission failed");
+      });
     for (const stderr of [
       "ttsc:diagnostics-complete:previous\n",
       "prefix " + token + "\n",
       token + " suffix\n",
-    ]) {
-      const partial = PluginFailureDiagnostics.consumeHostReport(
-        normalizeBuildOutput({ status: 2, stdout: "", stderr }),
-        token,
-        invocation,
-      );
-      assert.equal(partial.typeScriptDiagnosticsReported, undefined);
-      assert.equal(partial.stderr, stderr);
-    }
+    ])
+      ledger.row(`no receipt in ${JSON.stringify(stderr)}`, () => {
+        const partial = PluginFailureDiagnostics.consumeHostReport(
+          normalizeBuildOutput({ status: 2, stdout: "", stderr }),
+          token,
+          invocation,
+        );
+        assert.equal(partial.typeScriptDiagnosticsReported, undefined);
+        assert.equal(partial.stderr, stderr);
+      });
     for (const text of [
       token,
       "\n" + token + " {broken}\n",
@@ -96,15 +104,17 @@ export const test_plugin_failure_recheck_follows_the_transform_host_report =
         "\n",
       "\n" + token + " " + JSON.stringify({ command }) + "\n",
       "\n" + token + " " + JSON.stringify({ pid: 421 }) + "\n",
-    ]) {
-      const partial = PluginFailureDiagnostics.consumeHostReport(
-        normalizeBuildOutput({ status: 2, stdout: "", stderr: text }),
-        token,
-        invocation,
-      );
-      assert.equal(partial.typeScriptDiagnosticsReported, undefined, text);
-      assert.equal(partial.stderr, "", text);
-    }
+    ])
+      ledger.row(`a wrong receipt ${JSON.stringify(text)}`, () => {
+        const partial = PluginFailureDiagnostics.consumeHostReport(
+          normalizeBuildOutput({ status: 2, stdout: "", stderr: text }),
+          token,
+          invocation,
+        );
+        assert.equal(partial.typeScriptDiagnosticsReported, undefined);
+        assert.equal(partial.stderr, "");
+      });
+    ledger.throwIfFailed("a host report was read wrong");
     assert.equal(
       PluginFailureDiagnostics.commandKey([]),
       "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",

@@ -11,7 +11,7 @@ import { TtscGraphDumpNodeKind } from "./TtscGraphDumpNodeKind";
  * It is the complete graph with none of the per-response caps the MCP tools
  * apply: every node and edge the build resolved, plus the `provenance` that
  * says which program resolved them. The server parses each changed native
- * snapshot (typia-validated) into an in-memory resident graph and reuses that
+ * snapshot (every field validated) into an in-memory resident graph and reuses that
  * warm model while project inputs stay unchanged; the bundled 3D viewer reduces
  * the same dump.
  *
@@ -98,7 +98,7 @@ export namespace ITtscGraphDump {
      * `diagnostics`, `docTags`, and `artifactNodes`, which the producer lists
      * only when it asked the project's configured plugins for artifact nodes.
      * The type stays `string[]` rather than a
-     * union of those on purpose: a union would make `typia.assert` reject a
+     * union of those on purpose: a union would make the wire guard reject a
      * newer producer for naming a capability this client has not heard of,
      * turning "proves more than you know about" into a hard failure. An unknown
      * capability is exactly the case a consumer should ignore.

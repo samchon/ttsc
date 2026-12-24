@@ -29,7 +29,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This Go source-unit entry calls the actual resident compiler and prepared shard transaction through snapshotGraphShardState with explicit empty ignore membership. The owned fixture and compiler close in this process; no consumer installation, native product build or product child is used.
 func TestServeSourceEncodingKeepsRawIdentityAndDecodedResidentText(t *testing.T) {
   root := t.TempDir()
-  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`)
+  writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`)
   writeGraphFile(t, filepath.Join(root, "src", "unrelated.ts"), "export const unrelated = 1;\n")
   names := []string{"Utf8Bom", "Utf16Le", "Utf16Be", "Lf", "CrLf", "Cr", "Ls", "Ps"}
   text := func(name, suffix string) string {

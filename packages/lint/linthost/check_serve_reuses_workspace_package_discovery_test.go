@@ -3,7 +3,6 @@
 package linthost
 
 import (
-  "encoding/json"
   "os"
   "path/filepath"
   "strings"
@@ -22,46 +21,20 @@ import (
 //  4. Close the state, then check a new state and the borrowed Program's
 //     directory predicate across link creation.
 //
-// @evidence contracts/testing.md#behavioral-verification Real residentCheckState cycles run the packaged helper through a wrapper that counts its runs, and each reply reports the consumer's lint or the delegated config.
-// @evidence contracts/testing.md#independent-expectations The fixture's manifest patterns, imports and created files determine the expected configs and helper runs, independently of the discovery output.
+// @evidence contracts/testing.md#behavioral-verification Resident cycles ask a counted package list, and each reply reports the consumer's lint for the packages it does not own.
+// @evidence contracts/testing.md#independent-expectations The fixture's manifest patterns, imports and created files determine the owned packages and how often the list is due.
 // @evidence contracts/testing.md#distinguishing-cases Stable inputs reuse the first discovery, including exclusions. A manifest or link change refreshes once. Closing a state releases its cache. The borrowed Program reports different native directory predicates before and after link creation.
-// @evidence contracts/testing.md#execution-ownership Drives residentCheckState in the Go test process against a temporary workspace. The wrapper script and its run log live in the test's temporary directories.
+// @evidence contracts/testing.md#execution-ownership Resident state in process over a temporary workspace with a supplied package list. The workspace watch E2E case runs the real helper.
 func TestCheckServeReusesWorkspacePackageDiscovery(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
-  helper, err := pnpmWorkspaceHelper("")
-  if err != nil {
-    t.Fatal(err)
-  }
-  scripts := t.TempDir()
-  runs := filepath.Join(scripts, "runs.log")
-  wrapper := filepath.Join(scripts, "counting-helper.cjs")
-  quoted := func(value string) string {
-    data, err := json.Marshal(value)
-    if err != nil {
-      t.Fatal(err)
-    }
-    return string(data)
-  }
-  writeFile(t, wrapper, `const { appendFileSync, readFileSync } = require("node:fs");
-const { execFileSync } = require("node:child_process");
-appendFileSync(`+quoted(runs)+`, "run\n");
-process.stdout.write(execFileSync(process.execPath, [`+quoted(helper)+`, ...process.argv.slice(2)], { input: readFileSync(0) }));
-`)
-  t.Setenv("TTSC_PNPM_WORKSPACE_HELPER", wrapper)
-  helperRuns := func() int {
-    data, err := os.ReadFile(runs)
-    if err != nil && !os.IsNotExist(err) {
-      t.Fatal(err)
-    }
-    return strings.Count(string(data), "run\n")
-  }
+  runBesideOthers(t)
+  packages, listings := countedPackages()
 
   root := realProjectPath(t.TempDir())
   app := filepath.Join(root, "app")
   legacy := filepath.Join(root, "packages", "legacy")
   web := filepath.Join(root, "packages", "web")
   writeFile(t, filepath.Join(root, "pnpm-workspace.yaml"), "packages: [app, 'packages/*', '!packages/legacy']\n")
-  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"files":["src/main.ts"]}`)
+  writeFile(t, filepath.Join(app, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES2022"]},"files":["src/main.ts"]}`)
   writeFile(t, filepath.Join(app, "src", "main.ts"), `export { legacy } from "../../packages/legacy/src/index";
 export { web } from "../../packages/web/src/index";
 `)
@@ -76,9 +49,9 @@ export { web } from "../../packages/web/src/index";
   if err != nil {
     t.Fatal(err)
   }
-  state := &residentCheckState{}
+  state := &residentCheckState{LoadedProgramCheckState: LoadedProgramCheckState{discovery: packages}}
   defer state.close()
-  check := func(step string, runs int, owned int) {
+  check := func(step string, want int, owned int) {
     t.Helper()
     reply := state.run(base, state.apply(serveCheckRequest{}))
     if !strings.HasPrefix(reply.WorkspaceInputs[filepath.Join(root, "packages")], "entries:") {
@@ -88,8 +61,8 @@ export { web } from "../../packages/web/src/index";
     if gotFindings := strings.Count(reply.Stderr, "[no-var]"); gotFindings != wantConsumerFindings || (reply.Status == 0) != (wantConsumerFindings == 0) {
       t.Fatalf("%s: unexpected lint status %d findings=%d want=%d: %s", step, reply.Status, gotFindings, wantConsumerFindings, reply.Stderr)
     }
-    if got := helperRuns(); got != runs || len(reply.WorkspaceConfigs) != 0 {
-      t.Fatalf("%s: helper runs=%d, want %d; configs=%v, want empty\n%s", step, got, runs, reply.WorkspaceConfigs, reply.Stderr)
+    if *listings != want || len(reply.WorkspaceConfigs) != 0 {
+      t.Fatalf("%s: %d listings, want %d; configs=%v, want empty\n%s", step, *listings, want, reply.WorkspaceConfigs, reply.Stderr)
     }
   }
 
@@ -112,8 +85,13 @@ export { web } from "../../packages/web/src/index";
   }
   check("removed alias", 4, 1)
   state.close()
-  check("closed state", 5, 1)
-  var linked LoadedProgramCheckState
+  if state.discovery != nil {
+    t.Fatal("a closed state keeps the listed packages")
+  }
+  state.discovery = packages
+  check("a new Program", 4, 1)
+  linkedPackages, linkedListings := countedPackages()
+  linked := LoadedProgramCheckState{discovery: linkedPackages}
   borrowed := func(owned int) string {
     t.Helper()
     program := state.program
@@ -143,7 +121,7 @@ export { web } from "../../packages/web/src/index";
     return ""
   }
   before := borrowed(1)
-  if borrowed(1) != before || helperRuns() != 6 {
+  if borrowed(1) != before || *linkedListings != 1 {
     t.Fatal("the linked check did not reuse unchanged workspace membership")
   }
   linkWorkspaceDirectory(t, alias, legacy)

@@ -9,16 +9,20 @@ import (
 // AdvanceContent moves the resident Program to the current disk text of paths,
 // under the compilation-snapshot document of a new invocation. An empty
 // document means the invocation has none. It returns the Program's own names
-// of the files it moved, in the order of paths, the edits' Program updates and
-// reconstructions, and how many files it read.
+// of the files it moved, each once and in the order of paths, the edits' Program
+// updates and reconstructions, and how many files it read.
 //
 // The caller certifies that nothing else the Program read has changed since
 // its last load or advance: no other file, directory entry, link, config,
 // package manifest or plugin input. ok is false, and the Program unmoved, when
-// the Program cannot follow such an edit: a path is not one of its files or
-// is unreadable, a content mapper parsed it, a plugin recorded inputs per file,
+// the Program cannot follow such an edit: Accepts refuses a path or it is
+// unreadable, a content mapper parsed it, a plugin recorded inputs per file,
 // or an earlier stage of the invocation saw another state. The caller then
 // loads a Program.
+//
+// loads is not 0 when an edit moved an import. The Program then depends on
+// inputs the caller's certificate could not name, and only an answer that names
+// them lets the caller certify the next edit.
 //
 // @evidence contracts/common.md#principled-implementation The Program moves only by the certified files and refuses every edit it cannot follow, so the caller loads instead.
 // @evidence contracts/common.md#clear-and-simple-design One function reads, overlays and reapplies; the snapshot and observers own their own updates.
@@ -45,10 +49,10 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   files := make([]tspath.RootedFilePath, 0, len(paths))
   seen := make(map[tspath.RootedFilePath]struct{}, len(paths))
   for _, path := range paths {
-    member := s.sourceFile(path)
-    if member == nil || !filepath.IsAbs(path) {
+    if !filepath.IsAbs(path) || !s.Accepts(path) {
       return nil, 0, 0, 0, false
     }
+    member := s.sourceFile(path)
     if _, ok := seen[member.FileName()]; ok {
       continue
     }
@@ -86,7 +90,13 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
     p.sourceInputs.reread(files)
   }
   p.ResetSourceProjection()
+  p.replacedInputs = nil
+  s.advancing = true
   updates, loads = s.ApplyAll(edits)
+  s.advancing = false
+  if snapshot != nil {
+    snapshot.invocation = compilationSnapshotData{}
+  }
   return moved, updates, loads, len(files), true
 }
 

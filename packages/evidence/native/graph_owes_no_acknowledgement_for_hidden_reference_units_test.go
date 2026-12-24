@@ -21,7 +21,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification For each of `@internal`, `@hidden` and `@ignore` a t.Run subtest runs the graph rule with a function claim over test/** and a function reference over src/index.ts, where `reset` carries the tag and `check` does not and nothing is cited; the diagnostics must contain `Missing acknowledgement for 'check'` and exactly one `Missing acknowledgement`.
  * @evidence contracts/testing.md#independent-expectations The expected single report is authored from the withdrawal contract: a declaration the source already marks as not API must not be in the reference population, so only the untagged `check` is owed.
  * @evidence contracts/testing.md#distinguishing-cases Three withdrawal tag spellings are separate subtests; the untagged sibling keeps the claim active and owed, so the case cannot pass by selecting nothing, and the count of one fails if `reset` is also owed.
- * @evidence contracts/testing.md#execution-ownership TestGraphOwesNoAcknowledgementForHiddenReferenceUnits is a Go unit entry in the native test process that owns three t.Run subtests over hiddenTagCases; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphOwesNoAcknowledgementForHiddenReferenceUnits is a Go unit entry in the native test process that owns three t.Run subtests over hiddenTagCases; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphOwesNoAcknowledgementForHiddenReferenceUnits(t *testing.T) {
   for _, tag := range hiddenTagCases {

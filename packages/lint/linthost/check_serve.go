@@ -8,6 +8,7 @@ import (
   "io"
   "os"
   "path/filepath"
+  "slices"
   "strings"
 
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -37,6 +38,10 @@ type serveCheckRequest struct {
   // Candidates asks, in place of a check, whether these absolute paths outside
   // the Program could move its membership. The reply carries only Membership.
   Candidates []string `json:"candidates,omitempty"`
+  // ProgramFilesHeld says that the client still holds the last file list this
+  // host sent for the project, so an equal one need not be sent again
+  // (samchon/ttsc#2771).
+  ProgramFilesHeld bool `json:"programFilesHeld,omitempty"`
 }
 
 // serveCheckTelemetry makes residency observable without benchmark-only hooks.
@@ -63,6 +68,9 @@ type serveCheckResponse struct {
   // as `--listFilesOnly` would print them, so the watch topology needs no
   // compiler run of its own to learn the project's membership (#1865).
   ProgramFiles []string `json:"programFiles,omitempty"`
+  // ProgramFilesUnchanged replaces ProgramFiles when the client holds the list
+  // and the Program's files are the same in the same order.
+  ProgramFilesUnchanged bool `json:"programFilesUnchanged,omitempty"`
   // WorkspaceOwner and WorkspaceConfigs name the invoking package's config and
   // each sibling workspace project this request delegated, as a one-shot check
   // records them in its observations. Requires --workspace-projects.
@@ -96,6 +104,8 @@ type residentCheckState struct {
   parsedFiles    *shimcompiler.ParsedFileCache
   programLoads   int
   programUpdates int
+  // listed is the last file list an answer carried.
+  listed []string
 }
 
 func (s *residentCheckState) close() {
@@ -255,13 +265,22 @@ func residentCheckPath(location string) (string, bool) {
 // @evidence contracts/common.md#meaningful-documentation Native prose states the project selection, shared parsing, per-project working directory, serial stream ownership, Program release and exit-versus-response failures; tags are separated.
 // @evidence contracts/portability.md#os-neutral-implementation Filesystem inputs use native filepath and shared file-URI conversion, with physical canonical identities for external dependencies; the working directory changes through os.Chdir to each project's native cwd; no shell command or guessed platform separator implements watch transitions.
 // @evidence contracts/performance.md#efficient-algorithms Each request parses its line bytes and normalizes external and changed paths; a project's argv is parsed once, when its first request arrives. Source membership uses the compiler's path index. Aliases share one compiler update per source, in first occurrence order. Unknown paths may need a physical path lookup. Unchanged reused source files skip pure-AST walks and directive parsing via exact SourceFile pointer caching, and unaffected files outside the reverse-reference closure also skip type-scoped rule walks while external-state, uncacheable contributor and project rules still evaluate current state. Reached sibling workspace packages lint in-process on the same Program and reuse whole-sibling results when unaffected. Temporary request storage grows with path lists, line bytes and diagnostic bytes.
-// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result and checker refresh, and a newly required missing checker forces reload. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
+// @evidence contracts/performance.md#reuse-equivalent-work One warm Program serves each project while the caller reports compatible transitions. Explicit invalidation and unknown non-external paths drop it; known paths use the supported UpdateProgram result, and the first rule of a generation that needs the standalone checker builds it. Every load and update takes the files any Program of the process parsed from the same text under the same parse options. Config loading reuses its dependency-validated resolver and compiled Engine while recorded config state and auto-discovery topology hold; pure-AST findings and inline directives are reused per unchanged *ast.SourceFile pointer under the same Engine and cwd, and type-scoped findings are reused whenever no global-scope, module-augmentation, ambient-module or transitive dependency changed. Cleared project-cycle memos and unknown-directive sets avoid leaking prior request state; omitted changes or incorrectly declared external paths are not independently discovered by this protocol.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each project's state holds at most one current Program reference, one validated consumer rule/engine memo, a per-file cache and dependency graph pruned to the live Program's SourceFiles after each cycle, and per-sibling caches pruned to currently reached workspace packages, not a bound on source/checker bytes; the number of projects is the caller's, and a release request closes one. Invalidation, incompatible transition, recovered request panic and loop exit close a Program's standalone checker and clear the caches, whereas a config load error resets both the rule and engine memos (while an engine config error resets the engine memo and retains the validated rule resolver until the config changes or the session exits) and clears the file cache while keeping any loaded Program warm until invalidation, reload, or exit; compiler-owned backing becomes reclaimable when otherwise unreferenced, since the parse cache refers to files weakly. The current Program can keep the latest project-cycle memo until an update, successful diagnostic setup or close. Request buffers and encoded responses are temporary, and once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137), not joined on exit since exit returns all memory, while delegated config caches retain their own process/disk history without eviction here. There is no input-line/response byte cap or caller cancellation deadline; blocked streams or user evaluators can keep the synchronous session alive.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
   return runCheckServeWithIO(in, out, os.Stderr, args)
 }
 
 func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int {
+  return serveCheckRequests(in, out, errOut, args, residentmemory.New(nil, residentmemory.IdlePeriod))
+}
+
+// serveCheckRequests answers the cycles of in until it ends. The loop tells
+// memory when a request arrives and once its answer is written (#2017).
+//
+// A running release is not joined on return: exit returns the memory anyway, and
+// the launcher allows a host one second to exit after EOF.
+func serveCheckRequests(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int {
   if in == nil {
     in = strings.NewReader("")
   }
@@ -290,11 +309,6 @@ func runCheckServeWithIO(in io.Reader, out, errOut io.Writer, args []string) int
   }
   projects := newCheckServeProjects(base, directory)
   defer projects.close()
-  // A running release is not joined on return: exit returns the memory
-  // anyway, and the launcher allows a host one second to exit after EOF. The
-  // loop calls BeforeRequest when a request arrives and AfterAnswer once its
-  // answer is written (#2017).
-  memory := residentmemory.New(nil, residentmemory.IdlePeriod)
 
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
@@ -350,7 +364,7 @@ func newCheckServeProjects(base *subcommandOpts, directory string) *checkServePr
 }
 
 func (s *checkServeProjects) close() {
-  s.discovery = pnpmDiscovery{}
+  s.discovery.clear()
   for key, project := range s.projects {
     project.state.close()
     delete(s.projects, key)
@@ -444,7 +458,7 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
       project.state.close()
       delete(s.projects, key)
       if len(s.projects) == 0 {
-        s.discovery = pnpmDiscovery{}
+        s.discovery.clear()
       }
     }
     response = serveCheckResponse{}
@@ -474,8 +488,20 @@ func (s *checkServeProjects) handle(line string, encoder *json.Encoder) (writeEr
     response = serveCheckResponse{Membership: state.membershipAnswer(req.Candidates)}
     return
   }
-  response = state.run(project.opts, state.apply(req))
+  response = state.cycle(project.opts, req)
   return
+}
+
+// cycle checks the project after req's changes. It leaves out a file list the
+// client says it holds.
+func (s *residentCheckState) cycle(opts *subcommandOpts, req serveCheckRequest) serveCheckResponse {
+  response := s.run(opts, s.apply(req))
+  if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
+    response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
+  } else if response.ProgramFiles != nil {
+    s.listed = response.ProgramFiles
+  }
+  return response
 }
 
 func (s *residentCheckState) run(
@@ -502,11 +528,7 @@ func (s *residentCheckState) run(
     return s.response(2, stdout, stderr, false)
   }
 
-  if s.program == nil || (engine.needsStandalone && s.program.checker == nil) {
-    if s.program != nil {
-      s.retire()
-      reused = false
-    }
+  if s.program == nil {
     retired := s.retired
     prog, parseDiags, err := loadProgram(
       opts.cwd,
@@ -514,7 +536,6 @@ func (s *residentCheckState) run(
       loadProgramOptions{
         forceNoEmit:        true,
         semanticConfigPath: opts.semanticConfigPath,
-        needsRuleChecker:   engine.needsStandalone,
         singleThreaded:     opts.singleThreaded,
         checkers:           opts.checkers,
         tsgoArgs:           opts.tsgoArgs,

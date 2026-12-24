@@ -17,7 +17,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification runIndexRule selects empty, duplicate and broad functions; exactly two cardinality failures must name counts zero and two, omit the duplicate host, and retain Duplicate evidence.
  * @evidence contracts/testing.md#independent-expectations Cardinality counts distinct selected unit identities per semantic host, including hosts without tags; duplicate tags do not add units.
  * @evidence contracts/testing.md#distinguishing-cases Zero tags, repeated one-unit tags and two-unit coverage challenge both host discovery and tag-based counting in one graph.
- * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolCountsDistinctUnitsAndZeroTagHosts is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolCountsDistinctUnitsAndZeroTagHosts is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestSingleEvidencePerSymbolCountsDistinctUnitsAndZeroTagHosts(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

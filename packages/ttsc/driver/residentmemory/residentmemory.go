@@ -1,4 +1,4 @@
-// Package residentmemory returns the memory a resident check host's finished
+// Package residentmemory returns the memory a resident host's finished
 // answers no longer need to the operating system once the host idles
 // (samchon/ttsc#2017), and between the answers of a host that never idles
 // (samchon/ttsc#2137).
@@ -195,12 +195,6 @@ func (r *Releaser) fire(generation uint64) {
   current := generation == r.generation && r.timer != nil
   if current && r.releasing {
     current = false
-    // The callback that is running has already fired. Stop returns true only
-    // when a direct call replaces a timer that has not, and that share of Wait
-    // must be retired with it.
-    if r.timer.Stop() {
-      r.done.Done()
-    }
     r.done.Add(1)
     r.timer = time.AfterFunc(r.idle, func() { r.fire(generation) })
   }

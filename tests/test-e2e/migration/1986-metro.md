@@ -32,7 +32,7 @@ Lines 4940–5582 retain the joint workers through relevant declaration, candida
 
 Lines 5583–5788 join both residents, compare joined stderr, restore authored bytes and verify equivalent selected membership before reusing installation. Native descriptor and lint markers belong to attested operations. A failed close or uncertain restoration blocks reassignment of inputs. Keep these distinct failure and cleanup outcomes when reducing the joint fixture.
 
-Lines 5790–6368 start the final real Metro worker with an implicit solution and distinct native compiler cwd. Five configured reporters and the automatic marker preserve ordering, absolute and relative spellings, duplicates and aliases. The worker must emit the offline future marker, retain excluded-source pass-through and reject a genuine type error. One accepted generation publishes after at most the allowed missing-alias retry. The actual lint dependency outside the walk reaches persisted directory evidence. Independent raw directory bytes track membership changes, and an old run cannot replace its immutable baseline. Direct owners include `test_project_view_follows_solution_references`, `test_native_predicates_survive_snapshot_compaction` and `test_cache_key_tracks_compacted_worker_inputs`. The actual compiler-cwd, native producer predicate and installed reporter handoff still run in this legacy phase.
+Lines 5790–6368 start the final real Metro worker with an implicit solution and distinct native compiler cwd. Five configured reporters and the automatic marker preserve ordering, absolute and relative spellings, duplicates and aliases. The worker must emit the offline future marker, retain excluded-source pass-through and reject a genuine type error. One accepted generation publishes after at most the allowed missing-alias retry. The actual lint dependency outside the walk reaches the directory evidence of the published result, compared with independent raw directory bytes. A Metro worker keeps no module input in its snapshot, so membership changes and immutable baselines belong to the units. Direct owners include `test_project_view_follows_solution_references`, `test_native_predicates_survive_snapshot_compaction` and `test_cache_key_tracks_compacted_worker_inputs`. The actual compiler-cwd, native producer predicate and installed reporter handoff still run in this legacy phase.
 
 Lines 6369–6674 run two sequential worker lifetimes against one sibling project. `metro.compiler-project-roots` preserves the default backend cwd and absolute source/map key, and the explicit ancestor cwd and relative source/map key. A third worker discovers the source's referenced project after an offline edit, using a separate compiler cwd. The workers publish distinct identities and join before fixture cleanup. The focused Windows boundary passed in 175 seconds; hosted timing and receipts are pending.
 
@@ -42,7 +42,7 @@ Every `case_metro_*` name below denotes a dormant file removed from `src/feature
 
 ### `case_metro_cache_key_changes_when_a_recorded_external_input_changes`
 
-Separate external bytes must yield FIRST then SECOND, and unchanged bytes must retain a reusable key. `metro.worker-session-records` covers real output, external record handoff and compaction. `test_cache_key_tracks_compacted_worker_inputs` checks the exact union and suppresses statically proved source entries. The dormant fixture also expected exact package/config fallback names and tree kind. `test_recorder_guards_implicit_dependency_transitions` owns discovery predicates and `test_snapshot_compacts_plugin_trees_and_linked_inputs` owns the tree codec. An exact producer-to-recorder population remains an active joint adapter claim.
+Separate external bytes must yield FIRST then SECOND, and unchanged bytes must retain a reusable key. `metro.worker-session-records` covers real output and a static key that neither the workers nor an external edit moves. `test_cache_key_tracks_compacted_worker_inputs` checks the exact union and suppresses statically proved source entries. The dormant fixture also expected exact package/config fallback names and tree kind. `test_recorder_guards_implicit_dependency_transitions` owns discovery predicates and `test_snapshot_compacts_plugin_trees_and_linked_inputs` owns the tree codec. Metro workers record no module input, which `test_snapshot_records_only_the_projects_its_key_reads` decides, so no producer-to-recorder population remains to check.
 
 ### `case_metro_cache_key_changes_when_a_recorded_plugin_source_changes`
 
@@ -58,7 +58,7 @@ The selected config and target participate in the static project key. ES2022 and
 
 ### `case_metro_cache_key_rekeys_a_dependent_transform_when_its_input_file_changes`
 
-An unchanged epoch reuses a stable key. An edit changes both the key and delivery from FIRST to SECOND. The direct project-source edit now stays out of the static key in `test_cache_key_ignores_project_source_content_changes`; result evidence invalidates affected modules. `metro.worker-session-records` supplies the actual upstream delivery and rekey using a recorded sibling dependency.
+An unchanged epoch reuses a stable key. An edit changes both the key and delivery from FIRST to SECOND. The direct project-source edit now stays out of the static key in `test_cache_key_ignores_project_source_content_changes`; result evidence invalidates affected modules. `metro.worker-session-records` supplies the actual upstream delivery after an edit of a sibling dependency, under an unmoved static key.
 
 ### `case_metro_prepare_snapshot_compacts_worker_files_into_the_main_snapshot`
 
@@ -66,7 +66,7 @@ The live lock cannot replace main or delete its worker document. A completed nat
 
 ### `case_metro_snapshot_reader_keeps_inputs_across_concurrent_compaction`
 
-Trusted reads retain all completed inputs across a real concurrent compactor. The callback, exact nonce and final input population belong to `test_snapshot_reader_keeps_inputs_across_concurrent_compaction`. The deterministic listing interleave belongs to `test_snapshot_reader_rejects_a_pass_interleaved_with_compaction`. Keep the actual filesystem process proof in the existing unit harness.
+Trusted reads retain all completed inputs across a real concurrent compactor. The callback, exact nonce, final input population and every deterministic interleave of the reads with a compaction belong to `test_snapshot_reader_keeps_inputs_across_concurrent_compaction`. Keep the actual filesystem process proof in the existing unit harness.
 
 ### `case_metro_transformer_passes_files_outside_the_project_through`
 
@@ -78,7 +78,7 @@ The dormant generic producer's invalid stimulus must surface its `goUpper` failu
 
 ### `case_metro_transformer_records_implicit_dependency_guards_in_the_worker_snapshot`
 
-First discovery retains missing and out-of-walk inputs, omits statically proved source and rotates the tainted epoch. An unchanged complete proof retains a stable key. `test_cache_key_tracks_compacted_worker_inputs` and `test_recorder_guards_implicit_dependency_transitions` exercise those states. Exact live producer and external guard handoff remains active in the final Metro phase.
+First discovery retains missing and out-of-walk inputs, omits statically proved source and rotates the tainted epoch. An unchanged complete proof retains a stable key. `test_cache_key_tracks_compacted_worker_inputs` and `test_recorder_guards_implicit_dependency_transitions` exercise those states of the full mode, which no Metro worker uses.
 
 ### `case_metro_transformer_records_linked_inputs_in_the_worker_snapshot`
 
@@ -86,7 +86,7 @@ The durable record keeps the lexical declaration path distinct from the physical
 
 ### `case_metro_transformer_records_volatile_declarations_in_the_worker_snapshot`
 
-Volatile declarations persist in the worker and prohibit cross-run key reuse. `test_cache_key_folds_a_nonce_while_the_snapshot_records_volatile`, `test_clean_transform_clears_a_volatile_snapshot` and the shared unplugin volatility tests own recorder policy and recovery. The dormant adapter callback supplies no live baseline verdict.
+Volatile declarations persist in the worker and prohibit reuse of the full fingerprint, and per-result evidence keeps the volatile result out of the cache stores. `test_clean_transform_clears_a_volatile_snapshot`, `test_cache_reuses_unaffected_modules_across_restarts` and the shared unplugin volatility tests own recorder policy and recovery. The dormant adapter callback supplies no live baseline verdict.
 
 ### `case_metro_transformer_workers_share_one_compile_per_session`
 
@@ -102,7 +102,7 @@ The candidate logs its three worker lifetimes, successful native compile count, 
 - Combined candidate, descriptor and broader root membership transitions.
 - Native rejected-publication ownership and warning counts across replay.
 - Reporter order and native alias learning during implicit solution selection.
-- External directory listing changes and immutable old-run baselines.
+- Raw directory evidence of an external lint dependency in the published result.
 
 The candidate keeps the original Metro worker sharing and repair. Two additional resident Node processes reuse the original loader-pool transport and one small TypeScript project. They verify the shared native generation, independent Metro AST and Turbopack map coordinates, one record dependency, repeated type failure and repaired delivery. The legacy rows above retain larger native input populations and the native-only predicate and alias histories.
 

@@ -8,6 +8,7 @@ import {
   packageManifestProjection,
 } from "../../../../../packages/ttsc/src/internal/compilerInput";
 import type { ITtscCompilerTransformation } from "../../../../../packages/ttsc/src/structures/ITtscCompilerTransformation";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
@@ -22,7 +23,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Write manifests the compiler read as package metadata, one it imported as a
  *    JSON module, one in the configuration chain, a content mapper's, one
  *    edited after its read, one whose read failed, and a source file.
- * 2. Project a graph recording each read, under 7.0 and under 7.1.
+ * 2. Project a graph recording each read.
  * 3. Only the metadata manifests carry the projection of the line's members; a
  *    differently cased member spelling counts as the member under a
  *    case-insensitive graph, and a graph with nothing to project is returned as
@@ -30,7 +31,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification The producer step runs on real manifests on disk and a graph shaped as the built-in host reports it.
  * @evidence contracts/testing.md#independent-expectations Each expected projection is the line's projection of the bytes the test wrote; the excluded reads follow from who else reads each file, written literally.
- * @evidence contracts/testing.md#distinguishing-cases A metadata read, an imported module, a config, a mapper manifest, a moved file, a failed read, a non-manifest, a case-variant member spelling, both lines and an empty graph each exercise one decision.
+ * @evidence contracts/testing.md#distinguishing-cases A metadata read, an imported module, a config, a mapper manifest, a moved file, a failed read, a non-manifest, a case-variant member spelling and an empty graph each exercise one decision.
  * @evidence contracts/testing.md#execution-ownership Unit test over a temporary directory; no compiler, host or Go build runs.
  */
 export function test_graph_manifest_projections_cover_only_manifests_the_compiler_alone_read(): void {
@@ -85,39 +86,36 @@ export function test_graph_manifest_projections_cover_only_manifests_the_compile
     },
   };
 
-  for (const line of ["7.1"] as const) {
-    const projected = graphManifestProjections(graph, root, line);
-    const projection = (file: string) => {
+  const projected = graphManifestProjections(graph, root, "7.1");
+  const ledger = new TestFailureLedger();
+  for (const [file, expected] of [
+    ["package.json", packageManifestProjection(bytes.project, "7.1")],
+    [
+      "node_modules/dep/package.json",
+      packageManifestProjection(bytes.dependency, "7.1"),
+    ],
+    ["data/package.json", undefined],
+    ["base/package.json", undefined],
+    ["node_modules/mapper/package.json", undefined],
+    ["node_modules/moved/package.json", undefined],
+    ["src/main.ts", undefined],
+  ] as const)
+    ledger.row(file, () => {
       const observed = projected.inputObservations?.[file]?.readFile;
-      return observed?.ok === true ? observed.manifestProjection : undefined;
-    };
-    assert.equal(
-      projection("package.json"),
-      packageManifestProjection(bytes.project, line),
-    );
-    assert.equal(
-      projection("node_modules/dep/package.json"),
-      packageManifestProjection(bytes.dependency, line),
-    );
-    for (const file of [
-      "data/package.json",
-      "base/package.json",
-      "node_modules/mapper/package.json",
-      "node_modules/moved/package.json",
-      "src/main.ts",
-    ])
-      assert.equal(projection(file), undefined, `${line}: ${file}`);
-    assert.deepEqual(
-      projected.inputObservations?.["node_modules/absent/package.json"],
-      { readFile: { ok: false } },
-    );
-    // The recorded hash is kept beside the projection.
-    assert.equal(
-      projected.inputObservations?.["package.json"]?.readFile?.ok === true &&
-        projected.inputObservations["package.json"].readFile.hash,
-      recorded.project,
-    );
-  }
+      assert.ok(observed?.ok === true);
+      assert.equal(observed.manifestProjection, expected);
+    });
+  ledger.throwIfFailed("projections of the recorded reads");
+  assert.deepEqual(
+    projected.inputObservations?.["node_modules/absent/package.json"],
+    { readFile: { ok: false } },
+  );
+  // The recorded hash is kept beside the projection.
+  assert.equal(
+    projected.inputObservations?.["package.json"]?.readFile?.ok === true &&
+      projected.inputObservations["package.json"].readFile.hash,
+    recorded.project,
+  );
   // A member spelled in another case is the same file to a case-insensitive
   // compiler.
   const insensitive = graphManifestProjections(

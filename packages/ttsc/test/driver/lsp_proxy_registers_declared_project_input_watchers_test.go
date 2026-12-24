@@ -1,212 +1,182 @@
 package driver_test
 
 import (
-  "bytes"
   "encoding/json"
   "path/filepath"
+  "reflect"
+  "slices"
+  "strings"
   "sync"
   "testing"
+  "testing/synctest"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-type projectInputRegistrationSource struct {
+// declaredInputs is a source whose project inputs change during the session.
+type declaredInputs struct {
   stubSource
   mu       sync.Mutex
   snapshot driver.LSPProjectInputSnapshot
   observer func()
 }
 
-func (s *projectInputRegistrationSource) ProjectInputs() driver.LSPProjectInputSnapshot {
+func (s *declaredInputs) ProjectInputs() driver.LSPProjectInputSnapshot {
   s.mu.Lock()
   defer s.mu.Unlock()
-  return driver.LSPProjectInputSnapshot{
-    Root:  s.snapshot.Root,
-    Files: append([]string(nil), s.snapshot.Files...),
-    Globs: append([]string(nil), s.snapshot.Globs...),
-  }
+  return s.snapshot
 }
 
-func (s *projectInputRegistrationSource) SetProjectInputsObserver(observer func()) {
+func (s *declaredInputs) SetProjectInputsObserver(observer func()) {
   s.mu.Lock()
+  defer s.mu.Unlock()
   s.observer = observer
-  s.mu.Unlock()
 }
 
-func (s *projectInputRegistrationSource) publish(snapshot driver.LSPProjectInputSnapshot) {
+func (s *declaredInputs) declare(snapshot driver.LSPProjectInputSnapshot) {
   s.mu.Lock()
   s.snapshot = snapshot
   observer := s.observer
   s.mu.Unlock()
-  if observer != nil {
-    observer()
-  }
+  observer()
 }
 
-type decodedDeclaredClientRequest struct {
-  ID     json.RawMessage `json:"id"`
-  Method string          `json:"method"`
-  Params json.RawMessage `json:"params"`
-}
-
-// TestLSPProxyRegistersDeclaredProjectInputWatchers Verifies the complete
-// initialize/register/replace/unregister wire lifecycle.
+// TestLSPProxyRegistersDeclaredProjectInputWatchers verifies that the editor is
+// asked to watch exactly the declared inputs for as long as they are declared.
 //
-// Authored patterns, native URI bases, watcher kind 7 and LSP methods ground protocol expectations.
+// The old registration goes only after the editor took the new one, so no change
+// is missed in between. An editor that cannot watch outside its workspace is told
+// so once, because a watcher of a part would look like one of all.
 //
-// 1. Initialize relative-pattern support and register declared file/glob inputs.
-// 2. Acknowledge a replacement registration before removing the old registration.
-// 3. Publish an empty snapshot and observe unregistration.
-// 4. Forward an unrelated response unchanged.
+//  1. Declare a missing file outside the project and a glob inside it, and
+//     require both in one registration once the session is initialized.
+//  2. Declare another file: a second registration comes first, and then the
+//     removal of the first one by its id.
+//  3. Declare nothing: the second one is removed. Every answer stays with the
+//     proxy, while an answer to the server's own request passes.
+//  4. Declare an input to an editor without relative patterns: one notice.
 //
-// @evidence contracts/testing.md#behavioral-verification Proxy.Run registers, replaces and removes watcher registrations while preserving an unrelated response.
-// @evidence contracts/testing.md#independent-expectations Authored patterns, native URI bases, watcher kind 7 and LSP methods ground protocol expectations.
-// @evidence contracts/testing.md#distinguishing-cases External missing path with space/hash, glob, replacement and empty snapshot differ; actual OS watch delivery and replacement payload contents are not checked.
-// @evidence contracts/testing.md#execution-ownership Go unit TestLSPProxyRegistersDeclaredProjectInputWatchers in test/driver invokes NewProxy and Proxy.Run on in-memory pipes with injected sources/providers. No installed editor, sidecar or upstream process is launched.
+// @evidence contracts/testing.md#behavioral-verification The real Proxy.Run sends each request and takes each answer over the streams of the editor.
+// @evidence contracts/testing.md#independent-expectations The patterns, their folders and the watch kind 7 are authored, and each removal is compared with the id its registration came with.
+// @evidence contracts/testing.md#distinguishing-cases A replacement and an empty declaration both remove a registration, a file and a glob are watched differently, and the same declaration meets an editor with and without the capability.
+// @evidence contracts/testing.md#execution-ownership This Go unit runs the proxy over in-memory pipes with an authored source and a clock of its own; nothing is watched and no process starts.
 func TestLSPProxyRegistersDeclaredProjectInputWatchers(t *testing.T) {
-  root := t.TempDir()
-  external := t.TempDir()
-  source := &projectInputRegistrationSource{
-    snapshot: driver.LSPProjectInputSnapshot{
-      Root:  filepath.ToSlash(root),
-      Files: []string{filepath.ToSlash(filepath.Join(external, "docs", "missing #1.md"))},
-      Globs: []string{filepath.ToSlash(filepath.Join(root, "api", "**", "*.json"))},
-    },
+  // begin starts a session with an editor that does or does not take patterns
+  // relative to a folder.
+  begin := func(t *testing.T, source *declaredInputs, relative string) *proxyHarness {
+    h := newProxyHarness(t, source)
+    h.sendEditor([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"workspace":{"didChangeWatchedFiles":{"dynamicRegistration":true,"relativePatternSupport":` + relative + `}}}}}`))
+    h.recvUpstream()
+    h.sendUpstream([]byte(`{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}`))
+    h.recvEditor()
+    h.sendEditor([]byte(`{"jsonrpc":"2.0","method":"initialized","params":{}}`))
+    h.recvUpstream()
+    return h
   }
-  h := newProxyHarness(t, source)
 
-  initialize := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"capabilities":{"workspace":{"didChangeWatchedFiles":{"dynamicRegistration":true,"relativePatternSupport":true}}}}}`)
-  h.sendEditor(initialize)
-  if got := h.recvUpstream(); !bytes.Equal(got, initialize) {
-    t.Fatalf("initialize changed upstream:\n%s", got)
-  }
-  h.sendUpstream([]byte(`{"jsonrpc":"2.0","id":1,"result":{"capabilities":{}}}`))
-  _ = h.recvEditor()
+  t.Run("an editor that watches anywhere", func(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) {
+      root, external := t.TempDir(), t.TempDir()
+      inputs := func(files, globs []string) driver.LSPProjectInputSnapshot {
+        return driver.LSPProjectInputSnapshot{Root: filepath.ToSlash(root), Files: files, Globs: globs}
+      }
+      source := &declaredInputs{snapshot: inputs(
+        []string{filepath.ToSlash(filepath.Join(external, "docs", "missing #1.md"))},
+        []string{filepath.ToSlash(filepath.Join(root, "api", "**", "*.json"))},
+      )}
+      h := begin(t, source, "true")
 
-  initialized := []byte(`{"jsonrpc":"2.0","method":"initialized","params":{}}`)
-  h.sendEditor(initialized)
-  if got := h.recvUpstream(); !bytes.Equal(got, initialized) {
-    t.Fatalf("initialized changed upstream:\n%s", got)
-  }
-  first := decodeDeclaredClientRequest(t, h.recvEditor())
-  if first.Method != "client/registerCapability" {
-    t.Fatalf("first client request method = %q", first.Method)
-  }
-  assertProjectInputRegistrationPatterns(
-    t,
-    first.Params,
-    map[string]string{
-      "docs/missing #1.md": fileURIForPath(external),
-      "api/**/*.json":      fileURIForPath(root),
-    },
-  )
-  respondToClientRequest(t, h, first, nil)
+      type registration struct {
+        ID              string `json:"id"`
+        Method          string `json:"method"`
+        RegisterOptions struct {
+          Watchers []struct {
+            GlobPattern struct {
+              BaseURI string `json:"baseUri"`
+              Pattern string `json:"pattern"`
+            } `json:"globPattern"`
+            Kind int `json:"kind"`
+          } `json:"watchers"`
+        } `json:"registerOptions"`
+      }
+      // asked reads one request, accepts it and returns what it registers or
+      // removes.
+      asked := func(method string) registration {
+        t.Helper()
+        body := h.recvEditor()
+        var request struct {
+          ID     json.RawMessage `json:"id"`
+          Method string          `json:"method"`
+          Params struct {
+            Registrations    []registration `json:"registrations"`
+            Unregisterations []registration `json:"unregisterations"`
+          } `json:"params"`
+        }
+        if err := json.Unmarshal(body, &request); err != nil {
+          t.Fatalf("%v:\n%s", err, body)
+        }
+        named := append(request.Params.Registrations, request.Params.Unregisterations...)
+        if request.Method != method || len(request.ID) == 0 || len(named) != 1 || named[0].Method != "workspace/didChangeWatchedFiles" || named[0].ID == "" {
+          t.Fatalf("the editor received:\n%s\nwant one %s", body, method)
+        }
+        h.sendEditor([]byte(`{"jsonrpc":"2.0","id":` + string(request.ID) + `,"result":null}`))
+        return named[0]
+      }
+      registered := func(want ...string) string {
+        t.Helper()
+        given := asked("client/registerCapability")
+        got := make([]string, 0, len(want))
+        for _, watcher := range given.RegisterOptions.Watchers {
+          if watcher.Kind != 7 {
+            t.Fatalf("%s is watched for the kinds %d, want 7", watcher.GlobPattern.Pattern, watcher.Kind)
+          }
+          got = append(got, watcher.GlobPattern.BaseURI+" "+watcher.GlobPattern.Pattern)
+        }
+        slices.Sort(got)
+        slices.Sort(want)
+        if !reflect.DeepEqual(got, want) {
+          t.Fatalf("the editor watches %q, want %q", got, want)
+        }
+        return given.ID
+      }
+      removed := func(id string) {
+        t.Helper()
+        if given := asked("client/unregisterCapability"); given.ID != id {
+          t.Fatalf("the registration %q was removed, want %q", given.ID, id)
+        }
+      }
 
-  source.publish(driver.LSPProjectInputSnapshot{
-    Root:  filepath.ToSlash(root),
-    Files: []string{filepath.ToSlash(filepath.Join(external, "docs", "next.md"))},
+      first := registered(fileURIForPath(external)+" docs/missing #1.md", fileURIForPath(root)+" api/**/*.json")
+      source.declare(inputs([]string{filepath.ToSlash(filepath.Join(external, "docs", "next.md"))}, nil))
+      second := registered(fileURIForPath(external) + " docs/next.md")
+      if second == first {
+        t.Fatalf("both registrations have the id %q", first)
+      }
+      removed(first)
+      source.declare(inputs(nil, nil))
+      removed(second)
+
+      const unrelated = `{"jsonrpc":"2.0","id":"ts1","result":null}`
+      h.sendEditor([]byte(unrelated))
+      if got := string(h.recvUpstream()); got != unrelated {
+        t.Fatalf("the server received:\n%s\nwant:\n%s", got, unrelated)
+      }
+      h.expectNoEditorFrame()
+    })
   })
-  replacement := decodeDeclaredClientRequest(t, h.recvEditor())
-  if replacement.Method != "client/registerCapability" {
-    t.Fatalf("replacement method = %q", replacement.Method)
-  }
-  respondToClientRequest(t, h, replacement, nil)
-  cleanup := decodeDeclaredClientRequest(t, h.recvEditor())
-  if cleanup.Method != "client/unregisterCapability" {
-    t.Fatalf("cleanup method = %q", cleanup.Method)
-  }
-  if !bytes.Contains(cleanup.Params, []byte(`"unregisterations"`)) {
-    t.Fatalf("cleanup omitted LSP unregisterations field: %s", cleanup.Params)
-  }
-  respondToClientRequest(t, h, cleanup, nil)
 
-  source.publish(driver.LSPProjectInputSnapshot{Root: filepath.ToSlash(root)})
-  emptyCleanup := decodeDeclaredClientRequest(t, h.recvEditor())
-  if emptyCleanup.Method != "client/unregisterCapability" {
-    t.Fatalf("empty transition method = %q", emptyCleanup.Method)
-  }
-  respondToClientRequest(t, h, emptyCleanup, nil)
-
-  unrelated := []byte(`{"jsonrpc":"2.0","id":"ts1","result":null}`)
-  h.sendEditor(unrelated)
-  if got := h.recvUpstream(); !bytes.Equal(got, unrelated) {
-    t.Fatalf("unrelated upstream response changed:\n%s", got)
-  }
-}
-
-func decodeDeclaredClientRequest(
-  t *testing.T,
-  body []byte,
-) decodedDeclaredClientRequest {
-  t.Helper()
-  var request decodedDeclaredClientRequest
-  if err := json.Unmarshal(body, &request); err != nil {
-    t.Fatalf("decode client request: %v\n%s", err, body)
-  }
-  return request
-}
-
-func respondToClientRequest(
-  t *testing.T,
-  h *proxyHarness,
-  request decodedDeclaredClientRequest,
-  responseError any,
-) {
-  t.Helper()
-  response := map[string]any{
-    "jsonrpc": "2.0",
-    "id":      request.ID,
-    "result":  nil,
-  }
-  if responseError != nil {
-    delete(response, "result")
-    response["error"] = responseError
-  }
-  body, err := json.Marshal(response)
-  if err != nil {
-    t.Fatal(err)
-  }
-  h.sendEditor(body)
-}
-
-func assertProjectInputRegistrationPatterns(
-  t *testing.T,
-  params json.RawMessage,
-  expected map[string]string,
-) {
-  t.Helper()
-  var decoded struct {
-    Registrations []struct {
-      RegisterOptions struct {
-        Watchers []struct {
-          GlobPattern struct {
-            BaseURI string `json:"baseUri"`
-            Pattern string `json:"pattern"`
-          } `json:"globPattern"`
-          Kind int `json:"kind"`
-        } `json:"watchers"`
-      } `json:"registerOptions"`
-    } `json:"registrations"`
-  }
-  if err := json.Unmarshal(params, &decoded); err != nil {
-    t.Fatal(err)
-  }
-  if len(decoded.Registrations) != 1 {
-    t.Fatalf("registrations = %#v", decoded.Registrations)
-  }
-  got := map[string]string{}
-  for _, watcher := range decoded.Registrations[0].RegisterOptions.Watchers {
-    if watcher.Kind != 7 {
-      t.Fatalf("watcher kind = %d", watcher.Kind)
-    }
-    got[watcher.GlobPattern.Pattern] = watcher.GlobPattern.BaseURI
-  }
-  if len(got) != len(expected) {
-    t.Fatalf("watcher patterns = %#v, want %#v", got, expected)
-  }
-  for pattern, baseURI := range expected {
-    if got[pattern] != baseURI {
-      t.Fatalf("watcher %q base = %q, want %q", pattern, got[pattern], baseURI)
-    }
-  }
+  t.Run("an editor that watches its workspace", func(t *testing.T) {
+    synctest.Test(t, func(t *testing.T) {
+      inputs := func(name string) driver.LSPProjectInputSnapshot {
+        return driver.LSPProjectInputSnapshot{Root: "/project", Files: []string{"/docs/" + name}}
+      }
+      source := &declaredInputs{snapshot: inputs("a.md")}
+      h := begin(t, source, "false")
+      if notice := string(h.recvEditor()); !strings.Contains(notice, `"window/logMessage"`) || !strings.Contains(notice, "dynamic relative file-pattern") {
+        t.Fatalf("the editor received:\n%s\nwant a notice of the missing capability", notice)
+      }
+      source.declare(inputs("b.md"))
+      h.expectNoEditorFrame()
+    })
+  })
 }

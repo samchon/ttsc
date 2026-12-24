@@ -190,6 +190,14 @@ type pnpmDiscovery struct {
   root     string
   manifest []byte
   result   *pnpmMembership
+  // list answers for the packages below root in place of the helper process. A
+  // nil result establishes no membership, as for a malformed manifest.
+  list func(root string, manifest []byte) (*pnpmPackageDiscovery, error)
+}
+
+// clear forgets the kept membership.
+func (d *pnpmDiscovery) clear() {
+  *d = pnpmDiscovery{list: d.list}
 }
 
 // pnpmDiscoveryInputs describes the candidate set before the glob engine ran.
@@ -205,18 +213,26 @@ type pnpmDiscoveryInputs struct {
 }
 
 func (d *pnpmDiscovery) acquire(config, root string, manifest []byte, reader *projectInputReader) (*pnpmMembership, error) {
-  helper, err := pnpmWorkspaceHelper(config)
-  if err != nil {
-    return nil, err
+  var helper string
+  list := func(root string, manifest []byte) (*pnpmPackageDiscovery, error) {
+    return runPnpmWorkspaceHelper(helper, root, manifest, (*exec.Cmd).Output)
+  }
+  if d != nil && d.list != nil {
+    list = d.list
+  } else {
+    var err error
+    if helper, err = pnpmWorkspaceHelper(config); err != nil {
+      return nil, err
+    }
   }
   if d != nil && d.result != nil && d.root == root && d.helper == helper &&
     bytes.Equal(d.manifest, manifest) && d.result.current(reader) {
     return d.result, nil
   }
   if d != nil {
-    *d = pnpmDiscovery{}
+    d.clear()
   }
-  result, err := runPnpmWorkspaceHelper(helper, root, manifest)
+  result, err := list(root, manifest)
   if err != nil || result == nil {
     return nil, err
   }
@@ -225,7 +241,7 @@ func (d *pnpmDiscovery) acquire(config, root string, manifest []byte, reader *pr
     // A later read cannot certify an earlier, different helper result.
     reader.Unavailable()
   } else if d != nil && result.Inputs != nil {
-    *d = pnpmDiscovery{helper: helper, root: root, manifest: manifest, result: membership}
+    d.helper, d.root, d.manifest, d.result = helper, root, manifest, membership
   }
   return membership, nil
 }
@@ -299,15 +315,20 @@ func pnpmWorkspaceHelper(config string) (string, error) {
 }
 
 // runPnpmWorkspaceHelper parses the already observed manifest bytes with the
-// helper, which matches the packages below root.
-func runPnpmWorkspaceHelper(helper, root string, manifest []byte) (*pnpmPackageDiscovery, error) {
+// helper, which matches the packages below root. A manifest that names no
+// workspace is answered by null. output executes the finished command.
+func runPnpmWorkspaceHelper(
+  helper, root string,
+  manifest []byte,
+  output func(*exec.Cmd) ([]byte, error),
+) (*pnpmPackageDiscovery, error) {
   node := os.Getenv("TTSC_NODE_BINARY")
   if node == "" {
     node = "node"
   }
   command := exec.Command(node, helper, root)
   command.Stdin = bytes.NewReader(manifest)
-  output, err := command.Output()
+  answer, err := output(command)
   if err != nil {
     if failure, ok := err.(*exec.ExitError); ok && len(failure.Stderr) != 0 {
       return nil, fmt.Errorf("@ttsc/lint: discover pnpm packages: %w: %s", err, bytes.TrimSpace(failure.Stderr))
@@ -315,8 +336,12 @@ func runPnpmWorkspaceHelper(helper, root string, manifest []byte) (*pnpmPackageD
     return nil, fmt.Errorf("@ttsc/lint: discover pnpm packages: %w", err)
   }
   var result *pnpmPackageDiscovery
-  if err := json.Unmarshal(output, &result); err != nil {
+  if err := json.Unmarshal(answer, &result); err != nil {
     return nil, fmt.Errorf("@ttsc/lint: decode pnpm package discovery: %w", err)
+  }
+  if result != nil && len(result.ManifestNames) == 0 {
+    // Without the names a package goes by, every project would lose its owner.
+    return nil, fmt.Errorf("@ttsc/lint: pnpm package discovery names no package manifest")
   }
   return result, nil
 }

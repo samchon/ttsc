@@ -68,7 +68,7 @@ func (reviewRule) Check(ctx *rule.Context, node *shimast.Node) {
     return
   }
   reported := false
-  for _, host := range documentedHosts(ctx.File) {
+  for _, host := range fileRuleCache.documentedHosts(ctx.File) {
     if judgeReviewedHost(ctx, host) {
       reported = true
     }
@@ -294,7 +294,7 @@ func readHostTags(
         continue
       }
       seen[doc.Pos()] = true
-      comment := content[doc.Pos():doc.End()]
+      comment, _ := documentationBlock(content, doc)
       for _, declaration := range parseDeclarations(comment) {
         // A malformed citation is the graph's finding, and it names a repair
         // this rule cannot: without a target there is nothing for a review to

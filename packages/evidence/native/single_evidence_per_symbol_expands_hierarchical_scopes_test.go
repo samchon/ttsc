@@ -14,7 +14,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule cites Contract under H2-only selection and requires clean coverage; selecting its H3 child as well must report a two-unit cardinality violation.
  * @evidence contracts/testing.md#independent-expectations A scope contributes its distinct selected descendants, not merely one written tag.
  * @evidence contracts/testing.md#distinguishing-cases The same fixture and citation with shallow versus deep selectors isolate the denominator change.
- * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolExpandsHierarchicalScopes is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; temporary Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
+ * @evidence contracts/testing.md#execution-ownership TestSingleEvidencePerSymbolExpandsHierarchicalScopes is a selectable native Go unit entry. Its graph helper parses fixture TypeScript and calls graphRule.Check in the same Go process; in-memory Markdown/TypeScript files are resolver inputs, without an installed consumer or product host.
  */
 func TestSingleEvidencePerSymbolExpandsHierarchicalScopes(t *testing.T) {
   files := map[string]string{

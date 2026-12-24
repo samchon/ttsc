@@ -16,7 +16,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule over src/a # b.ts (a class `Service` with an instance method `run`, a static method named `prototype.run` and a static `a/b` field) and a review.md holding three percent-encoded `@link`s to `Service.prototype.run`, `Service["prototype.run"]` and `Service["a/b"]`, under a property-and-function reference; assertNoProblems requires an empty list.
  * @evidence contracts/testing.md#independent-expectations The expectation is authored from the addressing contract: the instance method, the static literal named `prototype.run` and the literal `a/b` field are three distinct members with similar display text, and decoding the encoded file path (space and `#`) must not rewrite any literal segment.
  * @evidence contracts/testing.md#distinguishing-cases The instance `prototype.run` and the static literal `prototype.run` share a readable spelling, so a resolver that merged them would leave one obligation owed; a clean graph shows each link acknowledged its own unit.
- * @evidence contracts/testing.md#execution-ownership TestFileLinksPreserveAccessorSegments is a Go unit entry in the native test process; runIndexRule writes the fixtures to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestFileLinksPreserveAccessorSegments is a Go unit entry in the native test process; runIndexRule holds the fixtures in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestFileLinksPreserveAccessorSegments(t *testing.T) {
   assertNoProblems(t, runIndexRule(t, map[string]string{

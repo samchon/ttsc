@@ -19,7 +19,8 @@ import { loadersOf } from "../internal/adapter-next/loadersOf";
  * webpack plugin presence; actual webpack option delivery belongs to the host
  * experiment.
  *
- * 1. Wrap an empty config with project and explicit precompile options.
+ * 1. Wrap an empty config with project and explicit precompile options, and assert
+ *    it opens the workers' session once and asks for the fallback records.
  * 2. Assert every automatic Turbopack glob routes through the ttsc loader with
  *    those exact options.
  * 3. Assert the webpack hook still injects one plugin.
@@ -34,13 +35,22 @@ import { loadersOf } from "../internal/adapter-next/loadersOf";
  *   test_next_adapter_wires_both_bundlers calls next from loadNext with its project literal, inspects each returned rule and invokes the returned webpack hook; no bundler or installed consumer executes.
  */
 export async function test_next_adapter_wires_both_bundlers(): Promise<void> {
-  const next = await loadNext();
+  const effects: string[] = [];
+  const next = await loadNext({
+    fallbackDirectory: (root) => void effects.push(`fallback ${root}`),
+    openSession: () => effects.push("session"),
+  });
   const options = {
     project: "tsconfig.build.json",
     runExternalCode: true,
     precompile: ["src/main.ts", "../shared/src/index.ts"],
   };
   const config = next({}, options);
+  assert.deepEqual(
+    effects,
+    ["session", `fallback ${process.cwd()}`],
+    "the workers' session opens before the records are proven",
+  );
 
   const rules = config.turbopack?.rules ?? {};
   for (const glob of AUTOMATIC_RULE_GLOBS) {

@@ -148,10 +148,7 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
 
   parameters := make(map[*shimast.Symbol]noParamReassignParameter)
   parameterNames := make(map[string]struct{})
-  walkDescendants(node, func(child *shimast.Node) {
-    if !isFunctionLikeKind(child) {
-      return
-    }
+  forEachFileNodeOf(ctx, functionLikeKinds, func(child *shimast.Node) {
     for _, parameterNode := range child.Parameters() {
       parameter := parameterNode.AsParameterDeclaration()
       if parameter == nil {
@@ -191,7 +188,7 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
     ctx.Report(target, "Assignment to function parameter '"+parameter.name+"'.")
   }
 
-  walkDescendants(node, func(child *shimast.Node) {
+  forEachFileNodeOf(ctx, writeKinds, func(child *shimast.Node) {
     switch child.Kind {
     case shimast.KindBinaryExpression:
       expression := child.AsBinaryExpression()
@@ -249,10 +246,7 @@ func (noParamReassign) Check(ctx *Context, node *shimast.Node) {
     ignoredPatterns = append(ignoredPatterns, compiled)
   }
 
-  walkDescendants(node, func(child *shimast.Node) {
-    if child.Kind != shimast.KindIdentifier {
-      return
-    }
+  forEachFileNode(ctx, shimast.KindIdentifier, func(child *shimast.Node) {
     if _, direct := directTargets[child]; direct {
       return
     }

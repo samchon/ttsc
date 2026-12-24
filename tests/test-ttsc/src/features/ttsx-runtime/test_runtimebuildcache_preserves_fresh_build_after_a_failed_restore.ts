@@ -39,7 +39,8 @@ export function test_runtimebuildcache_preserves_fresh_build_after_a_failed_rest
       return RuntimeBuildCache.run({
         directory: path.join(root, "cache"),
         emitDir,
-        capture: () => "unchanged-inputs",
+        identity: () => "unchanged-request",
+        replay: () => undefined,
         admit: () => true,
         build: (): TtscBuildResult => {
           builds++;
@@ -58,6 +59,7 @@ export function test_runtimebuildcache_preserves_fresh_build_after_a_failed_rest
               [first]: [path.join(root, "a.ts")],
               [second]: [path.join(root, "b.ts")],
             },
+            compilerObservations: {},
           };
         },
       });

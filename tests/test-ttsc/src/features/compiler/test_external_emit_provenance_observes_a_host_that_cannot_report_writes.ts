@@ -18,12 +18,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    already present, untouched.
  * 2. Assert the written output belongs to its source, the untouched one is not
  *    claimed, and the host ran once with its original argv and status.
- * 3. Assert a layout the probes cannot cover leaves ownership unknown while the
+ * 3. Ask a reporting producer, an observed host and a producer under
+ *    `explainFiles` for the Program: only the first lists it, and names it only
+ *    when asked.
+ * 4. Assert a layout the probes cannot cover leaves ownership unknown while the
  *    host still runs once.
  *
  * @evidence contracts/testing.md#behavioral-verification Executes the exact authored provenance adapter and its private declarations with real source, config and output files; the supplied read-only probe responses stand in for tsgo while the fixture writer stands in for the foreign host.
  * @evidence contracts/testing.md#independent-expectations Literal rootDir/outDir layout predicts each output; which file the fixture writer touched sets the expected ownership, and status 7 and stderr are preserved independently.
- * @evidence contracts/testing.md#distinguishing-cases Observed and reported JavaScript and JSON project marker writes, an unrelated JSON asset, an untouched existing output and an unsupported outFile layout remain distinct.
+ * @evidence contracts/testing.md#distinguishing-cases Observed and reported JavaScript and JSON project marker writes, an unrelated JSON asset, an untouched existing output, an unsupported outFile layout, and a listed Program against one nobody asked for, one explained and one not reported remain distinct.
  * @evidence contracts/testing.md#execution-ownership The source unit calls the production adapter with supplied probe and writer operations. Real path identity and file observations drive ownership.
  */
 export function test_external_emit_provenance_observes_a_host_that_cannot_report_writes(): void {
@@ -53,8 +56,9 @@ export function test_external_emit_provenance_observes_a_host_that_cannot_report
   fs.writeFileSync(untouchedOutput, "// emitted by an earlier build\n");
 
   const observe = (
-    shown: object,
+    shown: { compilerOptions: Record<string, unknown> },
     writes: "observed" | "reported" = "observed",
+    reportProgramFiles?: boolean,
   ) => {
     const args = ["-p", config];
     const runs: (readonly string[])[] = [];
@@ -72,6 +76,7 @@ export function test_external_emit_provenance_observes_a_host_that_cannot_report
       binary,
       cwd: root,
       env: {},
+      reportProgramFiles,
       run: (actual) => {
         runs.push([...actual]);
         fs.writeFileSync(writtenOutput, "// foreign host output\n");
@@ -101,8 +106,9 @@ export function test_external_emit_provenance_observes_a_host_that_cannot_report
       },
       writes,
     });
+    // An explanation would stand where the lists do, so none are asked for.
     assert.deepEqual(runs, [
-      writes === "observed"
+      writes === "observed" || shown.compilerOptions.explainFiles === true
         ? args
         : [...args, "--listFiles", "true", "--listEmittedFiles", "true"],
     ]);
@@ -113,11 +119,10 @@ export function test_external_emit_provenance_observes_a_host_that_cannot_report
     return result;
   };
 
+  const layout = { rootDir: "src", outDir: "dist" };
   for (const mode of ["observed", "reported"] as const) {
-    const result = observe(
-      { compilerOptions: { rootDir: "src", outDir: "dist" } },
-      mode,
-    );
+    const result = observe({ compilerOptions: layout }, mode);
+    assert.equal(result.programFiles, undefined, `${mode}: nobody asked`);
     assert.deepEqual(
       { ...result.emittedSources },
       {
@@ -127,6 +132,26 @@ export function test_external_emit_provenance_observes_a_host_that_cannot_report
     );
     assert.equal(result.emittedSourceProofFailures, undefined);
   }
+
+  // Asked, only a producer that lists its own sources names its Program.
+  assert.deepEqual(
+    observe({ compilerOptions: layout }, "reported", true).programFiles,
+    [written, untouched, marker, unmarked],
+  );
+  assert.equal(
+    observe({ compilerOptions: layout }, "observed", true).programFiles,
+    undefined,
+    "an observed host lists nothing",
+  );
+  assert.equal(
+    observe(
+      { compilerOptions: { ...layout, explainFiles: true } },
+      "reported",
+      true,
+    ).programFiles,
+    undefined,
+    "an explanation takes the place of the list",
+  );
 
   fs.rmSync(writtenOutput);
   const unsupported = observe({

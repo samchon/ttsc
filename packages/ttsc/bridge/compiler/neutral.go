@@ -87,7 +87,7 @@ func NewProjectHosts(config *innertsoptions.ParsedCommandLine) *ProjectHosts {
     return nil
   }
   diagnosticLocale, _ := innerlocale.Parse(config.CompilerOptions().Locale)
-  mappers := contentmapper.NewHost(context.Background(), contentmapper.SpawnerFunc(spawnContentMapper), diagnosticLocale)
+  mappers := contentmapper.NewHost(context.Background(), contentmapper.SpawnerFunc(startContentMapper), diagnosticLocale)
   manifests := make([]string, 0, len(config.ContentMappers()))
   for _, mapper := range config.ContentMappers() {
     if mapper.PackageDirectory != "" {
@@ -188,6 +188,25 @@ func UpdateProgram(program *innercompiler.Program, changed innertspath.PathKey, 
     return nil, file, false
   }
   return next, file, reused
+}
+
+// ReuseProgram returns a Program in which only the file keyed by changed was
+// edited, sharing every other file and resolution with program. It returns
+// false when the edit does not allow that, as when it moved an import. Unlike
+// UpdateProgram it then builds nothing, so the caller can prepare its
+// filesystem before it builds a Program itself.
+//
+// @evidence contracts/common.md#principled-implementation Calls Program.ReuseProgram with the Program's own checker pool and module resolver.
+// @evidence contracts/common.md#clear-and-simple-design One method call; the caller owns the fallback.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Reuse decisions remain the compiler's.
+// @evidence contracts/common.md#meaningful-documentation Native prose states both results and the difference from UpdateProgram.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The host owns any filesystem read; this call adds none.
+// @evidence contracts/performance.md#efficient-algorithms The compiler parses only the changed file.
+// @evidence contracts/performance.md#reuse-equivalent-work The compiler decides reuse of the old Program's files and data.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The new Program shares data with the old one; the caller owns releasing the old Program's checkers.
+func ReuseProgram(program *innercompiler.Program, changed innertspath.PathKey, host innercompiler.CompilerHost) (*innercompiler.Program, bool) {
+  next, _, reused := program.ReuseProgram(changed, host, nil, nil)
+  return next, reused
 }
 
 // LendParsedFiles wraps host so a Program built over it takes each file that

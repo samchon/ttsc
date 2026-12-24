@@ -44,7 +44,7 @@ func writeIncludedProject(t *testing.T, files map[string]string) string {
   t.Helper()
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": {"target": "ES2022", "module": "commonjs", "strict": true, "rootDir": "src", "outDir": "dist"},
+  "compilerOptions": {"skipDefaultLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true, "rootDir": "src", "outDir": "dist"},
   "include": ["src"]
 }
 `)

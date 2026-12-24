@@ -12,7 +12,8 @@ import { systemRuntimeRunCanChange } from "../../../../../packages/ttsc/src/laun
  * Verifies managed dependency admission and usage recording against linked
  * storage.
  *
- * 1. Qualify an ordinary generation and refuse its linked completion marker.
+ * 1. Qualify an ordinary generation, and refuse one whose copied project marker is
+ *    not its compiler's own and one whose completion marker is linked.
  * 2. Redirect the dependency directory and verify that admission takes its
  *    fallback without touching the redirected lock namespace.
  * 3. Refuse a shared hint and then persist successfully appended ordinary hints.
@@ -58,11 +59,33 @@ export function test_managed_dependency_cache_refuses_linked_storage(): void {
       rootDir: project,
     });
     fs.writeFileSync(meta, marker);
+    const below = path.join(emit, "lib");
+    fs.mkdirSync(below);
+    const usable = (directory: string, sources = [sourceMarker]): boolean =>
+      readDependencyCache.canUseEmit(
+        emit,
+        directory,
+        { [emittedMarker]: sources },
+        canChange,
+      );
     assert.equal(readDependencyCache(cache, meta, canChange)?.emitDir, emit);
+    assert.equal(usable(below), true);
+    assert.equal(usable(cache), false, "a directory above the generation");
+    assert.equal(
+      usable(emit, [sourceMarker, config]),
+      false,
+      "a marker of two sources",
+    );
     fs.writeFileSync(emittedMarker, '{"name":"unrelated"}\n');
     assert.equal(readDependencyCache(cache, meta, canChange), null);
-    fs.copyFileSync(sourceMarker, emittedMarker);
+    assert.equal(usable(below), false, "a foreign marker above the directory");
     const originalMarker = path.join(root, "original.json");
+    fs.copyFileSync(sourceMarker, originalMarker);
+    fs.unlinkSync(emittedMarker);
+    fs.linkSync(originalMarker, emittedMarker);
+    assert.equal(usable(emit), false, "a marker with a second name");
+    fs.unlinkSync(originalMarker);
+    assert.equal(usable(emit), true);
     fs.renameSync(meta, originalMarker);
     fs.linkSync(originalMarker, meta);
     assert.equal(readDependencyCache(cache, meta, canChange), null);
@@ -100,6 +123,7 @@ export function test_managed_dependency_cache_refuses_linked_storage(): void {
       runDirs: [run],
       completed: true,
       store,
+      entry: path.join(project, "main.ts"),
       tsconfig: config,
       plugins: undefined,
       canChange,

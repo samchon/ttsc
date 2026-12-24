@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import childProcess from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -15,10 +14,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies a dependency lock keeps only the tombstones someone can still use.
  *
  * Every tombstone is produced by a real acquisition and retirement, with its
- * holder and observer records rewritten to name an exited child, this live
+ * holder and observer records rewritten to name an absent pid, this live
  * process or another host. A later release must collect exactly the tombstones
- * whose holder and recorded observers are provably gone, keep the rest, and
- * leave aliases and unknown entries alone.
+ * whose holder and recorded observers are provably gone, or a month old on
+ * another host (samchon/ttsc#2245), or emptied by a machine crash
+ * (samchon/ttsc#2297), keep the rest, and leave aliases and unknown entries
+ * alone.
  *
  * 1. Retire generations whose holder or observers are gone, alive, remote,
  *    unreadable or mismatched, plus an aliasing and a leftover collected
@@ -29,9 +30,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Repeat runs and require that history stays at what live fences guard.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual acquire, inspect, reclaim, release and retire operations produce and collect the tombstones; the verdict is read from the native directory listing.
- * @evidence contracts/testing.md#independent-expectations An exited child's ESRCH establishes absence and this process establishes liveness independently of the collector; each expected verdict follows from those records, not from the collector's code.
- * @evidence contracts/testing.md#distinguishing-cases Gone and live holders, gone, live and unreadable observers, a remote host, a holder record naming another generation, a released lease with and without a live observer, an alias to an outside directory, a leftover collected entry and an unknown name each take a different branch of the proof.
- * @evidence contracts/testing.md#execution-ownership This source unit drives authored lock owners on a private TestProject root; at most eight inert children prepare an absent pid, and pid reuse after preparation remains possible.
+ * @evidence contracts/testing.md#independent-expectations The ESRCH of a pid no system gives establishes absence and this process establishes liveness independently of the collector; each expected verdict follows from those records, not from the collector's code.
+ * @evidence contracts/testing.md#distinguishing-cases Gone and live holders, gone, live and unreadable observers, a remote host and a live holder on both sides of a month, emptied and malformed holder records, a holder record naming another generation, a released lease with and without a live observer, an alias to an outside directory, a leftover collected entry and an unknown name each take a different branch of the proof.
+ * @evidence contracts/testing.md#execution-ownership This source unit drives authored lock owners on a private TestProject root and starts no process.
  */
 export function test_dependency_lock_release_collects_tombstones_nobody_can_use(): void {
   const root = TestProject.tmpdir("ttsc-dependency-lock-collect-");
@@ -40,7 +41,8 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
   const outside = path.join(root, "outside");
   fs.mkdirSync(outside);
   fs.writeFileSync(path.join(outside, "keep"), "keep\n");
-  const deadPid = endedProcessId();
+  const deadPid = ABSENT_PID;
+  assert.throws(() => process.kill(deadPid, 0), { code: "ESRCH" });
   const live = { hostname: os.hostname(), pid: process.pid };
   const dead = { hostname: os.hostname(), pid: deadPid };
   const remote = { hostname: `${os.hostname()}-elsewhere`, pid: deadPid };
@@ -55,16 +57,21 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
   };
   /** Acquire, rewrite the held generation's records, then retire it. */
   const tombstone = (
-    holder: { hostname: string; pid: number },
+    holder: { hostname: string; pid: number } | string,
     observers: readonly unknown[],
     holderGeneration?: string,
+    days = 0,
   ): string => {
     const lease = acquireDependencyBuildLock(lock);
     assert.ok(lease, "fixture failed to acquire a generation");
-    record(current, {
-      ...holder,
-      generation: holderGeneration ?? lease.generation,
-    });
+    record(
+      current,
+      typeof holder === "string"
+        ? holder
+        : { ...holder, generation: holderGeneration ?? lease.generation },
+    );
+    const written = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+    fs.utimesSync(path.join(current, "owner.json"), written, written);
     observers.forEach((observer, index) =>
       record(path.join(current, "observers", `fixture-${index}`), observer),
     );
@@ -82,15 +89,27 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
     ["gone holder without observers", tombstone(dead, []), false],
     ["gone holder and gone observer", tombstone(dead, [dead]), false],
     ["live holder", tombstone(live, []), true],
-    ["remote holder", tombstone(remote, []), true],
+    // Age counts only for a holder this host cannot ask.
+    ["remote holder", tombstone(remote, [], undefined, 29), true],
+    ["month-old remote holder", tombstone(remote, [], undefined, 31), false],
+    ["month-old live holder", tombstone(live, [], undefined, 31), true],
     ["live observer", tombstone(dead, [dead, live]), true],
     ["unreadable observer", tombstone(dead, ["{"]), true],
+    // A machine crash empties records, and ends the processes they name.
+    ["emptied observers", tombstone(dead, ["", "\0\0"]), false],
+    ["emptied holder", tombstone("\0\0", []), false],
+    ["emptied holder and live observer", tombstone("", [live]), true],
+    ["malformed holder", tombstone("{", []), true],
     [
       "holder record of another generation",
       tombstone(dead, [], "0".repeat(32)),
       true,
     ],
   ];
+
+  // A process killed during its release leaves its signs of life, too.
+  const signs = path.join(lock, `holder-${cases[0]![1]}`);
+  fs.writeFileSync(signs, "signs\n");
 
   // A released lease spends its own fence, unless an observer recorded itself.
   const spent = acquireDependencyBuildLock(lock);
@@ -159,6 +178,9 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
     check(name, () =>
       assert.equal(fs.existsSync(path.join(retired, generation)), kept),
     );
+  check("signs of a collected holder removed", () =>
+    assert.equal(fs.existsSync(signs), false),
+  );
   check("alias kept and its target untouched", () => {
     assert.equal(
       fs.lstatSync(path.join(retired, alias)).isSymbolicLink(),
@@ -183,30 +205,11 @@ export function test_dependency_lock_release_collects_tombstones_nobody_can_use(
       assert.equal(releaseDependencyBuildLock(lock, lease), true);
     }
     assert.equal(fs.readdirSync(retired).length, before);
+    assert.deepEqual(fs.readdirSync(lock), ["retired"]);
   });
   if (failures.length !== 0)
     throw new AggregateError(failures, "tombstone collection verdicts failed");
 }
 
-function endedProcessId(): number {
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const child = childProcess.spawnSync(process.execPath, ["-e", ""], {
-      windowsHide: true,
-    });
-    assert.equal(child.status, 0, child.stderr?.toString());
-    assert.ok(child.pid > 0);
-    try {
-      process.kill(child.pid, 0);
-    } catch (error) {
-      assert.equal(
-        (error as NodeJS.ErrnoException).code,
-        "ESRCH",
-        "departed PID preparation must establish absence",
-      );
-      return child.pid;
-    }
-  }
-  throw new Error(
-    "native preparation could not establish an absent owned child PID",
-  );
-}
+/** A pid no system gives to a process. */
+const ABSENT_PID = 2_147_483_646;

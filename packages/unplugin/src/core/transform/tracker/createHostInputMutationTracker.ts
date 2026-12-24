@@ -14,6 +14,7 @@ import type { TtscTrackedInputScope } from "./TtscTrackedInputScope";
 import { registerBrokeredMutationTracker } from "./broker/registerBrokeredMutationTracker";
 import { usesWatchBroker } from "./broker/usesWatchBroker";
 import { closeDirectoryWatches } from "./closeDirectoryWatches";
+import { coveringWatchRoot } from "./coveringWatchRoot";
 import { openDirectoryWatch } from "./openDirectoryWatch";
 import { pathTraversesSymbolicLink } from "./pathTraversesSymbolicLink";
 import { recordProjectChange } from "./recordProjectChange";
@@ -37,8 +38,10 @@ const MAX_HOST_INPUT_WATCH_SCOPES = 16;
  * replaced ancestor directory, which reports only itself, is no longer missed.
  *
  * Linked components, symlink or hard-linked files and uncertain identities keep
- * metadata validation. Too many unrelated watch roots disable notification
- * authority rather than dropping inputs from validation.
+ * metadata validation. Past the watch root limit, directories of one install or
+ * package share one recursive watch on it (samchon/ttsc#2331). Too many
+ * unrelated roots even then disable notification authority rather than dropping
+ * inputs from validation.
  *
  * Path parsing follows the supplied filesystem's platform. An unknown case
  * policy keeps input metadata validation; a foreign view supplies its own watch
@@ -230,6 +233,9 @@ export async function createHostInputMutationTracker(
 
       /** A requested Unicode spelling may have an ASCII native event alias. */
       uncertainNames?: true;
+
+      /** Some input reaches this directory through another spelling. */
+      aliased?: true;
     }
   >();
   // The directories below `internalRoot` its recursive observer must hear, for
@@ -283,6 +289,8 @@ export async function createHostInputMutationTracker(
       locationsByDirectory.set(directoryIdentity.key, location);
     }
     if (recursive) location.recursive = true;
+    if (paths.resolve(directory) !== directoryIdentity.path)
+      location.aliased = true;
     if (
       uncertainNames ||
       /[^\x00-\x7f]/.test(directory) ||
@@ -350,6 +358,55 @@ export async function createHostInputMutationTracker(
       watchDirectory(probed, undefined, false);
     }
   }
+  if (locationsByDirectory.size > MAX_HOST_INPUT_WATCH_SCOPES) {
+    // One package spreads its declarations over many directories. One recursive
+    // watch on the packages' common root hears all of them, and a replaced
+    // directory on the way is a rename the classifier reads as a mutation. A
+    // directory reached through a link keeps its own watch, whose location is
+    // verified: the root's watch does not hear the link move.
+    const packages = new Map<string, boolean>();
+    const folded = new Map<
+      string,
+      { key: string; directory: string; uncertainNames?: true }[]
+    >();
+    for (const [key, location] of locationsByDirectory) {
+      if (
+        location.aliased === true ||
+        location.directory === internal?.physical
+      )
+        continue;
+      const covering = coveringWatchRoot(
+        location.directory,
+        internal?.physical,
+        packages,
+        filesystem,
+      );
+      if (covering === undefined) continue;
+      const members = folded.get(covering) ?? [];
+      members.push({ key, ...location });
+      folded.set(covering, members);
+    }
+    for (const [covering, members] of folded) {
+      if (members.length < 2) continue;
+      for (const member of members) {
+        locationsByDirectory.delete(member.key);
+        // A directory-level backend watches the way down to each member.
+        for (
+          let directory = member.directory;
+          directory !== covering;
+          directory = paths.dirname(directory)
+        )
+          internalDirectories.add(pathIdentityKey(directory, identities));
+      }
+      locationsByDirectory.set(pathIdentityKey(covering, identities), {
+        directory: covering,
+        recursive: true,
+        ...(members.some((member) => member.uncertainNames === true)
+          ? { uncertainNames: true }
+          : {}),
+      });
+    }
+  }
   const locations = [...locationsByDirectory.values()];
   const tracker: TtscProjectMutationTracker = {
     changes: new Set(),
@@ -372,10 +429,10 @@ export async function createHostInputMutationTracker(
       identities.isWithin(changed, input),
   };
   if (locations.length > MAX_HOST_INPUT_WATCH_SCOPES) {
-    // A graph spread over unrelated external roots cannot be folded into one
-    // recursive observer without watching an arbitrarily broad filesystem
-    // ancestor. Decline the notification proof and use the recorded snapshots;
-    // descriptor count must never scale with an adversarial input graph.
+    // A graph spread over unrelated packages cannot be folded further without
+    // watching an arbitrarily broad filesystem ancestor. Decline the
+    // notification proof and use the recorded snapshots; descriptor count must
+    // never scale with an adversarial input graph.
     tracker.failed = true;
     return tracker;
   }

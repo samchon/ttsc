@@ -7,15 +7,19 @@
 // rule encourages replacing with the explicit listener API.
 //
 // AST-only: visit each `BinaryExpression`, restrict to `=` assignments
-// whose LHS is a property access, and match property names that start
-// with `on` followed by at least one lowercase letter (so unrelated
-// names like `onnxruntime` or `onClickHandler` don't fire). The
+// whose LHS is a property access, and match the handler properties that
+// the web platform defines (so unrelated names like `once`, `online` or
+// `onClickHandler` don't fire). The
 // assignment node itself is reported so the diagnostic underlines the
 // statement the reader needs to rewrite.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-add-event-listener.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornPreferAddEventListener struct{}
 
@@ -46,19 +50,67 @@ func (unicornPreferAddEventListener) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "Prefer `addEventListener` / `removeEventListener` over assigning to `on*` properties.")
 }
 
-// isUnicornOnEventName reports whether `name` is `on<lower>...` of at
-// least 3 characters. The third-character lowercase gate prevents
-// matches on `onClick`, `onnxruntime`, and other names that begin with
-// `on` but are not DOM event handlers.
+// unicornEventNames are the events for which an object of the web platform has
+// an `on<event>` property.
+var unicornEventNames = func() map[string]struct{} {
+  names := map[string]struct{}{}
+  for _, name := range strings.Fields(`
+    abort activate addsourcebuffer addstream addtrack afterprint animationcancel
+    animationend animationiteration animationstart appinstalled audioend
+    audioprocess audiostart auxclick beforeinput beforeinstallprompt beforematch
+    beforeprint beforetoggle beforeunload beforexrselect blocked blur boundary
+    bufferedamountlow cancel canplay canplaythrough change characteristicvaluechanged
+    chargingchange chargingtimechange click close command compassneedscalibration
+    complete connect connecting connectionstatechange contentvisibilityautostatechange
+    contextlost contextmenu contextrestored controllerchange copy cuechange
+    currententrychange cut dataavailable datachannel dblclick devicechange
+    devicemotion deviceorientation deviceorientationabsolute dischargingtimechange
+    disconnect dispose dominantspeakerchange drag dragend dragenter dragleave dragover
+    dragstart drop durationchange emptied encrypted end ended enter
+    enterpictureinpicture error exit fetch finish focus formdata
+    freeze fullscreenchange fullscreenerror gamepadconnected gamepaddisconnected
+    gatheringstatechange gesturechange gestureend gesturestart gotpointercapture
+    hashchange icecandidate icecandidateerror iceconnectionstatechange
+    icegatheringstatechange input inputreport inputsourceschange install invalid
+    keydown keypress keystatuseschange keyup languagechange leave
+    leavepictureinpicture levelchange load loadeddata loadedmetadata loadend loading
+    loadingdone loadingerror loadstart lostpointercapture mark message messageerror
+    midimessage mousedown mouseenter mouseleave mousemove mouseout mouseover mouseup
+    mousewheel mute navigate navigateerror navigatesuccess negotiationneeded nomatch
+    notificationclick notificationclose offline online open orientationchange pagehide
+    pagereveal pageshow pageswap paste pause play playing pointercancel pointerdown
+    pointerenter pointerleave pointerlockchange pointerlockerror pointermove pointerout
+    pointerover pointerrawupdate pointerup popstate prerenderingchange processorerror
+    progress push pushsubscriptionchange ratechange reading readingerror
+    readystatechange redraw reflectionchange rejectionhandled release remove
+    removesourcebuffer removetrack reset resize resourcetimingbufferfull result resume
+    scroll scrollend scrollsnapchange scrollsnapchanging search
+    securitypolicyviolation seeked seeking select selectedcandidatepairchange
+    selectend selectionchange selectstart shippingaddresschange show signalingstatechange
+    slotchange soundend soundstart sourceclose sourceended sourceopen speechend
+    speechstart squeeze squeezeend squeezestart stalled start statechange stop storage
+    submit success suspend sync terminate textformatupdate textupdate timeout
+    timeupdate timezonechange toggle tonechange touchcancel touchend touchmove
+    touchstart track transitioncancel transitionend transitionrun transitionstart
+    uncapturederror unhandledrejection unload unmute update updateend updatefound
+    updatestart upgradeneeded versionchange visibilitychange voiceschanged volumechange
+    vrdisplayactivate vrdisplayconnect vrdisplaydeactivate vrdisplaydisconnect
+    vrdisplaypresentchange waiting waitingforkey wheel
+  `) {
+    names[name] = struct{}{}
+  }
+  return names
+}()
+
+// isUnicornOnEventName reports whether `name` is the handler property of an
+// event of the web platform.
 func isUnicornOnEventName(name string) bool {
-  if len(name) < 3 {
+  event, ok := strings.CutPrefix(name, "on")
+  if !ok {
     return false
   }
-  if name[0] != 'o' || name[1] != 'n' {
-    return false
-  }
-  c := name[2]
-  return c >= 'a' && c <= 'z'
+  _, ok = unicornEventNames[event]
+  return ok
 }
 
 func init() {

@@ -1,8 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
+import { filesystemPathIdentityKey } from "ttsc/path-identity";
 
 import type { TtscProjectTreeDiscoveryFilesystem } from "./TtscProjectTreeDiscoveryFilesystem";
-import { canonicalProjectPath } from "./canonicalProjectPath";
 import { isIgnoredProjectDirectory } from "./isIgnoredProjectDirectory";
 import { projectDirectoryIdentity } from "./projectDirectoryIdentity";
 
@@ -88,7 +88,7 @@ export function findProjectTsconfigs(
       directory: rootDirectory,
       identity:
         rootIdentity ??
-        canonicalProjectPath(rootDirectory, filesystem.platform),
+        filesystemPathIdentityKey(rootDirectory, filesystem.platform),
       physicalAncestorsComplete:
         filesystem.realpath === undefined || rootIdentity !== undefined,
     },
@@ -143,7 +143,7 @@ export function findProjectTsconfigs(
         continue;
       }
       const stableIdentity =
-        identity ?? canonicalProjectPath(child, filesystem.platform);
+        identity ?? filesystemPathIdentityKey(child, filesystem.platform);
       if (ancestors.has(stableIdentity)) continue;
       pending.push({
         directory: child,

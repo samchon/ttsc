@@ -42,6 +42,11 @@ func (unicornNoNegationInEqualityCheck) Check(ctx *Context, node *shimast.Node) 
   if prefix == nil || prefix.Operator != shimast.KindExclamationToken {
     return
   }
+  // `!!a === b` compares a conversion to a boolean, which is meant.
+  if inner := prefix.Operand; inner.Kind == shimast.KindPrefixUnaryExpression &&
+    inner.AsPrefixUnaryExpression().Operator == shimast.KindExclamationToken {
+    return
+  }
   ctx.Report(node, "Don't negate the left operand of an equality check — use `!==` directly, or wrap in parens.")
 }
 

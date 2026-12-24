@@ -23,11 +23,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    recovery installs the next safe ancestor in order.
  * 3. Close the topology from inside the error callback and prove no watcher is
  *    created afterwards.
- * 4. Reject a replacement root and keep reporting the old live handle.
+ * 4. Reject a replacement root below the live one, whose handle still hears it,
+ *    and keep reporting that handle.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the real WatchTopology.setProjectInputs with fake fs.watch subscriptions through four scenarios: an EMFILE rejection of the project-root watcher then an unchanged republication, a two-step fallback to an existing external ancestor, close() called inside the error callback, and a rejected replacement while a first watcher is live; it asserts attempts, reported errors, unavailable-root reports and the active-root list at each step.
  * @evidence contracts/testing.md#independent-expectations The injected failures (EMFILE, rejected paths by attempt number) are authored, and the expected attempt counts, ordered fallback paths (requested, first fallback, external root), error codes and root sets are literals built from the temp directories and fs.realpathSync.native, not from the topology's own bookkeeping. Close counts of the fake watchers are not asserted.
- * @evidence contracts/testing.md#distinguishing-cases The first failure is not retried inside recovery (one attempt) but is retried by an unchanged republication; an external root falls back upward past two rejections and reports no loss, while an in-project root never falls back above the project and is reported as unavailable; a close during failure stops further creation; a failed replacement leaves the earlier root reported as active.
+ * @evidence contracts/testing.md#distinguishing-cases The first failure is not retried inside recovery (one attempt) but is retried by an unchanged republication; an external root falls back upward past two rejections and reports no loss, while an in-project root never falls back above the project and is reported as unavailable; a close during failure stops further creation; a failed replacement below the earlier root leaves that root reported as active.
  * @evidence contracts/testing.md#execution-ownership Unit test discovered once under src/features/watch; it drives the real WatchTopology over TestProject.tmpdir directories with fake fs.watch subscriptions injected through the constructor, with no compiler refresh, native build, product host or real OS watcher.
  */
 export async function test_watch_topology_retries_rejected_project_input_roots() {
@@ -270,7 +271,9 @@ async function verifyCloseDuringFailure(): Promise<void> {
 async function verifyLiveRootReportingSurvivesFailedReplacement(): Promise<void> {
   const projectRoot = TestProject.tmpdir("ttsc-project-input-report-project-");
   const firstRoot = TestProject.tmpdir("ttsc-project-input-report-first-");
-  const secondRoot = TestProject.tmpdir("ttsc-project-input-report-second-");
+  // The first root hears what the rejected one below it would have.
+  const secondRoot = path.join(firstRoot, "second");
+  fs.mkdirSync(secondRoot);
   const errors: string[] = [];
   let activeRoots: readonly string[] = [];
   let attempts = 0;
@@ -317,7 +320,9 @@ async function verifyLiveRootReportingSurvivesFailedReplacement(): Promise<void>
     assert.deepEqual(activeRoots, [realpath(firstRoot)]);
 
     topology.setProjectInputs({
-      files: [path.join(secondRoot, "second.json")],
+      // An external file is watched from above its own directory, so this one
+      // needs a watch on the second root and not on the live first one.
+      files: [path.join(secondRoot, "inner", "second.json")],
       globs: [],
       root: projectRoot,
     });

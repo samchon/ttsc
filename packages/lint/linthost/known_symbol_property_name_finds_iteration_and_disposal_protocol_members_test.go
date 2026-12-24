@@ -36,6 +36,7 @@ func TestKnownSymbolPropertyNameFindsIterationAndDisposalProtocolMembers(t *test
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
+    "skipDefaultLibCheck": true,
     "target": "ES2022",
     "module": "commonjs",
     "strict": true,
@@ -68,7 +69,7 @@ declare const inventory: [AsyncFeed, SyncFeed, AsyncResource, SyncResource];
 JSON.stringify(inventory);
 `)
 
-  prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
+  prog, diags, err := loadFixtureProgram(t, root, loadProgramOptions{
     needsRuleChecker: true,
   })
   if err != nil {

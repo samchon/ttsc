@@ -9,6 +9,7 @@ import type { ITtscCompilerTransformation } from "../../structures/ITtscCompiler
 import type { ITtscParsedProjectConfig } from "../../structures/internal/ITtscParsedProjectConfig";
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
 import { PrivateCompilerOutput } from "./PrivateCompilerOutput";
+import type { BuildEdges } from "./build/BuildEdges";
 import { runBuild } from "./build/runBuild";
 import { buildNativeCompiler } from "./buildNativeCompiler";
 import { outputText } from "./outputText";
@@ -58,6 +59,9 @@ export function compileProjectInMemory(
   options: ITtscCompilerContext & {
     /** Emit only upstream incremental affected files when build info is set. */
     incrementalEmit?: boolean;
+
+    /** Answers in place of the programs this compile would start. */
+    edges?: BuildEdges;
   },
 ): {
   /** Emitted content under the project's native API output-key convention. */
@@ -77,7 +81,7 @@ export function compileProjectInMemory(
   }
   const tsconfig = project.path;
   const env = inheritedSidecarEnv(options.env, options.binary);
-  const binary = buildNativeCompiler({
+  const binary = (options.edges?.compiler ?? buildNativeCompiler)({
     cacheBaseDir: project.root,
     cacheDir:
       options.cacheDir ??
@@ -85,7 +89,7 @@ export function compileProjectInMemory(
     env,
     packageRoot: packageRootDir(),
   });
-  const res = spawnNative(
+  const res = (options.edges?.spawn ?? spawnNative)(
     binary,
     [
       "api-compile",
@@ -166,7 +170,7 @@ function shouldUsePluginBuild(
  * read back every file the build wrote so they can be returned as strings.
  */
 function compileProjectWithPlugins(
-  options: ITtscCompilerContext,
+  options: Parameters<typeof compileProjectInMemory>[0],
   cwd: string,
   project: ITtscParsedProjectConfig,
 ): {
@@ -219,7 +223,7 @@ function compileProjectWithPlugins(
     throw error;
   } finally {
     try {
-      fs.rmSync(tempRoot, { force: true, recursive: true });
+      (options.edges?.remove ?? removeDirectory)(tempRoot);
     } catch (cleanupError) {
       if (failed) {
         throw new AggregateError(
@@ -246,6 +250,11 @@ function compileProjectWithPlugins(
   }
 }
 
+/** Remove a directory this compile created, with everything below it. */
+function removeDirectory(directory: string): void {
+  fs.rmSync(directory, { force: true, recursive: true });
+}
+
 /**
  * Parse the JSON envelope written by the native compiler host to stdout.
  *
@@ -254,8 +263,17 @@ function compileProjectWithPlugins(
  * is rejected. On JSON parse failure throws a descriptive error using stderr
  * (preferred) or stdout as context, so callers see the original compiler error
  * rather than a generic JSON parse message.
+ *
+ * @evidence contracts/common.md#principled-implementation Compiler observations and program files count only when every entry is well formed; a malformed output map or provenance fails instead of losing an entry.
+ * @evidence contracts/common.md#clear-and-simple-design One decoder owns the host's compile envelope, apart from the process that carried it.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A malformed proof is dropped whole and only costs reuse; no value is guessed for it.
+ * @evidence contracts/common.md#meaningful-documentation The comment states which members may be absent and which text an unreadable envelope reports.
+ * @evidence contracts/portability.md#os-neutral-implementation Native path rules decide absoluteness, and program files resolve to the host's spelling.
+ * @evidence contracts/performance.md#efficient-algorithms One parse and one pass over each member; costs follow the envelope's size.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each envelope is read once.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the returned values.
  */
-function parseNativeCompileOutput(
+export function parseNativeCompileOutput(
   stdout: string,
   stderr: string,
 ): {

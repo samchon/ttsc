@@ -61,10 +61,10 @@ export function isSupportPath(file: string): boolean {
     file === "" ||
     file.startsWith("bundled://") ||
     /(^|\/)node_modules\//.test(file) ||
-    /(^|\/)(test|tests|__tests__|spec|sample|samples|fixture|fixtures|__fixtures__|example|examples)\//.test(
+    isTestPath(file) ||
+    /(^|\/)(sample|samples|fixture|fixtures|__fixtures__|example|examples)\//.test(
       file,
     ) ||
-    /\.(test|spec)\.[cm]?tsx?$/.test(file) ||
     /(^|\/)typings\.[cm]?ts$/.test(file) ||
     isDeclarationFile(file) ||
     /(^|\/)(dist|build|coverage|generated|__generated__)\//.test(file)
@@ -89,7 +89,7 @@ export function isSupportPath(file: string): boolean {
 export function isTestPath(file: string): boolean {
   return (
     /(^|\/)(test|tests|__tests__|spec)\//.test(file) ||
-    /\.(test|spec)\.[cm]?tsx?$/.test(file)
+    /\.(test|spec)\.[cm]?[jt]sx?$/.test(file)
   );
 }
 

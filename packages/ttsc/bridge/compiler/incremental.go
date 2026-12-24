@@ -16,12 +16,18 @@ package compiler
 import (
   "context"
   "reflect"
+  "slices"
+  "strings"
+  "sync"
   "time"
   _ "unsafe"
 
   innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
   "github.com/microsoft/TypeScript/tsc/internal/collections"
   innercompiler "github.com/microsoft/TypeScript/tsc/internal/compiler"
+  "github.com/microsoft/TypeScript/tsc/internal/core"
+  innerdiagnostics "github.com/microsoft/TypeScript/tsc/internal/diagnostics"
+  "github.com/microsoft/TypeScript/tsc/internal/json"
   "github.com/microsoft/TypeScript/tsc/internal/module"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -47,8 +53,9 @@ import (
 // When upstream incremental-state tracking is enabled, initial construction
 // tracks loaded files and makes their applicable output pending rather than
 // reusing prior emit signatures or diagnostics. TargetSourceFile still selects
-// single-file emission; noEmit/noEmitOnError, cancellation, blocked output and
-// write failure retain their upstream behavior. A whole-program eligible emit
+// single-file emission; noEmit/noEmitOnError, cancellation and blocked output
+// retain their upstream behavior. A write failure of a whole-program emit is
+// always reported, also where upstream would end the process. An eligible emit
 // attempts pending build info, but a record is not guaranteed on every call.
 // The supplied Program and context must be valid for this emit round. A plugin's
 // output is not a pure function of the source text a build info records — it
@@ -65,7 +72,10 @@ import (
 // @evidence contracts/performance.md#efficient-algorithms The fresh wrapper reuses the checked Program but builds snapshot file hashes, references and semantic metadata; eligible output then incurs emission and additional build-info table traversal/JSON serialization. File, reference, source/output-byte and diagnostic populations drive this work. Delegating the actual engine avoids a separate record implementation, not those traversals; prior snapshot skipping is unsafe without plugin-equivalent inputs/effects.
 // @evidence contracts/performance.md#reuse-equivalent-work The supplied checked Program is reused, while no previous incremental wrapper is admitted. Skipping effectful emission requires identity and invalidation covering all plugin/runtime/configuration/contributor dependencies and effects; quiet source text alone cannot authorize it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The invocation acquires an incremental snapshot with file/reference/pending/diagnostic state plus temporary emission and build-info serialization storage. It retains the supplied Program while upstream work runs; returned results and WriteFile callback data may retain output or semantic references afterward. This adapter keeps no historical snapshot registry or independent running-task owner, and caller/host/upstream own result, callback and Program lifetimes on success, error or cancellation.
-func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitOptions) *EmitResult {
+//
+// report, when not nil, selects the findings that close the noEmitOnError gate,
+// as for EmitFromBuildInfo.
+func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
   incrementalProgram := incremental.NewProgram(
     program,
     nil,
@@ -73,7 +83,148 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
     time.Now,
     false,
   )
-  return incrementalProgram.Emit(ctx, options)
+  return emitPastWithheld(ctx, incrementalProgram, options, report)
+}
+
+// emitPastWithheld emits as inc.Emit does, but when noEmitOnError would stop it
+// only for semantic findings that report leaves out, it emits with the option
+// off. Such a finding also keeps the compiler's own gate from asking for
+// declaration diagnostics, so those are added to the result of a stopped emit.
+//
+// The option belongs to the emit state a build info records. It is off only
+// after inc compared its options with the recorded ones, and the build info
+// written meanwhile states it as on. Otherwise every second build would find
+// the option changed and emit every file again.
+func emitPastWithheld(ctx context.Context, inc *incremental.Program, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) *EmitResult {
+  settings := inc.Options()
+  if report == nil || settings.NoEmit.IsTrue() || !settings.NoEmitOnError.IsTrue() {
+    result, _ := emitPastRefusals(ctx, inc, options)
+    return result
+  }
+  // inc keeps the findings, so its own gate does not compute them again.
+  withheld := false
+  gate := GetDiagnosticsOfAnyProgram(ctx, inc, options.TargetSourceFiles, true, inc.GetBindDiagnostics, func(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+    found := inc.GetSemanticDiagnostics(ctx, file)
+    kept := report(found)
+    withheld = withheld || len(kept) != len(found)
+    return kept
+  })
+  if !withheld || ctx.Err() != nil {
+    result, _ := emitPastRefusals(ctx, inc, options)
+    return result
+  }
+  if len(gate) != 0 {
+    result := inc.Emit(ctx, options)
+    if result != nil {
+      result.Diagnostics = SortAndDeduplicateDiagnostics(append(slices.Clone(result.Diagnostics), gate...))
+    }
+    return result
+  }
+  write := options.WriteFile
+  if write == nil {
+    write = func(name tspath.RootedFilePath, text string, _ *innercompiler.WriteFileData) error {
+      return inc.Program().Host().FS().WriteFile(name, text)
+    }
+  }
+  options.WriteFile = func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+    if data != nil {
+      if info, ok := data.BuildInfo.(*incremental.BuildInfo); ok && info.Options != nil {
+        info.Options.Set("noEmitOnError", core.TSTrue)
+        stated, err := json.Marshal(info)
+        if err != nil {
+          return err
+        }
+        text = string(stated)
+      }
+    }
+    return write(name, text, data)
+  }
+  settings.NoEmitOnError = core.TSFalse
+  defer func() { settings.NoEmitOnError = core.TSTrue }()
+  result, _ := emitPastRefusals(ctx, inc, options)
+  return result
+}
+
+// emitPastRefusals is inc.Emit through a write callback that survives an output
+// nobody can write, and reports whether there was one (samchon/ttsc#2867).
+//
+// Upstream's report of such an output names no file. When a declaration of the
+// same source follows, upstream makes its signature from the reports so far and
+// asks each for its file, on a goroutine whose panic nobody can recover. So the
+// callback keeps a refusal to itself and the report is added to the result.
+//
+// inc does not know then what was left out. Its state must not be used again,
+// and the build information is written empty, which every reader takes for none.
+// The next build starts over and writes the output.
+//
+// Two changes of TypeScript-Go make this function unnecessary, both in
+// internal/execute/incremental: diagnosticToStringBuilder (snapshot.go) has to
+// accept a report without a file, and updateSnapshot (emitfileshandler.go) has
+// to keep a file pending whose output was not written.
+func emitPastRefusals(ctx context.Context, inc *incremental.Program, options EmitOptions) (result *EmitResult, refused bool) {
+  write := options.WriteFile
+  if write == nil {
+    write = func(name tspath.RootedFilePath, text string, _ *innercompiler.WriteFileData) error {
+      return inc.Program().Host().FS().WriteFile(name, text)
+    }
+  }
+  var mutex sync.Mutex
+  var reports []*innerast.Diagnostic
+  unwritten := map[tspath.RootedFilePath]struct{}{}
+  options.WriteFile = func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+    if data.SourceFile == nil {
+      // Build information comes after every output.
+      if len(reports) == 0 {
+        return write(name, text, data)
+      }
+      unwritten[name] = struct{}{}
+      return write(name, "", &innercompiler.WriteFileData{})
+    }
+    err := write(name, text, data)
+    if err == nil {
+      return nil
+    }
+    mutex.Lock()
+    defer mutex.Unlock()
+    unwritten[name] = struct{}{}
+    // Upstream names the output a map belongs to.
+    output := tspath.RootedFilePath(strings.TrimSuffix(string(name), ".map"))
+    reports = append(reports, innerast.NewCompilerDiagnostic(innerdiagnostics.Could_not_write_file_0_Colon_1, output, err.Error()))
+    return nil
+  }
+  result = inc.Emit(ctx, options)
+  if len(reports) == 0 {
+    return result, false
+  }
+  if result != nil {
+    result.Diagnostics = SortAndDeduplicateDiagnostics(append(slices.Clone(result.Diagnostics), reports...))
+    result.EmittedFiles = slices.DeleteFunc(result.EmittedFiles, func(name tspath.RootedFilePath) bool {
+      _, left := unwritten[name]
+      return left
+    })
+  }
+  return result, true
+}
+
+// buildInfoPastRefusals reads build information, but not one that records an
+// output that could not be written. tsc repeats that report and never writes
+// the output while its source stays the same (samchon/ttsc#2764).
+type buildInfoPastRefusals struct {
+  incremental.BuildInfoReader
+}
+
+func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedCommandLine) *incremental.BuildInfo {
+  info := r.BuildInfoReader.ReadBuildInfo(config)
+  if info == nil {
+    return nil
+  }
+  for _, stored := range info.EmitDiagnosticsPerFile {
+    // Of the reports an emit stores, only that one has no location.
+    if slices.ContainsFunc(stored.Diagnostics, func(diagnostic *incremental.BuildInfoDiagnostic) bool { return diagnostic.NoFile }) {
+      return nil
+    }
+  }
+  return info
 }
 
 // EmitFromBuildInfo runs upstream's incremental diagnostic and emit pipeline
@@ -86,6 +237,10 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
 // whole-program diagnostics and the exact number of files whose semantic
 // diagnostics were computed in this call (0 when NoCheck is enabled).
 //
+// report, when not nil, returns the semantic findings the caller reports out of
+// those it is given. The others do not close the noEmitOnError gate and hide no
+// declaration diagnostic. The returned diagnostics may still hold them.
+//
 // @evidence contracts/common.md#principled-implementation Delegates build-info decoding, affected-file calculation, diagnostic collection and incremental emit directly to upstream incremental.ReadBuildInfoProgram and incremental.NewProgram.
 // @evidence contracts/common.md#clear-and-simple-design One entry point coordinates the upstream incremental diagnostic and emit stages for in-process hosts without duplicating affected-file analysis.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or incompatible build info yields a nil old program so upstream performs a full check and emit instead of reusing partial state.
@@ -94,7 +249,7 @@ func EmitFreshWithBuildInfo(ctx context.Context, program *Program, options EmitO
 // @evidence contracts/performance.md#efficient-algorithms Hashes loaded sources and checks/emits only upstream's affected files when buildInfoBytes matches; falls back to linear whole-program work on a miss.
 // @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The incremental wrapper and snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
-func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions) (*EmitResult, []*innerast.Diagnostic, int) {
+func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) (*EmitResult, []*innerast.Diagnostic, int) {
   var oldProgram *incremental.Program
   if parsed != nil && len(buildInfoBytes) > 0 && parsed.CompilerOptions() != nil && parsed.CompilerOptions().TsBuildInfoFile != "" {
     oldProgram = readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, buildInfoBytes)
@@ -120,9 +275,13 @@ func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsopt
         }
       }
     }
-    return inc.GetSemanticDiagnostics(ctx, file)
+    found := inc.GetSemanticDiagnostics(ctx, file)
+    if report != nil {
+      found = report(found)
+    }
+    return found
   })
-  emitResult := inc.Emit(ctx, options)
+  emitResult := emitPastWithheld(ctx, inc, options, report)
   if emitResult != nil && len(emitResult.Diagnostics) > 0 {
     diagnostics = append(diagnostics, emitResult.Diagnostics...)
   }
@@ -161,7 +320,12 @@ func incrementalFileAffectsGlobalScope(file *innerast.SourceFile) bool
 // @evidence contracts/performance.md#reuse-equivalent-work Loaded Program resolutions, sources and checker state are reused, while the reference set and adaptation maps are rebuilt per invocation. Upstream checker queries may populate semantic caches; this adapter coordinates no cross-Program cache or separate resolver producer.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Upstream acquires a file checker with a deferred release callback and may retain semantic state under its Program/checker owner. Reference, replacement and deduplication sets are invocation-local; returned slice/string ownership transfers to the caller and may share existing path backing storage. The bridge keeps no historical result registry.
 func GetReferencedFilePaths(program *Program, file *innerast.SourceFile) []tspath.PathKey {
-  set := incrementalGetReferencedFiles(program, file)
+  return referencedPaths(program, file, incrementalGetReferencedFiles(program, file))
+}
+
+// referencedPaths adapts set, upstream's reference set of file in program, as
+// GetReferencedFilePaths describes.
+func referencedPaths(program *Program, file *innerast.SourceFile, set *collections.Set[tspath.PathKey]) []tspath.PathKey {
   if set == nil {
     return nil
   }
@@ -254,7 +418,7 @@ func (r ProgramResolutions) Shared(next ProgramResolutions) bool {
 func (r ProgramResolutions) Same(next ProgramResolutions, path tspath.PathKey) bool {
   return len(r.modules[path]) == len(next.modules[path]) &&
     len(r.typeReferences[path]) == len(next.typeReferences[path]) &&
-    resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleName, true) &&
+    resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleOutcome, true) &&
     resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, true)
 }
 
@@ -271,8 +435,30 @@ func (r ProgramResolutions) Same(next ProgramResolutions, path tspath.PathKey) b
 // @evidence contracts/performance.md#reuse-equivalent-work The answer lets an edit that only adds an import keep its importers' results.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The comparison retains nothing.
 func (r ProgramResolutions) Agree(next ProgramResolutions, path tspath.PathKey) bool {
-  return resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleName, false) &&
+  return resolutionsAgree(r.modules[path], next.modules[path], resolvedModuleOutcome, false) &&
     resolutionsAgree(r.typeReferences[path], next.typeReferences[path], resolvedTypeReferenceName, false)
+}
+
+// droppedTargets returns the files of program, which r describes, that the file
+// filed under path reached through names it no longer asks for in next.
+func (r ProgramResolutions) droppedTargets(next ProgramResolutions, program *Program, path tspath.PathKey) map[tspath.PathKey]struct{} {
+  dropped := map[tspath.PathKey]struct{}{}
+  add := func(target *innerast.SourceFile) {
+    if target != nil {
+      dropped[target.PathKey()] = struct{}{}
+    }
+  }
+  for name, resolved := range r.modules[path] {
+    if _, kept := next.modules[path][name]; !kept && resolvedModuleName(resolved) != "" {
+      add(program.GetSourceFileForResolvedModule(resolved))
+    }
+  }
+  for name, resolved := range r.typeReferences[path] {
+    if _, kept := next.typeReferences[path][name]; !kept && resolvedTypeReferenceName(resolved) != "" {
+      add(program.GetSourceFile(resolved.ResolvedFileName))
+    }
+  }
+  return dropped
 }
 
 func resolutionsAgree[T any](previous, next module.ModeAwareCache[T], name func(T) string, all bool) bool {
@@ -290,6 +476,16 @@ func resolvedModuleName(resolved *module.ResolvedModule) string {
     return ""
   }
   return string(resolved.ResolvedFileName)
+}
+
+// resolvedModuleOutcome is the resolved file name, or what a failed resolution
+// still found, which the report names: declarations that `exports` hides, or a
+// file no content mapper includes.
+func resolvedModuleOutcome(resolved *module.ResolvedModule) string {
+  if name := resolvedModuleName(resolved); name != "" || resolved == nil {
+    return name
+  }
+  return "\x00" + string(resolved.AlternateResult) + "\x00" + string(resolved.UnclaimedContentMapperFile)
 }
 
 func resolvedTypeReferenceName(resolved *module.ResolvedTypeReferenceDirective) string {

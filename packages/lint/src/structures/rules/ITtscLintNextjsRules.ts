@@ -71,7 +71,8 @@ export interface ITtscLintNextjsRules {
 
   /**
    * Restrict recognized `next/script` uses with a static
-   * `strategy="beforeInteractive"` value to pages/_document paths.
+   * `strategy="beforeInteractive"` value to pages/_document paths. Files under
+   * `app/` are not checked, because a root layout takes the strategy.
    *
    * @reference https://nextjs.org/docs/messages/no-before-interactive-script-outside-document
    */
@@ -81,7 +82,8 @@ export interface ITtscLintNextjsRules {
    * Reject raw `<link rel="stylesheet">` tags.
    *
    * The native check reports static nonempty href values on links whose rel
-   * value is `stylesheet`; it does not inspect a bundler's CSS output.
+   * value is `stylesheet`, except those another host serves; it does not
+   * inspect a bundler's CSS output.
    *
    * @reference https://nextjs.org/docs/messages/no-css-tags
    */
@@ -124,7 +126,8 @@ export interface ITtscLintNextjsRules {
 
   /**
    * Prefer `next/link` for anchors whose static href starts with a single `/`
-   * and contains no dot. This native path heuristic does not resolve routes.
+   * and contains no dot, without `target="_blank"` or `download`. This native
+   * path heuristic does not resolve routes.
    *
    * @reference https://nextjs.org/docs/messages/no-html-link-for-pages
    */

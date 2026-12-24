@@ -10,6 +10,7 @@ import { acquirePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/
 import { releasePluginBuildLock } from "../../../../../packages/ttsc/src/plugin/internal/source/releasePluginBuildLock";
 import { waitForPluginBinary } from "../../../../../packages/ttsc/src/plugin/internal/source/waitForPluginBinary";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitFor } from "../../../../utils/src/internal/waitFor";
 
 /**
  * Verifies waiter cancellation preserves its live source-lock holder.
@@ -24,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#behavioral-verification Pre-aborted scopes refuse both published and absent binaries. A worker calls the real synchronous waiter; observing its generation observer record precedes cancellation. The holder's exact owner bytes and lease remain intact, and normal released/published controls still succeed after the scope ends.
  * @evidence contracts/testing.md#independent-expectations An acquired live holder must remain exclusively owned until its own release; cancellation belongs to the waiter. AbortError is the scoped cancellation contract, distinct from a timeout or a published result.
  * @evidence contracts/testing.md#distinguishing-cases Pre-cancel, cancellation during a live wait, published success, released success and reacquisition distinguish admission, wakeup and scope restoration without guessing how long startup takes.
- * @evidence contracts/testing.md#execution-ownership One temporary root and one actual worker run source operations without Go or a compiler. The parent polls actual observer publication, cancels and joins the worker before releasing the real holder in finally. Its observation interval is cleared on every outcome. Unconfirmed worker closure retains the root instead of claiming cleanup.
+ * @evidence contracts/testing.md#execution-ownership One temporary root and one actual worker run source operations without Go or a compiler. The parent polls actual observer publication, cancels and joins the worker before releasing the real holder in finally. Its observation ends on every outcome. Unconfirmed worker closure retains the root instead of claiming cleanup.
  */
 export async function test_waitforpluginbinary_cancellation_preserves_the_live_holder(): Promise<void> {
   const root = TestProject.tmpdir("ttsc-cancellable-wait-");
@@ -68,26 +69,18 @@ export async function test_waitforpluginbinary_cancellation_preserves_the_live_h
   let worker: Worker | undefined;
   let exited: Promise<number> | undefined;
   let joined = false;
-  let observation: ReturnType<typeof setInterval> | undefined;
+  const observation = new AbortController();
   try {
     // Only the worker's inspector registers an observer in this generation.
-    const observed = new Promise<void>((resolve, reject) => {
-      observation = setInterval(() => {
-        try {
-          const observers = path.join(
-            current,
-            PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OBSERVERS_DIR,
-          );
-          if (
-            fs.existsSync(observers) &&
-            fs.readdirSync(observers).length !== 0
-          )
-            resolve();
-        } catch (error) {
-          reject(error);
-        }
-      }, 10);
-    });
+    const observers = path.join(
+      current,
+      PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_OBSERVERS_DIR,
+    );
+    const observed = waitFor(
+      () => fs.existsSync(observers) && fs.readdirSync(observers).length !== 0,
+      "the worker observes the lock",
+      { signal: observation.signal },
+    );
     worker = new Worker(
       `const { parentPort, workerData } = require('node:worker_threads');
        (async () => {
@@ -144,7 +137,7 @@ export async function test_waitforpluginbinary_cancellation_preserves_the_live_h
     assert.deepEqual(fs.readFileSync(ownerFile), owner);
     assert.equal(acquirePluginBuildLock(opts.lockDir), null);
   } finally {
-    clearInterval(observation);
+    observation.abort();
     Atomics.store(new Int32Array(cancel), 0, 1);
     Atomics.notify(new Int32Array(cancel), 0);
     if (exited !== undefined) {

@@ -69,6 +69,14 @@ func RunCheck(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation shares the actual Program, not a reconstructed observation Program. Loader/resident-rule reuse retains its existing consumed-dependency validation and per-kind fingerprints. Reader observations belong only to the loaded generation; an update invalidates its one-shot observer rather than merging unrelated generations. Publication supplies predicates to downstream current-state validation, not permission to reuse based merely on a key or marker.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Caller writers remain open. The runner closes its checker/Program after publication; per-generation records grow with actually consumed canonical/lexical addresses, byte witnesses and listing sizes, without an independent historical ledger. Contributor ReadFile closes its descriptor before return. The publisher owns one temporary file through write/close/rename and preserves non-missing cleanup errors. Existing config/resident caches retain state under their owners; this command introduces no global byte cap or cancellation deadline.
 func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
+  return runCheck(args, stdout, stderr, nil)
+}
+
+func runCheck(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery) int {
+  return checkProject(args, stdout, stderr, packages, nil)
+}
+
+func checkProject(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery, files ParsedFiles) int {
   opts, err := parseSubcommandFlagsWithIO("check", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -77,6 +85,8 @@ func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
   opts.noEmit = true
   opts.diagnosticReport = diagnosticcompletion.Capture("check", args)
   opts.batch = true
+  opts.packages = packages
+  opts.parsedFiles = files
   return runProject(opts)
 }
 
@@ -108,11 +118,16 @@ func RunBuild(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation shares its Program across compiler and lint diagnostics and uses the config loader's recorded-dependency evaluation cache. The resident rule cache, when installed by its owner, establishes its own equivalence premises. This entry creates no additional cross-invocation Program/result cache; effectful diagnostics or emission are not replayed merely because flags match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Command writers remain caller-owned. After successful Program acquisition, runProject defers close to drop the standalone lint checker; Program/config/findings/output become reclaimable when no longer referenced. Config evaluator caches and any installed resident-rule memo retain state under their separate owners. No command history cache, global input/output byte cap or caller cancellation deadline is introduced here.
 func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
+  return buildProject(args, stdout, stderr, nil)
+}
+
+func buildProject(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
   opts, err := parseSubcommandFlagsWithIO("build", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return 2
   }
+  opts.parsedFiles = files
   return runProject(opts)
 }
 
@@ -147,6 +162,10 @@ func RunTransform(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation uses the same Program for compiler/lint diagnostics and target emission. Config evaluation and any installed resident rule memo retain their separate dependency/equivalence premises; this command adds no cross-invocation Program or emitted-output cache. Matching flags or target bytes alone do not justify replaying diagnostics or file writes.
 // @evidence contracts/performance.md#bound-retention-and-release-resources After successful Program acquisition a deferred close drops the standalone lint checker; Program and ordinary command references become reclaimable after their owners release them. The capture retains the last JavaScript string until output and return, and a file write adds a temporary byte conversion. Writers remain caller-owned, config/resident caches retain their own state, and no Program/output-size cap or caller cancellation deadline is established here.
 func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
+  return transformFile(args, stdout, stderr, nil)
+}
+
+func transformFile(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
   semanticConfigPath := os.Getenv(semanticConfigPathEnv)
   fs := flag.NewFlagSet("transform", flag.ContinueOnError)
   fs.SetOutput(stderr)
@@ -196,7 +215,7 @@ func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
   engine.SetSerial(*singleThreaded)
   engine.SetCurrentDirectory(resolvedCwd)
 
-  prog, parseDiags, err := loadProgram(resolvedCwd, *tsconfig, loadProgramOptions{
+  prog, parseDiags, err := loadSharingProgram(files, resolvedCwd, *tsconfig, loadProgramOptions{
     forceEmit:          true,
     semanticConfigPath: semanticConfigPath,
     needsRuleChecker:   engine.needsStandalone,
@@ -295,8 +314,30 @@ type subcommandOpts struct {
   workspaceProjects     bool
   diagnosticReport      diagnosticcompletion.Request
   batch                 bool
-  stdout                io.Writer
-  stderr                io.Writer
+  // packages lists the workspace packages; nil asks pnpm's helper once.
+  packages *pnpmDiscovery
+  // settledFormats is what earlier format commands settled; nil remembers
+  // nothing.
+  settledFormats *settledFormats
+  // parsedFiles is what the host shares among its commands; nil shares nothing.
+  parsedFiles ParsedFiles
+  stdout      io.Writer
+  stderr      io.Writer
+}
+
+// loadSharingProgram is loadProgram over the files of the host's earlier
+// commands, and leaves this Program's files to the next one. The commands that
+// call it read and emit the trees and never change them.
+func loadSharingProgram(files ParsedFiles, cwd, tsconfig string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error) {
+  if files == nil {
+    return loadProgram(cwd, tsconfig, options)
+  }
+  options.parsedFiles = files.Cache()
+  prog, diagnostics, err := loadProgram(cwd, tsconfig, options)
+  if prog != nil {
+    files.Keep(prog.tsProgram.SourceFiles())
+  }
+  return prog, diagnostics, err
 }
 
 // parseSubcommandFlags parses the shared flag set used by the `check`,
@@ -455,6 +496,10 @@ func decodeTsgoArgs(raw string) ([]string, error) {
 // program, collects diagnostics, renders them, and optionally emits
 // JavaScript output when the config allows it.
 func runProject(opts *subcommandOpts) (code int) {
+  // It stays nil when the load fails, and the report then claims no complete
+  // observation. It names no config either: the descriptor of this plugin has
+  // read the same configs and names them as host inputs, so a repair of one is
+  // seen without this report.
   var observedProgram *program
   defer func() {
     if opts.checkObservationsJSON != "" {
@@ -485,13 +530,15 @@ func runProject(opts *subcommandOpts) (code int) {
   // shell's `PWD`.
   engine.SetCurrentDirectory(opts.cwd)
 
-  prog, parseDiags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
+  // The findings of an earlier run can leave no rule that reads a checker.
+  restoresFindings := opts.checkIncrementalDir != ""
+  prog, parseDiags, err := loadSharingProgram(opts.parsedFiles, opts.cwd, opts.tsconfig, loadProgramOptions{
     forceEmit:          opts.emit,
     observeInputs:      opts.checkObservationsJSON != "",
     forceNoEmit:        opts.noEmit,
     outDir:             opts.outDir,
     semanticConfigPath: opts.semanticConfigPath,
-    needsRuleChecker:   engine.needsStandalone,
+    needsRuleChecker:   engine.needsStandalone && !restoresFindings,
     singleThreaded:     opts.singleThreaded,
     checkers:           opts.checkers,
     tsgoArgs:           opts.tsgoArgs,
@@ -508,6 +555,7 @@ func runProject(opts *subcommandOpts) (code int) {
     return 2
   }
   observedProgram = prog
+  prog.discovery = opts.packages
   prog.recordRuleConfigInputs(rules)
   incrementalSession := prepareIncrementalCheck(opts, prog, rules, engine)
 
@@ -520,13 +568,14 @@ func runProject(opts *subcommandOpts) (code int) {
     })
     return 2
   }
-  incrementalSession.finish()
   printLintDiagnosticsTiming(opts.stdout, opts.diagnostics, diagnosticsTiming)
   warnUnknownRules(opts.stderr, prog.unknownRules(engine))
   var errCount int
   opts.diagnosticReport.Report(opts.stderr, func(w io.Writer) {
     errCount = shimdw.FormatMixedDiagnostics(w, astDiags, lintDiags, opts.cwd)
   })
+  // The state of the next check comes after what the user waits for.
+  incrementalSession.finish()
   if errCount > 0 {
     return 2
   }
@@ -646,7 +695,7 @@ func (cache *residentRuleCache) acquire(pluginsJSON, cwd, tsconfigPath string) (
     cache.clear()
     return nil, 0, err
   }
-  return cache.acquireEntry(entry, cwd, tsconfigPath, true, os.Stat)
+  return cache.acquireEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
 }
 
 func (cache *residentRuleCache) clear() {
@@ -660,13 +709,15 @@ func (cache *residentRuleCache) clear() {
 
 // acquireEntry is the shared resident rule-config memo for both the consumer
 // project (useExplicitConfigDir=true) and in-process sibling workspace packages
-// (useExplicitConfigDir=false, anchored at each sibling's own directory).
+// (useExplicitConfigDir=false, anchored at each sibling's own directory). The
+// packages of one check share proofs.
 func (cache *residentRuleCache) acquireEntry(
   entry *PluginEntry,
   cwd string,
   tsconfigPath string,
   useExplicitConfigDir bool,
   stat func(string) (os.FileInfo, error),
+  proofs *configProofs,
 ) (RuleResolver, uint64, error) {
   if stat == nil {
     stat = os.Stat
@@ -676,12 +727,15 @@ func (cache *residentRuleCache) acquireEntry(
     explicitDir = explicitPluginConfigDir(cwd)
   }
   key := strings.Join([]string{entryCacheKey(entry, cwd, tsconfigPath), explicitDir}, "\x00")
+  // What discovery selected before the load can come from another package of the
+  // check. The load and the search after it ask for themselves.
+  known := proofs.statOnce(stat)
   cache.mu.Lock()
   defer cache.mu.Unlock()
   if cache.resolver != nil &&
     cache.key == key &&
-    ruleConfigsUnchanged(cache.configs) &&
-    ruleConfigDiscoveryUnchangedForProject(cache.configs, cwd, tsconfigPath, useExplicitConfigDir, stat) {
+    ruleConfigsUnchanged(cache.configs, proofs) &&
+    ruleConfigDiscoveryUnchangedForProject(cache.configs, cwd, tsconfigPath, useExplicitConfigDir, known) {
     return cache.resolver, cache.generation, nil
   }
   cache.loads++
@@ -690,7 +744,7 @@ func (cache *residentRuleCache) acquireEntry(
     cwd,
     tsconfigPath,
     useExplicitConfigDir,
-    stat,
+    known,
   )
   // Noted before the load, because the load is what the recorded state has to
   // describe. Evaluating a configuration stands up a JavaScript runtime and
@@ -698,7 +752,7 @@ func (cache *residentRuleCache) acquireEntry(
   // a state read afterwards would describe that save rather than the resolver
   // built from what came before it.
   started := time.Now()
-  resolver, err := loadRulesForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat)
+  resolver, err := loadRulesForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat, proofs)
   if err != nil {
     // A failed load clears the memo rather than leaving the previous answer
     // reachable: the next request has to see the same failure, not a rule set
@@ -709,7 +763,7 @@ func (cache *residentRuleCache) acquireEntry(
     cache.generation = 0
     return nil, 0, err
   }
-  snapshot := hashRuleConfigs(resolver, started)
+  snapshot := hashRuleConfigs(resolver, proofs, started)
   if snapshot != nil && autoDiscovered {
     afterDiscovered, discoverErr := findLintConfigFileForProject(cwd, tsconfigPath, useExplicitConfigDir, stat)
     if !discoveryOK || discoverErr != nil || afterDiscovered == "" || afterDiscovered != beforeDiscovered {
@@ -838,7 +892,10 @@ func entryCacheKey(entry *PluginEntry, cwd, tsconfigPath string) string {
 // Read first and stat second, in that order. A write landing between the two
 // moves the modification time forward and is caught; stating it first would
 // leave the window the check exists to close.
-func hashRuleConfigs(resolver RuleResolver, started time.Time) *residentRuleConfigSnapshot {
+//
+// The packages of one check share proofs. The recorded digests are those of the
+// evaluation, so an edit that a shared answer misses fails the next comparison.
+func hashRuleConfigs(resolver RuleResolver, proofs *configProofs, started time.Time) *residentRuleConfigSnapshot {
   if configCacheDisabled() {
     return nil
   }
@@ -846,7 +903,7 @@ func hashRuleConfigs(resolver RuleResolver, started time.Time) *residentRuleConf
   if len(state.files) == 0 && len(state.dependencies) == 0 {
     return nil
   }
-  if !configDependencyDigestsAreCurrent(state.dependencies) {
+  if !proofs.current(state.dependencies) {
     return nil
   }
   // A tracked JSON file already has a validated raw-byte digest. It still
@@ -871,11 +928,11 @@ func hashRuleConfigs(resolver RuleResolver, started time.Time) *residentRuleConf
   }
 }
 
-func ruleConfigsUnchanged(configs *residentRuleConfigSnapshot) bool {
+func ruleConfigsUnchanged(configs *residentRuleConfigSnapshot, proofs *configProofs) bool {
   if configCacheDisabled() ||
     configs == nil ||
     (len(configs.files) == 0 && len(configs.dependencies) == 0) ||
-    !configDependencyDigestsAreCurrent(configs.dependencies) {
+    !proofs.current(configs.dependencies) {
     return false
   }
   for location, recorded := range configs.files {
@@ -899,7 +956,7 @@ func loadRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
   if err != nil {
     return nil, err
   }
-  return loadRulesForEntry(entry, cwd, tsconfigPath, true, os.Stat)
+  return loadRulesForEntry(entry, cwd, tsconfigPath, true, os.Stat, nil)
 }
 
 func loadRulesForEntry(
@@ -908,11 +965,12 @@ func loadRulesForEntry(
   tsconfigPath string,
   useExplicitConfigDir bool,
   stat func(string) (os.FileInfo, error),
+  proofs *configProofs,
 ) (RuleResolver, error) {
   if entry == nil {
     return bindProjectRuleResolver(RuleConfig{})
   }
-  resolver, err := loadConfigResolverForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat)
+  resolver, err := loadConfigResolverForEntry(entry, cwd, tsconfigPath, useExplicitConfigDir, stat, proofs)
   if err != nil {
     return nil, err
   }
@@ -1101,11 +1159,12 @@ func resolveCwd(override string) (string, error) {
 }
 
 // isJavaScriptOutput reports whether `name` has a JavaScript output
-// extension (.js, .mjs, or .cjs). Used to filter the emit callback so
-// that `RunTransform` captures only the JS output for the target file.
+// extension. A `.tsx` source under `jsx: preserve` has a `.jsx` output. Used
+// to filter the emit callback so that `RunTransform` captures only the
+// JavaScript output for the target file.
 func isJavaScriptOutput(name string) bool {
   switch strings.ToLower(filepath.Ext(name)) {
-  case ".js", ".mjs", ".cjs":
+  case ".js", ".jsx", ".mjs", ".cjs":
     return true
   default:
     return false

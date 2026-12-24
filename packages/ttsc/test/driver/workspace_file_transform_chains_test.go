@@ -33,11 +33,12 @@ const workspaceTransformProjectsEnv = "TTSC_LINKED_TRANSFORM_PROJECTS"
 // @evidence contracts/testing.md#distinguishing-cases One registration serves different configured positions across projects. The entry keeps the host prefix. Replacing a tree preserves its original source's chain. A duplicate source within one scope is accepted. An absent registration fails before load. Overlapping scopes and unclassified dependencies fail before any write, then explicitly unowned sources take the default chain. Divergent sibling module/target/references and unimported sibling roots still run the sibling's own transform chain under the invoking project's compiler options. A sibling whole-Program hook falls back to the default chain, and a default or unrestricted Program hook keeps the whole Program on the project path.
 // @evidence contracts/testing.md#execution-ownership The driver native runner loads and emits a temporary project with test-scoped manifests and closes its one Program.
 func TestWorkspaceFileTransformChains(t *testing.T) {
+  runAlone(t)
   resetLinkedPluginRegistry()
   defer resetLinkedPluginRegistry()
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
-    "compilerOptions":{"module":"commonjs","target":"es2022","outDir":"dist","sourceMap":true,"declaration":true,"types":[]},
+    "compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"commonjs","target":"es2022","outDir":"dist","sourceMap":true,"declaration":true,"types":[]},
     "files":["app/index.ts"]
   }`)
   writeProjectFile(t, root, "app/index.ts", `export { value as alpha } from "../alpha/index";
@@ -210,7 +211,7 @@ export const value = 0;`)
   writeProjectFile(t, root, "alpha/unused.ts", "export const unused = 1;\n")
   writeProjectFile(t, root, "alpha/tsconfig.json", `{"extends":"../tsconfig.json","files":["index.ts","ambient.d.ts","unused.ts"]}`)
   assertAlpha("0")
-  writeProjectFile(t, root, "alpha/tsconfig.json", `{"compilerOptions":{"module":"esnext","target":"es2017","strict":true,"types":[]},"files":["index.ts","unused.ts"]}`)
+  writeProjectFile(t, root, "alpha/tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"module":"esnext","target":"es2017","strict":true,"types":[]},"files":["index.ts","unused.ts"]}`)
   assertAlpha("0")
 
   // A sibling with divergent module/target/unimported files still runs its own

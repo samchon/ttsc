@@ -132,6 +132,7 @@ export function compilerGraphInputProofFailures(
           projection.realpath,
           proof.realpath,
           state.identityContext,
+          filesystem,
         )
       ) {
         recordGenerationProofFailure(failures, {
@@ -191,6 +192,7 @@ export function compilerGraphInputProofFailures(
         proof.realpath,
         hostInputRealpath(proof.path, filesystem),
         state.identityContext,
+        filesystem,
       )
     ) {
       recordGenerationProofFailure(failures, {

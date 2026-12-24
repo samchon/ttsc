@@ -5,8 +5,8 @@ import type { CompilerTarget } from "../../../plugin/internal/source/CompilerTar
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
-import { listCompilerEntries } from "../input/listCompilerEntries";
 import { packageManifestProjection } from "../input/packageManifestProjection";
+import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
 import { readJsoncFile } from "../project/readJsoncFile";
 import { readProjectConfig } from "../project/readProjectConfig";
 import { CompilerRootNames } from "./CompilerRootNames";
@@ -58,6 +58,11 @@ import type { RuntimeInputContents } from "./RuntimeInputContents";
  *   explicit `files` entry, and `include` directory listing is recorded, and
  *   absent targets record their missing predicate; an incomplete referenced
  *   chain returns undefined so caching stays conservative.
+ *
+ * Paths are witnessed after the compile too, so a link that moved, or a folder
+ * renamed into place, after the clock reference leaves nothing recorded: the
+ * compile may have read other files there (samchon/ttsc#2807,
+ * samchon/ttsc#2818).
  *
  * @evidence contracts/common.md#principled-implementation The population is the compiler's own reported membership and resolution answers, plus listings that over-approximate its unreported directory reads; an over-approximated answer can only cost reuse, never admit a changed input.
  * @evidence contracts/common.md#clear-and-simple-design One function turns one query's output into the observation shape the native producer reports, so both lanes are replayed by the same proof.
@@ -198,13 +203,25 @@ export namespace CompilerTraceObservations {
         listed.push(path.resolve(line));
     }
     if (listed.length === 0) return undefined;
+    // Several readings of one chain follow, so each config is parsed once
+    // (samchon/ttsc#2456).
+    const configs = new Map<string, Readonly<Record<string, unknown>>>();
+    const configOf = (file: string): Readonly<Record<string, unknown>> => {
+      let config = configs.get(file);
+      if (config === undefined)
+        configs.set(file, (config = readJsoncFile(file)));
+      return config;
+    };
     const project = compilerIncludeDirectories(
       props.configPaths,
       props.compilerArgs,
+      configOf,
     );
     if (project === undefined) return undefined;
     const referenced = collectProjectReferences(
       props.configPaths[props.configPaths.length - 1]!,
+      configs,
+      configOf,
     );
     if (referenced === undefined) return undefined;
     for (const missingDir of referenced.missingDirectories)
@@ -281,7 +298,9 @@ export namespace CompilerTraceObservations {
     // files this program resolves are already recorded, and its derived source
     // root is recorded when the config does not fix it (samchon/ttsc#2154).
     const extensions = CompilerRootNames.extensions(
-      props.configPaths[props.configPaths.length - 1] ?? "",
+      props.configPaths,
+      props.compilerArgs,
+      configOf,
     );
     for (const { base, recursive } of project.includes)
       list(
@@ -292,10 +311,12 @@ export namespace CompilerTraceObservations {
         extensions,
       );
     for (const configPaths of referenced.configChains) {
-      const root = CompilerRootNames.sourceRoot(configPaths);
+      const root = CompilerRootNames.sourceRoot(configPaths, configOf);
       if (root !== undefined)
         at(configPaths[configPaths.length - 1]!).sourceRoot = root;
     }
+    // After every read, so no path moved between two of them either.
+    props.contents.settlePaths();
     return observations;
   }
 
@@ -451,10 +472,12 @@ export namespace CompilerTraceObservations {
     contents: RuntimeInputContents.Session,
     extensions: readonly string[] | undefined,
   ): void {
-    const pending = [root];
-    while (pending.length !== 0) {
-      const directory = pending.pop()!;
-      const entries = listCompilerEntries(directory);
+    for (const {
+      directory,
+      entries,
+      physical,
+      returns,
+    } of walkCompilerDirectories(root, descends)) {
       contents.settleDirectory(directory);
       if (entries === undefined) {
         at(directory).directoryExists = false;
@@ -466,9 +489,8 @@ export namespace CompilerTraceObservations {
         files: CompilerRootNames.select(entries.files, extensions),
       };
       if (extensions !== undefined) observation.rootExtensions = extensions;
-      if (descends === undefined) continue;
-      for (const name of entries.directories)
-        if (descends(directory, name)) pending.push(path.join(directory, name));
+      // Nothing below a returning link is listed, so the link itself must stay.
+      if (returns) observation.realpath = { ok: true, path: physical! };
     }
   }
 
@@ -477,9 +499,14 @@ export namespace CompilerTraceObservations {
    * plain `tsgo` builds witness every referenced config chain, explicit `files`
    * entry, include directory listing, and missing reference target. Returns
    * `undefined` when any referenced config chain is incomplete or unreadable,
-   * keeping caching conservative.
+   * keeping caching conservative. The configs it parses are added to `configs`,
+   * which `configOf` answers from.
    */
-  function collectProjectReferences(entryConfig: string):
+  function collectProjectReferences(
+    entryConfig: string,
+    configs: Map<string, Readonly<Record<string, unknown>>>,
+    configOf: (file: string) => Readonly<Record<string, unknown>>,
+  ):
     | {
         readFiles: string[];
         missingFiles: string[];
@@ -499,11 +526,7 @@ export namespace CompilerTraceObservations {
       const current = queue.pop()!;
       let declared: { references?: unknown };
       try {
-        const parsed = readJsoncFile(current);
-        declared =
-          typeof parsed === "object" && parsed !== null
-            ? (parsed as { references?: unknown })
-            : {};
+        declared = configOf(current);
       } catch {
         return undefined;
       }
@@ -554,6 +577,8 @@ export namespace CompilerTraceObservations {
         }
         if (refProject.configInputsComplete !== true) return undefined;
         visited.add(path.resolve(refProject.path));
+        for (const [file, config] of refProject.configFiles ?? [])
+          configs.set(file, config);
 
         for (const file of refProject.configPaths)
           readFiles.add(path.resolve(file));

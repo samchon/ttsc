@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { E2ETrace } from "./E2ETrace";
+import { HeldTerminationSignals } from "./HeldTerminationSignals";
 import { OwnedSynchronousProcess } from "./OwnedSynchronousProcess";
 
 /**
@@ -63,6 +64,9 @@ export namespace SourceNativeRetirement {
     > & {
       /** Read one guard's UTF-8 JSON at its actual observation boundary. */
       readFileSync?: (file: fs.PathLike, encoding: "utf8") => string;
+
+      /** Let the owner of a guard proceed between two readings of it. */
+      pause?: () => void;
     };
   }
 
@@ -759,11 +763,8 @@ export namespace SourceNativeRetirement {
       if (!stats.isDirectory() || stats.isSymbolicLink()) continue;
       assertReleasable(directory);
       for (const entry of fs.readdirSync(directory, { withFileTypes: true }))
-        if (
-          entry.isDirectory() &&
-          !entry.isSymbolicLink() &&
-          entry.name !== GUARD_DIRECTORY
-        )
+        // A link is no directory here, whatever it points at.
+        if (entry.isDirectory() && entry.name !== GUARD_DIRECTORY)
           pending.push(path.join(directory, entry.name));
     }
   }
@@ -1071,27 +1072,27 @@ class GuardPublicationError extends AggregateError {
  * cooperative JSON protocol. A single directory map serves admission,
  * collectors and clean. Unexpected entries or parse failures do not become
  * empty ownership. A listed guard removed before its read is absent: its owner
- * can finish certified settlement concurrently with observation. Other read
- * failures remain invalid protection. Native prose identifies parsing and
- * missing-directory behavior. Native directory validation rejects aliased
- * metadata roots; entry types and actual JSON bytes are observed. Reading costs
- * guard count and total metadata bytes, including validation hashing. Mutable
- * guards are reread for each ownership decision. Only transient entry/JSON/path
- * data are retained; this reader grants no recovery capability.
+ * can finish certified settlement concurrently with observation
+ * ({@link readGuard}). Other read failures remain invalid protection. Native
+ * prose identifies parsing and missing-directory behavior. Native directory
+ * validation rejects aliased metadata roots; entry types and actual JSON bytes
+ * are observed. Reading costs guard count and total metadata bytes, including
+ * validation hashing. Mutable guards are reread for each ownership decision.
+ * Only transient entry/JSON/path data are retained; this reader grants no
+ * recovery capability.
  */
 function readGuards(
   root: string,
 ): Array<{ file: string; record?: GuardRecord }> {
   const directory = guardDirectory(root, false);
   if (directory === undefined) return [];
-  const read = current?.guardFileOperations?.readFileSync ?? fs.readFileSync;
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const file = path.join(directory, entry.name);
     if (!entry.isFile() || entry.isSymbolicLink()) return { file };
     try {
-      const record = JSON.parse(
-        read(file, "utf8"),
-      ) as Partial<GuardRecord> | null;
+      const text = readGuard(file);
+      if (text === undefined) return [];
+      const record = JSON.parse(text) as Partial<GuardRecord> | null;
       if (
         record === null ||
         record.version !== 1 ||
@@ -1112,12 +1113,84 @@ function readGuards(
       )
         return { file };
       return { file, record: record as GuardRecord };
-    } catch (error) {
-      if (missing(error)) return [];
+    } catch {
       return { file };
     }
   });
 }
+
+/**
+ * The text of one listed guard, or `undefined` when its owner removed it.
+ *
+ * Its owner may be creating or removing it right now. A guard is created empty
+ * and then written, and Windows refuses to open a file that is being removed
+ * before it reports it as missing. Neither tells what the guard says, so an
+ * empty or refused reading is repeated until the owner had time to finish. A
+ * guard that stays so belongs to a writer that ended or is really unreadable:
+ * its refusal is thrown and its empty text returned, and both protect.
+ *
+ * Such a guard stays for good, so nobody waits for it twice: this process
+ * remembers the guards it has waited for, and an empty one written more than a
+ * minute ago gets no wait at all.
+ */
+function readGuard(file: string): string | undefined {
+  const operations = current?.guardFileOperations;
+  const read = operations?.readFileSync ?? fs.readFileSync;
+  const pause = operations?.pause ?? pauseReading;
+  const readings = waited.has(file) ? 1 : GUARD_READINGS;
+  for (let attempt = 1; ; ++attempt) {
+    try {
+      const text = read(file, "utf8");
+      if (text.length !== 0) return text;
+      if (attempt === readings || abandoned(file)) {
+        waited.add(file);
+        return text;
+      }
+    } catch (error) {
+      if (missing(error)) return undefined;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
+        throw error;
+      if (attempt === readings) {
+        waited.add(file);
+        throw error;
+      }
+    }
+    pause();
+  }
+}
+
+/**
+ * Whether the writer of an empty guard had far more time than it needs. The
+ * minute leaves room for the clock of a remote file system.
+ */
+function abandoned(file: string): boolean {
+  try {
+    return Date.now() - fs.lstatSync(file).mtimeMs > 60_000;
+  } catch {
+    // Removed since the reading, which the next one reports.
+    return false;
+  }
+}
+
+/**
+ * Guards that did not change while this process waited for them. A name belongs
+ * to one admission and never comes back.
+ */
+const waited = new Set<string>();
+
+/** Sleep without the listeners a blocked thread could not serve. */
+function pauseReading(): void {
+  HeldTerminationSignals.wait(
+    new Int32Array(new SharedArrayBuffer(4)),
+    0,
+    0,
+    10,
+  );
+}
+
+/** Readings of a guard in transition: two seconds for its owner to finish. */
+const GUARD_READINGS = 200;
 
 /**
  * Describe unknown retirement with its boundary and exact retained input paths.

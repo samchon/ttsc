@@ -77,7 +77,14 @@ export function createTurbopackWatchState(
   }): { bridge: HostWatchBridge | undefined; startedAt: number | undefined };
 } {
   const openBridge =
-    operations.openBridge ?? ((root: string) => openHostWatchBridge(root));
+    operations.openBridge ??
+    // Turbopack reports no end of a build, and spreads one project's modules
+    // over its loader workers.
+    ((root: string) =>
+      openHostWatchBridge(root, {}, undefined, undefined, {
+        modules: true,
+        pooled: true,
+      }));
   const refreshRecords =
     operations.refreshRecords ??
     ((

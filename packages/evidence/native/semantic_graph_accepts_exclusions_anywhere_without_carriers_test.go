@@ -16,7 +16,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification graphRule.Check accepts a deferOperation exclusion when no carrier restriction is declared, and removing it exposes deferred.
  * @evidence contracts/testing.md#independent-expectations Implemented/deferred literal headings and their explicit citation/exclusion establish the contract; the removal control independently expects Missing acknowledgement for deferred.
  * @evidence contracts/testing.md#distinguishing-cases The original unrestricted exclusion must be silent while the same population without that tag must fail; declared-carrier variants are separate tests.
- * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphAcceptsExclusionsAnywhereWithoutCarriers owns these assertions. runIndexRule materializes temporary Markdown/TypeScript fixtures and calls graphRule.Check directly for both preserved and removal-control populations.
+ * @evidence contracts/testing.md#execution-ownership TestEvidenceSemanticGraphAcceptsExclusionsAnywhereWithoutCarriers owns these assertions. runIndexRule holds the Markdown/TypeScript fixtures in memory and calls graphRule.Check directly for both preserved and removal-control populations.
  */
 func TestEvidenceSemanticGraphAcceptsExclusionsAnywhereWithoutCarriers(t *testing.T) {
   files := map[string]string{

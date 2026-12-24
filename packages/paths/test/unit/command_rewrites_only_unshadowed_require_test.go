@@ -25,7 +25,7 @@ import (
 func TestCommandRewritesOnlyUnshadowedRequire(t *testing.T) {
   root := shared.SeedProject(t, map[string]string{
     "package.json":        `{"type":"module"}` + "\n",
-    "tsconfig.json":       `{"compilerOptions":{"target":"ES2022","module":"nodenext","moduleResolution":"nodenext","strict":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"include":["src"]}`,
+    "tsconfig.json":       `{"compilerOptions":{"target":"ES2022","lib":["ES5"],"skipLibCheck":true,"module":"nodenext","moduleResolution":"nodenext","strict":true,"paths":{"@lib/*":["./src/lib/*"]},"outDir":"dist","rootDir":"src"},"include":["src"]}`,
     "src/lib/message.cts": `export const message = "ok";` + "\n",
     "src/loader.ts": `declare function require(id: string): { message: string };
 export const loaded = require("@lib/message").message;

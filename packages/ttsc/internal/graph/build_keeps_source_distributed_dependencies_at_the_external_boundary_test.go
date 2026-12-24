@@ -25,7 +25,7 @@ func TestBuildKeepsSourceDistributedDependenciesAtTheExternalBoundary(t *testing
   t.Setenv(driver.LinkedPluginsEnv, "")
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
-  "compilerOptions": { "target": "ES2022", "module": "commonjs", "strict": true },
+  "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "target": "ES2022", "module": "commonjs", "strict": true },
   "files": ["src/main.ts"]
 }
 `)

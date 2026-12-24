@@ -7,6 +7,8 @@ import (
   "path/filepath"
   "strings"
   "sync"
+
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
 // ProjectInputTrace is a ProjectInputReader that remembers what it answered, so
@@ -132,7 +134,7 @@ func (t *ProjectInputTrace) Stands(inner ProjectInputReader) bool {
 // @evidence contracts/common.md#clear-and-simple-design One set lookup answers for the file and for its directory.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The method answers for files alone; a moved directory or link needs Stands.
 // @evidence contracts/common.md#meaningful-documentation The comment names the two ways a file can matter.
-// @evidence contracts/portability.md#os-neutral-implementation Names are absolute native paths; physical spellings come from filepath.EvalSymlinks.
+// @evidence contracts/portability.md#os-neutral-implementation Names are absolute native paths; physical spellings follow Windows junctions as well as symbolic links.
 // @evidence contracts/performance.md#efficient-algorithms The first call resolves each recorded name once; every call takes four lookups.
 // @evidence contracts/performance.md#reuse-equivalent-work The name set is kept until another read is recorded.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The set holds at most two names per record.
@@ -144,15 +146,15 @@ func (t *ProjectInputTrace) Touches(path string) bool {
     for _, read := range t.order {
       name := absoluteInput(read.name)
       t.touched[name] = struct{}{}
-      if physical, err := filepath.EvalSymlinks(name); err == nil {
-        t.touched[physical] = struct{}{}
+      if physical := configevaluations.PhysicalPath(name); physical != nil {
+        t.touched[*physical] = struct{}{}
       }
     }
   }
   path = absoluteInput(path)
   spellings := []string{path, filepath.Dir(path)}
-  if directory, err := filepath.EvalSymlinks(spellings[1]); err == nil && directory != spellings[1] {
-    spellings = append(spellings, filepath.Join(directory, filepath.Base(path)), directory)
+  if directory := configevaluations.PhysicalPath(spellings[1]); directory != nil && *directory != spellings[1] {
+    spellings = append(spellings, filepath.Join(*directory, filepath.Base(path)), *directory)
   }
   for _, spelling := range spellings {
     if _, ok := t.touched[spelling]; ok {

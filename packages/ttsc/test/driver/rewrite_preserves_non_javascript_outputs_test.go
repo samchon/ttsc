@@ -33,7 +33,7 @@ func TestDriverRewritePreservesNonJavaScriptOutputs(t *testing.T) {
   for _, extension := range []string{".js.map", ".d.ts", ".tsbuildinfo", ".json", ".txt"} {
     t.Run(extension, func(t *testing.T) {
       cursors := map[string]int{}
-      got, err := driverApplyRewrites("/rewrite"+extension, payload, rewrites, cursors)
+      got, err := driverApplyRewrites("/rewrite"+extension, payload, "/rewrite.ts", rewrites, cursors)
       if err != nil || got != payload || len(cursors) != 0 {
         t.Fatalf("metadata changed: got=%q cursors=%#v err=%v", got, cursors, err)
       }
@@ -41,7 +41,7 @@ func TestDriverRewritePreservesNonJavaScriptOutputs(t *testing.T) {
   }
   for _, extension := range []string{".js", ".jsx", ".mjs", ".cjs"} {
     t.Run(extension, func(t *testing.T) {
-      got, err := driverApplyRewrites("/rewrite"+extension, "const value = plugin.make();", rewrites, map[string]int{})
+      got, err := driverApplyRewrites("/rewrite"+extension, "const value = plugin.make();", "/rewrite.ts", rewrites, map[string]int{})
       if err != nil || got != driver.RewriteSentinel+"\nconst value = 42;" {
         t.Fatalf("JavaScript rewrite = %q err=%v", got, err)
       }

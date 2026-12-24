@@ -488,6 +488,12 @@ type ProjectContext struct {
   // reports false for a name that is no source.
   PhysicalSource func(fileName string) (string, bool)
 
+  // ResolvedModule returns the source file that the Program resolved a module
+  // name of a source to, such as the target of a tsconfig paths alias. Both files
+  // go by their names in the Program. It is nil when the host has no Program, and
+  // reports false for an unresolved name and for an installed package.
+  ResolvedModule func(importer string, specifier string) (string, bool)
+
   reporter    ProjectReporter
   stateSetter projectStateSetter
 }
@@ -536,9 +542,12 @@ type ProjectSourceChanges struct {
 // the previous Check again.
 //
 // Implementing it promises that Check depends on nothing but its severity, its
-// options, its project's identity without LifecycleID, the reads it made through
-// ProjectContext.Inputs and the sources ReuseProjectState answers for. The host
-// confirms all but the last. A rule that uses the checker cannot promise this.
+// options, its project's identity without LifecycleID, the compiler options of
+// the Program, the reads it made through ProjectContext.Inputs and the sources
+// ReuseProjectState answers for, which include a module that enters. The host
+// confirms all but the last. A rule that uses the checker cannot promise this,
+// so the host asks only a rule whose NeedsTypeChecker returns false and whose
+// UsesProjectInputReader returns true.
 //
 // @evidence contracts/common.md#principled-implementation The host compares what it can observe, and the rule answers for the sources it selected, which only it knows.
 // @evidence contracts/common.md#clear-and-simple-design One optional method extends ProjectRule; other rules keep running in every cycle.

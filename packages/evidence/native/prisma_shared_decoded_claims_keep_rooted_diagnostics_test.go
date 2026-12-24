@@ -13,7 +13,7 @@ import (
  * @evidence contracts/testing.md#behavioral-verification Preserves two original rooted-hard-link scenarios through actual walk/dedup/decoded materialization and graph evaluation. The uncited sale owes exactly Installed and Source acknowledgements in two claims. An absent-target citation must report mirror/main.prisma:1 and never store/main.prisma, even when both rooted claims read it.
  * @evidence contracts/testing.md#independent-expectations Two authored claims select two independently authored document headings, so each owes its own acknowledgement. The independent missing target and sorted mirror representative require the literal canonical diagnostic location. No prior graph output supplies expected messages; the decoded sale/id DTO does not prove parser admission.
  * @evidence contracts/testing.md#distinguishing-cases Uncited shared host with distinct obligations contrasts with one unresolved citation shared by two claims. Each case preserves its original schema, document and rooted configuration. Two claim states with one host/reference unit each are required before diagnostic comparison, rejecting population loss. Intra-claim duplicate/carrier semantics belong to the separate shared-acknowledgement entry.
- * @evidence contracts/testing.md#execution-ownership TestPrismaSharedDecodedClaimsKeepRootedDiagnostics registers two synchronous named native cases. Owned t.TempDir hard-link files, the real file walk, native locator/comment materializer and graph evaluator run without Node/parser bridge/consumer/build/product host. Only actual os.Link capability failure preserves the original conditional skip; original bridge tests remain until actual survivor execution.
+ * @evidence contracts/testing.md#execution-ownership TestPrismaSharedDecodedClaimsKeepRootedDiagnostics registers two synchronous named native cases. Owned t.TempDir hard-link files, the real file walk, native locator/comment materializer and graph evaluator run without Node/parser bridge/consumer/build/product host. A refused os.Link fails the case.
  */
 func TestPrismaSharedDecodedClaimsKeepRootedDiagnostics(t *testing.T) {
   for _, scenario := range []struct {
@@ -47,7 +47,7 @@ func TestPrismaSharedDecodedClaimsKeepRootedDiagnostics(t *testing.T) {
         t.Fatal(err)
       }
       if err := os.Link(filepath.Join(root, "store", "main.prisma"), filepath.Join(root, "mirror", "main.prisma")); err != nil {
-        t.Skipf("this filesystem does not support hard links: %v", err)
+        t.Fatal(err)
       }
       config := decodeInventoryConfig(t, root, scenario.config)
       addresses, problems := configuredPrismaAddresses(config)

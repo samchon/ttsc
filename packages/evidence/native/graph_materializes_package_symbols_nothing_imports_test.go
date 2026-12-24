@@ -18,7 +18,7 @@ import "testing"
  * @evidence contracts/testing.md#behavioral-verification runIndexRule runs the graph rule with a function claim over src/views/** and a TypeScript package reference `@org/api` whose installed declaration file declares `get` and `erase` while no source imports either; the diagnostics must contain `Missing acknowledgement for 'get'` and `Missing acknowledgement for 'erase'`.
  * @evidence contracts/testing.md#independent-expectations The expectations are authored from the contract that a package population is read from disk, not from the Program: an operation the frontend never imported is exactly the one an obligation must name, so both declared functions are owed.
  * @evidence contracts/testing.md#distinguishing-cases Two declared operations with no import of either; a population limited to imported symbols would report neither. Only containment of the two messages is asserted.
- * @evidence contracts/testing.md#execution-ownership TestGraphMaterializesPackageSymbolsNothingImports is a Go unit entry in the native test process; runIndexRule writes the fixtures (including a node_modules package) to a temp directory and calls the graph rule directly, with no consumer install or product host.
+ * @evidence contracts/testing.md#execution-ownership TestGraphMaterializesPackageSymbolsNothingImports is a Go unit entry in the native test process; runIndexRule holds the fixtures (including a node_modules package) in memory and calls the graph rule directly, with no consumer install or product host.
  */
 func TestGraphMaterializesPackageSymbolsNothingImports(t *testing.T) {
   messages := runIndexRule(t, map[string]string{

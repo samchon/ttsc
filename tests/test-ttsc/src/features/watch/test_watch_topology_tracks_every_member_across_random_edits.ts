@@ -8,9 +8,9 @@ import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/l
 import {
   deliverWatchEvent,
   recordWatchers,
-  settleWatchEvents,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
  * Verifies a watch hears every edit of every Program member, reports no read,
@@ -27,7 +27,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * The Program is what `main.ts` reaches through imports, so untracked sources
  * lie beside it; an import added to a member is followed by a build that
  * reports or throws, as `runWatch` follows it. Events are those each backend
- * delivers: Windows watches recursively, Linux and macOS per directory.
+ * delivers: Windows watches recursively, Linux and macOS per directory. The
+ * seeds take turns over the three, on every system.
  *
  * 1. Watch a project whose listing is the sources `main.ts` reaches, with
  *    untracked sources and a `package.json` written past the file-time slack.
@@ -45,31 +46,49 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership This source unit owns its temporary projects and recorded watchers; the compiler-input operation is supplied, so no compiler or OS subscription starts.
  */
 export async function test_watch_topology_tracks_every_member_across_random_edits(): Promise<void> {
-  for (const seed of [1, 2]) await run(seed);
+  const platforms = ["win32", "linux", "darwin"] as const;
+  const roots = Array.from({ length: 12 }, (_, index) => prepare(index + 1));
+  // Every package.json predates its first listing by more than the slack
+  // (#2018). The trees age together, so this waits about once.
+  for (const root of roots) await waitPastFileTimeSlack(root);
+  for (const [index, root] of roots.entries()) {
+    const seed = index + 1;
+    await run(root, seed, platforms[seed % platforms.length]!);
+  }
 }
 
-async function run(seed: number): Promise<void> {
+/** Write one seed's project and return its folder. */
+function prepare(seed: number): string {
   const root = TestProject.physicalPath(
     TestProject.tmpdir(`ttsc-watch-random-members-${seed}-`),
   );
   const source = path.join(root, "src");
-  const main = path.join(source, "main.ts");
-  const manifest = path.join(root, "package.json");
   fs.mkdirSync(source, { recursive: true });
-  fs.writeFileSync(main, "export const main = 0;\n");
+  fs.writeFileSync(path.join(source, "main.ts"), "export const main = 0;\n");
   for (let index = 0; index < 4; ++index)
     fs.writeFileSync(
       path.join(source, `spare${index}.ts`),
       `export const spare${index} = ${index};\n`,
     );
-  fs.writeFileSync(manifest, JSON.stringify({ name: "fixture" }));
+  fs.writeFileSync(
+    path.join(root, "package.json"),
+    JSON.stringify({ name: "fixture" }),
+  );
   fs.writeFileSync(
     path.join(root, "tsconfig.json"),
     JSON.stringify({ files: ["src/main.ts"] }),
   );
-  // package.json predates the first listing by more than the slack (#2018).
-  await new Promise<void>((resolve) => setTimeout(resolve, 2_500));
+  return root;
+}
 
+async function run(
+  root: string,
+  seed: number,
+  platform: "darwin" | "linux" | "win32",
+): Promise<void> {
+  const source = path.join(root, "src");
+  const main = path.join(source, "main.ts");
+  const manifest = path.join(root, "package.json");
   const sources = (): string[] => {
     const found: string[] = [];
     const walk = (directory: string): void => {
@@ -119,19 +138,23 @@ async function run(seed: number): Promise<void> {
       ++listings;
       return members();
     },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    { platform, streams: () => true },
   );
   const settled = async () => {
-    await new Promise<void>((resolve) => setImmediate(resolve));
-    await settleWatchEvents();
+    await topology.whenIdle();
   };
-  const narrowed = process.platform === "win32" || process.platform === "linux";
+  const narrowed = platform !== "darwin";
   let state = seed * 2654435761;
   const next = (bound: number): number => {
     state = (Math.imul(state, 1103515245) + 12345) >>> 0;
     return state % bound;
   };
   const history: string[] = [];
-  const context = () => `seed ${seed} after ${history.join(" ")}`;
+  const context = () => `${platform} seed ${seed} after ${history.join(" ")}`;
   // A change naming the file, or a compiler invalidation naming none, which
   // rebuilds everything, hears an edit.
   const reported = (file: string): boolean =>
@@ -269,7 +292,7 @@ async function run(seed: number): Promise<void> {
           // A per-directory backend hears only the new directory; the
           // recursive Windows backend hears its entry too.
           deliverWatchEvent(recorder.watchers, directory, "rename");
-          if (process.platform === "win32")
+          if (platform === "win32")
             deliverWatchEvent(recorder.watchers, file, "rename");
         });
         history.push(`nest:${path.relative(source, file)}`);

@@ -47,8 +47,8 @@ The retired `case_evidence_consumer_batch_accepts_complete_graphs` previously ra
 | `swagger-outside` | Ancestor schema normalizes and its operation is covered. `TestOutOfProjectSwaggerDocumentsAreAcceptedAndWatched` and `evidence.consumer`. |
 | `central-exclusion-carriers` | Independent claim/reference exclusions cover their own obligations. `TestGraphKeepsExclusionCarriersClaimLocal` and `TestGraphAcceptsFileLevelPrismaExclusionCarrier`. |
 | `invalid-central-exclusion-carriers` | Wrong TS declaration/carrier, Prisma ownership and discarded comment each report their actual cause. `TestGraphRejectsPrivateTypeScriptExclusionCarriers` and `TestGraphRejectsInvalidFileLevelPrismaCarrierTags`. |
-| `overlapping-prisma-claims` | `TestGraphAttributesOverlappingPrismaTargetsByHost` uses the actual Prisma bridge. Withdrawing only the property citation leaves the column owed. |
-| `swagger-file` | `TestSwaggerGraphPreservesYAMLAndRefusedDocumentOutcomes` normalizes Swagger 2 YAML through the built bridge and passes its canonical POST citation. |
+| `overlapping-prisma-claims` | `TestGraphAttributesOverlappingPrismaTargetsByHost` evaluates both claims over one authored decoded schema. Withdrawing only the property citation leaves the column owed. |
+| `swagger-file` | `test_swagger_operation_digests_cover_effective_contracts` normalizes Swagger 2 documents and `test_swagger_source_loader_preserves_raw_reference_provenance` reads YAML ones. `TestEvidenceBridge` owns the request and answer between the graph and the normalizer. `TestSwaggerOperationsParticipateInCoverage` accepts the canonical POST citation. |
 | `typed-config` | Public graph and base reference typing retains strict/cardinality and separate checklist. `test_evidence_config_preserves_public_rule_types` plus strict and checklist native owners above. |
 | `selected-hosts-active` | `TestGraphActivatesEachSelectedHostKind` requires two Markdown obligations and one Prisma obligation from three independently selected hosts. |
 | `prisma-graph` | Schema model, fields and relations are acknowledged in both directions. `TestPrismaMaterializesModelColumnAndRelationUnits`; retain native Prisma transport in the backend. |
@@ -60,7 +60,7 @@ The retired `case_evidence_consumer_batch_accepts_complete_graphs` previously ra
 | `swagger-directory` | `TestSwaggerConfigurationRejectsClaimAndLocatorViolations` requires the directory shape diagnostic. The TypeScript loader unit covers source rejection independently. |
 | `prisma-line-comment` | A discarded comment fails and names the rejected form. `TestPrismaReportsDiscardedCommentAndFileLevelEvidence`. |
 | `prisma-dangling` | `TestGraphDistinguishesUncitedPrismaMembersAndDanglingTargets` separately requires unresolved `prisma:Discount`. |
-| `swagger-invalid` | `TestSwaggerGraphPreservesYAMLAndRefusedDocumentOutcomes` requires the exact source and normalization category without an empty or missing-coverage finding. |
+| `swagger-invalid` | `TestSwaggerFailuresKeepTheLevelOfTheirSource` requires exactly one normalization diagnostic for each refused source, naming that source. `TestReferenceLoaderFailureSuppressesOnlyItsOwnDerivedFindings` requires that a failed reference adds no empty-source or missing-coverage finding. |
 | `readme-cite` | `evidence.consumer` requires the original citation-only namespace import under `noUnusedLocals`. `TestGraphResolvesInlineLinkThroughNamespaceImport` checks resolver semantics. |
 | `readme-configure` | `evidence.consumer` runs the exact opening README config with the four rules enabled. |
 | `readme-markdown-citation` | `TestGraphResolvesMarkdownCitationsFromTheProjectRoot` verifies the nested README reference and the obligation after removing its citation. |
@@ -117,7 +117,7 @@ The retired `case_evidence_positive_watch_consumers_share_one_watcher` previousl
 
 `test_plugin_corpus_watch_rebuilds_for_declared_markdown_and_swagger_inputs` in the fallback native-plugin tree keeps launch transport and change registration for the declared inputs. The generic watch/native workers own any removal. `evidence.consumer` measures the real plugin's independent notice rather than replacing a generic plugin witness.
 
-The scene exports `case_evidence_bridge_preserves_observed_json_transport`, `case_evidence_cold_prisma_population_controls_native_failure`, `case_evidence_scaffold_hosts_activate_their_own_reference_failures` and `case_evidence_transport_profiles_share_explicit_preparation` have no executable caller in the baseline runner. Record this as a reachability gap instead of treating these exports as baseline coverage. The package tests and generated consumer retain only the assertions cited above.
+The scene exports `case_evidence_bridge_preserves_observed_json_transport`, `case_evidence_cold_prisma_population_controls_native_failure`, `case_evidence_scaffold_hosts_activate_their_own_reference_failures` and `case_evidence_transport_profiles_share_explicit_preparation` had no caller in any runner and are removed with their helpers and fixture. `TestPrismaDecodedActivationPreservesReferenceFailures` and the benchmark-scaffold unit own the activation of each host, and `evidence.consumer` runs the real loaders and their transport.
 
 ## Rehearsal evidence
 

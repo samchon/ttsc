@@ -15,49 +15,42 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * parent; it must create the directory again instead of leaving its generation
  * held.
  *
- * 1. Acquire a generation.
- * 2. Remove `retired` right after retirement creates it, once.
- * 3. Require the retirement to succeed and leave `current` free; a stale
- *    retirement of a generation that no longer holds still fails.
+ * 1. Acquire a generation and remove `retired`, as a collector would.
+ * 2. Remove `retired` after every creation: the retirement gives up after three
+ *    and leaves the generation held.
+ * 3. Remove it after the first creation alone: the second one lets the retirement
+ *    succeed and leaves `current` free. A later retirement of that generation
+ *    fails.
  *
  * @evidence contracts/testing.md#behavioral-verification The real retirement runs against a real lock; the interference is the same rmdir the collector performs, at the one point it can hurt.
- * @evidence contracts/testing.md#independent-expectations A released generation leaves no `current`, and a generation that does not hold cannot retire, independently of the retry.
- * @evidence contracts/testing.md#distinguishing-cases One collected directory against a holding generation, and a later retirement of a generation that no longer holds, separate the retry from authority.
- * @evidence contracts/testing.md#execution-ownership A unit test wraps fs.mkdirSync for the duration of one call and restores it in finally.
+ * @evidence contracts/testing.md#independent-expectations A released generation leaves no `current`, and a generation that does not hold cannot retire, independently of the retry. The documented bound gives the three creations.
+ * @evidence contracts/testing.md#distinguishing-cases A directory collected every time, one collected once and a generation that no longer holds separate the bound, the retry and the authority.
+ * @evidence contracts/testing.md#execution-ownership A unit test in its own temporary folder; it supplies the directory operation of its own calls and replaces no global.
  */
 export const test_dependency_lock_retire_survives_a_collected_retired_directory =
   (): void => {
     const lock = path.join(TestProject.tmpdir("ttsc-lock-retire-"), "x.lock");
     const lease = acquireDependencyBuildLock(lock);
     assert.ok(lease);
-    const retired = path.join(lock, "retired");
-    const original = fs.mkdirSync;
-    let collected = 0;
-    (fs as { mkdirSync: typeof fs.mkdirSync }).mkdirSync = ((
-      target: fs.PathLike,
-      options?: fs.MakeDirectoryOptions,
-    ) => {
-      const created = original(target, options);
-      if (String(target) === retired && collected === 0) {
-        collected++;
-        fs.rmdirSync(retired);
-      }
-      return created;
-    }) as typeof fs.mkdirSync;
-    let retiredOnce: boolean;
-    try {
-      // `retired` exists from acquisition; empty it the way a collector would.
-      fs.rmdirSync(retired);
-      retiredOnce = DependencyBuildLockProtocol.retireDependencyBuildLock(
+    const current = path.join(lock, "current");
+    fs.rmdirSync(path.join(lock, "retired"));
+    /** Retire while a collector removes the first `collected` directories. */
+    const retire = (collected: number): { created: number; done: boolean } => {
+      let created = 0;
+      const done = DependencyBuildLockProtocol.retireDependencyBuildLock(
         lock,
         lease.generation,
+        (directory) => {
+          fs.mkdirSync(directory);
+          if (++created <= collected) fs.rmdirSync(directory);
+        },
       );
-    } finally {
-      (fs as { mkdirSync: typeof fs.mkdirSync }).mkdirSync = original;
-    }
-    assert.equal(collected, 1, "the collector interfered once");
-    assert.equal(retiredOnce, true);
-    assert.equal(fs.existsSync(path.join(lock, "current")), false);
+      return { created, done };
+    };
+    assert.deepEqual(retire(Infinity), { created: 3, done: false });
+    assert.equal(fs.existsSync(current), true, "the generation is still held");
+    assert.deepEqual(retire(1), { created: 2, done: true });
+    assert.equal(fs.existsSync(current), false);
     assert.equal(
       DependencyBuildLockProtocol.retireDependencyBuildLock(
         lock,

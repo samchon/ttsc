@@ -23,7 +23,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestReferenceLoaderFailureSuppressesOnlyItsOwnDerivedFindings is a selectable native Go unit entry exercising the owning operations named in its behavioral answer in-process. Its direct fixture values and local comparisons require no installed artifact or product process.
  */
 func TestReferenceLoaderFailureSuppressesOnlyItsOwnDerivedFindings(t *testing.T) {
-  root := t.TempDir()
+  root := newMemoryProject("", nil).root
   config := decodeInventoryConfig(t, root, `{"claims":[{
     "type":"typescript",
     "files":["src/claim.ts"],

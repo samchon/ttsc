@@ -17,12 +17,15 @@ import { remapAstLocations } from "../../../../../packages/metro/src/core/remapA
  * 1. Remap nodes whose endpoints fall on the first, between and after the two
  *    segments of one generated line, and on a later generated line.
  * 2. Remap nodes starting on an unmapped segment, a segment of another source and
- *    a line the map does not have.
- * 3. Remap a node whose mapped end precedes its start and a cyclic AST.
+ *    a line the map does not have. Remap a node whose mapped end precedes its
+ *    start and a cyclic AST.
+ * 3. Remap through segments of several digits and five fields, with ends that are
+ *    absent or on other lines.
+ * 4. Remap through a map with a character outside the alphabet.
  *
  * @evidence contracts/testing.md#behavioral-verification remapAstLocations is called on in-memory ASTs against the map "AAAA,KAAK;AAEL;A;ACAA" (generated line 1: columns 0 and 5 to authored line 1 columns 0 and 5; line 2 to authored line 3; line 3 an unmapped segment; line 4 a segment of a second source) and the resulting loc of each node is compared with a literal.
- * @evidence contracts/testing.md#independent-expectations The map is encoded by hand from the Source Map v3 base64 VLQ rules (A=0, K=+5, E=+2, L=-5, C=+1) and the expected lines and columns are the authored positions those numbers denote plus one for Babel's one-based lines; nothing is computed by the remapper under test.
- * @evidence contracts/testing.md#distinguishing-cases Positive: columns 2 and 7 select the earlier and the later segment by greatest lower bound, a later generated line maps to its own authored line and extra loc fields survive. Negative: an unmapped segment, a segment of another source and a line past the map set loc to null, and a map naming a different file leaves the AST untouched. Boundary: a mapped end before its start clamps to the start, and a self-referencing node terminates.
+ * @evidence contracts/testing.md#independent-expectations The map is encoded by hand from the Source Map v3 base64 VLQ rules (A=0, K=+5, E=+2, L=-5, C=+1, oB=+20, pB=-20, wlB=+600) and the expected lines and columns are the authored positions those numbers denote plus one for Babel's one-based lines; nothing is computed by the remapper under test.
+ * @evidence contracts/testing.md#distinguishing-cases Positive: columns 2 and 7 select the earlier and the later segment by greatest lower bound, a later generated line maps to its own authored line and extra loc fields survive. Negative: an unmapped segment, a segment of another source and a line past the map set loc to null, and a map naming a different file leaves the AST untouched. Boundary: a mapped end before its start clamps to the start while an end on a later line stays, an incomplete position is unplaced, a damaged map keeps its earlier lines, and a self-referencing node terminates.
  * @evidence contracts/testing.md#execution-ownership Unit layer: calls the authored remapAstLocations from source on in-memory objects and a real absolute path identity; no Metro process, compiler or installed consumer starts.
  */
 export const test_location_remapping_follows_the_source_map = (): void => {
@@ -84,4 +87,36 @@ export const test_location_remapping_follows_the_source_map = (): void => {
     file,
   );
   assert.deepEqual(untouched.loc, { start: at(1, 2), end: at(1, 7) });
+
+  // 3. Long distances, a name index, and ends on other authored lines.
+  const far = { mappings: "AAoBoBC,wlBAApB;AApBA;AAAK", sources: [file] };
+  for (const [name, start, end, expected] of [
+    ["before 600", at(1, 3), at(1, 599), [at(21, 20), at(21, 20)]],
+    ["from 600", at(1, 600), at(1, 601), [at(21, 0), at(21, 0)]],
+    ["an earlier line", at(1, 3), at(2, 0), [at(21, 20), at(21, 20)]],
+    ["a later line", at(3, 0), at(1, 600), [at(1, 5), at(21, 0)]],
+    ["no end", at(3, 0), undefined, [at(1, 5), at(1, 5)]],
+    ["no start", null, at(3, 0), undefined],
+    ["no line", { column: 0 }, at(3, 0), undefined],
+    ["no column", { line: 1 }, at(3, 0), undefined],
+  ] as const) {
+    const moved: { loc: unknown } = { loc: { start, end } };
+    remapAstLocations([null, 1, { child: moved, loc: null }], far, file);
+    assert.deepEqual(
+      moved.loc,
+      expected === undefined ? null : { start: expected[0], end: expected[1] },
+      name,
+    );
+  }
+
+  // 4. Decoding stops at a character outside the alphabet.
+  for (const wrong of ["!", "\u00e9"]) {
+    const kept = node(at(1, 0), at(1, 0));
+    const lost = node(at(2, 0), at(2, 0));
+    const broken = { mappings: `AAAK;${wrong}AAAA`, sources: [file] };
+    remapAstLocations([kept, lost], broken, file);
+    assert.deepEqual(kept.loc, { start: at(1, 5), end: at(1, 5) });
+    assert.equal(lost.loc, null, "a damaged line has no positions");
+  }
+  remapAstLocations(null, far, file);
 };

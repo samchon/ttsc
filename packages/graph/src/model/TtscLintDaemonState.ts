@@ -1,13 +1,15 @@
+import type { ITtscLintDaemonAnswer } from "./ITtscLintDaemonAnswer";
 import { TtscGraphLinePeer } from "./TtscGraphLinePeer";
 
 /**
  * FIFO reply correlation and direct-command fallback for one lint daemon.
  *
  * Replies have no request id, so admission is serialized. Null means the
- * resident protocol cannot answer after successful retirement; callers retain
- * their direct verb fallback. Failed joined shutdown rejects instead.
+ * resident protocol cannot answer and its process is retired; callers retain
+ * their direct verb fallback. A sidecar that had answered before it ended is
+ * replaced at the next question; one that never did, or that declined, is not.
  *
- * @evidence contracts/common.md#principled-implementation Serialized requests and FIFO replies preserve the sidecar protocol; failed and unsupported answers permanently retire this owner.
+ * @evidence contracts/common.md#principled-implementation Serialized requests and FIFO replies preserve the sidecar protocol; an unsupported answer retires this owner for good, and the end of a working sidecar only that sidecar.
  * @evidence contracts/common.md#clear-and-simple-design Line parsing and queue/failure transitions are local; the declared opener owns actual process transport.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Null requests a real direct fallback, never an invented empty result or fake success.
  * @evidence contracts/common.md#meaningful-documentation Prose explains no-id serialization and the null fallback contract; ask and close document acquisition and retirement.
@@ -20,7 +22,12 @@ export class TtscLintDaemonState {
   private child: TtscGraphLinePeer.Connection | undefined;
   private readonly pending: ((reply: IReply | null) => void)[] = [];
   private queue: Promise<unknown> = Promise.resolve();
+  /** No sidecar is started any more. */
   private failed = false;
+  /** Whether the current sidecar has answered a request. */
+  private answered = false;
+  /** Settles once no earlier sidecar runs. It never rejects. */
+  private ended: Promise<void> = Promise.resolve();
   private closing: Promise<void> | undefined;
 
   public constructor(
@@ -30,7 +37,7 @@ export class TtscLintDaemonState {
   ) {}
 
   /**
-   * Ask one verb and return its raw JSON, or `null` when this daemon cannot
+   * Ask one verb and return its answer, or `null` when this daemon cannot
    * answer it.
    *
    * `null` is always "ask the sidecar directly instead", never "the project has
@@ -51,17 +58,48 @@ export class TtscLintDaemonState {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The daemon owns one child and reader; close settles pending replies and delegates joined EOF shutdown to the actual adapter, while queued promises remain proportional to submitted caller demand.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation queues one request and parses one reply line; the process is reached only through the injected Connection.
    */
-  public ask(verb: string, invalidate: boolean): Promise<string | null> {
+  public ask(
+    verb: string,
+    invalidate: boolean,
+  ): Promise<ITtscLintDaemonAnswer | null> {
     const run = this.queue.then(() => this.send(verb, invalidate));
     this.queue = run.catch(() => undefined);
     return run;
   }
 
   /**
+   * Have the sidecar drop its Program, once every earlier request is answered.
+   *
+   * The next publication begins by dropping it anyway, because sources were
+   * edited meanwhile, so between two publications it would hold a whole project
+   * for nobody (samchon/ttsc#2518). The process, its plugin and its
+   * configuration stay. A sidecar that never started is left alone, and one
+   * that declines still answers verbs. The promise never rejects.
+   *
+   * @evidence contracts/common.md#principled-implementation The bare invalidate of the sidecar protocol takes the same queue as every verb, since replies carry no request id.
+   * @evidence contracts/common.md#clear-and-simple-design One control request without a verb; ask keeps the rules for answers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A lost or malformed reply ends the sidecar as it does for a verb, and only a stated refusal is passed over.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states why the Program serves nobody, what stays and what a refusal means.
+   * @evidence contracts/performance.md#efficient-algorithms One line is written and one read; no Program is built.
+   * @evidence contracts/performance.md#reuse-equivalent-work Process, plugin load and configuration stay for the next publication, which rebuilds the Program with or without this request.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources An idle sidecar holds no Program of the project.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation queues one line; the process is reached only through the injected Connection.
+   */
+  public release(): Promise<void> {
+    const run = this.queue.then(async () => {
+      const child = this.child;
+      if (child === undefined) return;
+      if ((await this.exchange(child, "", true)) === null) this.decline(child);
+    });
+    this.queue = run.catch(() => undefined);
+    return this.queue.then(() => undefined);
+  }
+
+  /**
    * Stop the sidecar. Safe to call more than once, and after a failure.
    *
-   * Reply callbacks settle null. Their asks switch to the direct command only
-   * after successful retirement; a shutdown failure propagates to the caller.
+   * Reply callbacks settle null. Their asks switch to the direct command after
+   * retirement; a shutdown failure belongs to the caller of this method.
    *
    * @evidence contracts/common.md#principled-implementation Marking failed before settling requests prevents new daemon work while reader and child ownership are cleared.
    * @evidence contracts/common.md#clear-and-simple-design One shutdown operation is shared by explicit disposal and transport failure.
@@ -75,52 +113,90 @@ export class TtscLintDaemonState {
   public close(): Promise<void> {
     if (this.closing !== undefined) return this.closing;
     this.failed = true;
-    for (const settle of this.pending.splice(0)) settle(null);
-    const child = this.child;
-    this.child = undefined;
-    this.closing = Promise.resolve(child?.close(true));
-    void this.closing.catch(() => undefined);
+    // One that is gone already has no failure left to report.
+    this.closing = this.child === undefined ? this.ended : this.end();
     return this.closing;
   }
 
   private async send(
     verb: string,
     invalidate: boolean,
-  ): Promise<string | null> {
-    if (this.failed) {
-      await this.closing;
-      return null;
-    }
+  ): Promise<ITtscLintDaemonAnswer | null> {
+    await this.ended;
     const child = this.start();
     if (child === undefined) return null;
-    const reply = await new Promise<IReply | null>((resolve) => {
+    const reply = await this.exchange(child, verb, invalidate);
+    if (reply !== null && reply.code === 0) return reply.answer;
+    // A nonzero code is the sidecar declining, and this client cannot tell
+    // "unknown verb" from "the rule failed". Retiring it for good rather than
+    // retrying through the daemon is what makes the caller fall back to the
+    // direct command, where a real failure surfaces the same way it always did.
+    this.decline(child);
+    await this.ended;
+    return null;
+  }
+
+  /** Write one request line and take its reply; null when none can be read. */
+  private exchange(
+    child: TtscGraphLinePeer.Connection,
+    verb: string,
+    invalidate: boolean,
+  ): Promise<IReply | null> {
+    return new Promise((resolve) => {
       this.pending.push(resolve);
       child.write(`${JSON.stringify({ invalidate, verb })}\n`, (error) => {
         if (error === null || error === undefined) return;
-        this.fail();
+        this.lose(child);
       });
     });
-    if (reply === null || reply.code !== 0) {
-      // A nonzero code is the sidecar declining, and this client cannot tell
-      // "unknown verb" from "the rule failed". Closing rather than retrying
-      // through the daemon is what makes the caller fall back to the direct
-      // command, where a real failure surfaces the same way it always did.
-      await this.close();
-      return null;
-    }
-    return reply.result;
+  }
+
+  /**
+   * End the current sidecar and hand its open question to the direct command.
+   * How it ended does not matter to that command, nor to a later shutdown: only
+   * the returned promise carries it.
+   */
+  private end(): Promise<void> {
+    for (const settle of this.pending.splice(0)) settle(null);
+    const child = this.child;
+    this.child = undefined;
+    this.answered = false;
+    const ending = Promise.resolve(child?.close(true));
+    this.ended = ending.catch(() => undefined);
+    return ending;
+  }
+
+  /** Retire a sidecar that does not speak the protocol, for good. */
+  private decline(child: TtscGraphLinePeer.Connection): void {
+    if (this.child !== child) return;
+    this.failed = true;
+    void this.end();
+  }
+
+  /**
+   * Take the end of a sidecar. One that had answered ended for a reason of its
+   * own, so the next question starts another (samchon/ttsc#2605). One that had
+   * not would end again.
+   */
+  private lose(child: TtscGraphLinePeer.Connection): void {
+    if (this.child !== child) return;
+    this.failed = !this.answered;
+    void this.end();
   }
 
   private start(): TtscGraphLinePeer.Connection | undefined {
     if (this.child !== undefined) return this.child;
     if (this.failed) return undefined;
     try {
-      this.child = this.open({
-        line: (line) => this.onLine(line),
-        error: () => this.fail(),
-        exit: () => this.fail(),
+      const child = this.open({
+        line: (line) => {
+          if (this.child === child) this.onLine(line);
+        },
+        error: () => this.lose(child),
+        exit: () => this.lose(child),
       });
-      return this.child;
+      this.child = child;
+      return child;
     } catch {
       this.failed = true;
       return undefined;
@@ -130,33 +206,38 @@ export class TtscLintDaemonState {
   private onLine(line: string): void {
     const settle = this.pending.shift();
     if (settle === undefined) return;
-    let reply: IReply;
+    let envelope: IEnvelope | null;
     try {
-      reply = JSON.parse(line) as IReply;
+      envelope = JSON.parse(line) as IEnvelope | null;
     } catch {
       settle(null);
       return;
     }
+    // Here rather than after the wait, since the end can follow at once.
+    if (envelope?.code === 0) this.answered = true;
     settle(
-      typeof reply.code === "number"
-        ? { code: reply.code, result: rawResult(line) }
+      typeof envelope?.code === "number"
+        ? { code: envelope.code, answer: answerOf(envelope) }
         : null,
     );
   }
-
-  private fail(): void {
-    this.close();
-  }
 }
 
-/** One `lsp-serve` reply: a verb result and the code that qualifies it. */
+/** One `lsp-serve` reply: a verb's answer and the code that qualifies it. */
 interface IReply {
   code: number;
-  result: string;
+  answer: ITtscLintDaemonAnswer;
+}
+
+/** The members of a reply line this client reads. */
+interface IEnvelope {
+  code?: unknown;
+  result?: unknown;
+  pendingSources?: string[] | null;
 }
 
 /**
- * The `result` member, as the JSON text this daemon's callers parse.
+ * The answer in one reply, its result as the JSON text the callers parse.
  *
  * A verb's result is arbitrary JSON that the caller decodes itself, so it is
  * handed back as text rather than as a value — which is what the direct command
@@ -168,7 +249,11 @@ interface IReply {
  * A reply with no `result` is `"null"`, so a caller parses a value either way
  * instead of being handed the empty string.
  */
-function rawResult(line: string): string {
-  const parsed = JSON.parse(line) as { result?: unknown };
-  return parsed.result === undefined ? "null" : JSON.stringify(parsed.result);
+function answerOf(envelope: IEnvelope): ITtscLintDaemonAnswer {
+  const result =
+    envelope.result === undefined ? "null" : JSON.stringify(envelope.result);
+  const { pendingSources } = envelope;
+  return pendingSources === null || Array.isArray(pendingSources)
+    ? { result, pendingSources }
+    : { result };
 }
