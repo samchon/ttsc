@@ -9,10 +9,14 @@
 // three. The text is no part of `lib/pack.js`: every thread would parse all of
 // it, and keep it in its heap, for the few modules it runs.
 //
-// Every separate module file stays, with its path and its content. Only the
-// entries change: their first line replaces `require` by the one of the pack.
-// A build by the plain compiler rewrites the entries, so it leaves no entry
-// that reads a pack older than its modules.
+// Every separate module file stays, with its path, its lines and its columns,
+// but without its documentation: a process that loads `ttsc` as a library keeps
+// the text of each file it runs in its heap (samchon/ttsc#2900). The
+// declarations hold the documentation for readers.
+//
+// In an entry, only the first line changes: it replaces `require` by the one of
+// the pack. A build by the plain compiler rewrites the entries, so it leaves no
+// entry that reads a pack older than its modules.
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -90,12 +94,21 @@ function pack(root, entries, companions) {
     )
     .sort();
   for (const file of [...modules, ...companions]) {
-    const bytes = fs.readFileSync(path.join(root, file));
-    digests[file] = crypto.createHash("sha256").update(bytes).digest("base64");
-    if (entries.includes(file)) continue;
-    const text = Buffer.from(strip(file, bytes.toString("utf8")));
-    texts.push(text);
-    ranges[file] = [length, (length += text.length)];
+    const location = path.join(root, file);
+    let source = fs.readFileSync(location, "utf8");
+    if (!entries.includes(file)) {
+      const link = /\n\/\/# sourceMappingURL=[^\n]*\n?$/.exec(source);
+      const code = strip(file, source.slice(0, link?.index));
+      const text = Buffer.from(code);
+      texts.push(text);
+      ranges[file] = [length, (length += text.length)];
+      // A companion is a file of the repository, not of the build.
+      if (!companions.includes(file)) {
+        source = code + (link?.[0] ?? "");
+        fs.writeFileSync(location, source);
+      }
+    }
+    digests[file] = crypto.createHash("sha256").update(source).digest("base64");
   }
 
   const packed = Buffer.concat([

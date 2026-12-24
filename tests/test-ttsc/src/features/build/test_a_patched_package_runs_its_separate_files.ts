@@ -36,7 +36,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    can load.
  *
  * @evidence contracts/testing.md#distinguishing-cases Each edit stands beside the same package without it, and the equal-length edit keeps the length and time of the packed file.
- * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran, and a comment that only separate files keep tells the copy of the other modules.
+ * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran, and the `require` that a module received tells the copy of the other modules.
  * @evidence contracts/testing.md#behavioral-verification The production packer writes each package, and Node loads it through its ordinary loader. Work is counted at the file system the check receives as its parameter.
  * @evidence contracts/testing.md#execution-ownership A unit case of the test-ttsc runner: no process starts, and the runner removes the packages.
  */
@@ -336,9 +336,9 @@ interface IContents {
   label(): string | undefined;
 }
 
-/** Only a separate file still has its comment, so the text tells the copy. */
+/** The pack gives its copy a `require` of its own, so that tells the copy. */
 const copy = (packed: string): string =>
-  `String(() => {\n// comment\n}).includes("comment") ? "file" : "${packed}"`;
+  `String(require).includes("locate(") ? "${packed}" : "file"`;
 
 /** Text of the module that the cases edit. */
 const inner = (value: string): string =>
