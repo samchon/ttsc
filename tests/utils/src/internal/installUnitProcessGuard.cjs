@@ -1,11 +1,12 @@
 "use strict";
 /**
- * Refuses every process start, every connection off this machine, every write
- * into the checkout, the user's home or a shared temporary folder, every wait
- * for time to pass and every replacement of a timer, the clock, the runtime's
- * identity or a standard stream in this thread. `fetch` is not among them,
- * because `bootTtsc` runs on the globals of a web worker, which its cases have
- * to supply; the connection guard covers the real one.
+ * Refuses every process start, every connection, datagram and name lookup off
+ * this machine, every write into the checkout, the user's home or a shared
+ * temporary folder, every wait for time to pass and every replacement of a
+ * timer, the clock, the runtime's identity or a standard stream in this thread.
+ * `fetch` is not among them, because `bootTtsc` runs on the globals of a web
+ * worker, which its cases have to supply; the connection guard covers the real
+ * one. A listener does its deeds in the name of the case that added it.
  *
  * `UnitWorkerPool` preloads the module with `--require`, which also runs in
  * every worker thread; `--import` does not reach a thread that evaluates its
@@ -19,18 +20,21 @@
  * several can use one thread. A write waits while the worker reads the pipe on
  * Windows, which is short: the pool answers each report of a file at once.
  *
- * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net and node:fs, for ESM and CommonJS importers alike, and its shared globals.
+ * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net, node:dgram, node:dns and node:fs, and the prototypes of every emitter, for ESM and CommonJS importers alike, and its shared globals.
  * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and owns the pipe's descriptor. Its worker opens cases with enterCase, ends the last with forgetTimers, reports with write and limits its own end with startTimer. A case ends a period with expireTimer, through the helper of that name, and the unit loader's own guard refuses with refuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case. A refusal in any thread, and before the first case, reaches the pool.
  * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload, what a thread gets and how a deed without a case is told.
- * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; the temporary folders are named by both their given and their physical spelling, which differ on Windows and macOS.
+ * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; guardUnitWrites adds the physical name of each folder it is given.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The module chooses no algorithm.
  * @evidence contracts/performance.md#reuse-equivalent-work The guard is installed once per thread, and threads reuse the folders of their process.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The guard lasts as long as its thread; createUnitRefusals bounds the records.
  */
 const { AsyncLocalStorage } = require("node:async_hooks");
 const childProcess = require("node:child_process");
-const fs = require("node:fs");
+const dgram = require("node:dgram");
+const dns = require("node:dns");
+const { EventEmitter } = require("node:events");
+const fs =require("node:fs");
 const { syncBuiltinESMExports } = require("node:module");
 const net = require("node:net");
 const os = require("node:os");
@@ -42,6 +46,7 @@ const { answerDirectoryCaseQuery } = require("./answerDirectoryCaseQuery.ts");
 const { createUnitRefusals } = require("./createUnitRefusals.ts");
 const { guardUnitConnections } = require("./guardUnitConnections.ts");
 const { guardUnitGlobals } = require("./guardUnitGlobals.ts");
+const { guardUnitListeners } = require("./guardUnitListeners.ts");
 const { guardUnitProcesses } = require("./guardUnitProcesses.ts");
 const { guardUnitTime } = require("./guardUnitTime.ts");
 const { guardUnitWrites } = require("./guardUnitWrites.ts");
@@ -66,34 +71,31 @@ function places() {
   // apart from it. A file left there outlives the run.
   const shared = TTSC_TEST_RUN_ROOT ? [path.dirname(TTSC_TEST_RUN_ROOT)] : [];
   if (process.platform !== "win32") shared.push("/tmp");
-  const spell = (folders) => [
-    ...folders,
-    ...folders.map((folder) => fs.realpathSync.native(folder)),
-  ];
   // A worker's USERPROFILE is its temporary folder; the account names the home.
   const home =
     process.platform === "win32" ? os.userInfo().homedir : os.homedir();
   const found = {
-    guarded: [checkout, home, ...spell(shared)],
+    guarded: [checkout, home, ...shared],
     open: [
-      ...spell(temporary),
+      ...temporary,
       // The loaders' store of compiled sources, and the runner's own receipts.
       path.join(checkout, "node_modules", ".cache", "ttsc-test-modules"),
       ...(TTSC_UNIT_TRACE ? [TTSC_UNIT_TRACE] : []),
     ],
     // The path of a Unix socket has a short limit, which macOS's temporary
     // folder exceeds, so the transform pool places its socket below /tmp.
-    prefixes: spell(shared).map((folder) => path.join(folder, "ttsc-pool-")),
+    prefixes: shared.map((folder) => path.join(folder, "ttsc-pool-")),
   };
   workerThreads.setEnvironmentData(PLACES, found);
   return found;
 }
 
-const { enter, refuse } = createUnitRefusals((deed, stack) =>
+const { bind, enter, refuse } = createUnitRefusals((deed, stack) =>
   writeUnitReport(write, { type: "refused", deed, stack }),
 );
+guardUnitListeners({ EventEmitter, EventTarget }, bind);
 guardUnitProcesses(childProcess, process, answerDirectoryCaseQuery, refuse);
-guardUnitConnections(net, refuse);
+guardUnitConnections({ dgram, dns, net }, refuse);
 guardUnitWrites(
   fs,
   workerThreads.getEnvironmentData(PLACES) ?? places(),
@@ -156,6 +158,8 @@ AsyncLocalStorage.snapshot()(() => {
   const attempts = [
     () => childProcess.spawnSync("ttsc-unit-guard"),
     () => new net.Socket().connect(1, "ttsc-unit-guard.invalid"),
+    () => dgram.Socket.prototype.send("", 1, "ttsc-unit-guard.invalid"),
+    () => dns.lookup("ttsc-unit-guard.invalid", () => {}),
     () => fs.unlinkSync(path.join(checkout, "ttsc-unit-guard")),
     () => (Date.now = Date.now),
     () => timers.promises.setInterval(2),
