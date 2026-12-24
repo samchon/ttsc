@@ -1,65 +1,17 @@
 name: experiment-d
 
+# Temporary, not for merging. It runs only when a push changes this file.
 on:
   push:
-    branches: ["experiment/d-**"]
+    branches: [perf/campaign-handover]
+    paths: [.github/workflows/experiment-d.yml]
 
 permissions:
   contents: read
 
 jobs:
-  # What the thread that renews a lock's signs costs, by the way it starts.
-  sign:
-    name: sign (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, macos-15, windows-2025]
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-      - run: node benchmarks/performance/src/experiment-d/sign.mjs
-
-  static:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      FILES: >-
-        packages/metro/src/core/sameFile.ts
-        packages/metro/src/index.ts
-        packages/unplugin/src/core/transform/session/openTtscTransformSession.ts
-        tests/test-metro/src/features/config/test_same_file_sees_through_links_without_walking_the_path.ts
-        tests/test-unplugin/src/features/transform/test_session_and_probe_owners_reclaim_only_what_a_gone_process_left.ts
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.6.4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-        id: install
-      - name: Print what the formatter would change
-        run: |
-          pnpm exec prettier --write $FILES
-          git --no-pager diff --exit-code
-      - name: Type-check
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: |
-          pnpm --filter "./packages/*" --filter "!./packages/ttsc-*" --filter "!./packages/graph-*" --filter "!@ttsc/metro" -r --no-bail exec tsc
-          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
-          pnpm --filter @ttsc/metro exec tsc
-          pnpm --filter @ttsc/test-metro --filter @ttsc/test-unplugin -r --no-bail exec tsc --noEmit -p tsconfig.json
-      - name: Evidence
-        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm --filter @ttsc/metro --filter @ttsc/unplugin --filter @ttsc/test-metro --filter @ttsc/test-unplugin -r --no-bail --workspace-concurrency=2 run evidence
-
+  # Earlier jobs: run 51531141631 (peaks, control, inside, all, heap, profile),
+  # run 51532344092 (strip, strip-control) and run 51536550006 (sign, entries).
   probe:
     name: ${{ matrix.name }} (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -71,17 +23,19 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Earlier jobs: run 51531141631 (peaks, control, inside, all, heap,
-          # profile, entries) and run 51532344092 (strip, strip-control).
           # The code without the thread, compared with the published version.
           - { name: threadless, runner: windows-2025, old: "peaks 20" }
           - { name: threadless-strip, runner: ubuntu-latest, old: "peaks 30" }
           - { name: profile, runner: ubuntu-latest, old: "profile 30" }
-          - { name: entries, runner: windows-2025 }
-          - { name: entries, runner: ubuntu-latest }
-          - { name: entries, runner: macos-15 }
     steps:
       - uses: actions/checkout@v7
+      # First of all, so that a missing commit costs no build.
+      - name: Take the earlier probe
+        run: |
+          git fetch --depth=1 origin 02931ca37d68733181cce29d0ece65c7f8fe4559
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git checkout FETCH_HEAD -- benchmarks/performance/src/experiment
+          exit $LASTEXITCODE
       - uses: pnpm/action-setup@v6
         with:
           version: 10.6.4
@@ -107,11 +61,6 @@ jobs:
           if ($next -eq $text) { throw "nothing replaced" }
           Set-Content $file $next -NoNewline
       - run: pnpm run build --host
-      - name: Take the earlier probe
-        if: matrix.old != ''
-        run: |
-          git fetch --depth=1 origin experiment/d-launch
-          git checkout FETCH_HEAD -- benchmarks/performance/src/experiment
       - name: Follow ttsx alone
         if: startsWith(matrix.name, 'threadless')
         run: |
@@ -131,19 +80,8 @@ jobs:
           }
           Set-Content $file $text -NoNewline
       - name: Earlier probe
-        if: matrix.old != ''
         working-directory: benchmarks/performance
         run: |
           $mode, $turns = "${{ matrix.old }}".Split(" ")
           node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment/probe.ts $mode $turns
           exit $LASTEXITCODE
-      - name: Cases
-        if: matrix.name == 'entries'
-        run: |
-          pnpm --filter @ttsc/test-metro start --include=test_same_file_sees_through_links_without_walking_the_path
-          $metro = $LASTEXITCODE
-          pnpm --filter @ttsc/test-unplugin start --include=test_session_and_probe_owners_reclaim_only_what_a_gone_process_left
-          exit ($metro -bor $LASTEXITCODE)
-      - name: Entries
-        if: ${{ !cancelled() && matrix.name == 'entries' }}
-        run: node tests/test-ttsc/experiment-d/entries.mjs
