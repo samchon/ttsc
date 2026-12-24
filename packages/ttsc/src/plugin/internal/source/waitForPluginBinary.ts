@@ -14,6 +14,10 @@ import { inspectPluginBuildLock } from "./inspectPluginBuildLock";
  * bytes in the current generation's Go diagnostics extend the budget. The same
  * generation remaining alive without output does not extend it.
  *
+ * The holder is looked at even when the binary is published. The caller needs
+ * the key to register itself as a reader. A holder that ended after the
+ * publication frees the key only through that look.
+ *
  * Pending native guards suppress binary adoption while the existing bounded
  * wait continues. Unknown or malformed guards refuse immediately. A timeout
  * includes retained paths and never converts pending into reclaimable state.
@@ -30,7 +34,7 @@ import { inspectPluginBuildLock } from "./inspectPluginBuildLock";
  * @param report Receives each status line of a wait that is not quiet.
  * @param inspect Looks at the lock. A test lets the holder act right before it.
  * @evidence contracts/common.md#principled-implementation Polling first refuses unknown/malformed native guards, suppresses publication while pending and rechecks after observed release; actual abandoned-owner observations retain their exact generation, while budget expiry fails without revoking a possibly active payload task.
- * @evidence contracts/common.md#clear-and-simple-design The loop separates publication, release, retirement and periodic status reporting; the inspector pairs observed diagnostics with their generation and the caller shares the idle budget across admission loops.
+ * @evidence contracts/common.md#clear-and-simple-design The loop separates release, retirement, publication and periodic status reporting; the inspector pairs observed diagnostics with their generation and the caller shares the idle budget across admission loops.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Budget expiry throws instead of retiring a live-looking generation and compensating for concurrent callbacks; status output never substitutes for ownership evidence.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe monotonic wait units, distinct results and timeout failure without retirement; owner-aware diagnostics identify the actual contended key.
  * @evidence contracts/portability.md#os-neutral-implementation Node filesystem existence and the shared lock inspector implement native observations; waiting uses platform-neutral shared-memory sleep.
@@ -73,12 +77,9 @@ export function waitForPluginBinary(
   for (;;) {
     OwnedSynchronousProcess.checkpoint();
     SourceNativeRetirement.assertAvailable(protocolDir);
-    const protectedNativeInputs =
-      SourceNativeRetirement.isProtected(protocolDir);
-    if (!protectedNativeInputs && fs.existsSync(opts.binaryPath)) {
-      OwnedSynchronousProcess.checkpoint();
-      return { outcome: "published" };
-    }
+    const published =
+      !SourceNativeRetirement.isProtected(protocolDir) &&
+      fs.existsSync(opts.binaryPath);
     const lock = inspect(opts.lockDir, true);
     OwnedSynchronousProcess.checkpoint();
     if (lock.state === "released") {
@@ -100,6 +101,8 @@ export function waitForPluginBinary(
         fence: lock.fence,
       };
     }
+    // The holder lives and frees the key soon.
+    if (published) return { outcome: "published" };
     const clock = time.now();
     if (lock.fence.generation !== idle.generation) {
       idle.generation = lock.fence.generation;

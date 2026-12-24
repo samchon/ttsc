@@ -25,6 +25,8 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  *
  * A binary handed out without a reader's record may be deleted while it runs,
  * and a long build without signs of life loses its lock to another container.
+ * A failed `ttsx` kills its prebuild workers. One killed while it registered as
+ * a reader of a published binary kept the next `ttsx` waiting for ten minutes.
  *
  * 1. Lock the key, start a second build, and let the holder act while that build
  *    waits, before or after the wait reads the lock. Require the number of
@@ -37,7 +39,7 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  *
  * @evidence contracts/testing.md#behavioral-verification buildUnderPluginLock runs whole with the production acquisition, wait, reclamation and release on real directories; the holder's step runs inside the wait it is given.
  * @evidence contracts/testing.md#independent-expectations The holder and the waiter write different literal bytes, so the binary shows who built it; the reports are literal patterns, and Node itself reports each thread.
- * @evidence contracts/testing.md#distinguishing-cases A release without and with a binary, and a binary published before the wait, during it and after it answered; an ended owner of the old layout against a released one, the same with a quiet caller, and one another waiter reclaimed first; a registered reader beside a holder against one beside a guard; a failed build with and without a failed release.
+ * @evidence contracts/testing.md#distinguishing-cases A release without and with a binary, and a binary published before the wait, during it and after it answered; a holder that lives after its publication against one that ended; an ended owner of the old layout against a released one, the same with a quiet caller, and one another waiter reclaimed first; a registered reader beside a holder against one beside a guard; a failed build with and without a failed release.
  * @evidence contracts/testing.md#execution-ownership One thread plays both builds, so every order is fixed; no process starts and each holder is released by its row.
  */
 export async function test_a_waiting_build_continues_from_what_its_holder_left(): Promise<void> {
@@ -89,6 +91,13 @@ function playBuilds(): number {
   }
   const publish = ({ binary }: IStep): void =>
     fs.writeFileSync(binary, "holder");
+  /** Leave the lock as a killed holder does: its record names no process. */
+  const end = ({ lockDir }: IStep): void => {
+    const record = path.join(`${lockDir}.v3`, "current", "owner.json");
+    const owner = JSON.parse(fs.readFileSync(record, "utf8"));
+    LockHolder.drop(`${lockDir}.v3`, owner.generation);
+    fs.writeFileSync(record, JSON.stringify({ ...owner, pid: 2_147_483_646 }));
+  };
   const report =
     /^ttsc: reclaiming abandoned plugin "unit" cache lock at .*2147483646.* is no longer running\)\n$/;
   for (const [name, row] of Object.entries<{
@@ -114,6 +123,14 @@ function playBuilds(): number {
       before: publish,
       after: (s) => s.release(),
       binary: "holder",
+    },
+    "a holder that published and ended": {
+      before: (s) => {
+        publish(s);
+        end(s);
+      },
+      binary: "holder",
+      reported: true,
     },
     "another build after the release": {
       before: (s) => s.release(),
