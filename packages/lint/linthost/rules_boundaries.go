@@ -234,18 +234,18 @@ type boundaryPolicyRule struct {
   Message  string             `json:"message"`
 }
 
+// boundaryFile is the element that a file belongs to, and its place in it. A
+// resident host keeps one for every file the rules met, so the files of one
+// element share its declaration.
 type boundaryFile struct {
-  Element boundaryElement
-  Type    string
-  Path    string
-  // RelativePath is the suffix of Path that the element's pattern matches.
+  *boundaryElement
+  // RelativePath is the suffix of the file's path that the element's pattern
+  // matches.
   RelativePath string
   // RootPath is the folder of the element that holds the file, from the start
-  // of Path. LocalPath is the rest of Path below it.
+  // of the file's path. LocalPath is the rest of the path below it.
   RootPath  string
   LocalPath string
-  Entry     boundaryStringList
-  Private   boundaryStringList
 }
 
 // sameBoundaryElement reports whether two files belong to one element: the same
@@ -613,14 +613,10 @@ func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBound
     if best == nil || rank > bestRank {
       bestRank = rank
       best = &boundaryFile{
-        Element:      ce.element,
-        Type:         ce.element.Type,
-        Path:         normalized,
-        RelativePath: rel,
-        RootPath:     strings.TrimSuffix(normalized, rel) + root,
-        LocalPath:    strings.TrimPrefix(strings.TrimPrefix(rel, root), "/"),
-        Entry:        ce.element.Entry,
-        Private:      ce.element.Private,
+        boundaryElement: &ce.element,
+        RelativePath:    rel,
+        RootPath:        strings.TrimSuffix(normalized, rel) + root,
+        LocalPath:       strings.TrimPrefix(strings.TrimPrefix(rel, root), "/"),
       }
     }
   }
