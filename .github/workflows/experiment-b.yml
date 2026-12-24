@@ -21,16 +21,14 @@ jobs:
   # here, and a launch that is still there after a minute is looked into.
   hang:
     name: hang (${{ matrix.name }})
-    # Answered by 51547296467 and 51548654832.
-    if: false
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          # The repeated launches of the repaired commit run in 51547296467.
-          - { name: waits, commit: "", beside: 1 }
+          # The launches run in 51547296467 and the waits in 51548654832.
+          - { name: stop, commit: "", beside: 1 }
     steps:
       - uses: actions/checkout@v7
         with: { ref: "${{ matrix.commit }}" }
@@ -121,8 +119,94 @@ jobs:
           process.exit(rows.every(([holds]) => holds) ? 0 : 1);
           SCRIPT
           node "$RUNNER_TEMP/waits.cjs"
+      # A real launch is interrupted while its worker runs the Go build of a
+      # plugin. Nothing of the worker's group may stay, and the next launch may
+      # not wait for the lock the worker held.
+      - name: Interrupt a worker that builds a plugin
+        if: matrix.name == 'stop'
+        working-directory: experimental/typia/tests/test-typia-schema
+        run: |
+          cat > "$RUNNER_TEMP/interrupt.cjs" <<\SCRIPT
+          const cp = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const lib = path.join(path.dirname(fs.realpathSync("node_modules/ttsc/package.json")), "lib");
+          const root = fs.mkdtempSync(path.join(process.cwd(), ".stop-"));
+          const write = (name, text) => { const file = path.join(root, name); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, typeof text === "string" ? text : JSON.stringify(text)); };
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const compilerOptions = { module: "node16", moduleResolution: "node16", target: "es2022", strict: true, skipLibCheck: true, types: [] };
+          write("package.json", { name: "stop-entry", private: true, type: "commonjs" });
+          write("tsconfig.json", { compilerOptions, include: ["src"] });
+          write("packages/model/package.json", { name: "@fixture/model", version: "1.0.0", type: "commonjs", exports: "./src/index.ts", dependencies: { typia: "*" } });
+          write("packages/model/tsconfig.json", { compilerOptions, include: ["src"] });
+          fs.mkdirSync(path.join(root, "node_modules/@fixture"), { recursive: true });
+          fs.symlinkSync(path.join(root, "packages/model"), path.join(root, "node_modules/@fixture/model"), "dir");
+          const cache = path.join(root, "cache/ttsc"), plugins = path.join(cache, "plugins");
+          const env = { ...process.env, TTSC_CACHE_DIR: cache };
+          let value = 0;
+          const launch = () => {
+            ++value;
+            write("packages/model/src/index.ts", `export const value: number = ${value};\n`);
+            write("src/index.ts", `declare const require: (name: string) => any;\nconsole.log("VALUE", ${value}, require("@fixture/model").value);\nexport {};\n`);
+            const child = cp.spawn(process.execPath, [path.join(lib, "launcher/ttsx.js"), "src/index.ts"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+            const ran = { child, from: performance.now(), text: "" };
+            for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (chunk) => { ran.text += chunk; });
+            ran.ended = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal, seconds: (performance.now() - ran.from) / 1000 })));
+            return ran;
+          };
+          const processes = () => cp.execFileSync("ps", ["-eo", "pid=,ppid=,pgid=,stat=,args="], { encoding: "utf8", maxBuffer: 1 << 26 }).split("\n").map((line) => /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line)).filter((row) => row !== null && !row[4].startsWith("Z")).map(([, pid, parent, group, , args]) => ({ pid: Number(pid), parent: Number(parent), group: Number(group), args }));
+          const locks = () => (fs.existsSync(plugins) ? fs.readdirSync(plugins) : []).filter((name) => name.endsWith(".lock.v3") && fs.existsSync(path.join(plugins, name, "current")));
+          const finish = async (title) => {
+            const ran = launch();
+            const ended = await ran.ended;
+            const passed = ended.code === 0 && ran.text.includes(`VALUE ${value} ${value}`);
+            console.log(`INTERRUPT ${title}: ${ended.seconds.toFixed(1)} s, exit ${ended.code} ${ended.signal}, ${passed ? "passed" : "FAILED"}\n${ran.text.slice(0, 1500)}`);
+            return { ...ended, passed, text: ran.text };
+          };
+          (async () => {
+            // The first launch notes the dependency, so that later ones start a worker for it.
+            const cold = await finish("first launch, plugin not built");
+            if (!cold.passed) throw new Error("the fixture does not run");
+            fs.rmSync(plugins, { recursive: true, force: true });
+            const free = await finish("plugin not built, nothing interrupted");
+            let shown = 0, wrong = 0;
+            for (let round = 1; round <= 5; ++round) {
+              fs.rmSync(plugins, { recursive: true, force: true });
+              const ran = launch();
+              let over = false;
+              void ran.ended.then(() => { over = true; });
+              let worker, tree = [];
+              while (!over) {
+                const all = processes();
+                worker = all.find(({ args }) => args.includes("runtimeDependencyPrebuild.js"));
+                if (worker !== undefined) {
+                  tree = all.filter(({ group }) => group === worker.pid);
+                  for (let size = 0; size !== tree.length; ) { size = tree.length; for (const row of all) if (!tree.includes(row) && tree.some(({ pid }) => pid === row.parent)) tree.push(row); }
+                  if (locks().length !== 0 && tree.some(({ args }) => /(^|\/)go(\s|$)|\/compile\s|\/link\s/.test(args))) break;
+                }
+                await sleep(20);
+              }
+              if (over) { console.log(`INTERRUPT round ${round}: no worker built a plugin\n${ran.text.slice(0, 800)}`); continue; }
+              const asked = performance.now();
+              ran.child.kill("SIGINT");
+              const ended = await ran.ended;
+              await sleep(200);
+              const left = processes().filter(({ pid, group, args }) => group === worker.pid || tree.some((row) => row.pid === pid && row.args === args));
+              const held = locks();
+              console.log(`INTERRUPT round ${round}: ${tree.length} processes in the tree of worker ${worker.pid}, launcher ended ${((performance.now() - asked) / 1000).toFixed(2)} s later with ${ended.code} ${ended.signal}, ${left.length} processes left, ${held.length} locks left`);
+              for (const { pid, args } of tree) console.log(`  before ${pid} ${args.slice(0, 160)}`);
+              for (const { pid, args } of left) console.log(`  LEFT ${pid} ${args.slice(0, 160)}`);
+              const next = await finish(`round ${round}, next launch`);
+              if (held.length !== 0) ++shown;
+              if (left.length !== 0 || !next.passed || tree.some(({ pid }) => new RegExp(`\\b${pid}\\b`).test(next.text)) || next.seconds > free.seconds + 15) ++wrong;
+            }
+            console.log(`INTERRUPT ${shown} of 5 rounds left a lock behind, ${wrong} went wrong`);
+            process.exit(shown !== 0 && wrong === 0 ? 0 : 1);
+          })().catch((error) => { console.error(error); process.exit(1); });
+          SCRIPT
+          timeout 1500 node "$RUNNER_TEMP/interrupt.cjs"
       - name: Repeat the failure and the recoveries of the case
-        if: matrix.name != 'waits'
+        if: matrix.name != 'waits' && matrix.name != 'stop'
         working-directory: experimental/typia/tests/test-typia-schema
         run: |
           cat > "$RUNNER_TEMP/repeat.cjs" <<\SCRIPT
@@ -641,18 +725,24 @@ jobs:
           cat > "$RUNNER_TEMP/stop.cjs" <<\SCRIPT
           const fs = require("node:fs");
           const path = require("node:path");
-          const { run, temp } = require("./watch.cjs");
+          const { run, sleep, temp } = require("./watch.cjs");
           const file = path.join(temp, "now/node_modules/ttsc/lib/launcher/internal/runtime/ProcessTree.js");
           run(async () => {
             const measure = async (title) => {
               delete require.cache[file];
               const { ProcessTree } = require(file);
-              const worker = ProcessTree.spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); process.stdout.write("busy"); const end = Date.now() + 8000; while (Date.now() < end);'], { stdio: ["ignore", "pipe", "inherit"] });
-              await new Promise((resolve) => worker.stdout.once("data", resolve));
+              // Its own child would run for a minute, as a compiler can.
+              const worker = ProcessTree.spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); const child = require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" }); require("node:fs").writeSync(1, String(child.pid)); const end = Date.now() + 8000; while (Date.now() < end);'], { stdio: ["ignore", "pipe", "inherit"] });
+              const child = Number(await new Promise((resolve) => worker.stdout.once("data", resolve)));
+              const alive = () => { try { process.kill(child, 0); return true; } catch { return false; } };
+              if (!alive()) throw new Error("the worker has no child");
               const from = performance.now();
               await ProcessTree.stop(worker);
               const seconds = (performance.now() - from) / 1000;
-              console.log(`STOP ${process.platform} ${title}: ${seconds.toFixed(2)} s, exit ${worker.exitCode} ${worker.signalCode}`);
+              // The system collects an orphan a moment after its end.
+              for (let turn = 0; turn < 40 && alive(); ++turn) await sleep(50);
+              console.log(`STOP ${process.platform} ${title}: ${seconds.toFixed(2)} s, exit ${worker.exitCode} ${worker.signalCode}, its child ${alive() ? "STAYS" : "ended"}`);
+              if (alive()) throw new Error("the child of the worker stays");
               return seconds;
             };
             const repaired = await measure("repaired");
