@@ -11,11 +11,11 @@ import (
 //
 // 1. Load fixture-package/feature with an existing exports map and missing target.
 // 2. Create the mapped dist/feature.ts declaration.
-// 3. Require a changed reload dump.
+// 3. Require a changed reload dump containing the called declaration.
 //
-// @evidence contracts/testing.md#behavioral-verification Creating dist/feature.ts behind the existing exports target ./dist/feature.js reports reload, changed and a nonnil dump. The pinned resolver permits that .js-to-.ts substitution; this test does not assert the initial unresolved diagnostic, its disappearance or the new declaration node.
-// @evidence contracts/testing.md#independent-expectations The expectation is literal: the exports map targets ./dist/feature.js, which does not exist, and creating dist/feature.ts must yield mode reload, changed, with a dump. The new declaration's node is not asserted.
-// @evidence contracts/testing.md#distinguishing-cases Load fixture-package/feature with an existing exports map and missing target. Create the mapped dist/feature.ts declaration. Require a changed reload dump.
+// @evidence contracts/testing.md#behavioral-verification Creating dist/feature.ts behind the existing exports target ./dist/feature.js reports reload, changed and a dump holding the feature node of that file. The pinned resolver permits that .js-to-.ts substitution; this test does not assert the initial unresolved diagnostic or its disappearance.
+// @evidence contracts/testing.md#independent-expectations The expectation is literal: the exports map targets ./dist/feature.js, which does not exist, and creating dist/feature.ts must yield mode reload, changed, and the feature node that main calls. A reload that kept the unresolved import lacks the node.
+// @evidence contracts/testing.md#distinguishing-cases Load fixture-package/feature with an existing exports map and missing target. Create the mapped dist/feature.ts declaration. Require a changed reload dump containing the called declaration.
 // @evidence contracts/testing.md#execution-ownership TestServeSessionReloadsNewlyResolvedPackageExport is a Go source-unit entry. snapshotGraphState calls the actual prepareDumpSnapshot state operation and completes its graph projection with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeSessionReloadsNewlyResolvedPackageExport(t *testing.T) {
   root := t.TempDir()
@@ -49,7 +49,7 @@ func TestServeSessionReloadsNewlyResolvedPackageExport(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  if dump == nil || mode != "reload" || !changed {
+  if dump == nil || mode != "reload" || !changed || !hasDumpNodeAt(*dump, "feature", "node_modules/fixture-package/dist/feature.ts") {
     t.Fatalf("new package export target = dump:%v mode:%q changed:%v", dump != nil, mode, changed)
   }
 }
