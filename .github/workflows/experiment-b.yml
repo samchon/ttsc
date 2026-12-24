@@ -284,7 +284,10 @@ jobs:
           }
           watch=packages/ttsc/src/launcher/internal/watch
           echo "=== REPAIRED"
-          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology || failed=1
+          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology,processtree,dependency_prebuild,registered_roots,starts_only_a_proven_program || failed=1
+
+          git checkout 534bde58c -- packages/ttsc/src/launcher/internal/runtime/ProcessTree.ts
+          expect_failure processtree_ends_a_worker_with_everything_it_runs
 
           for name in unresolved_import_places_follow_the_compilers_trace watch_topology_hears_when_a_file_an_import_ended_at_goes; do
             git checkout 9a2274800 -- $watch/unresolvedImportPlaces.ts
@@ -630,6 +633,40 @@ jobs:
           });
           SCRIPT
           node "$RUNNER_TEMP/untyped.cjs"
+      # A dependency worker runs the preloads of the program. One of them handles
+      # SIGTERM while the worker is busy for eight seconds.
+      - name: The end of a busy worker
+        if: ${{ !cancelled() && matrix.part == 0 && steps.prepare.outcome == 'success' }}
+        run: |
+          cat > "$RUNNER_TEMP/stop.cjs" <<\SCRIPT
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { run, temp } = require("./watch.cjs");
+          const file = path.join(temp, "now/node_modules/ttsc/lib/launcher/internal/runtime/ProcessTree.js");
+          run(async () => {
+            const measure = async (title) => {
+              delete require.cache[file];
+              const { ProcessTree } = require(file);
+              const worker = ProcessTree.spawn(process.execPath, ["-e", 'process.on("SIGTERM", () => {}); process.stdout.write("busy"); const end = Date.now() + 8000; while (Date.now() < end);'], { stdio: ["ignore", "pipe", "inherit"] });
+              await new Promise((resolve) => worker.stdout.once("data", resolve));
+              const from = performance.now();
+              await ProcessTree.stop(worker);
+              const seconds = (performance.now() - from) / 1000;
+              console.log(`STOP ${process.platform} ${title}: ${seconds.toFixed(2)} s, exit ${worker.exitCode} ${worker.signalCode}`);
+              return seconds;
+            };
+            const repaired = await measure("repaired");
+            const text = fs.readFileSync(file, "utf8");
+            const former = text.replace('system.kill(-child.pid, "SIGKILL")', 'system.kill(-child.pid, "SIGTERM")').replace('child.kill("SIGKILL")', "child.kill()");
+            if (former === text) throw new Error("nothing was put back");
+            fs.writeFileSync(file, former);
+            const unrepaired = await measure("former");
+            fs.writeFileSync(file, text);
+            if (repaired > 2) throw new Error("the repaired stop waits for the worker");
+            if (process.platform !== "win32" && unrepaired < 6) throw new Error("the former stop did not wait either");
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/stop.cjs"
       # The program writes beside its project, as an editor or a build does.
       - name: An unchanged ttsx beside another writer
         if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
