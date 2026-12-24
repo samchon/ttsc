@@ -416,14 +416,6 @@ type externalReads struct {
   unwatched bool
 }
 
-// readsUnwatchedState records that the calling rule is about to read state
-// outside the source that no index confirms between cycles.
-func (c *Context) readsUnwatchedState() {
-  if c != nil && c.external != nil {
-    c.external.unwatched = true
-  }
-}
-
 // ruleInputs answers a built-in rule that reads a file or the clock. While the
 // inputs of the check are recorded, each answer becomes part of its proof, and a
 // path that does not exist counts as one. The zero value records nothing.
@@ -434,8 +426,13 @@ type ruleInputs struct{ reader *projectInputReader }
 // cycle. It must ask before it takes an answer another file left in the cycle's
 // memo, since that answer rests on the same reads (samchon/ttsc#2981).
 func (c *Context) unwatchedInputs() ruleInputs {
-  c.readsUnwatchedState()
-  if c == nil || c.cycleMemo == nil {
+  if c == nil {
+    return ruleInputs{}
+  }
+  if c.external != nil {
+    c.external.unwatched = true
+  }
+  if c.cycleMemo == nil {
     return ruleInputs{}
   }
   return ruleInputs{reader: c.cycleMemo.inputs}
