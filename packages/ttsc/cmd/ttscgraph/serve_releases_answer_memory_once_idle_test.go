@@ -27,11 +27,13 @@ import (
 // @evidence contracts/testing.md#independent-expectations One answered request owes one release after its answer. A release left behind at the end of the input runs when its period passes, and is counted.
 // @evidence contracts/testing.md#distinguishing-cases An idle server with open input releases, and a server whose input ended does not. A project that fails to load answers through another path and schedules a release too. The residentmemory unit owns the idle period and the cancellation by a request.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit; the loop and the compiler session run in a synctest bubble, so the period costs no time, and no native binary starts.
-func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) { synctest.Test(t, verifyIdleServer) }
+func TestServeReleasesAnswerMemoryOnceIdle(t *testing.T) {
+  root := graphSessionFixture(t)
+  synctest.Test(t, func(t *testing.T) { verifyIdleServer(t, root) })
+}
 
-func verifyIdleServer(t *testing.T) {
+func verifyIdleServer(t *testing.T, root string) {
   serve := func(tsconfig string, memory *residentmemory.Releaser, output io.Writer) (io.WriteCloser, <-chan int) {
-    root := graphSessionFixture(t)
     input, requests := io.Pipe()
     exited := make(chan int, 1)
     go func() {

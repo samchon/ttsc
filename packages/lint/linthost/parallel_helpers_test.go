@@ -24,6 +24,9 @@ var contributedRules int
 // says so, and a changed registry is noticed here.
 //
 // A subtest stays in the order of its parent, whose variables it may share.
+//
+// Go panics when a synctest bubble asks for a place, so a test writes its
+// fixture before it opens one.
 func runBesideOthers(t *testing.T) {
   t.Helper()
   if strings.Contains(t.Name(), "/") || !settle(t) {
