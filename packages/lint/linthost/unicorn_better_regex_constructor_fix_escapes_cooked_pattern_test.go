@@ -19,14 +19,14 @@ import "testing"
 // points are held in named constants and concatenated so every byte is explicit.
 //
 //  1. Fix constructors whose cooked pattern carries line terminators, controls,
-//     quote characters, exotic whitespace, and astral symbols.
+//     quote characters, exotic whitespace, astral symbols and lone surrogates.
 //  2. Compare each rewritten source with its independent literal expected spelling.
 //  3. Re-parse the fixed source, assert it stays parse-valid, and assert the
 //     canonical output no longer fires.
 //
 // @evidence contracts/testing.md#behavioral-verification exact fix snapshots verify cooked pattern escapes are re-encoded as valid source; parseTSFile rejects malformed results and re-lint requires convergence.
 // @evidence contracts/testing.md#independent-expectations Named literal expected strings use the documented upstream quote-js-string escape policy, including C0/DEL braced escapes and exact delimiter quoting; no expected string is generated from the Go escaping implementation.
-// @evidence contracts/testing.md#distinguishing-cases Named cases distinguish LF/CR/CRLF, tabs/control characters, NUL followed by digits, U+2028/U+2029, exotic whitespace, astral/text, both quote styles and dollar-brace; unchanged patterns remain clean.
+// @evidence contracts/testing.md#distinguishing-cases Named cases distinguish LF/CR/CRLF, tabs/control characters, NUL followed by digits, U+2028/U+2029, exotic whitespace, astral/text, lone and paired surrogates, both quote styles and dollar-brace; unchanged patterns remain clean.
 // @evidence contracts/testing.md#execution-ownership The named table subcases belong to this discoverable Go unit host, retaining each semantic name and fixture in failure output; the shared Go process runs owning operations without installing a consumer, building a native artifact or launching a product host.
 func TestUnicornBetterRegexConstructorFixEscapesCookedPattern(t *testing.T) {
   const (
@@ -108,6 +108,17 @@ func TestUnicornBetterRegexConstructorFixEscapesCookedPattern(t *testing.T) {
       name:     "astral symbols and accented text stay raw",
       source:   `const foo = new RegExp("[0-9]` + unicorn + accentedText + `");` + "\n",
       expected: `const foo = new RegExp("\\d` + unicorn + accentedText + `");` + "\n",
+    },
+    {
+      // Half of a pair has no spelling of its own, so it keeps an escape.
+      name:     "lone surrogates",
+      source:   `const foo = new RegExp("[0-9]\ud83d-\udE00");` + "\n",
+      expected: `const foo = new RegExp("\\d\u{d83d}-\u{de00}");` + "\n",
+    },
+    {
+      name:     "surrogates of one astral symbol",
+      source:   `const foo = new RegExp("[0-9]\ud83e\udd84");` + "\n",
+      expected: `const foo = new RegExp("\\d` + unicorn + `");` + "\n",
     },
     {
       // Only the delimiter quote is escaped; the other two stay raw.
