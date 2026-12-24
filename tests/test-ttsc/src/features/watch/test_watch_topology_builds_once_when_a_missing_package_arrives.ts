@@ -117,9 +117,7 @@ async function install(heard: boolean): Promise<void> {
   const unresolved = (): string =>
     names
       .filter((name) => !fs.existsSync(declarations(name)))
-      .map(
-        (name) => name + fs.existsSync(path.join(folder(name), "index.js")),
-      )
+      .map((name) => name + fs.existsSync(path.join(folder(name), "index.js")))
       .join();
 
   const open = (

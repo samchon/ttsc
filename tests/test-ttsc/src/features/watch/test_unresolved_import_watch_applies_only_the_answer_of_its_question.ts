@@ -24,7 +24,8 @@ type Answer = { files: string[]; places: UnresolvedImportPlace[] };
  *    several files are not, since no single file stands for them.
  * 5. Answer with a directory that holds only an empty one: nothing starts, and
  *    both are waited in. Add a file the compiler does not read, two nested
- *    directories, and a script in the inner one: only the script starts a build.
+ *    directories, and a script in the inner one: only the script starts a
+ *    build.
  * 6. Answer with a file found behind two links: removing the first, and pointing
  *    the second elsewhere or to nothing, starts one build each. Answer with a
  *    link that leads nowhere: what it names starts one once it holds a file

@@ -33,8 +33,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    hold (samchon/ttsc#2395).
  * 5. Read searches that name no place, as those of a file in a missing package, of
  *    a missing scope and of an ES module's import are: the directories of the
- *    package and of its declarations are awaited, unless the package stands.
- *    An import of a file or of the package's own names no package
+ *    package and of its declarations are awaited, unless the package stands. An
+ *    import of a file or of the package's own names no package
  *    (samchon/ttsc#2906).
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader reads a whole trace beside the files it names.

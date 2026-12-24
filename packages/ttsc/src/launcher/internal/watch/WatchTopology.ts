@@ -3718,7 +3718,8 @@ export class WatchTopology {
   /**
    * Take what arrived where an unresolved import waits. A directory of packages
    * can be watched for the import and for the members, and each of the two asks
-   * for a build. The second one finds the files announced and not reported yet.
+   * for a build. The second one finds the files announced and not reported
+   * yet.
    *
    * @returns Whether a build was asked for everything that arrived. One that
    *   vanished again or cannot be read names no file, so nobody asked for it.

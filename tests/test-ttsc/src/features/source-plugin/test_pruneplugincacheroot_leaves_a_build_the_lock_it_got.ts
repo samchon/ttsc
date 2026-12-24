@@ -31,7 +31,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * @evidence contracts/testing.md#execution-ownership One test-owned cache root; the replaced filesystem functions return after each removal, and no process starts.
  */
 export function test_pruneplugincacheroot_leaves_a_build_the_lock_it_got(): void {
-  const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-prune-asked-"));
+  const root = TestProject.physicalPath(
+    TestProject.tmpdir("ttsc-prune-asked-"),
+  );
   const wrong: string[] = [];
   let step = 0;
   for (; ; ++step) {
