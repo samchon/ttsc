@@ -20,6 +20,10 @@ import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
  * codec and physical-target proof; ordinary host inputs use raw content state.
  * An unrecorded input supplies no reuse authority.
  *
+ * A caller that already read the input hands that reading over. It serves only
+ * the comparison whose codec it is: a graph text and a rich predicate still
+ * make their own observation.
+ *
  * @evidence contracts/common.md#principled-implementation Predicate, graph-text and host-byte snapshots retain their distinct meanings; external spelling authority takes precedence over a physical target's walked-project hash.
  * @evidence contracts/common.md#clear-and-simple-design One recorded-state comparison owns precedence and codec selection, shared by complete and narrow validators.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing snapshot is not replaced by a current hash; byte equality cannot override a recorded graph realpath mismatch.
@@ -33,7 +37,7 @@ import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
  *   legacy graph inputs additionally prove recorded realpath before decoding
  *   and hashing text. Host inputs hash raw bytes with kind fallback after a
  *   failed read. No branch enumerates the whole project here.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work matchesProvenInput and complete admission decide when this comparison can be shared or omitted; this primitive establishes one requested verdict.
+ * @evidence contracts/performance.md#reuse-equivalent-work A reading the caller made for the same decision replaces the equal one here. matchesProvenInput and complete admission decide when the comparison itself can be shared or omitted.
  */
 export function matchesRecordedInput(
   /**
@@ -43,6 +47,17 @@ export function matchesRecordedInput(
   cached: TtscCachedProjectTransform,
   /** Native spelling replayed against its owning recorded authority. */
   input: string,
+  /**
+   * What the caller itself just read of `input`, taken instead of reading it
+   * again. Each member an input's own authority does not compare is ignored.
+   */
+  current: {
+    /** Raw host bytes state, as `hostInputStateHash` answers it. */
+    hash?: string | null;
+
+    /** Physical target, as `hostInputRealpath` answers it. */
+    realpath?: string | null;
+  } = {},
 ): boolean {
   const state = envelopeDerivation(cached);
   const filesystem = resultFilesystem(cached.result);
@@ -77,7 +92,9 @@ export function matchesRecordedInput(
     Object.prototype.hasOwnProperty.call(externalRealpaths, identity) &&
     !sameHostInputRealpath(
       externalRealpaths[identity],
-      hostInputRealpath(input, filesystem),
+      current.realpath === undefined
+        ? hostInputRealpath(input, filesystem)
+        : current.realpath,
       state.identityContext,
       filesystem,
     )
@@ -92,14 +109,16 @@ export function matchesRecordedInput(
     return false;
   }
   try {
-    const current = graphInput
+    const hash = graphInput
       ? graphInputStateHash(input, filesystem)
-      : hostInputStateHash(input, filesystem);
+      : current.hash === undefined
+        ? hostInputStateHash(input, filesystem)
+        : current.hash;
     return (
-      recorded === (current ?? MISSING_INPUT_STATE) ||
+      recorded === (hash ?? MISSING_INPUT_STATE) ||
       // A manifest discovery alone read holds while its members do.
       (!graphInput &&
-        current !== null &&
+        hash !== null &&
         discoveryManifestHolds(cached.result, input, filesystem))
     );
   } catch {

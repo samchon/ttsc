@@ -1,3 +1,4 @@
+import path from "node:path";
 import { createFilesystemPathIdentityContext } from "ttsc/path-identity";
 
 /**
@@ -45,7 +46,8 @@ import { createFilesystemPathIdentityContext } from "ttsc/path-identity";
  *   AST object once; each endpoint uses binary search on its generated line's
  *   segments. Temporary storage follows decoded segments and reachable AST
  *   objects, and the iterative stack avoids call-depth dependence on the AST.
- *   Source identity resolution is shared within this call; missing sources can
+ *   A source spelled like the module is found by text alone. Otherwise source
+ *   identity resolution is shared within this call; missing sources can
  *   additionally require ancestor and directory-capability observations.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work
@@ -60,9 +62,10 @@ import { createFilesystemPathIdentityContext } from "ttsc/path-identity";
  *   No Babel methods or compiler internals are patched.
  *
  * @evidence contracts/portability.md#os-neutral-implementation
- *   The shared filesystem-identity context compares absolute map sources with
- *   the delivered file using physical spelling and actual directory case
- *   capabilities. Source coordinates remain line/column values independent
+ *   Equal native spellings name one file. Every other pair of an absolute map
+ *   source and the delivered file is compared by the shared
+ *   filesystem-identity context, using physical spelling and actual directory
+ *   case capabilities. Source coordinates remain line/column values independent
  *   of native newline spelling; OS names do not fold distinct filenames.
  *
  * @evidence contracts/common.md#meaningful-documentation
@@ -77,13 +80,7 @@ export function remapAstLocations(
   map: { mappings: string; sources: readonly string[] },
   file: string,
 ): void {
-  const identities = createFilesystemPathIdentityContext({
-    throwOnRealpathError: false,
-  });
-  const fileKey = identities.resolve(file).key;
-  const own = map.sources.findIndex(
-    (source) => identities.resolve(source).key === fileKey,
-  );
+  const own = findOwnSource(map.sources, file);
   if (own < 0) {
     return;
   }
@@ -161,6 +158,23 @@ export function remapAstLocations(
       start: mappedStart,
     };
   }
+}
+
+/**
+ * Index of `file` in the map's absolute `sources`, or `-1`.
+ *
+ * One spelling names one file, so only a map that spells the module another way
+ * has to ask the filesystem.
+ */
+function findOwnSource(sources: readonly string[], file: string): number {
+  const spelled = path.resolve(file);
+  const same = sources.findIndex((source) => path.resolve(source) === spelled);
+  if (same >= 0) return same;
+  const identities = createFilesystemPathIdentityContext({
+    throwOnRealpathError: false,
+  });
+  const key = identities.resolve(file).key;
+  return sources.findIndex((source) => identities.resolve(source).key === key);
 }
 
 /** One decoded mapping on a generated line. */

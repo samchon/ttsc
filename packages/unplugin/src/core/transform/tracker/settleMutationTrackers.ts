@@ -1,4 +1,7 @@
-import type { TtscProjectMutationTracker } from "./TtscProjectMutationTracker";
+import type {
+  DrainProjectMutationTracker,
+  TtscProjectMutationTracker,
+} from "./TtscProjectMutationTracker";
 
 /**
  * Yield to the loop the tracker's own watcher callbacks are queued on.
@@ -28,7 +31,7 @@ function drainOnNextTurn(): Promise<boolean> {
  *   verdict retains the backend's premises, not an independent coverage proof.
  * @evidence contracts/common.md#clear-and-simple-design
  *   Optional inputs are filtered once and each tracker owns one settle promise;
- *   no global barrier conflates distinct notification channels.
+ *   the drain function names its channel, so distinct channels stay apart.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   The supported drain is used when present; failure withdraws proof instead
  *   of retrying through an unrelated backend or suppressing invalidation.
@@ -43,6 +46,8 @@ function drainOnNextTurn(): Promise<boolean> {
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Concurrent deliveries share tracker.settle only while the same channel's
  *   barrier is in flight; finally clears it so later events require a new drain.
+ *   Trackers of one call that carry the same drain function share its one run,
+ *   which no tracker of another call joins.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Each tracker holds one settle promise until its drain settles, then finally
  *   clears it. There is no aggregate deadline/cancellation: a never-settling
@@ -59,9 +64,17 @@ export async function settleMutationTrackers(
   const trackers = candidates.filter(
     (tracker): tracker is TtscProjectMutationTracker => tracker !== undefined,
   );
+  // Trackers on one channel hand over one drain function, and all of them start
+  // in this turn, so its single answer covers every event each of them awaits.
+  const started = new Map<DrainProjectMutationTracker, Promise<boolean>>();
+  const drained = (drain: DrainProjectMutationTracker): Promise<boolean> => {
+    let answer = started.get(drain);
+    if (answer === undefined) started.set(drain, (answer = drain()));
+    return answer;
+  };
   await Promise.all(
     trackers.map(async (tracker) => {
-      tracker.settle ??= (tracker.drain ?? drainOnNextTurn)()
+      tracker.settle ??= drained(tracker.drain ?? drainOnNextTurn)
         .then((held) => {
           if (!held) tracker.unverified = true;
         })

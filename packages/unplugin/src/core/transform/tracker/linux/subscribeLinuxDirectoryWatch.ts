@@ -2,6 +2,7 @@ import path from "node:path";
 
 import { LINUX_DIRECTORY_WATCHES } from "./LINUX_DIRECTORY_WATCHES";
 import type { LinuxDirectoryWatch } from "./LinuxDirectoryWatch";
+import type { LinuxWatchHelper } from "./LinuxWatchHelper";
 import { getLinuxWatchHelper } from "./getLinuxWatchHelper";
 import { referenceLinuxWatchHelper } from "./referenceLinuxWatchHelper";
 import { sendLinuxWatchHelper } from "./sendLinuxWatchHelper";
@@ -30,9 +31,10 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * that edit as a change during its compile, and compiled the project again. So
  * a joining subscriber hears nothing until the helper answers a sync sent when
  * it joined, which the helper writes only after every event queued before the
- * request, and hears every line after it. Its `ready` resolves at that answer,
- * and a sync the helper does not answer leaves it not live, reported through
- * `onError`, since it cannot know what it missed.
+ * request, and hears every line after it. Subscribers that join in one turn of
+ * this process share that sync. Its `ready` resolves at that answer, and a sync
+ * the helper does not answer leaves it not live, reported through `onError`,
+ * since it cannot know what it missed.
  *
  * Throws when there is no helper to serve the watch, which the caller treats as
  * a failed tracker, falling back to snapshot validation. Readiness is not a
@@ -42,7 +44,8 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  *
  * @evidence contracts/common.md#principled-implementation
  *   A first subscriber waits for native opening; a joining subscriber waits for
- *   its own ordered sync before accepting later lines, preserving temporal scope.
+ *   the ordered sync of its turn before accepting later lines, preserving
+ *   temporal scope.
  * @evidence contracts/common.md#clear-and-simple-design
  *   One shared directory entry owns the native subscription; each observer owns
  *   wrappers and a closer. Last detach or native failure retires the shared
@@ -59,22 +62,25 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * @evidence contracts/performance.md#efficient-algorithms
  *   Key resolution/hash work follows directory text. A cold helper lookup can
  *   resolve native binary/package state and spawn; opening serializes that path
- *   and acquires a native watch, while joins send distinct ordered sync requests.
- *   Dispatch/error fanout copies s callback references and invokes their work;
- *   it does not scan all graph files, but native/IPC cost is not constant.
+ *   and acquires a native watch, while the joins of one turn send one ordered
+ *   sync request. Dispatch/error fanout copies s callback references and invokes
+ *   their work; it does not scan all graph files, but native/IPC cost is not
+ *   constant.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   Within the loaded directory registry, resolved spellings share one helper
- *   watch while every join validates its own protocol frontier. Native aliases
- *   can still occupy separate keys; readiness is not reusable proof of later
- *   liveness or filesystem equivalence.
+ *   watch, and the joins of one synchronous turn share one protocol frontier; a
+ *   join of a later turn takes its own. Native aliases can still occupy separate
+ *   keys; readiness is not reusable proof of later liveness or filesystem
+ *   equivalence.
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   Each closer removes its callback wrappers; last detach attempts native
  *   removal and retires the entry/id. Failure removes native ownership before
  *   error fanout, whose callback exceptions can interrupt subsequent clearing.
  *   Closing a joining subscriber does not cancel its already-started sync;
- *   that owner's reply/failure/deadline still ends its task. Directory keys,
- *   subscriber closures and simultaneous joins have no population/byte cap;
- *   failed native removal is not certified release by a local map deletion.
+ *   that owner's reply/failure/deadline still ends its task, and the turn's
+ *   shared record is dropped by a microtask. Directory keys, subscriber closures
+ *   and simultaneous joins have no population/byte cap; failed native removal is
+ *   not certified release by a local map deletion.
  */
 export function subscribeLinuxDirectoryWatch(
   directory: string,
@@ -172,8 +178,8 @@ export function subscribeLinuxDirectoryWatch(
   };
   const ready = opening
     ? subscribed.ready
-    : syncLinuxWatchHelper(subscribed.helper, (answered) => {
-        if (answered) hearing = true;
+    : joinAtNextAnswer(subscribed.helper, () => {
+        hearing = true;
       }).then((answered) => {
         if (answered) return subscribed.ready;
         // Still subscribed, so the watch itself did not end: this subscriber
@@ -185,4 +191,36 @@ export function subscribeLinuxDirectoryWatch(
         return false;
       });
   return { close, ready };
+}
+
+/** The sync that the joiners of the current turn share, by helper. */
+const JOINS = new WeakMap<
+  LinuxWatchHelper,
+  { answered: Promise<boolean>; hear: (() => void)[] }
+>();
+
+/**
+ * Call `hear` at the answer of the sync that the joiners of this turn share,
+ * and resolve with whether it came.
+ *
+ * A tracker can join hundreds of directories in one turn. The shared sync is
+ * sent no later than any of them joined, so a joiner can hear an event written
+ * between the two, but misses none.
+ */
+function joinAtNextAnswer(
+  helper: LinuxWatchHelper,
+  hear: () => void,
+): Promise<boolean> {
+  const open = JOINS.get(helper);
+  if (open !== undefined) {
+    open.hear.push(hear);
+    return open.answered;
+  }
+  const hearers = [hear];
+  const answered = syncLinuxWatchHelper(helper, (held) => {
+    if (held) for (const start of hearers) start();
+  });
+  JOINS.set(helper, { answered, hear: hearers });
+  queueMicrotask(() => JOINS.delete(helper));
+  return answered;
 }

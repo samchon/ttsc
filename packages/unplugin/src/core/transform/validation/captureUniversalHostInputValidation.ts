@@ -48,7 +48,7 @@ import { matchesRecordedInput } from "./matchesRecordedInput";
  * @evidence contracts/common.md#meaningful-documentation Native prose explains failed admission and successful generation attachment; inline comments justify readable-state, blocker and tree distinctions.
  * @evidence contracts/portability.md#os-neutral-implementation The generation's filesystem view qualifies metadata and exact native absence. Grouped candidates retain original spelling because directory case policy alone does not define Unicode or short-name equivalence; their joined path follows that view's platform dialect. Physical targets and aliases remain distinct from content identity, and native plugin environment authority is not established by arbitrary filesystem injection.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The generation retains manifest entries, lexical coverage, raw missing candidates and tree environments proportional to admitted inputs and their path/state text, without a total byte cap or native handle here. Failed attempt records are call-local and diagnostic witness counts are bounded by their owner; replacing or releasing the generation ends manifest ownership.
- * @evidence contracts/performance.md#efficient-algorithms Input selection materializes the union of producer lists/proof keys and scans U universal inputs and T plugin source trees. Async-owned environments share one synchronous batch, qualifying common SDK paths once across plugin directories. Comparisons include content bytes, physical identity/ancestor/case queries, paired metadata and exact candidate stat; source proof includes tree population/bytes and environment validation. These delegated costs and temporary input/manifest populations are not constant-time map insertion work.
+ * @evidence contracts/performance.md#efficient-algorithms Input selection materializes the union of producer lists/proof keys and scans U universal inputs and T plugin source trees. Async-owned environments share one synchronous batch, qualifying common SDK paths once across plugin directories. One content read and one physical target per input serve every comparison of it. Comparisons include content bytes, physical identity/ancestor/case queries, paired metadata and exact candidate stat; source proof includes tree population/bytes and environment validation. These delegated costs and temporary input/manifest populations are not constant-time map insertion work.
  * @evidence contracts/performance.md#reuse-equivalent-work This shared generation manifest records exactly qualified lexical spellings, separable signatures and tree environments for later validators; changed proof requires new admission.
  */
 export function captureUniversalHostInputValidation(
@@ -150,6 +150,10 @@ export function captureUniversalHostInputValidation(
     // explicit producer observation unavailability can permit a local fresh
     // delivery without it; unexplained missing proof still rejects admission.
     let readable = false;
+    // Every comparison below judges one reading of the content and of the
+    // physical target, both taken between this evidence and `after`.
+    const before = inputMetadataEvidence(input, filesystem);
+    const reading: { hash?: string | null; realpath?: string | null } = {};
     if (expected === undefined) {
       if (!unavailable) {
         const current = path.resolve(currentFile);
@@ -168,6 +172,7 @@ export function captureUniversalHostInputValidation(
       }
     } else {
       const current = hostInputStateHash(input, filesystem);
+      reading.hash = current;
       if (
         expected !== current &&
         (current === null ||
@@ -185,6 +190,8 @@ export function captureUniversalHostInputValidation(
       // content comparison keeps running for it on every delivery.
       readable = current !== null;
     }
+    const realpath = hostInputRealpath(input, filesystem);
+    reading.realpath = realpath;
     if (generationRealpaths !== undefined) {
       if (
         !Object.prototype.hasOwnProperty.call(
@@ -193,7 +200,7 @@ export function captureUniversalHostInputValidation(
         ) ||
         !sameHostInputRealpath(
           generationRealpaths[absoluteInput],
-          hostInputRealpath(input, filesystem),
+          realpath,
           state.identityContext,
           filesystem,
         )
@@ -217,8 +224,7 @@ export function captureUniversalHostInputValidation(
     // above. Their unavailable closure can never become a reusable manifest.
     if (unavailable) continue;
     validation.covered.add(path.resolve(input));
-    const before = inputMetadataEvidence(input, filesystem);
-    if (!matchesRecordedInput(cached, input)) {
+    if (!matchesRecordedInput(cached, input, reading)) {
       recordGenerationProofFailure(failures, {
         domain: "host",
         kind: "snapshot-mismatch",
@@ -242,7 +248,7 @@ export function captureUniversalHostInputValidation(
       validation.entries.set(path.resolve(input), {
         path: input,
         readable,
-        realpath: hostInputRealpath(input, filesystem),
+        realpath,
         // The signature stands in for content only when the read produced the
         // recorded bytes and the filesystem's clock has provably left the
         // stamp's tick; otherwise the content comparison keeps running until

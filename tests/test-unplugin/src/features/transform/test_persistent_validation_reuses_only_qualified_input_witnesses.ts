@@ -35,6 +35,7 @@ import { captureUniversalHostInputValidation } from "../../../../../packages/unp
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
 /**
@@ -50,8 +51,9 @@ import { observeValidationUnitGeneration } from "../../internal/transform-projec
  *    global alias, 100 descriptors and 25 unadmitted asset directories.
  * 2. Contrast output-directory recreation, explicit file appearance and a
  *    directory config candidate before delivering shared and partitioned graphs
- *    through actual ready cache owners; measure content reuse and metadata
- *    work, then touch identical bytes.
+ *    through actual ready cache owners; require one content read of each
+ *    universal input at admission, measure content reuse and metadata work,
+ *    then touch identical bytes.
  * 3. Contrast complete fallback, per-file unreachable inputs and empty explicit
  *    completeness with relevant edits requiring capture and owner eviction.
  * 4. Close unretained project/host registrations over the same physical root, then
@@ -517,6 +519,7 @@ export async function test_persistent_validation_reuses_only_qualified_input_wit
   ] as const) {
     for (const name of Object.keys(files))
       fs.utimesSync(path.join(root, name), new Date(0), new Date(0));
+    nextFilesystemTick();
     const names = mode === "shared" ? moduleNames.slice(0, 8) : moduleNames;
     const modules = names.map((name) => path.join(root, name));
     let reads = 0;
@@ -644,12 +647,18 @@ export async function test_persistent_validation_reuses_only_qualified_input_wit
       cached.externalInputRealpaths = external.realpaths;
       cached.externalInputObservations = external.observations;
       cached.externalInputSignatures = external.signatures;
+      reads = 0;
       const universal = captureUniversalHostInputValidation(
         cached,
         modules[0]!,
         {},
       );
       assert.ok(universal.validation);
+      assert.equal(
+        reads,
+        hostInputs.length,
+        "admission reads each universal input once",
+      );
       cached.hostInputValidation = universal.validation;
       const projectTracker = await createProjectMutationTracker(
         project.projectDirectories,
@@ -743,6 +752,7 @@ export async function test_persistent_validation_reuses_only_qualified_input_wit
         fs.utimesSync(touched, new Date(1000), new Date(1000));
         if (mode === "complete-fallback")
           fs.utimesSync(modules[4]!, new Date(1000), new Date(1000));
+        nextFilesystemTick();
         resetCounts();
         assert.equal((await deliver(modules[0]!))?.code, output);
         assert.equal(cache.get(key), owner);
@@ -770,6 +780,7 @@ export async function test_persistent_validation_reuses_only_qualified_input_wit
             new Date(1000),
             new Date(1000),
           );
+          nextFilesystemTick();
           resetCounts();
           assert.equal((await deliver(modules[0]!))?.code, output);
           assert.ok(
