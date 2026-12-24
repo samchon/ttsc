@@ -69,8 +69,10 @@ func TestLSPConfigurationMovesWithTheAddressOfItsProject(t *testing.T) {
   }
   project := func(uri string) {
     t.Helper()
-    if result, err := proxy.writeProjectDiagnosticsIfCurrent(&LSPProjectDiagnostics{URI: uri, Diagnostics: stateFindings}, 0, false); err != nil || !result.frameWritten {
-      t.Fatalf("the finding of the project was not written: %v", err)
+    // Every frame of the compiler revokes the answers asked for before it.
+    _, generation := proxy.nextDiagnosticsGenerations(uri)
+    if result, err := proxy.writeProjectDiagnosticsIfCurrent(&LSPProjectDiagnostics{URI: uri, Diagnostics: stateFindings}, generation, false); err != nil || !result.frameWritten {
+      t.Fatalf("the finding of the project was not written: %+v, %v", result, err)
     }
   }
   compiler := func(uri string, diagnostics ...json.RawMessage) {
