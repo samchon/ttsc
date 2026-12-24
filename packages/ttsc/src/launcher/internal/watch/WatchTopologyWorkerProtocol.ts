@@ -51,10 +51,11 @@ export namespace WatchTopologyWorkerProtocol {
     /** Terminal thread loss requires the launcher to retire its watch session. */
     onFailure(error: unknown): void;
     /**
-     * A file was written again with its former bytes during two builds in a
-     * row. Tells whether some host still holds another text of it.
+     * A source was written again with its former bytes during two builds in a
+     * row. Tells whether the last one read it as it is now. Without an answer
+     * nobody knows.
      */
-    onRepeatedRewrite?(file: string): Promise<boolean>;
+    onRepeatedRewrite?(file: string): Promise<WatchMembershipAnswer>;
   };
 
   /**

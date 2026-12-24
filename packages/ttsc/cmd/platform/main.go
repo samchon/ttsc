@@ -4,9 +4,13 @@
 // they can resolve the consuming project's `typescript` and
 // plugin descriptors. This binary supplies version/platform metadata and the
 // hidden commands the launchers start. `__watch` is the native Linux and Windows
-// directory notification helper, `__source-process` owns the processes that
-// build a plugin, and `__compile-serve` answers a watch's compiler runs from a
-// Program that stays loaded.
+// directory notification helper, and `__source-process` owns the processes that
+// build a plugin.
+//
+// Both rest for as long as a watch or a build runs, so this program must not
+// link TypeScript-Go: every process of it would hold what the compiler's
+// packages initialize (samchon/ttsc#2902). The command that needs the compiler
+// is `cmd/ttsc-compile`.
 package main
 
 import (
@@ -16,7 +20,6 @@ import (
   "runtime"
   "strings"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/compileserve"
   "github.com/samchon/ttsc/packages/ttsc/internal/sourceprocess"
   "github.com/samchon/ttsc/packages/ttsc/internal/watchhelper"
 )
@@ -61,8 +64,6 @@ func (c command) run(args []string) int {
     return watchhelper.Run(c.stdin, c.stdout, c.stderr)
   case "__source-process":
     return sourceprocess.Run(args[1:], c.stdin, c.stdout, c.stderr)
-  case "__compile-serve":
-    return compileserve.Run(args[1:], c.stdin, c.stdout, c.stderr)
   case "build", "check":
     fmt.Fprintf(
       c.stderr,

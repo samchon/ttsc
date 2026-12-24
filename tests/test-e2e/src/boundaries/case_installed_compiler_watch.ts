@@ -134,8 +134,12 @@ export async function case_installed_compiler_watch(options: {
     .flatMap((event) => {
       if (!("argv" in event) || !Array.isArray(event.argv)) return [];
       // The host that stands for the compiler is started with its path.
-      const binary: unknown =
-        event.argv[1] === "__compile-serve" ? event.argv[2] : event.argv[0];
+      const [program, compiler]: unknown[] = event.argv;
+      const binary =
+        typeof program === "string" &&
+        path.parse(program).name === "ttsc-compile"
+          ? compiler
+          : program;
       return typeof binary === "string" &&
         path.basename(binary) === path.basename(executable)
         ? [fs.realpathSync.native(binary)]

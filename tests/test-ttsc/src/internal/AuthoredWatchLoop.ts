@@ -232,7 +232,7 @@ export namespace AuthoredWatchLoop {
         ),
       session: () => ({
         close: async () => void closed.push("session"),
-        holdsOtherText: async () => false,
+        judgeRewrite: async () => "same",
         membership: async () => "unknown",
         unresolvedLookups: async () => undefined,
         run: async (request, change = {}) => {

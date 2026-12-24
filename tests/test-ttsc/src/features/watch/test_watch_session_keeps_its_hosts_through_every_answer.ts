@@ -18,11 +18,14 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  *    answers, and the next cycle starts one new host. A failure without the
  *    host's TypeScript report runs the compiler once.
  * 4. Refuse the exit: nothing follows it, in this cycle or the next.
- * 5. Ask who holds another text of a file: each host that answers is asked, but
- *    not one that has yet to hear of a change of that file.
- * 6. Ask where unresolved imports are looked for: the latest host of the last cycle
- *    is asked, an earlier one of that cycle only when it cannot tell, and a cycle
- *    that no such host answered leaves none (samchon/ttsc#2895).
+ * 5. Ask whether the last cycle read a file as it is: each host that answers is
+ *    asked, but not one that has yet to hear of a change of that file. Only a
+ *    cycle whose readers all compared it is proved (samchon/ttsc#2884). A process
+ *    that ran once, a host that cannot compare, ended or failed, a cycle that
+ *    threw and a plugin's setup prove nothing, and a running cycle ends first.
+ * 6. Ask where unresolved imports are looked for: the latest host of the last
+ *    cycle is asked, an earlier one of that cycle only when it cannot tell, and a
+ *    cycle that no such host answered leaves none (samchon/ttsc#2895).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session runs whole cycles; hosts, native commands and the plugin load are supplied and record what they were asked.
  * @evidence contracts/testing.md#independent-expectations Each change's delivery, each start and each one-shot command follow from the authored answers.
@@ -168,59 +171,135 @@ async function asksWhoAnsweredLast(): Promise<void> {
 }
 
 /**
- * Ask which hosts hold another text of a file: those that answer, unless a
- * change of that file still waits for them (samchon/ttsc#2881).
+ * Ask whether the last cycle read a file as it is: every host that answers is
+ * asked, unless a change of that file still waits for it (samchon/ttsc#2881).
  */
 async function asksWhoeverHoldsAText(): Promise<void> {
-  const { compile, lint, log, open, reported, sources } = authorWatchHosts();
+  const { at, compile, lint, log, open, plugin, reported, sources } =
+    authorWatchHosts();
   const [a, b, c] = sources;
   const answers = { answersCandidates: true as const };
   const watch = open([lint, compile]);
-  const ask = async (file: string): Promise<[boolean, string[]]> => {
+  const ask = async (
+    file: string,
+    { session } = watch,
+  ): Promise<[string, string[]]> => {
     log.length = 0;
-    return [await watch.session.holdsOtherText(file), [...log]];
+    return [await session.judgeRewrite(file), [...log]];
   };
-  const emit = { emit: true };
+  const emit = { emit: true as const };
   const [byLint, byCompile] = ["lint", "compile"].map(
     (name) => `${name} {"candidates":["c.ts"]}`,
   ) as [string, string];
   try {
-    assert.deepEqual(await ask(c), [false, []], "no host started");
-    watch.answer("lint", reported);
+    assert.deepEqual(await ask(c), ["unknown", []], "no host started");
+    watch.answer("lint", reported, { membership: "same" });
     await watch.cycle({}, emit);
-    assert.deepEqual(await ask(c), [false, [byLint]], "one host never said so");
+    assert.deepEqual(
+      await ask(c),
+      ["unknown", [byLint]],
+      "one reader never said that it can compare",
+    );
     watch.answer("lint", reported);
     watch.answer("compile", answers);
     await watch.cycle({ changed: [a] }, emit);
-    for (const [lints, compiles, differs] of [
-      [{ membership: "same" }, { membership: "same" }, false],
-      [{ membership: "moved" }, { membership: "same" }, true],
-      [{ membership: "same" }, { membership: "moved" }, true],
-      [{ membership: "unknown" }, {}, false],
+    for (const [lints, compiles, answer] of [
+      [{ membership: "same" }, { membership: "same" }, "same"],
+      [{ membership: "moved" }, { membership: "same" }, "moved"],
+      [{ membership: "same" }, { membership: "moved" }, "moved"],
+      [{ membership: "same" }, { membership: "unknown" }, "unknown"],
+      [{ membership: "same" }, {}, "unknown"],
+      [{ membership: "same" }, new Error("pipe closed"), "unknown"],
+      [new Error("pipe closed"), { membership: "moved" }, "moved"],
     ] as const) {
       watch.answer("lint", lints);
       watch.answer("compile", compiles);
-      assert.deepEqual(await ask(c), [differs, [byLint, byCompile]]);
+      assert.deepEqual(await ask(c), [answer, [byLint, byCompile]]);
     }
 
     // The emitting host never heard of this edit, since the check before failed.
-    watch.answer("lint", { ...reported, status: 1 });
+    watch.answer("lint", { ...reported, status: 1 }, { membership: "same" });
     await watch.cycle({ changed: [c] }, emit);
     watch.answer("compile", { membership: "moved" });
-    assert.deepEqual(await ask(c), [false, [byLint]], "it reads the file yet");
-    assert.equal((await ask(b))[0], true, "another file is not on its way");
+    assert.deepEqual(await ask(c), ["same", [byLint]], "it reads the file yet");
+    assert.equal((await ask(b))[0], "moved", "another file is not on its way");
     watch.answer("lint", { ...reported, status: 1 });
     await watch.cycle({ invalidate: true }, emit);
     assert.equal((await ask(b))[1].length, 1, "nor is one before a new load");
 
-    watch.answer("lint", new Error("pipe closed"));
-    assert.deepEqual(
-      await ask(c),
-      [false, [byLint]],
-      "a failure tells nothing",
-    );
+    // Who reads is known only once the cycle ended.
+    watch.answer("lint", reported, { membership: "same" });
+    watch.answer("compile", answers, { membership: "same" });
+    const running = watch.cycle({ changed: [a] }, emit);
+    assert.equal(await watch.session.judgeRewrite(c), "same");
+    await running;
+    assert.deepEqual(log.slice(-2), [byLint, byCompile]);
   } finally {
     await watch.session.close().catch(() => {});
   }
-  assert.deepEqual(await ask(c), [false, []], "no host is left");
+  assert.deepEqual(await ask(c), ["unknown", []], "no host is left");
+
+  // One reader that ended is enough to know nothing, whatever the others say.
+  const once = plugin("once", "transform", {});
+  const silent = { ...lint, reportsTypeScriptDiagnostics: false };
+  for (const [name, plugins, options, reply, ran] of [
+    ["an emit", [lint, once], emit, reported, "once runs build"],
+    ["a check", [lint], {}, new Error("pipe closed"), "lint runs check"],
+    ["the compiler", [silent], {}, {}, "tsc runs check"],
+  ] satisfies [
+    string,
+    Parameters<typeof open>[0],
+    { emit?: true },
+    object,
+    string,
+  ][]) {
+    const other = open(plugins);
+    try {
+      other.answer("lint", reply);
+      await other.cycle({}, options);
+      assert.ok(
+        log.some((line) => line.startsWith(ran)),
+        log.join("\n"),
+      );
+      other.answer("lint", { membership: "same" });
+      assert.equal((await ask(c, other))[0], "unknown", `${name} ran once`);
+    } finally {
+      await other.session.close().catch(() => {});
+    }
+  }
+
+  // What a plugin tells about its inputs loads no source.
+  const ruled = open([
+    { ...lint, capabilities: { ...lint.capabilities, projectInputs: true } },
+  ]);
+  try {
+    ruled.snapshots.push({ files: [], globs: [], root: at() });
+    const publishes = { onProjectInputs: () => {} };
+    for (const change of [{}, { external: [at("rules.md")] }]) {
+      ruled.answer("lint", reported);
+      await ruled.cycle(change, publishes);
+      assert.ok(log.includes("lint runs project-inputs"), log.join("\n"));
+      ruled.answer("lint", { membership: "same" });
+      assert.equal((await ask(c, ruled))[0], "same");
+    }
+    // A replayed cycle read nothing, so the readers before it stand.
+    await ruled.cycle({ delegated: true }, publishes);
+    ruled.answer("lint", { membership: "same" });
+    assert.equal((await ask(c, ruled))[0], "same");
+    // Nobody knows what a cycle that threw had read.
+    const refuses = (): never => {
+      throw new Error("not watched");
+    };
+    await assert.rejects(
+      ruled.cycle({ invalidate: true }, { onProjectInputs: refuses }),
+      /not watched/,
+    );
+    ruled.answer("lint", { membership: "same" });
+    assert.equal((await ask(c, ruled))[0], "unknown");
+    ruled.failSetup(new Error("no plugin"));
+    await ruled.cycle({ reload: true }, publishes).catch(() => {});
+    assert.deepEqual(await ask(c, ruled), ["unknown", []]);
+  } finally {
+    await ruled.session.close().catch(() => {});
+  }
 }

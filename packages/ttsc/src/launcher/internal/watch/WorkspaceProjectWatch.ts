@@ -322,6 +322,7 @@ export class WorkspaceProjectWatch {
       if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
     }
+    unit.answering = undefined;
     // A notification for an edit made during this check marks it again.
     unit.dirty = false;
     unit.pending.take();
@@ -488,7 +489,7 @@ export class WorkspaceProjectWatch {
     try {
       if (this.operations.createSession === undefined)
         return await this.operations.checkAsync(options);
-      unit.session ??= this.operations.createSession();
+      unit.answering = unit.session ??= this.operations.createSession();
       return await unit.session.run(options, change);
     } finally {
       unit.topology?.endBuild();
@@ -688,15 +689,15 @@ export class WorkspaceProjectWatch {
       onFailure: (error) => this.callbacks.onFailure(error),
       onInputChange: (change) => this.changed(unit, change, false),
       onMembershipCandidates: async (paths) =>
-        (await unit.session?.membership?.(paths)) ?? "unknown",
+        (await unit.answering?.membership?.(paths)) ?? "unknown",
       onProjectInputWatchUnavailable: (roots) => {
         unit.pending.lose();
         this.callbacks.onProjectInputWatchUnavailable?.(roots);
       },
       onRepeatedRewrite: async (file) =>
-        (await unit.session?.holdsOtherText?.(file)) ?? false,
+        (await unit.answering?.judgeRewrite?.(file)) ?? "unknown",
       onTopologyChange: () => this.changed(unit, undefined, true),
-      onUnresolvedLookups: async () => unit.session?.unresolvedLookups?.(),
+      onUnresolvedLookups: async () => unit.answering?.unresolvedLookups?.(),
     };
   }
 
@@ -898,7 +899,7 @@ type WorkspaceSession = Pick<ResidentCheckWatchSession, "close" | "run"> &
   Partial<
     Pick<
       ResidentCheckWatchSession,
-      "holdsOtherText" | "membership" | "unresolvedLookups"
+      "judgeRewrite" | "membership" | "unresolvedLookups"
     >
   >;
 
@@ -935,5 +936,10 @@ interface Unit {
   result?: TtscBuildResult;
   revision?: number;
   session?: WorkspaceSession;
+  /**
+   * The session, if the last check ran through it. After a check that ran once,
+   * the session's hosts hold what an earlier one read.
+   */
+  answering?: WorkspaceSession;
   topology?: ReturnType<WorkspaceProjectWatch.Operations["createTopology"]>;
 }

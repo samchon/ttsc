@@ -596,7 +596,7 @@ export function runWatch(
       );
     },
     onRepeatedRewrite: async (file) =>
-      (await resident?.holdsOtherText(file)) ?? false,
+      (await resident?.judgeRewrite(file)) ?? "unknown",
     onTopologyChange: () => trigger(undefined, true),
     onUnresolvedLookups: async () => resident?.unresolvedLookups(),
   });
@@ -724,7 +724,7 @@ type WatchEdges = {
     pool: ResidentCheckProcessPool,
   ) => Pick<
     ResidentCheckWatchSession,
-    "close" | "holdsOtherText" | "membership" | "run" | "unresolvedLookups"
+    "close" | "judgeRewrite" | "membership" | "run" | "unresolvedLookups"
   >;
 
   /** Hear the project's inputs. */

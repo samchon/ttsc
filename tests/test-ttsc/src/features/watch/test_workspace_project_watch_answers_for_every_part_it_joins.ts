@@ -25,8 +25,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. A second check that differs in any one part requests a cycle, and one that
  *    differs only in its files refreshes the watch alone.
  * 4. A part that may have missed a change withdraws the completeness of every
- *    later batch. Closing, waiting, a membership question and a terminal
- *    failure reach the part or the owner they are for.
+ *    later batch. Closing, waiting, the questions for a resident session and a
+ *    terminal failure reach the part or the owner they are for. A session is
+ *    asked nothing after a check that ran once in its place.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
@@ -469,34 +470,43 @@ function owners(root: string): Rows {
       },
     ],
     [
-      "questions about the membership, a held text and unresolved imports",
+      "questions about the membership, a rewrite and unresolved imports",
       async () => {
-        for (const [lane, answer] of [
-          ["resident", "moved"],
-          ["one-shot", "unknown"],
-        ] as const) {
-          const watch = open(root, lane);
-          await watch.cycle(["a"]);
-          await watch.watch.settle();
+        const asks = async (watch: Watch, answers: boolean): Promise<void> => {
           watch.take();
+          const answer = answers ? "moved" : "unknown";
           assert.equal(
             await watch.hearing("a").onMembershipCandidates!(["new.ts"]),
             answer,
           );
           assert.equal(
             await watch.hearing("a").onRepeatedRewrite!("index.ts"),
-            lane === "resident",
+            answer,
           );
           assert.deepEqual(
             await watch.hearing("a").onUnresolvedLookups!(),
-            lane === "resident" ? { files: [], lines: [] } : undefined,
+            answers ? { files: [], lines: [] } : undefined,
           );
           assert.deepEqual(
             watch.take(),
-            lane === "resident"
-              ? ['a membership ["new.ts"]', "a holds index.ts", "a lookups"]
+            answers
+              ? ['a membership ["new.ts"]', "a judges index.ts", "a lookups"]
               : [],
           );
+        };
+        for (const lane of ["resident", "one-shot"] as const) {
+          const watch = open(root, lane);
+          await watch.cycle(["a"]);
+          await watch.watch.settle();
+          await asks(watch, lane === "resident");
+          if (lane === "one-shot") continue;
+          // A check that ran once read what the session's hosts never heard of.
+          watch.edit("a");
+          watch.watch.checks()(watch.config("consumer"), [watch.config("a")]);
+          await asks(watch, false);
+          watch.edit("a");
+          await watch.cycle(["a"]);
+          await asks(watch, true);
         }
       },
     ],
@@ -647,9 +657,9 @@ function open(
                   log.push(`${name} leave`);
                   refuse(`${name} leave`);
                 },
-                holdsOtherText: async (file: string) => {
-                  log.push(`${name} holds ${file}`);
-                  return true;
+                judgeRewrite: async (file: string) => {
+                  log.push(`${name} judges ${file}`);
+                  return "moved" as const;
                 },
                 membership: async (paths: readonly string[]) => {
                   log.push(`${name} membership ${JSON.stringify(paths)}`);

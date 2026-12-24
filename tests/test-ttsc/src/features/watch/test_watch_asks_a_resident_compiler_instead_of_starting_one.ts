@@ -38,8 +38,8 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  *    that cycle and the next ones, until a reload. A host that ends later is
  *    replaced in the next cycle, and the compiler's own state is dropped once a
  *    host was asked, whatever it answers (samchon/ttsc#2765). Select a compiler
- *    without a package or a declared commit, or list emitted files: no host
- *    starts.
+ *    without a package or a declared commit, select a helper without a compile
+ *    host beside it (samchon/ttsc#2902), or list emitted files: no host starts.
  * 4. Install another compiler during the watch (samchon/ttsc#2729): the next edit
  *    ends the former host and starts one for the new compiler, or fails while
  *    none is installed. While no file that decided the compiler seems moved,
@@ -55,7 +55,7 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each start, request and compiler run follows from the authored edits and answers, and the arguments are the compiler's command line.
- * @evidence contracts/testing.md#distinguishing-cases Emit and check, no plugin, a check plugin and a workspace, a failed check, a joined source, four ways a host cannot serve, three selections it must not, four replacements of the compiler beside unchanged ones, and a rest that ends in each answer, use and loss of the state.
+ * @evidence contracts/testing.md#distinguishing-cases Emit and check, no plugin, a check plugin and a workspace, a failed check, a joined source, four ways a host cannot serve, four selections it must not, four replacements of the compiler beside unchanged ones, and a rest that ends in each answer, use and loss of the state.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned projects; no compiler, host or plugin build starts.
  */
 export async function test_watch_asks_a_resident_compiler_instead_of_starting_one(): Promise<void> {
@@ -65,12 +65,15 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     "src/index.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\n";
   const platform = `typescript-${process.platform}-${process.arch}`;
   const executable = process.platform === "win32" ? "tsc.exe" : "tsc";
+  const hostName =
+    process.platform === "win32" ? "ttsc-compile.exe" : "ttsc-compile";
   const edited = 'tsc {"changed":["index.ts"]}';
 
   const open = (
     props: {
       clock?: "own";
       compilerOptions?: Record<string, unknown>;
+      host?: "none";
       manifest?: Record<string, unknown>;
       plugins?: "lint";
       workspace?: true;
@@ -116,6 +119,8 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       executable,
     );
     const helper = at("bin", "ttsc");
+    const host = at("bin", hostName);
+    if (props.host !== "none") fs.writeFileSync(host, "");
     const [index, other] = [at("src", "index.ts"), at("src", "helper.ts")];
     const plugin = (
       name: string,
@@ -177,7 +182,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
         } as unknown as ReturnType<typeof loadProjectPlugins>;
       },
       resident: (options) => {
-        const compiles = options.binary === helper;
+        const compiles = options.binary === host;
         const name = compiles ? "tsc" : path.basename(options.binary);
         if (compiles) starts.push(options);
         log.push(`${name} starts`);
@@ -277,8 +282,8 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       at,
       close: () => session.close(),
       compiler,
-      holdsOtherText: (file: string) => session.holdsOtherText(file),
       index,
+      judgeRewrite: (file: string) => session.judgeRewrite(file),
       log,
       /** Where the last cycle's unresolved imports are looked for. */
       lookups: () => session.unresolvedLookups(),
@@ -331,7 +336,6 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       const { args, cwd } = plain.starts[0]!;
       assert.equal(cwd, at());
       assert.deepEqual(args, [
-        "__compile-serve",
         plain.compiler,
         "7.1.2",
         "0123456789abcdef",
@@ -404,14 +408,14 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     // The host reads that edit in the next emit, so its text of it tells nothing
     // yet (samchon/ttsc#2881).
     linted.answer("tsc", { membership: "moved" });
-    assert.equal(await linted.holdsOtherText(linted.index), false);
-    assert.equal(await linted.holdsOtherText(linted.other), true);
+    assert.equal(await linted.judgeRewrite(linted.index), "unknown");
+    assert.equal(await linted.judgeRewrite(linted.other), "moved");
     assert.deepEqual(await linted.steps({ changed: [linted.other] }), [
       'lint {"changed":["helper.ts"]}',
       'tsc {"changed":["helper.ts","index.ts"]}',
     ]);
     linted.answer("tsc", { membership: "moved" });
-    assert.equal(await linted.holdsOtherText(linted.index), true);
+    assert.equal(await linted.judgeRewrite(linted.index), "moved");
   } finally {
     await linted.close();
   }
@@ -526,6 +530,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
   // A host stands only for the compiler it holds and for a whole answer.
   for (const [name, props, options] of [
     ["no declared commit", { manifest: { gitHead: undefined } }, () => ({})],
+    ["a helper without its compile host", { host: "none" }, () => ({})],
     [
       "a custom compiler",
       {},
@@ -574,8 +579,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     ] as const) {
       install({ version, gitHead });
       assert.deepEqual(await replaced.steps(change), renewed, version);
-      assert.deepEqual(replaced.starts.at(-1)!.args.slice(0, 4), [
-        "__compile-serve",
+      assert.deepEqual(replaced.starts.at(-1)!.args.slice(0, 3), [
         replaced.compiler,
         version,
         gitHead,
@@ -703,7 +707,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     ]);
 
     // No question starts a host or ends the rest.
-    assert.equal(await idle.holdsOtherText(idle.index), false);
+    assert.equal(await idle.judgeRewrite(idle.index), "unknown");
     assert.equal(await idle.lookups(), undefined);
     assert.deepEqual(idle.log, [asked, "tsc ends"]);
     assert.deepEqual(idle.waits, []);

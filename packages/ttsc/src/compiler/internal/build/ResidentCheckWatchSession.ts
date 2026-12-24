@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { afterDelay } from "../../../internal/afterDelay";
 import { systemTempOutsideProject } from "../../../internal/systemTempOutsideProject";
 import type { WatchMembershipAnswer } from "../../../launcher/internal/watch/WatchMembershipAnswer";
 import { touchPluginCacheEntryInUse } from "../../../plugin/internal/source/touchPluginCacheEntryInUse";
@@ -13,10 +14,11 @@ import type { ResidentCheckProcessOptions } from "../ResidentCheckProcessOptions
 import { ResidentCheckProcessPool } from "../ResidentCheckProcessPool";
 import { type ResidentCheckRequest } from "../ResidentCheckRequest";
 import type { ResidentCheckResult } from "../ResidentCheckResult";
-import { resolveBinary } from "../resolveBinary";
+import { resolveCompileHost } from "../resolveCompileHost";
 import { runNativeCheckWithObservations } from "../runNativeCheckWithObservations";
 import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { assertSharedHostCompatibility } from "../sharedHost/assertSharedHostCompatibility";
+import { spawnNative } from "../spawnNative";
 import type { BuildEdges } from "./BuildEdges";
 import { BuildExecution } from "./BuildExecution";
 import { BuildTiming } from "./BuildTiming";
@@ -64,7 +66,7 @@ import { withWorkspaceInputFiles } from "./withWorkspaceInputFiles";
  * resident process, also when it combines several workspace projects'
  * transforms; any other one runs its `build` once per cycle.
  *
- * Where the installed compiler checks or emits by itself, ttsc's helper binary
+ * Where the installed compiler checks or emits by itself, ttsc's compile host
  * answers from a Program it keeps, if it holds the same compiler. An edit then
  * starts no process and costs the files it affects (samchon/ttsc#2601).
  * Otherwise the compiler starts once per cycle with upstream incremental state.
@@ -176,6 +178,16 @@ export class ResidentCheckWatchSession {
     number
   >();
 
+  /**
+   * The hosts that read the sources for the last cycle. Undefined when somebody
+   * else did who cannot be asked any more: a process that ran once, a host that
+   * ended, or a cycle that threw or never selected a project.
+   */
+  private readers: Set<ResidentCheckProcessPool.Process> | undefined;
+
+  /** Settles once the last cycle has ended. It never rejects. */
+  private cycle: Promise<void> = Promise.resolve();
+
   /** The upstream incremental state of this session's checks and emits. */
   private readonly buildInfo = new WatchBuildInfo();
 
@@ -220,13 +232,7 @@ export class ResidentCheckWatchSession {
   public constructor(
     private readonly pool?: ResidentCheckProcessPool,
     private readonly edges?: BuildEdges,
-    private readonly delay: (
-      end: () => void,
-      milliseconds: number,
-    ) => () => void = (end, milliseconds) => {
-      const timer = setTimeout(end, milliseconds).unref();
-      return () => clearTimeout(timer);
-    },
+    private readonly delay: typeof afterDelay = afterDelay,
   ) {}
 
   /**
@@ -263,16 +269,25 @@ export class ResidentCheckWatchSession {
     options: RunBuildOptions,
     change: ResidentCheckWatchChange = {},
   ): Promise<TtscBuildResult> {
-    this.wake?.();
-    if (this.leaving !== undefined) {
-      const generation = this.generation;
-      await this.leaving;
-      this.assertOpen(generation);
-    }
+    let ended!: () => void;
+    this.cycle = new Promise((resolve) => (ended = resolve));
     try {
-      return await this.runPublished(options, change);
+      this.wake?.();
+      if (this.leaving !== undefined) {
+        const generation = this.generation;
+        await this.leaving;
+        this.assertOpen(generation);
+      }
+      try {
+        return await this.runPublished(options, change);
+      } finally {
+        this.restLater();
+      }
+    } catch (error) {
+      this.readers = undefined;
+      throw error;
     } finally {
-      this.restLater();
+      ended();
     }
   }
 
@@ -289,7 +304,14 @@ export class ResidentCheckWatchSession {
     options = {
       ...options,
       lastProgramFile: this.lastProgramFile,
-      ...(this.edges === undefined ? {} : { edges: this.edges }),
+      edges: {
+        ...this.edges,
+        spawn: (...command) => {
+          // Nobody can ask it afterwards which texts it read.
+          this.readers = undefined;
+          return (this.edges?.spawn ?? spawnNative)(...command);
+        },
+      },
       ...(publish === undefined
         ? {}
         : {
@@ -452,6 +474,8 @@ export class ResidentCheckWatchSession {
         return this.runCycle(options, {});
       }
     }
+    // What the plugins were asked before this loaded no Program.
+    this.readers = new Set();
 
     if (!residentCheckExecutionIsCompatible(buildOptions)) {
       return BuildTiming.appendTimingOutput(
@@ -847,26 +871,40 @@ export class ResidentCheckWatchSession {
   }
 
   /**
-   * Ask every resident host whether its Program holds another text of `file`
-   * than the disk, so a build that read a text which stood only for a moment is
-   * found (samchon/ttsc#2881).
+   * Tell whether the last cycle read a source as the disk holds it now, so a
+   * build that read a text which stood only for a moment is found
+   * (samchon/ttsc#2881).
    *
-   * Each question takes its place behind what its host is serving. A host that
-   * has yet to hear of a change of `file` reads it then and is not asked, or a
-   * failing check before it would let every build request the next one. A host
-   * that cannot tell, or whose transport failed, holds nothing known.
+   * - `moved`: a host holds another text of it, or resolves otherwise over it.
+   * - `same`: every reader of the cycle is a host that compared it and found no
+   *   difference.
+   * - `unknown`: some reader cannot tell. A process that ran once is gone, and so
+   *   is a host that ended; another keeps no Program or cannot compare, or its
+   *   transport failed.
    *
-   * @param file An absolute path.
-   * @evidence contracts/common.md#principled-implementation The hosts wrote the outputs and reports from the texts they hold, so their own comparison decides.
-   * @evidence contracts/common.md#clear-and-simple-design The retained processes are filtered by what they answer and asked one question each.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only a host that differs counts; silence and failure are never read as a difference.
-   * @evidence contracts/common.md#meaningful-documentation Prose states the order, the host that is left out and the unknown cases.
+   * A running cycle ends first, since only then it is known who read. Each
+   * question takes its place behind what its host is serving. A host that has
+   * yet to hear of a change of `file` reads it then and is not asked, or a
+   * failing check before it would let every build request the next one.
+   *
+   * @param file An absolute path of a source, not of a config, which this
+   *   process reads on its own.
+   * @evidence contracts/common.md#principled-implementation The hosts wrote the outputs and reports from the texts they hold, so their own comparison decides, and only a cycle all of whose readers compared is proved.
+   * @evidence contracts/common.md#clear-and-simple-design The retained processes are filtered by what they answer and asked one question each; one set names the cycle's readers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Silence, failure and a missing reader have their own answer and pass neither for a difference nor for a proof.
+   * @evidence contracts/common.md#meaningful-documentation Prose states each answer, the order and the host that is left out.
    * @evidence contracts/portability.md#os-neutral-implementation The native path crosses unchanged; each host owns case policy.
    * @evidence contracts/performance.md#efficient-algorithms One request per host, of which a watch has at most a few, and one file read in each.
    * @evidence contracts/performance.md#reuse-equivalent-work The held Programs answer without a load or a check.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The weak record of who answers keeps no process alive.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The weak record of who answers keeps no process alive, and the next cycle, a host's end and a reset drop the readers.
    */
-  public async holdsOtherText(file: string): Promise<boolean> {
+  public async judgeRewrite(file: string): Promise<WatchMembershipAnswer> {
+    let cycle: Promise<void>;
+    do {
+      cycle = this.cycle;
+      await cycle;
+    } while (cycle !== this.cycle);
+    const readers = this.readers;
     const asked = [...this.processes.values()].filter((host) => {
       const entry = this.textHosts.get(host);
       if (entry === undefined) return false;
@@ -875,15 +913,22 @@ export class ResidentCheckWatchSession {
         next?.invalidate !== true && next?.changed?.includes(file) !== true
       );
     });
-    const answers = await Promise.all(
-      asked.map((host) =>
-        host.request({ candidates: [file] }).then(
-          ({ membership }) => membership === "moved",
-          () => false,
-        ),
+    const answers = new Map(
+      await Promise.all(
+        asked.map(async (host) => {
+          const answer = await host.request({ candidates: [file] }).then(
+            ({ membership }) => membership,
+            () => undefined,
+          );
+          return [host, answer] as const;
+        }),
       ),
     );
-    return answers.includes(true);
+    if ([...answers.values()].includes("moved")) return "moved";
+    return readers !== undefined &&
+      [...readers].every((host) => answers.get(host) === "same")
+      ? "same"
+      : "unknown";
   }
 
   /**
@@ -967,6 +1012,7 @@ export class ResidentCheckWatchSession {
     this.processes.clear();
     this.membershipHost = undefined;
     this.lookupHosts = [];
+    this.readers = undefined;
     this.pendingChanges.clear();
     this.joining.forget();
     this.emitHostKey = undefined;
@@ -991,6 +1037,7 @@ export class ResidentCheckWatchSession {
   ): Promise<void> {
     this.retiringProcesses.add(child);
     this.lookupHosts = this.lookupHosts.filter((host) => host !== child);
+    if (this.readers?.has(child) === true) this.readers = undefined;
     child.dispose();
     const joined = child.waitForExit();
     void joined.then(
@@ -1363,12 +1410,12 @@ export class ResidentCheckWatchSession {
    * (samchon/ttsc#2601), or return undefined when the compiler itself must
    * run.
    *
-   * The host is ttsc's helper binary, which holds the same compiler source. It
-   * compares the commit it was built from with the one the installed package
-   * declares, so a compiler without a declared commit, as every custom one is,
-   * is not asked about. A host that declined, or that ended before its first
-   * answer, would do so again, so no other one starts before the next reset.
-   * One that ended later is replaced in the next cycle.
+   * The host is the program that `resolveCompileHost` finds, which holds the
+   * same compiler source. It compares the commit it was built from with the one
+   * the installed package declares, so a compiler without a declared commit, as
+   * every custom one is, is not asked about. A host that declined, or that
+   * ended before its first answer, would do so again, so no other one starts
+   * before the next reset. One that ended later is replaced in the next cycle.
    *
    * The first request of a host that follows one which left carries that one's
    * state. The host loads the disk, so no change of the time between is told.
@@ -1386,11 +1433,11 @@ export class ResidentCheckWatchSession {
     let host = this.processes.get(key);
     const first = host === undefined && left === undefined;
     if (host === undefined) {
-      const helper = resolveBinary({ env: command.env });
-      if (helper === null) return undefined;
+      const program = resolveCompileHost({ env: command.env });
+      if (program === undefined) return undefined;
       const options = {
-        args: ["__compile-serve", binary, version, gitHead, ...command.args],
-        binary: helper,
+        args: [binary, version, gitHead, ...command.args],
+        binary: program,
         cwd: command.cwd,
         env: command.env,
       };
@@ -1441,6 +1488,7 @@ export class ResidentCheckWatchSession {
       this.retireCompilerHost();
       return undefined;
     }
+    this.readers?.add(host);
     if (reply.answersCandidates === true)
       this.textHosts.set(host, COMPILER_HOST_ENTRY);
     if (reply.answersLookups === true) this.tellsLookups(host);
@@ -1599,6 +1647,7 @@ export class ResidentCheckWatchSession {
     let result: TtscBuildResult | Fallback;
     try {
       const reply = await resident.request(props.request());
+      this.readers?.add(resident);
       if (
         reply.answersCandidates === true ||
         (verb === "check-serve" &&

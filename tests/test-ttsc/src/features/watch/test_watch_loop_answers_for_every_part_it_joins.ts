@@ -256,7 +256,7 @@ function requests(root: string): Rows {
       },
     ],
     [
-      "who answers for the membership, the held texts and the lookups",
+      "who answers for the membership, a rewrite and the lookups",
       async () => {
         const project = open(root);
         await project.settle();
@@ -264,7 +264,7 @@ function requests(root: string): Rows {
           await project.hearing.onMembershipCandidates!(["a.ts"]),
           "same",
         );
-        assert.equal(await project.hearing.onRepeatedRewrite!("b.ts"), true);
+        assert.equal(await project.hearing.onRepeatedRewrite!("b.ts"), "moved");
         assert.deepEqual(await project.hearing.onUnresolvedLookups!(), {
           files: ["c.ts"],
           lines: [],
@@ -277,7 +277,7 @@ function requests(root: string): Rows {
           await file.hearing.onMembershipCandidates!(["a.ts"]),
           "unknown",
         );
-        assert.equal(await file.hearing.onRepeatedRewrite!("b.ts"), false);
+        assert.equal(await file.hearing.onRepeatedRewrite!("b.ts"), "unknown");
         assert.equal(await file.hearing.onUnresolvedLookups!(), undefined);
         await file.stop();
       },
@@ -772,9 +772,9 @@ function open(root: string, parts: Parts = {}) {
         given.acquire("host", {} as never, ["project"]);
         return {
           close: () => close("session closed", 2),
-          holdsOtherText: async (file) => {
+          judgeRewrite: async (file) => {
             asked.push([file]);
-            return true;
+            return "moved";
           },
           membership: async (paths) => {
             asked.push(paths);

@@ -314,7 +314,15 @@ A host that declares `residentCheckCandidates` also tells whether a path outside
 
 The host answers `moved` when loading the Program again could select other files because of one of these paths, `same` when it could not, and `unknown` when it cannot tell, as before its first check. It compares them with the config's file selection and with every lookup its Program made, including failed ones. `moved` starts one check, whose `programFiles` are the new membership. After `unknown`, or without the capability, the watch has the compiler list the Program in the background.
 
-The watch also asks `candidates` about a file of the Program that was written again with its former bytes during two builds in a row. A build may have read the text that stood between, or the build itself may write the file every time. A host answers `moved` when the disk holds another text than the one its Program was parsed from, and the watch then builds once more. After `same` or `unknown` it does not. A host without `residentCheckCandidates` can take part for its own files only: it sets `"answersCandidates": true` in its replies, and answers `unknown` for a path outside its Program. ttsc's linked utility host does so while it keeps a Program. A file that no host has as a source, such as a config, and a build that keeps no Program cannot be compared.
+The watch also asks `candidates` about a file of the Program that was written again with its former bytes during two builds in a row. A build may have read the text that stood between, or the build itself may write the file every time. A host answers:
+
+- `moved` when the disk holds another text than the one its Program was parsed from. It also answers `moved` when an import looked for the file, did not find it, and finds it now. The file was gone for a moment then, and its importers are still reported as if it were missing.
+- `same` when neither is so.
+- `unknown` when it cannot compare the file.
+
+After one `moved`, the watch builds again at once. When every program that read the file answers `same`, it does not build. Otherwise it builds once, one second later: a program that ran only for the build, such as `tsc` itself, cannot be asked, and a host may fail or have no Program. If that build meets the file written again too, the next wait is twice as long. The watch never asks about a config, because each program reads the config for itself.
+
+A host without `residentCheckCandidates` can take part for its own files only: it sets `"answersCandidates": true` in its replies, and answers `unknown` for a path outside its Program. ttsc's linked utility host does so while it keeps a Program.
 
 After a build, the watch also needs the paths where an unresolved import could appear. A host that sets `"answersLookups": true` in its replies says them from its Program:
 
@@ -336,7 +344,7 @@ After a build, the watch also needs the paths where an unresolved import could a
 
 A host without a Program leaves `lookups` out. The watch then runs the compiler with `--listFilesOnly --traceResolution`, which loads the whole Program a second time. That run reports no missing `/// <reference path>`, so the watch takes those from the build's own report.
 
-ttsc's own compile host answers where the installed compiler checks or emits by itself. It sets `"answersLeave": true` in its replies. When no cycle came for five minutes, the watch asks it to leave its state and ends the process:
+ttsc's own compile host, `ttsc-compile` in the platform package, answers where the installed compiler checks or emits by itself. It sets `"answersLeave": true` in its replies. When no cycle came for five minutes, the watch asks it to leave its state and ends the process:
 
 ```json
 { "leave": true }
