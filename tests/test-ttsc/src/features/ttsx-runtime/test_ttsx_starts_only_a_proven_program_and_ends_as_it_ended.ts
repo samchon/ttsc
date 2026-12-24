@@ -471,7 +471,7 @@ export async function test_ttsx_starts_only_a_proven_program_and_ends_as_it_ende
     assert.deepEqual(ended.programs, []);
     assert.deepEqual(
       ended.workers.map((request) => ended.childOf(request).signals),
-      [["SIGTERM"]],
+      [["SIGKILL"]],
     );
     assert.equal(fs.existsSync(directory), false, `failing: ${failing}`);
   }
