@@ -1145,10 +1145,11 @@ func (p *program) applyChange(absPath string) bool {
     return false
   }
   if p.physicalPaths != nil {
-    p.physicalPaths.forget(absoluteProjectPath(p.cwd, absPath))
+    names := []string{absoluteProjectPath(p.cwd, absPath)}
     if file := p.findSourceFile(absPath); file != nil {
-      p.physicalPaths.forget(absoluteProjectPath(p.cwd, string(file.FileName())))
+      names = append(names, absoluteProjectPath(p.cwd, string(file.FileName())))
     }
+    p.physicalPaths.forget(names...)
   }
   return p.applySource(absPath, p.misses(absPath))
 }

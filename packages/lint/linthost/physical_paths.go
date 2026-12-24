@@ -2,9 +2,12 @@ package linthost
 
 import (
   "io/fs"
+  "maps"
   "os"
   "path/filepath"
   "runtime"
+  "slices"
+  "strings"
 )
 
 // physicalPaths resolves Program files to their physical paths. Files share far
@@ -83,29 +86,46 @@ func (p *physicalPaths) advanceUnlisted() {
   }
 }
 
-// forget drops the answer of one file that an event named, also under the other
-// known paths of its directory. Any link can lead through that file, so the
-// answers of all links go too.
-func (p *physicalPaths) forget(absolute string) {
+// forget drops the answers of the files that events named, also under the other
+// known paths of their directories, and those of the links that can lead through
+// them. A link through a file has the answer of that file, in the letter case of
+// its own text. One that answers itself can belong to a loop, and a file without
+// an answer can be in the way of any link.
+//
+// It returns the dropped answers of the named files and of the links, and
+// whether every named file had one.
+func (p *physicalPaths) forget(files ...string) (before map[string]string, known bool) {
   p.settled = false
-  for file := range p.files {
-    p.open[file] = struct{}{}
+  before, known = make(map[string]string, len(files)), true
+  targets, names := make(map[string]struct{}, len(files)), map[string][]string{}
+  for _, file := range files {
+    if answer, ok := p.known(file); ok {
+      before[file] = answer
+      targets[strings.ToLower(answer)] = struct{}{}
+    } else {
+      known = false
+    }
+    if directory := p.directories[filepath.Dir(file)]; directory != nil {
+      names[directory.physical] = append(names[directory.physical], filepath.Base(file))
+    }
   }
-  clear(p.files)
-  named := p.directories[filepath.Dir(absolute)]
-  if named == nil {
-    return
-  }
-  name := filepath.Base(absolute)
-  for path, directory := range p.directories {
-    if directory.physical != named.physical {
+  for file, answer := range p.files {
+    if _, through := targets[strings.ToLower(answer)]; known && !through && answer != file {
       continue
     }
-    if _, listed := directory.plain[name]; listed {
-      directory.plain[name] = false
-      p.open[filepath.Join(path, name)] = struct{}{}
+    before[file] = answer
+    p.open[file] = struct{}{}
+    delete(p.files, file)
+  }
+  for path, directory := range p.directories {
+    for _, name := range names[directory.physical] {
+      if _, listed := directory.plain[name]; listed {
+        directory.plain[name] = false
+        p.open[filepath.Join(path, name)] = struct{}{}
+      }
     }
   }
+  return before, known
 }
 
 // follow admits a report of what changed since the last use. Each named path
@@ -115,13 +135,11 @@ func (p *physicalPaths) forget(absolute string) {
 // hide a known file that became a link. So can a source of an unknown directory,
 // which may be another path of a known one. The next use then lists them all.
 //
-// It reports whether an answer can have moved. Where only the named files can
-// have, it resolves them again to tell.
+// It reports whether an answer can have moved. Where only the named files and
+// the links through them can have, it resolves those again to tell.
 func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
   confirm, list := false, !complete
-  // Any of the answers that forget drops can move with a named file.
-  moved = len(p.files) != 0
-  var files, before []string
+  names := make([]string, 0, len(changed))
   covered := make(map[string]bool, len(changed))
   for _, location := range changed {
     path, ok := residentCheckPath(location)
@@ -129,19 +147,18 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
       list = true
       continue
     }
-    if answer, ok := p.known(path); ok {
-      files, before = append(files, path), append(before, answer)
-    } else {
-      moved = true
-    }
+    names = append(names, path)
     covered[path] = true
-    p.forget(path)
     if !isLintSourceFileName(path) {
       confirm = true
     } else if p.directories[filepath.Dir(path)] == nil {
       list = true
     }
   }
+  if len(names) == 0 && !list {
+    return false
+  }
+  before, known := p.forget(names...)
   if list {
     p.advanceUnlisted()
     return true
@@ -150,12 +167,12 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
     p.advance()
     return true
   }
-  if moved {
-    return len(changed) != 0
+  if !known {
+    return true
   }
-  p.answer(files, physicalPathWorkers())
-  for i, file := range files {
-    if now, _ := p.known(file); now != before[i] {
+  p.answer(slices.Collect(maps.Keys(before)), physicalPathWorkers())
+  for file, answer := range before {
+    if now, _ := p.known(file); now != answer {
       return true
     }
   }
