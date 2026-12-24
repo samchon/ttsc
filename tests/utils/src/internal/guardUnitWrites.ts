@@ -59,11 +59,14 @@ export function guardUnitWrites(
   };
   /** The place a write reaches, also when the last name is a link. */
   const locate = (file: string, follows: boolean): string => {
-    // Nothing is normalized here, because ".." after a link leaves the folder
-    // the link leads to.
-    let current = path.isAbsolute(file)
-      ? file
-      : `${process.cwd()}${path.sep}${file}`;
+    // On POSIX ".." after a link leaves the folder the link leads to, so
+    // nothing is normalized. Windows resolves ".." in the text of the path.
+    let current =
+      path.sep === "\\"
+        ? path.resolve(file)
+        : path.isAbsolute(file)
+          ? file
+          : `${process.cwd()}${path.sep}${file}`;
     for (let links = 0; ; ++links) {
       const name = path.basename(current);
       if (/^\.{0,2}$/.test(name)) return settle(current);

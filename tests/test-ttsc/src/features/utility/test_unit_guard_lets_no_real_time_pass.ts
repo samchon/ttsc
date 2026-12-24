@@ -3,6 +3,8 @@ import { setTimeout as importedTimer } from "node:timers";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { findClockLoops } from "../../../../../config/findClockLoops";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 import { guardUnitTime } from "../../../../utils/src/internal/guardUnitTime";
 
@@ -23,10 +25,11 @@ import { guardUnitTime } from "../../../../utils/src/internal/guardUnitTime";
  *    worker thread.
  * 5. End a period of the guard that serves this very case, started through the
  *    global, through each module and through a signal.
+ * 6. Search sources for loops that ask the clock, which no guard can see.
  *
- * @evidence contracts/testing.md#behavioral-verification The shipped guard wraps the functions the case supplies, and the case reads what Node would have been asked. The last part uses the installed guard.
- * @evidence contracts/testing.md#independent-expectations One millisecond, 50 ms and half a minute are the documented bounds, and every order is set up by hand.
- * @evidence contracts/testing.md#distinguishing-cases A turn against a period, a held against a cleared and an unreferenced timer, a timeout against an interval, a completed against an aborted pause, and a main against a worker thread differ.
+ * @evidence contracts/testing.md#behavioral-verification The shipped guard wraps the functions the case supplies, and the case reads what Node would have been asked. The fifth part uses the installed guard, and the sixth the search that `config/test-units.mjs` runs.
+ * @evidence contracts/testing.md#independent-expectations One millisecond, 50 ms and half a minute are the documented bounds, and every order is set up by hand. Each loop is judged by hand from whether the clock can end it.
+ * @evidence contracts/testing.md#distinguishing-cases A turn against a period, a held against a cleared and an unreferenced timer, a timeout against an interval, a completed against an aborted pause, and a main against a worker thread differ. A clock in the head, the body or a named function differs from one read once, a fixed date and a loop over a collection that nothing leaves.
  * @evidence contracts/testing.md#execution-ownership An in-process unit. Its timers are records, and the real ones are ended by the case.
  */
 export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
@@ -190,6 +193,38 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
   const limit = AbortSignal.timeout(minute);
   await expireTimer(minute);
   assert.equal(limit.aborted, true);
+
+  // 6.
+  const ledger = new TestFailureLedger();
+  for (const [text, waits] of [
+    ["while (Date.now() < end) step();", true],
+    ["do step(); while (performance.now() < end);", true],
+    ["for (;;) if (process.hrtime.bigint() > end) break;", true],
+    ["for (let i = 0; new Date() < end; ++i) step();", true],
+    ["while (true) { if (process.uptime() > end) break; }", true],
+    ["const late = () => Date.now() > end;\nwhile (!late()) step();", true],
+    [
+      "function late() { return Date.now() > end; }\ndo step(); while (!late());",
+      true,
+    ],
+    ["for (const x of xs) { if (Date.now() > end) break; }", true],
+    ["for (const x of xs) step(x, Date.now());", false],
+    [
+      "for (const x of xs) switch (x) { case 1: step(Date.now()); break; }",
+      false,
+    ],
+    ["while (queue.length) queue.pop();", false],
+    ["while (new Date(0) < end) step();", false],
+    ["const start = Date.now();\nwhile (step()) count(start);", false],
+  ] as const)
+    ledger.row(text, () => {
+      const lines = text.split("\n");
+      assert.deepEqual(
+        findClockLoops("a.ts", text),
+        waits ? [`a.ts:${lines.length}: ${lines.at(-1)}`] : [],
+      );
+    });
+  ledger.throwIfFailed("a loop was judged wrongly");
 }
 
 type Runtime = Parameters<typeof guardUnitTime>[0];
