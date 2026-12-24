@@ -59,7 +59,8 @@ var functions = map[string][]string{
     ResumeThread SecurityDescriptorFromString SetFileTime SetInformationJobObject
     TerminateJobObject UTF16FromString UTF16PtrFromString UTF16ToString`),
   "syscall": strings.Fields(`
-    Flock GetShortPathName Kill UTF16PtrFromString UTF16ToString`),
+    FindClose FindFirstFile Flock GetShortPathName Kill UTF16PtrFromString
+    UTF16ToString`),
 }
 
 // procedures holds the functions of a Windows library that a package may load by
