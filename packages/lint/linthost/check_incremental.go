@@ -6,20 +6,21 @@ import (
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
+  "maps"
   "os"
   "path/filepath"
   "slices"
   "sort"
-  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
-const lintIncrementalStateFormat = 1
+const lintIncrementalStateFormat = 2
 
 // persistedLintState holds the findings of one check. The files a later check
 // must lint again are those that moved since its build information, so the
@@ -32,7 +33,11 @@ type persistedLintState struct {
 }
 
 type persistedFileLint struct {
-  FileVersion           string                    `json:"fileVersion"`
+  FileVersion string `json:"fileVersion"`
+  // Details is the digest of what importers see of the file beyond its
+  // declaration output. It is empty for a declaration file and while no rule
+  // reads types.
+  Details               string                    `json:"details,omitempty"`
   ResolvedReferences    []string                  `json:"resolvedReferences,omitempty"`
   MissingReference      bool                      `json:"missingReference,omitempty"`
   Ignored               bool                      `json:"ignored,omitempty"`
@@ -82,6 +87,8 @@ type incrementalCheckSession struct {
   canPersistLint bool
   fileVersions   map[shimtspath.PathKey]string
   fileRefs       map[shimtspath.PathKey]resolvedRefSnapshot
+  // details holds persistedFileLint.Details of the files known so far.
+  details map[shimtspath.PathKey]string
 }
 
 type resolvedRefSnapshot struct {
@@ -115,6 +122,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     canPersistLint:   configStable,
     fileVersions:     map[shimtspath.PathKey]string{},
     fileRefs:         map[shimtspath.PathKey]resolvedRefSnapshot{},
+    details:          map[shimtspath.PathKey]string{},
   }
   if !configStable {
     return session
@@ -126,14 +134,20 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     prog.importTargets = newImportTargets()
   }
 
-  // Record every non-bundled source's text hash and resolved references once.
+  // Record every non-bundled source's version and resolved references once. The
+  // text alone does not say whether the file is a module: a package.json decides
+  // it for a file without an import or export, and a rule reads the scope of a
+  // script differently (samchon/ttsc#2930).
   for _, sf := range prog.tsProgram.SourceFiles() {
-    if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
+    if sf == nil || isBundledSourceFile(sf) {
       continue
     }
     key := sf.PathKey()
     sum := sha256.Sum256([]byte(sf.Text()))
     session.fileVersions[key] = hex.EncodeToString(sum[:])
+    if sf.ExternalModuleIndicator != nil {
+      session.fileVersions[key] += " module"
+    }
     session.fileRefs[key] = snapshotResolvedReferences(prog.tsProgram, sf)
   }
 
@@ -156,18 +170,24 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
     return session
   }
 
-  // Pre-populate the file cache for unchanged source files.
+  // Pre-populate the file cache for unchanged source files. An edited file keeps
+  // the digest of its old details for the comparison below.
   changedOrNew := map[*shimast.SourceFile]struct{}{}
+  edited := map[*shimast.SourceFile]string{}
   for _, sf := range prog.tsProgram.SourceFiles() {
-    if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
+    if sf == nil || isBundledSourceFile(sf) {
       continue
     }
     key := sf.PathKey()
     saved, ok := persisted.Files[string(key)]
     if !ok || saved.FileVersion != session.fileVersions[key] {
       changedOrNew[sf] = struct{}{}
+      if ok {
+        edited[sf] = saved.Details
+      }
       continue
     }
+    session.details[key] = saved.Details
     refs := session.fileRefs[key]
     if saved.MissingReference || refs.missing || !slices.Equal(saved.ResolvedReferences, refs.keys) {
       changedOrNew[sf] = struct{}{}
@@ -211,6 +231,11 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
         entry.observedIndex = prog.importTargets
         entry.observedVersion = prog.importTargets.version
         entry.observedTypesValid = true
+      } else {
+        // The findings are gone. A check that leaves this file to another
+        // workspace package must not save it as one without findings
+        // (samchon/ttsc#2930).
+        entry.observedUnwatched = true
       }
     }
     prog.fileCache.store(sf, entry)
@@ -219,7 +244,11 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   // Affected files are computed lazily after programDiagnostics settles the
   // upstream incremental comparison. A query that compared nothing, as one that
   // stops at a syntax error, does not say which files the changes reach.
-  prog.affectedFn = func() affectedFileSet {
+  //
+  // That comparison reads declaration output, which leaves out some of what
+  // importers see. An edited file with other details reaches them here, as in a
+  // resident check (samchon/ttsc#2929).
+  affectedFiles := func() affectedFileSet {
     if !prog.incremental.Settled() || prog.incremental.CheckedWholeProgram() {
       return allFilesAffected()
     }
@@ -232,9 +261,89 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
         affected[sf] = struct{}{}
       }
     }
+    session.digestDetails(slices.Collect(maps.Keys(edited)))
+    var moved []shimtspath.PathKey
+    for sf, before := range edited {
+      if key := sf.PathKey(); session.details[key] != before {
+        moved = append(moved, key)
+      }
+    }
+    if !session.reachImporters(moved, affected) {
+      return allFilesAffected()
+    }
     return affectedFileSet{files: affected}
   }
+  // An affected file that this check leaves to another workspace package must not
+  // be saved with the findings of its old types.
+  prog.affectedFn = func() affectedFileSet {
+    affected := affectedFiles()
+    prog.fileCache.invalidateAffectedTypeFindings(affected)
+    return affected
+  }
   return session
+}
+
+// digestDetails completes details for files if a rule of the check reads types.
+// The digest of an unchanged file came with its findings, so a later check walks
+// only the files that were edited. The declaration output of a declaration file
+// is its text, which hides nothing.
+func (s *incrementalCheckSession) digestDetails(files []*shimast.SourceFile) {
+  if !s.engine.hasTypeScopedRules && !s.engine.observedReadsTypes {
+    return
+  }
+  var unknown []*shimast.SourceFile
+  for _, sf := range files {
+    if _, known := s.details[sf.PathKey()]; !known && !sf.IsDeclarationFile {
+      unknown = append(unknown, sf)
+    }
+  }
+  digests := make([]string, len(unknown))
+  index := make([]int, len(unknown))
+  for i := range index {
+    index[i] = i
+  }
+  withComments := s.prog.tsProgram.Options().RemoveComments.IsTrue()
+  parallelEach(s.prog.tsProgram, index, func(i int) {
+    digests[i] = digestIncrementalFile([]byte(declarationDetails(unknown[i], withComments)))
+  })
+  for i, sf := range unknown {
+    s.details[sf.PathKey()] = digests[i]
+  }
+}
+
+// reachImporters adds moved and every file that imports one of them, directly or
+// through others, to affected. It reports false if a file on the way declares
+// something for the whole Program, which reaches files without a reference.
+func (s *incrementalCheckSession) reachImporters(moved []shimtspath.PathKey, affected map[*shimast.SourceFile]struct{}) bool {
+  if len(moved) == 0 {
+    return true
+  }
+  importers := map[shimtspath.PathKey][]shimtspath.PathKey{}
+  for importer, refs := range s.fileRefs {
+    for _, target := range refs.keys {
+      key := shimtspath.PathKey(target)
+      importers[key] = append(importers[key], importer)
+    }
+  }
+  reached := map[shimtspath.PathKey]struct{}{}
+  for queue := moved; len(queue) > 0; {
+    key := queue[len(queue)-1]
+    queue = queue[:len(queue)-1]
+    if _, seen := reached[key]; seen {
+      continue
+    }
+    reached[key] = struct{}{}
+    sf := s.prog.tsProgram.GetSourceFileByPath(key)
+    if sf == nil {
+      continue
+    }
+    if globalinputs.AffectsProgramWideTypes(sf) {
+      return false
+    }
+    affected[sf] = struct{}{}
+    queue = append(queue, importers[key]...)
+  }
+  return true
 }
 
 // finish atomically persists build information and per-file lint state that
@@ -268,16 +377,20 @@ func (s *incrementalCheckSession) finish() {
       return
     }
   }
+  sources := make([]*shimast.SourceFile, 0, len(s.fileVersions))
+  for _, sf := range s.prog.tsProgram.SourceFiles() {
+    if sf != nil && !isBundledSourceFile(sf) {
+      sources = append(sources, sf)
+    }
+  }
+  s.digestDetails(sources)
   state := persistedLintState{
     Format:     lintIncrementalStateFormat,
     ConfigHash: s.configHash,
     BuildInfo:  s.buildInfo,
     Files:      make(map[string]persistedFileLint, len(s.fileVersions)),
   }
-  for _, sf := range s.prog.tsProgram.SourceFiles() {
-    if sf == nil || strings.HasPrefix(string(sf.FileName()), "bundled:///") {
-      continue
-    }
+  for _, sf := range sources {
     entry, ok := s.prog.fileCache.lookup(sf)
     if !ok {
       continue
@@ -286,6 +399,7 @@ func (s *incrementalCheckSession) finish() {
     refs := s.fileRefs[key]
     saved := persistedFileLint{
       FileVersion:           s.fileVersions[key],
+      Details:               s.details[key],
       ResolvedReferences:    refs.keys,
       MissingReference:      refs.missing,
       Ignored:               entry.ignored,
