@@ -266,7 +266,7 @@ type Context struct {
 // and discarded on return, so no cross-cycle staleness is possible.
 type cycleMemo struct {
   values sync.Map
-  // Only a physical index created in this cycle can answer config matches.
+  // Only a physical index confirmed in this cycle can answer config matches.
   // Selection populates it before parallel file rules start.
   freshPhysicalPaths *physicalPaths
   // targets is the resident host's index, or one made for this cycle.

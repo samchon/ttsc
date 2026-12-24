@@ -129,14 +129,14 @@ func TestCheckObservationsHoldWhatABoundaryRuleRead(t *testing.T) {
 //
 //  1. Check one Program again after no change: with a full report of the changes,
 //     without a report, and with a source of a folder the check does not know. The
-//     last two start the path index anew.
+//     last two confirm every path again.
 //  2. Create and remove a file, and point the folder link at equal names.
 //  3. Count the folders each cycle takes a new proof of, since each costs an edit
 //     several questions to the disk.
 //
 // @evidence contracts/testing.md#behavioral-verification The linked check returns the observations its host stores beside the result, and its index counts the proofs it took.
 // @evidence contracts/testing.md#independent-expectations Equal entries at one physical path have equal proofs. The link's two targets hold the same name, so only the physical path tells them apart. Of the three folders the missing one has no proof to keep, so a cycle takes one new proof and one more for a folder that moved.
-// @evidence contracts/testing.md#distinguishing-cases A kept proof under a kept and under a new path index, a changed folder, a restored one, a missing one and a moved link.
+// @evidence contracts/testing.md#distinguishing-cases A kept proof with the paths kept and with them confirmed again, a changed folder, a restored one, a missing one and a moved link.
 // @evidence contracts/testing.md#execution-ownership In-process cycles over one Program of a temporary project.
 func TestResidentObservationsHoldWhatKeptAnswersRead(t *testing.T) {
   root := seedBoundaryProject(t, boundaryRulesOfApp)

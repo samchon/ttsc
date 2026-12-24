@@ -13,8 +13,8 @@ import (
 //
 // The answers survive an update that rebuilds the Program. Nothing reports every
 // link a path runs through, so the first use in the next generation asks each
-// path component once whether it is a link now, and resolves a directory again
-// only if one is or was. A reload starts with a new index.
+// path component once whether it leads elsewhere now, and resolves a directory
+// again only if one does or did. A reload starts with a new index.
 type physicalPaths struct {
   generation  uint64
   directories map[string]*physicalDirectory
@@ -29,8 +29,9 @@ type physicalPaths struct {
   preparedGeneration uint64
 }
 
-// physicalPathWork counts the filesystem work of a physicalPaths.
-type physicalPathWork struct{ directories, files, components int }
+// physicalPathWork counts the filesystem work of a physicalPaths. A resolved
+// directory is listed too, so listings counts only those of the kept ones.
+type physicalPathWork struct{ directories, listings, files, components int }
 
 type physicalDirectory struct {
   // generation last confirmed physical.
@@ -38,7 +39,8 @@ type physicalDirectory struct {
   physical   string
   // linked marks a path that some component changes.
   linked bool
-  // plain holds the entries that are no links, as the directory spells them.
+  // plain holds the entries that are no links, as the directory spells them. It
+  // is nil until confirm lists them again.
   plain map[string]struct{}
 }
 
@@ -55,6 +57,15 @@ func (p *physicalPaths) advance() {
   p.generation++
   clear(p.files)
   clear(p.links)
+}
+
+// advanceUnlisted starts a generation in which any known file can have become a
+// link, so its first use also lists the directories it keeps.
+func (p *physicalPaths) advanceUnlisted() {
+  p.advance()
+  for _, directory := range p.directories {
+    directory.plain = nil
+  }
 }
 
 // forget drops the answer of one file that an event named.
@@ -158,13 +169,13 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
   }
   links := make([]bool, len(components))
   runWorkers(workers, len(components), func(i int) {
-    _, err := os.Readlink(components[i])
-    links[i] = err == nil
+    links[i] = leadsElsewhere(components[i])
   })
   p.work.components += len(components)
   for i, component := range components {
     p.links[component] = links[i]
   }
+  var unlisted []string
   for i, directory := range retained {
     linked := false
     for component := paths[i]; ; component = filepath.Dir(component) {
@@ -175,10 +186,17 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
     }
     if linked {
       unresolved = append(unresolved, paths[i])
-    } else {
-      directory.generation = p.generation
+      continue
+    }
+    directory.generation = p.generation
+    if directory.plain == nil {
+      unlisted = append(unlisted, paths[i])
     }
   }
+  runWorkers(workers, len(unlisted), func(i int) {
+    p.directories[unlisted[i]].plain = plainEntries(unlisted[i])
+  })
+  p.work.listings += len(unlisted)
   resolved := make([]*physicalDirectory, len(unresolved))
   runWorkers(workers, len(unresolved), func(i int) {
     resolved[i] = readPhysicalDirectory(unresolved[i])
@@ -191,19 +209,26 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
 }
 
 func readPhysicalDirectory(path string) *physicalDirectory {
-  directory := &physicalDirectory{physical: realProjectPath(path), plain: map[string]struct{}{}}
+  directory := &physicalDirectory{physical: realProjectPath(path)}
   directory.linked = directory.physical != path
-  // Without the entries, each file resolves on its own.
+  directory.plain = plainEntries(path)
+  return directory
+}
+
+// plainEntries lists the entries of a directory that are no links. Without them,
+// as where the listing fails, each file resolves on its own.
+func plainEntries(path string) map[string]struct{} {
+  plain := map[string]struct{}{}
   entries, err := os.ReadDir(path)
   if err != nil {
-    return directory
+    return plain
   }
   for _, entry := range entries {
     if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular|fs.ModeDir) == 0 {
-      directory.plain[entry.Name()] = struct{}{}
+      plain[entry.Name()] = struct{}{}
     }
   }
-  return directory
+  return plain
 }
 
 // physicalPathWorkers bounds the concurrent filesystem walks.

@@ -330,18 +330,18 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
 }
 
 // followPhysicalPaths returns the path index the borrowed generations share.
-// A report that names every change keeps it: a source file in a directory the
-// index knows loses its own answer, and any other name, which can be a link or a
-// directory, makes the next use confirm each directory again. An incomplete
-// report, or a source named through an unknown directory, can hide a known file
-// that became a link, so the index starts over.
+// A source file in a directory the index knows loses its own answer, and any
+// other name, which can be a link or a directory, makes the next use confirm each
+// directory again. An incomplete report can hide a known file that became a link.
+// So can a source of an unknown directory, which may be another path of a known
+// one. The next use then lists the directories too.
 func (s *LoadedProgramCheckState) followPhysicalPaths(complete bool, changed []string) *physicalPaths {
-  index := s.physicalPaths
-  if index == nil || !complete {
+  if s.physicalPaths == nil {
     s.physicalPaths = newPhysicalPaths()
     return s.physicalPaths
   }
-  confirm := false
+  index := s.physicalPaths
+  confirm, list := false, !complete
   for _, location := range changed {
     path, ok := residentCheckPath(location)
     switch {
@@ -350,11 +350,13 @@ func (s *LoadedProgramCheckState) followPhysicalPaths(complete bool, changed []s
     case ok && index.directories[filepath.Dir(path)] != nil:
       index.forget(path)
     default:
-      s.physicalPaths = newPhysicalPaths()
-      return s.physicalPaths
+      list = true
     }
   }
-  if confirm {
+  switch {
+  case list:
+    index.advanceUnlisted()
+  case confirm:
     index.advance()
   }
   return index
