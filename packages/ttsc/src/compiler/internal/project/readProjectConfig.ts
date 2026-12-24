@@ -310,11 +310,14 @@ function readResolvedCompilerOptions(
       unknown
     > & {
       extends?: unknown;
-      compilerOptions?: Record<string, unknown> & {
-        plugins?: unknown;
-      };
+      compilerOptions?:
+        | (Record<string, unknown> & {
+            plugins?: unknown;
+          })
+        | null;
     };
-    const own = parsed.compilerOptions;
+    // The compiler takes `null` for a config without options of its own.
+    const own = parsed.compilerOptions ?? undefined;
     const base = resolveBaseCompilerOptions(
       canonical,
       parsed.extends,
