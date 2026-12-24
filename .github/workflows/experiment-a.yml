@@ -186,6 +186,12 @@ jobs:
       - uses: ./.github/actions/prepare-test-caches
         with:
           go-version: ${{ steps.go.outputs.go-version }}
+      # go.work names a module inside website/node_modules.
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - run: pnpm install --frozen-lockfile
       - run: |
           if ($IsWindows) { fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0; $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           $env:CGO_ENABLED = '0'
@@ -206,6 +212,11 @@ jobs:
       - uses: ./.github/actions/prepare-test-caches
         with:
           go-version: ${{ steps.go.outputs.go-version }}
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - run: pnpm install --frozen-lockfile
       - shell: bash
         run: |
           export CGO_ENABLED=0
@@ -236,6 +247,9 @@ jobs:
       - uses: ./.github/actions/prepare-test-caches
         with:
           go-version: ${{ steps.go.outputs.go-version }}
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - run: pnpm install --frozen-lockfile
       - run: |
           $env:CGO_ENABLED = '0'
           $work = Join-Path $env:RUNNER_TEMP 'helper'
