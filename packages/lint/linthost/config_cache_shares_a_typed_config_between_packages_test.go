@@ -42,6 +42,12 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
     func(*exec.Cmd) error { return started },
   )
   first, second := filepath.Join(workspace, "first"), filepath.Join(workspace, "second")
+  // An evaluation starts only for a package whose folder exists.
+  for _, folder := range []string{first, second} {
+    if err := os.Mkdir(folder, 0o755); err != nil {
+      t.Fatal(err)
+    }
+  }
   const text = "export default authored;\n"
   // keep stores an evaluation that read files as they are now.
   keep := func(key string, files ...string) {
