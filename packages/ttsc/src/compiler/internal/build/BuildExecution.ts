@@ -2803,6 +2803,8 @@ export namespace BuildExecution {
           projectRoot,
           cacheDir,
           env,
+          // A recorded runtime build orders its folders by this store.
+          ordered: options.runtimeCacheDir !== undefined,
         });
         pluginLoad = yield* (
           options.edges?.plugins ??

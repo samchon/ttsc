@@ -196,6 +196,7 @@ export namespace RuntimeBuildInputs {
         projectRoot: execution.projectRoot,
         cacheDir: path.dirname(options.runtimeCacheDir),
         env,
+        ordered: true,
       });
     if (identities === undefined)
       return refuse("content-identity-store-unavailable");

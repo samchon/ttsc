@@ -61,7 +61,7 @@ import { ttscBuildLabel } from "./ttscBuildLabel";
  * @evidence contracts/portability.md#os-neutral-implementation References are keyed by the native device that minted them and stamps are compared per device.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups operations; each member states its own work.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Members define the reuse identity and its validity.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Members define what they retain; the namespace holds no state.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Members define what they retain and when it is released.
  */
 export namespace PluginContentIdentities {
   /**
@@ -139,9 +139,11 @@ export namespace PluginContentIdentities {
    * there would change the very source it describes.
    *
    * The first store of a root creates its folders, up to `node_modules` of the
-   * project. The reference is then minted once their clock tick has ended, or
-   * after 50 ms on a coarser clock, so the project's folder stays older than
-   * the reference (samchon/ttsc#2897).
+   * project. Only a recorded `ttsx` build asks whether the project's own folder
+   * is older than the reference (samchon/ttsc#2897). Its store, the `ordered`
+   * one, is minted once the clock tick of those folders has ended, or after 50
+   * ms on a coarser clock. Every other store judges files and waits for nothing,
+   * so a plain `ttsc` launch does not pay for that order.
    *
    * @param props.projectRoot Project whose cache root is selected.
    * @param props.cache The load's shared selection for the same project,
@@ -149,6 +151,8 @@ export namespace PluginContentIdentities {
    * @param props.cacheDir Explicit caller cache root, when one was given.
    * @param props.env Effective environment selecting `TTSC_CACHE_DIR`.
    * @param props.sources Plugin source directories the root must lie outside.
+   * @param props.ordered Whether the caller orders folders by the reference, so
+   *   it must follow the folders that this process created for the root.
    * @param temporary Mints the other references, given the devices the cache
    *   root's own probe covers.
    * @param settled Waits until folders created here are older than a reference.
@@ -157,9 +161,9 @@ export namespace PluginContentIdentities {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No wall clock or historical stamp substitutes for the minted reference.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe root selection, marker ordering, the lazy probe and the undefined fallback.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and device identities carry filesystem semantics. Environment names use the shared reader.
-   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source; creating a root adds a wait of about one clock tick, once. The optional second step validates each temporary root, its device and directory owner before it writes.
+   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. The first ordered store after this process created the root waits for what is left of one clock tick, and no other store waits. The optional second step validates each temporary root, its device and directory owner before it writes.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each load needs a freshly minted reference; reusing an older one would defeat the separation premise.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store. The process keeps the path of each root it created until an ordered store takes it.
    */
   export function open(
     props: {
@@ -168,6 +172,7 @@ export namespace PluginContentIdentities {
       cacheDir?: string;
       env: NodeJS.ProcessEnv;
       sources?: readonly string[];
+      ordered?: boolean;
     },
     temporary: typeof temporaryReference = temporaryReference,
     settled: typeof settle = settle,
@@ -189,12 +194,14 @@ export namespace PluginContentIdentities {
         root,
         SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME,
       );
-      // Creating the cache adds an entry to the project's own folder. In the
-      // reference's tick, that would read as a folder that moved after it.
       if (!fs.existsSync(identities)) {
         fs.mkdirSync(identities, { recursive: true });
-        settled(root, identities, 50);
+        createdRoots.add(root);
       }
+      // Creating the cache added an entry to the project's own folder. In the
+      // reference's tick, that would read as a folder that moved after it.
+      if (props.ordered === true && createdRoots.delete(root))
+        settled(root, identities, 50);
       const owned = mint(identities);
       if (owned.references.size === 0) return undefined;
       // The cache root's device covers the project, its installed plugins and
@@ -805,6 +812,13 @@ export namespace PluginContentIdentities {
    * subject's metadata is still observed on every request.
    */
   const heldRecords = new WeakMap<Store, Map<string, IRecord>>();
+
+  /**
+   * Roots whose folders this process created before any ordered store of theirs.
+   * A `ttsx` launch opens plain stores first, so part of the tick has ended when
+   * its ordered store asks.
+   */
+  const createdRoots = new Set<string>();
 
   interface IRecord {
     format: string;
