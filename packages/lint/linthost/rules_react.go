@@ -498,7 +498,7 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
   // Either arm of `target={external ? "_blank" : undefined}` can open the page.
   choice := reactJSXAttrChoice(target)
   if !isBlank(target.value) && (choice == nil ||
-    !isBlank(stringLiteralText(choice.WhenTrue)) && !isBlank(stringLiteralText(choice.WhenFalse))) {
+    !isBlank(stringLiteralText(choice.whenTrue)) && !isBlank(stringLiteralText(choice.whenFalse))) {
     return
   }
   // Without an href nothing opens.
@@ -512,12 +512,12 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
       return
     }
     if relChoice := reactJSXAttrChoice(rel); relChoice != nil {
-      whenTrue, whenFalse := protects(stringLiteralText(relChoice.WhenTrue)), protects(stringLiteralText(relChoice.WhenFalse))
-      if choice != nil && sameReferenceExpression(choice.Condition, relChoice.Condition) {
+      whenTrue, whenFalse := protects(stringLiteralText(relChoice.whenTrue)), protects(stringLiteralText(relChoice.whenFalse))
+      if choice != nil && nodeText(ctx.File, choice.condition) == nodeText(ctx.File, relChoice.condition) {
         // Both attributes take the same arm, so the one without a new page needs
-        // no protection.
-        whenTrue = whenTrue || !isBlank(stringLiteralText(choice.WhenTrue))
-        whenFalse = whenFalse || !isBlank(stringLiteralText(choice.WhenFalse))
+        // no protection. One render gives equal conditions one answer, calls too.
+        whenTrue = whenTrue || !isBlank(stringLiteralText(choice.whenTrue))
+        whenFalse = whenFalse || !isBlank(stringLiteralText(choice.whenFalse))
       }
       if whenTrue && whenFalse {
         return
@@ -527,14 +527,30 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
   ctx.Report(info.opening, "JSX elements with `target=\"_blank\"` must include `rel=\"noreferrer\"` (or `noopener noreferrer`).")
 }
 
+// reactJSXChoice is a conditional expression. Its condition starts with no `!`:
+// the arms of `!a ? b : c` stand here as those of `a ? c : b`.
+type reactJSXChoice struct {
+  condition, whenTrue, whenFalse *shimast.Node
+}
+
 // reactJSXAttrChoice returns the conditional expression that gives an attribute
 // its value, or nil.
-func reactJSXAttrChoice(attr reactJSXAttr) *shimast.ConditionalExpression {
+func reactJSXAttrChoice(attr reactJSXAttr) *reactJSXChoice {
   value := unwrapReferenceExpression(reactJSXAttrExpression(attr))
   if value == nil || value.Kind != shimast.KindConditionalExpression {
     return nil
   }
-  return value.AsConditionalExpression()
+  conditional := value.AsConditionalExpression()
+  choice := &reactJSXChoice{unwrapReferenceExpression(conditional.Condition), conditional.WhenTrue, conditional.WhenFalse}
+  for choice.condition.Kind == shimast.KindPrefixUnaryExpression {
+    prefix := choice.condition.AsPrefixUnaryExpression()
+    if prefix.Operator != shimast.KindExclamationToken {
+      break
+    }
+    choice.condition = unwrapReferenceExpression(prefix.Operand)
+    choice.whenTrue, choice.whenFalse = choice.whenFalse, choice.whenTrue
+  }
+  return choice
 }
 
 // reactIsExternalURL reports whether a URL names a scheme or a host, so that it
