@@ -8,7 +8,7 @@ permissions:
   contents: read
 concurrency:
   # A group of its own, so that the earlier rounds run on.
-  group: ${{ github.workflow }}-untyped-${{ github.ref }}
+  group: ${{ github.workflow }}-arrival-${{ github.ref }}
   cancel-in-progress: true
 defaults:
   run:
@@ -27,7 +27,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The launches run in 51547296467 and the waits in 51548654832.
+          # The launches were counted in 51547296467.
+          - { name: waits, commit: "", beside: 1 }
           - { name: stop, commit: "", beside: 1 }
     steps:
       - uses: actions/checkout@v7
@@ -91,17 +92,28 @@ jobs:
             return { seconds, passed: ended.status === 0 && ended.stdout.includes(`VALUE ${value}`) };
           };
           if (!launch("first launch").passed) throw new Error("the fixture does not run");
-          const free = launch("free lock");
           const plugins = path.join(cache, "plugins");
-          const keys = fs.readdirSync(plugins).filter((name) => name.endsWith(".lock.v3"));
-          console.log(`WAITS keys ${keys.join(" ")}`);
+          const locks = () => fs.readdirSync(plugins).filter((name) => name.endsWith(".lock.v3")).sort();
+          let free;
           const killed = (title) => {
+            // The key of a plugin covers the edits of ttsc's own files, so the
+            // patched code builds the plugin under a new key first. In 51548654832
+            // the killed holder had the lock of a key that nobody used any more.
+            const before = locks();
+            if (!launch(`${title}, new key`).passed) throw new Error("the patched code does not run");
+            const keys = locks().filter((name) => !before.includes(name));
+            if (keys.length === 0) throw new Error("the patched code took no new key");
+            free = launch(`${title}, free lock`);
+            console.log(`WAITS keys ${keys.join(" ")}`);
+            const known = locks().join();
             for (const key of keys) {
               fs.rmSync(path.join(plugins, key, "current"), { recursive: true, force: true });
               const holder = cp.spawnSync(process.execPath, ["-e", `if (require(${JSON.stringify(source("acquirePluginBuildLock"))}).acquirePluginBuildLock(${JSON.stringify(path.join(plugins, key.slice(0, -".v3".length)))}) === null) process.exit(3); process.kill(process.pid, "SIGKILL"); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0)`], { encoding: "utf8" });
               if (holder.signal !== "SIGKILL" || !fs.existsSync(path.join(plugins, key, "current"))) throw new Error(`no killed holder: ${holder.status} ${holder.signal} ${holder.stderr}`);
             }
-            return launch(title);
+            const ended = launch(title);
+            if (locks().join() !== known) throw new Error("the launch used another key than the killed holder");
+            return { ...ended, free: free.passed && free.seconds < 15, more: ended.seconds - free.seconds };
           };
           patch(source("PluginBuildLockProtocol"), /PLUGIN_BUILD_LOCK_WAIT_MS = 600_?000/, "PLUGIN_BUILD_LOCK_WAIT_MS = 20000");
           const repaired = killed("killed holder, repaired");
@@ -110,10 +122,10 @@ jobs:
           patch(path.join(lib, "launcher/internal/runtime/dependencyBuildRejection.js"), "result.pluginSetupFailed === true", "false");
           const twice = killed("killed holder, former wait, former fallback");
           const rows = [
-            [free.passed && free.seconds < 15, "a free lock"],
-            [repaired.passed && repaired.seconds < free.seconds + 5, "the repaired wait"],
-            [!once.passed && once.seconds >= 20 && once.seconds < 38, "one wait of the former code"],
-            [!twice.passed && twice.seconds >= 40, "two waits of the former code"],
+            [repaired.free && once.free && twice.free, "a free lock"],
+            [repaired.passed && repaired.more < 5, "the repaired wait"],
+            [!once.passed && once.more >= 18 && once.more < 38, "one wait of the former code"],
+            [!twice.passed && twice.more >= 38, "two waits of the former code"],
           ];
           for (const [holds, title] of rows) console.log(`WAITS ${holds ? "as expected" : "NOT AS EXPECTED"}: ${title}`);
           process.exit(rows.every(([holds]) => holds) ? 0 : 1);
@@ -121,7 +133,9 @@ jobs:
           node "$RUNNER_TEMP/waits.cjs"
       # A real launch is interrupted while its worker runs the Go build of a
       # plugin. Nothing of the worker's group may stay, and the next launch may
-      # not wait for the lock the worker held.
+      # not wait for the lock the worker held. A terminal interrupts the whole
+      # group of the launch, and the worker leads another one. In 51551068809
+      # only the launcher got the signal, which it leaves to its program.
       - name: Interrupt a worker that builds a plugin
         if: matrix.name == 'stop'
         working-directory: experimental/typia/tests/test-typia-schema
@@ -148,7 +162,7 @@ jobs:
             ++value;
             write("packages/model/src/index.ts", `export const value: number = ${value};\n`);
             write("src/index.ts", `declare const require: (name: string) => any;\nconsole.log("VALUE", ${value}, require("@fixture/model").value);\nexport {};\n`);
-            const child = cp.spawn(process.execPath, [path.join(lib, "launcher/ttsx.js"), "src/index.ts"], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+            const child = cp.spawn(process.execPath, [path.join(lib, "launcher/ttsx.js"), "src/index.ts"], { cwd: root, detached: true, env, stdio: ["ignore", "pipe", "pipe"] });
             const ran = { child, from: performance.now(), text: "" };
             for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (chunk) => { ran.text += chunk; });
             ran.ended = new Promise((resolve) => child.once("close", (code, signal) => resolve({ code, signal, seconds: (performance.now() - ran.from) / 1000 })));
@@ -188,9 +202,10 @@ jobs:
               }
               if (over) { console.log(`INTERRUPT round ${round}: no worker built a plugin\n${ran.text.slice(0, 800)}`); continue; }
               const asked = performance.now();
-              ran.child.kill("SIGINT");
+              process.kill(-ran.child.pid, "SIGINT");
               const ended = await ran.ended;
               await sleep(200);
+              if (ended.signal !== "SIGINT") throw new Error(`the launch was not interrupted: ${ended.code} ${ended.signal}`);
               const left = processes().filter(({ pid, group, args }) => group === worker.pid || tree.some((row) => row.pid === pid && row.args === args));
               const held = locks();
               console.log(`INTERRUPT round ${round}: ${tree.length} processes in the tree of worker ${worker.pid}, launcher ended ${((performance.now() - asked) / 1000).toFixed(2)} s later with ${ended.code} ${ended.signal}, ${left.length} processes left, ${held.length} locks left`);
@@ -368,15 +383,10 @@ jobs:
           }
           watch=packages/ttsc/src/launcher/internal/watch
           echo "=== REPAIRED"
-          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology,processtree,dependency_prebuild,registered_roots,starts_only_a_proven_program || failed=1
+          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology,missing_package_arrives || failed=1
 
-          git checkout 534bde58c -- packages/ttsc/src/launcher/internal/runtime/ProcessTree.ts
-          expect_failure processtree_ends_a_worker_with_everything_it_runs
-
-          for name in unresolved_import_places_follow_the_compilers_trace watch_topology_hears_when_a_file_an_import_ended_at_goes; do
-            git checkout 9a2274800 -- $watch/unresolvedImportPlaces.ts
-            expect_failure $name
-          done
+          git checkout 4957ffb8a -- $watch/UnresolvedImportWatch.ts $watch/WatchTopology.ts
+          expect_failure watch_topology_builds_once_when_a_missing_package_arrives
           exit $failed
       - name: The formatter's patch
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.install.outcome == 'success' }}
@@ -398,7 +408,7 @@ jobs:
           - { runner: ubuntu-latest, part: 0 }
     env:
       ROUNDS: 20
-      NAMES: now
+      NAMES: before,base,now
       PROFILE: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v7
@@ -530,7 +540,7 @@ jobs:
             const child = cp.fork(path.join(temp, name, "node_modules/ttsc/lib/launcher/ttsc.js"), ["--watch", "--preserveWatchOutput", "--noEmit", "-p", "tsconfig.json"], {
               cwd: project,
               env: environment(name, extra),
-              execArgv: extra.SPAN_MODE === undefined ? [] : ["--require", path.join(temp, "span.cjs")],
+              execArgv: extra.SPAN_MODE !== undefined ? ["--require", path.join(temp, "span.cjs")] : extra.HEARD !== undefined ? ["--require", path.join(temp, "heard.cjs")] : [],
               stdio: ["ignore", "pipe", "pipe", "ipc"],
             });
             let text = "", ended = false;
@@ -635,7 +645,7 @@ jobs:
           SCRIPT
           node "$RUNNER_TEMP/first.cjs"
       - name: The build after an edit
-        if: ${{ !cancelled() && matrix.part != 0 && steps.prepare.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
         run: |
           cat > "$RUNNER_TEMP/edit.cjs" <<\SCRIPT
           const fs = require("node:fs");
@@ -671,15 +681,56 @@ jobs:
       - name: An untyped file that goes and returns
         if: ${{ !cancelled() && matrix.part != 2 && steps.prepare.outcome == 'success' }}
         run: |
+          # In 51551068809 no build followed the removal of a package on macOS,
+          # and no message said whether its events came. This writes down what
+          # the binding reports and what the places then decide.
+          cat > "$RUNNER_TEMP/heard.cjs" <<\SCRIPT
+          const fs = require("node:fs");
+          const Module = require("node:module");
+          const tell = (text) => fs.appendFileSync(process.env.HEARD, `${new Date().toISOString().slice(14, 23)} ${text}\n`);
+          const load = Module._load;
+          const known = new Map();
+          Module._load = function (request) {
+            const loaded = load.apply(this, arguments);
+            if (request === "fsevents") {
+              if (!known.has(loaded)) known.set(loaded, { ...loaded, watch: (root, handler) => {
+                tell(`open ${root}`);
+                const stop = loaded.watch(root, (file, flags, ...rest) => { tell(`event ${flags.toString(16)} ${file}`); return handler(file, flags, ...rest); });
+                return () => { tell(`stop ${root}`); return stop(); };
+              } });
+              return known.get(loaded);
+            }
+            if (/[\\/]PlaceWatch$/.test(request) && !known.has(loaded)) {
+              known.set(loaded, loaded);
+              const { prototype } = loaded.PlaceWatch;
+              for (const name of ["hear", "schedule", "settle"]) {
+                const call = prototype[name];
+                prototype[name] = function (...args) {
+                  const kinds = this.held.some(({ kind }) => kind !== undefined);
+                  if (kinds) tell(`${name} ${args.join()} of ${this.held.length} places, moved: ${this.held.filter(this.owner.moved).map(({ kind, path }) => `${kind} ${path}`).join(", ")}`);
+                  const result = call.apply(this, args);
+                  if (kinds && name === "settle") tell(`settled with ${this.held.length} places, watching ${[...this.watchers.keys()].join(", ")}`);
+                  return result;
+                };
+              }
+            }
+            return loaded;
+          };
+          SCRIPT
           cat > "$RUNNER_TEMP/untyped.cjs" <<\SCRIPT
           const fs = require("node:fs");
           const path = require("node:path");
           const { install, run, sleep, temp, watch } = require("./watch.cjs");
           run(async () => {
             let wrong = 0;
-            await Promise.all([false, true].map(async (strict) => {
-                const name = "now";
+            // The released version and the one before the campaign only tell
+            // whether a miss is new.
+            await Promise.all([["now", false], ["now", true], ["base", true], ["before", true]].map(async ([name, strict]) => {
                 const project = path.join(temp, `untyped-${name}-${strict}`);
+                const scope = path.join(project, "node_modules", "@scope");
+                const scoped = path.join(scope, "scoped", "index.js");
+                const target = path.join(temp, `linked-${name}-${strict}`);
+                const link = path.join(project, "node_modules", "linked");
                 const file = path.join(project, "node_modules", "untyped", "index.js");
                 fs.mkdirSync(path.dirname(file), { recursive: true });
                 fs.mkdirSync(path.join(project, "src"));
@@ -689,16 +740,27 @@ jobs:
                 const described = '{"name":"untyped","version":"1.0.0","main":"./index.js"}';
                 fs.writeFileSync(manifest, described);
                 fs.writeFileSync(file, "exports.one = 1;\n");
-                fs.writeFileSync(path.join(project, "src", "main.ts"), 'import * as untyped from "untyped";\nexport const one = untyped;\n');
+                fs.mkdirSync(path.dirname(scoped), { recursive: true });
+                fs.writeFileSync(scoped, "exports.one = 1;\n");
+                fs.mkdirSync(target);
+                fs.writeFileSync(path.join(target, "index.js"), "exports.one = 1;\n");
+                fs.symlinkSync(target, link, "junction");
+                fs.writeFileSync(path.join(project, "src", "main.ts"), 'import * as linked from "linked";\nimport * as scoped from "@scope/scoped";\nimport * as untyped from "untyped";\nexport const all = [linked, scoped, untyped];\n');
                 fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { module: "nodenext", target: "es2022", types: [], strict }, include: ["src"] }));
-                const watching = watch(name, project, { TTSC_WATCH_DEBUG_INPUTS: "1" });
+                // The other watch of this version runs as users run it.
+                const heard = name === "now" && !strict ? path.join(temp, "heard.txt") : undefined;
+                const watching = watch(name, project, { TTSC_WATCH_DEBUG_INPUTS: "1", ...(heard === undefined ? {} : { HEARD: heard }) });
                 await watching.until(1);
                 const counts = {};
-                const count = async (title, change) => {
+                let missed = 0;
+                const count = async (title, change, wanted = 1) => {
                   const former = watching.builds.length;
+                  if (heard !== undefined) fs.appendFileSync(heard, `=== ${new Date().toISOString().slice(14, 23)} ${title}\n`);
                   change();
                   await sleep(2500);
-                  (counts[title] ??= []).push(watching.builds.length - former);
+                  const builds = watching.builds.length - former;
+                  (counts[title] ??= []).push(builds);
+                  if (builds !== wanted) ++missed;
                 };
                 await sleep(2500);
                 const started = watching.builds.length;
@@ -708,10 +770,16 @@ jobs:
                   await count("manifest edited", () => fs.writeFileSync(manifest, described + "\n".repeat(round + 1)));
                   await count("package gone", () => fs.rmSync(path.dirname(file), { recursive: true }));
                   await count("package back", () => { fs.mkdirSync(path.dirname(file)); fs.writeFileSync(manifest, described); fs.writeFileSync(file, "exports.one = 1;\n"); });
+                  await count("scope gone", () => fs.rmSync(scope, { recursive: true }));
+                  // An empty folder changes nothing, so it starts no build.
+                  await count("empty scoped package", () => fs.mkdirSync(path.dirname(scoped), { recursive: true }), 0);
+                  await count("its file", () => fs.writeFileSync(scoped, "exports.one = 1;\n"));
+                  await count("link gone", () => fs.unlinkSync(link));
+                  await count("link back", () => fs.symlinkSync(target, link, "junction"));
                 }
                 await watching.stop();
                 console.log(`UNTYPED ${process.platform} ${name} strict=${strict}: ${started} at first, ${JSON.stringify(counts)}`);
-                if (started !== 1 || Object.values(counts).flat().some((builds) => builds !== 1)) { ++wrong; console.log(watching.text()); }
+                if (name === "now" && (started !== 1 || missed !== 0)) { ++wrong; console.log(watching.text()); if (heard !== undefined) console.log(`HEARD\n${fs.readFileSync(heard, "utf8")}`); }
               }));
             if (wrong !== 0) throw new Error(`${wrong} watches built another number of times`);
           });
