@@ -54,13 +54,36 @@ export namespace createResolutionInputRecorder {
       }
     | { readonly resolved: string; readonly unstable: true };
 
+  /** What one load gave. */
+  export type Loaded = {
+    /** The format the resolver had given the load. */
+    readonly format?: string | null;
+
+    /** What the loader below the caller's hook returned. */
+    readonly result?: {
+      readonly format?: string | null;
+      readonly source?: unknown;
+    };
+
+    /**
+     * Whether the module ran from a text compiled from its file, which the
+     * caller compiles again itself from what stands at the end.
+     */
+    readonly compiled?: boolean;
+  };
+
   /** The ledger of one evaluation. */
   export interface Recorder {
     /**
      * Observe what one resolution will read, before it runs. The importer is a
      * path or a file URL; without one only an absolute specifier is looked up.
+     * The conditions are those the resolver takes targets of a package map by.
      */
-    beginResolution(specifier: string, parent: string | undefined): object;
+    beginResolution(
+      specifier: string,
+      parent: string | undefined,
+      conditions?: Iterable<string>,
+    ): object;
 
     /**
      * Settle the resolution {@link beginResolution} began with the module it
@@ -71,6 +94,23 @@ export namespace createResolutionInputRecorder {
       resolution: object,
       resolved: string | undefined,
       error?: unknown,
+    ): void;
+
+    /** Observe a module that is about to be loaded, a path or a file URL. */
+    beginLoad(url: string): object;
+
+    /**
+     * Settle the load {@link beginLoad} began, and compare what it gave with the
+     * record. Without `loaded` the load failed.
+     */
+    endLoad(load: object, loaded?: Loaded): void;
+
+    /**
+     * Mark where the evaluation's own code begins: a hook it registers from now
+     * on leaves the record incomplete.
+     */
+    watchHooks(
+      host?: Pick<typeof import("node:module"), "registerHooks">,
     ): void;
 
     /**

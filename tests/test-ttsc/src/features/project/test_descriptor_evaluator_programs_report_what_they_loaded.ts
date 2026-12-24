@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { createRequire } from "node:module";
+import Module, { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -8,6 +8,7 @@ import { COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "../../../../../packages/
 import { PLUGIN_DESCRIPTOR_SHIM_SOURCE } from "../../../../../packages/ttsc/src/plugin/internal/load/PLUGIN_DESCRIPTOR_SHIM_SOURCE";
 import { PLUGIN_INPUT_OBSERVATION_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/PLUGIN_INPUT_OBSERVATION_PATH";
 import { TRUSTED_PRELOAD_GRAPH_PATH } from "../../../../../packages/ttsc/src/plugin/internal/load/RESOLUTION_INPUT_RECORDER_PATH";
+import { createResolutionInputRecorder } from "../../../../../packages/ttsc/src/plugin/internal/load/createResolutionInputRecorder";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -33,6 +34,9 @@ interface IHost {
   /** Whether the runtime has synchronous module hooks. */
   hooks?: boolean;
 
+  /** A recorder that counts the hooks of this process, when one is asked. */
+  recorder?: createResolutionInputRecorder.Recorder;
+
   /** What the trusted preloads load, before and after the descriptor. */
   preloads?: {
     roots: string[] | null;
@@ -56,6 +60,8 @@ interface IHost {
  * 2. Record each resolution of the descriptor alone, with the error of a failed
  *    one and also under Bun. Read every input again after the value was read,
  *    take the snapshot after that, and stay incomplete when the recorder is.
+ *    Let one descriptor answer its own import through a hook, and another use
+ *    none.
  * 3. Ask for `ttsx` only when TypeScript is what Node could not load.
  * 4. Report the startup modules of trusted preloads only when all were recorded.
  *
@@ -125,6 +131,15 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
             log.push(
               `end ${token} ${error === undefined ? name(selected) : error.code}`,
             ),
+          watchHooks: () => {
+            assert.equal(
+              hooks !== undefined,
+              kind === "commonjs" && host.hooks !== false,
+              "the hooks of the evaluator stand",
+            );
+            log.push("watch");
+            host.recorder?.watchHooks();
+          },
           finish: () => {
             log.push("finish");
             const read = recorded.filter(
@@ -132,7 +147,9 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
             );
             const map = Object.fromEntries(read.map((one) => [one, "proof"]));
             return {
-              complete: host.complete !== false,
+              complete:
+                host.complete !== false &&
+                host.recorder?.finish().complete !== false,
               hashes: map,
               inputs: recorded,
               realpaths: map,
@@ -312,7 +329,15 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
       }),
     });
     assert.deepEqual(lazy.payload.descriptor, { name: "lazy" });
-    assert.deepEqual(lazy.log, ["load", "finish", "report", "snapshot"]);
+    ledger.row(`${kind}: the order of one evaluation`, () =>
+      assert.deepEqual(lazy.log, [
+        "watch",
+        "load",
+        "finish",
+        "report",
+        "snapshot",
+      ]),
+    );
     assert.deepEqual(lazy.payload.observation, {
       complete: true,
       lines: ["row\n"],
@@ -325,6 +350,47 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
       complete: false,
       lines: ["row\n"],
     });
+
+    // A hook of the descriptor answers before those that record are asked.
+    const plain = pathToFileURL(file("plain.js")).href;
+    const owned: Record<
+      string,
+      Parameters<typeof Module.registerHooks>[0] | undefined
+    > = {
+      "no hook": undefined,
+      "a resolve hook": {
+        resolve: (specifier, context, next) =>
+          specifier === "virtual"
+            ? { shortCircuit: true, url: plain }
+            : next(specifier, context),
+      },
+      "a load hook": {
+        load: (url, context, next) =>
+          url === plain
+            ? { format: "commonjs", shortCircuit: true, source: "" }
+            : next(url, context),
+      },
+    };
+    for (const [label, own] of Object.entries(owned))
+      await ledger.rowAsync(`${kind}: ${label}`, async () => {
+        const { payload } = await evaluate(kind, {
+          load: () => {
+            const handle = own && Module.registerHooks(own);
+            try {
+              native(own?.resolve ? "virtual" : file("plain.js"));
+            } finally {
+              handle?.deregister();
+              delete native.cache[file("plain.js")];
+            }
+            return clean;
+          },
+          recorder: createResolutionInputRecorder(),
+        });
+        assert.deepEqual(payload.observation, {
+          complete: own === undefined,
+          lines: ["row\n"],
+        });
+      });
   }
   assert.equal(reads.length, 2, "each value is read once");
 
@@ -344,7 +410,8 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
       return { default: clean };
     },
   });
-  assert.deepEqual(observed.log.slice(0, 3), [
+  const steps = observed.log.filter((step) => step !== "watch");
+  assert.deepEqual(steps.slice(0, 3), [
     "load",
     "begin ./dep url:descriptor.mjs",
     "end ./dep url:dep.ts",

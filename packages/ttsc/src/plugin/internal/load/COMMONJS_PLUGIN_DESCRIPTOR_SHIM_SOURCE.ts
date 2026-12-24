@@ -100,7 +100,7 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `        }`,
   `      },`,
   `      resolve(specifier, resolveContext, nextResolve) {`,
-  `        const resolution = PluginDescriptorInputRecorder.begin(specifier, resolveContext.parentURL);`,
+  `        const resolution = PluginDescriptorInputRecorder.begin(specifier, resolveContext.parentURL, resolveContext.conditions);`,
   `        let resolved;`,
   `        try {`,
   `          resolved = nextResolve(specifier, resolveContext);`,
@@ -119,6 +119,9 @@ export const COMMONJS_PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   `        return resolved;`,
   `      },`,
   `    });`,
+  // The descriptor's own code runs from here on. The runtime hooks below record
+  // what each load gives.
+  `    PluginDescriptorInputRecorder.watchHooks();`,
   `  }`,
   `  if (typeof globalThis.Bun === "object" && typeof globalThis.Bun.plugin === "function") {`,
   `    let insideBunResolve = false;`,

@@ -372,6 +372,7 @@ function resolve(
   const observation = PluginDescriptorInputRecorder.begin(
     specifier,
     context.parentURL,
+    context.conditions,
   );
   // The URL the resolution settled on, or `undefined` while it has not, and
   // what a failed one threw.
@@ -528,6 +529,36 @@ function load(
   if (!url.startsWith("file:")) {
     return nextLoad(url, context);
   }
+  // What Node read is compared with the record, not what is served from it.
+  const observation = PluginDescriptorInputRecorder.beginLoad(url);
+  let result: LoadResult | undefined;
+  let compiled = false;
+  try {
+    return loadFile(
+      url,
+      context,
+      (target, given) => (result = nextLoad(target, given)),
+      () => (compiled = true),
+    );
+  } finally {
+    PluginDescriptorInputRecorder.endLoad(observation, {
+      compiled,
+      format: context.format,
+      result,
+    });
+  }
+}
+
+/**
+ * Serve one file. `onProjectEmit` is told when the module runs from the emit of
+ * a project, which `holdDescriptorEmit` compares with the file's own.
+ */
+function loadFile(
+  url: string,
+  context: LoadContext,
+  nextLoad: NextLoad,
+  onProjectEmit: () => void,
+): LoadResult {
   const filename = fileURLToPath(url);
   if (!isTypeScriptSource(filename)) {
     return loadJavaScript(url, filename, context, nextLoad);
@@ -541,6 +572,7 @@ function load(
     runtimeEntryUrls.delete(url) || isProcessEntry(real),
     real,
   );
+  if (served.moduleOptions !== null) onProjectEmit();
   const format = runtimeServePath().RuntimeModuleFormat.moduleFormat(
     filename,
     served.moduleOptions,

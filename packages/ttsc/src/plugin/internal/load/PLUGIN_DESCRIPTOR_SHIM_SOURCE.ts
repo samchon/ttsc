@@ -31,6 +31,7 @@ export const PLUGIN_DESCRIPTOR_SHIM_SOURCE = [
   // imports have resolved, so ttsc implementation files never become project
   // cache inputs.
   `  process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE = "1";`,
+  `  PluginDescriptorInputRecorder.watchHooks();`,
   `  const mod = await import(pathToFileURL(process.env.TTSC_PLUGIN_ENTRY).href);`,
   `  const context = JSON.parse(process.env.TTSC_PLUGIN_CONTEXT);`,
   `  const candidate = mod.createTtscPlugin ?? mod.default ?? mod.plugin ?? mod;`,

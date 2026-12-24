@@ -53,6 +53,8 @@ export namespace PluginDescriptorInputRecorder {
    *
    * @param specifier The requested module.
    * @param parent The importer, a path or a file URL, if there is one.
+   * @param conditions The conditions the resolver takes targets of a package
+   *   map by, where the hook knows them.
    * @returns The open resolution to {@link end}, or `undefined` when recording
    *   is suspended or an outer hook already records this one.
    * @evidence contracts/common.md#principled-implementation The observation precedes the resolver, and a request equal to the innermost open one is the same resolution seen by a lower hook.
@@ -67,12 +69,13 @@ export namespace PluginDescriptorInputRecorder {
   export function begin(
     specifier: string,
     parent: string | undefined,
+    conditions?: Iterable<string>,
   ): Resolution | undefined {
     const outer = open.at(-1);
     if (outer?.specifier === specifier && outer.parent === parent)
       return undefined;
     const token = attempt((recorder) =>
-      recorder.beginResolution(specifier, parent),
+      recorder.beginResolution(specifier, parent, conditions),
     );
     if (token === undefined) return undefined;
     const resolution = { specifier, parent, token };
@@ -105,6 +108,67 @@ export namespace PluginDescriptorInputRecorder {
       recorder.endResolution(resolution.token, selected, error);
       report(recorder);
     });
+  }
+
+  /**
+   * Observe a module that is about to be loaded, before the loader below runs.
+   *
+   * @param url The module, a path or a URL.
+   * @returns The open load to {@link endLoad}, or `undefined` when recording is
+   *   suspended.
+   * @evidence contracts/common.md#principled-implementation The moment before the load is what a manifest that was absent then is judged from.
+   * @evidence contracts/common.md#clear-and-simple-design One recorder call opens the load and returns its token.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A recorder failure withdraws completeness instead of leaving the load unobserved.
+   * @evidence contracts/common.md#meaningful-documentation The prose and the return tag state when it runs and when nothing is opened.
+   * @evidence contracts/portability.md#os-neutral-implementation The URL passes unchanged to the recorder, which interprets it natively.
+   * @evidence contracts/performance.md#efficient-algorithms It reads the clock and converts one URL.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Every load is an event of its own.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the token until {@link endLoad}.
+   */
+  export function beginLoad(url: string): object | undefined {
+    return attempt((recorder) => recorder.beginLoad(url));
+  }
+
+  /**
+   * Settle what {@link beginLoad} returned with what the loader gave, or with
+   * nothing when it failed (samchon/ttsc#2885).
+   *
+   * @evidence contracts/common.md#principled-implementation Only the load shows which file ran, in which format and from which text, so the recorder compares all three with its record.
+   * @evidence contracts/common.md#clear-and-simple-design One recorder call and one report.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failure refuses completeness and never replaces the outcome of the load.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what a caller passes for a failed load.
+   * @evidence contracts/portability.md#os-neutral-implementation The recorder owns the path and the byte comparison.
+   * @evidence contracts/performance.md#efficient-algorithms The loaded text is hashed once, and only added or withdrawn inputs are reported.
+   * @evidence contracts/performance.md#reuse-equivalent-work The shared ledger answers the scope manifests a resolution already read.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing of the loaded text is retained.
+   */
+  export function endLoad(
+    load: object | undefined,
+    loaded?: createResolutionInputRecorder.Loaded,
+  ): void {
+    if (load === undefined) return;
+    attempt((recorder) => {
+      recorder.endLoad(load, loaded);
+      report(recorder);
+    });
+  }
+
+  /**
+   * Mark where the descriptor's own code begins. A hook it registers from now
+   * on can answer before the hooks that record are asked, so the evaluation is
+   * then incomplete.
+   *
+   * @evidence contracts/common.md#principled-implementation An evaluator calls it after its own hooks stand and before it asks for the descriptor, so exactly the descriptor's registrations count.
+   * @evidence contracts/common.md#clear-and-simple-design The recorder counts; this operation only marks the moment.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Node's registering function is not replaced to notice a call.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the moment and the consequence.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Nothing native is touched.
+   * @evidence contracts/performance.md#efficient-algorithms One empty hook is registered and removed.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The count is taken anew because it moves.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The counting hook is removed before the call returns.
+   */
+  export function watchHooks(): void {
+    attempt((recorder) => recorder.watchHooks());
   }
 
   /**

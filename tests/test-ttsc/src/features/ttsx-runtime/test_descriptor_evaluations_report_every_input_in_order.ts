@@ -23,19 +23,23 @@ import { AuthoredProgram } from "../../internal/AuthoredProgram";
  *    project only the absent file is unstable in it. Above the project only the
  *    request that the hook answered may lose its proof.
  * 2. Edit the TypeScript module, and give a directory as the report file, then
- *    none: the modules still run, and the edited one is new.
+ *    none: the modules still run, and the edited one is new. An entry that
+ *    arrives in the project and one beside it cost the last one no proof
+ *    (samchon/ttsc#2897).
  * 3. Run a source whose emit holds what the compiler read from another file: the
  *    evaluation is incomplete.
  *
  * @evidence contracts/testing.md#behavioral-verification The real hooks, recorder and report run under Node's module loader in a thread and write a real file.
  * @evidence contracts/testing.md#independent-expectations The module list is authored, each member names its own index, and the order is that of the requests.
- * @evidence contracts/testing.md#distinguishing-cases One written report against a refused, a missing and an unproved one; a lookup that finds nothing stays an ordinary, complete observation.
+ * @evidence contracts/testing.md#distinguishing-cases One written report against a refused, a missing and an unproved one; a lookup that finds nothing stays an ordinary, complete observation, and so do entries that nothing read.
  * @evidence contracts/testing.md#execution-ownership One unit owns the project; each evaluator thread has ended when its result is read, and no process starts.
  */
 export async function test_descriptor_evaluations_report_every_input_in_order(): Promise<void> {
-  const root = TestProject.physicalPath(
+  const outside = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-descriptor-report-"),
   );
+  const root = path.join(outside, "project");
+  fs.mkdirSync(root);
   const compiler = new AuthoredCompiler(root);
   const at = (name: string): string => path.join(root, name);
   const members = Array.from({ length: 5 }, (_, index) =>
@@ -48,7 +52,12 @@ export async function test_descriptor_evaluations_report_every_input_in_order():
     at("evaluator.cjs"),
     `const values = [];
 process.env.TTSC_PLUGIN_DESCRIPTOR_INPUTS_ACTIVE = "1";
-for (const file of JSON.parse(process.argv[2])) values.push(require(file));
+const [members, crowded] = process.argv.slice(2).map((text) => JSON.parse(text));
+for (const file of members) {
+  values.push(require(file));
+  for (const directory of crowded)
+    require("node:fs").writeFileSync(directory + "/passing.txt", "");
+}
 try { require("./nowhere.cjs"); } catch (error) { values.push(error.code); }
 values.push(require("./source/settings").settings);
 import("selected")
@@ -56,9 +65,8 @@ import("selected")
   .then(() => report({ values, observed: descriptorInputs() }));
 `,
   );
-  // The system's temporary directory gains entries of other programs at any
-  // moment. An entry the project gained beside them would look like a rename of
-  // the project, so all that an evaluation writes lies in folders that exist.
+  // What a resolver of the program's own answered needs directories that stood
+  // still, so all that an evaluation writes lies in folders that exist.
   for (const folder of ["node_modules/.cache/ttsc", "reports", "source"])
     fs.mkdirSync(at(folder), { recursive: true });
   fs.writeFileSync(
@@ -99,11 +107,16 @@ import("selected")
   const evaluate = async (
     out: string | undefined,
     nodeOptions?: string,
+    crowded: string[] = [],
   ): Promise<{ complete: boolean; lines: string[] }> => {
     const { code, error, reports } = await AuthoredProgram.run(
       root,
       {
-        args: [at("evaluator.cjs"), JSON.stringify(members)],
+        args: [
+          at("evaluator.cjs"),
+          JSON.stringify(members),
+          JSON.stringify(crowded),
+        ],
         command: process.execPath,
         options: {
           env: {
@@ -184,7 +197,16 @@ import("selected")
     !records(refused).some((record) => record.unstable),
     "a lookup that finds nothing is an ordinary observation",
   );
-  assert.equal((await evaluate(undefined)).complete, false, "no file");
+  // Both entries together move the stamps that a rename of the project moves.
+  const crowd = await evaluate(undefined, undefined, [root, outside]);
+  assert.equal(crowd.complete, false, "no file");
+  assert.deepEqual(
+    records(crowd)
+      .filter((record) => record.unstable)
+      .map((record) => record.resolved),
+    [],
+    "entries that nothing read cost no proof",
+  );
 
   // 3. The compiler's output names the content of each import it read, as an
   // inlined `const enum` does.
