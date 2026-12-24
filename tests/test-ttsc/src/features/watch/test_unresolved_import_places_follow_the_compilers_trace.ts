@@ -31,10 +31,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    directory and from the one above: exactly the named files are awaited, the
  *    listed extensions of a bare name, and the configuration a directory would
  *    hold (samchon/ttsc#2395).
+ * 5. Read searches that name no place, as those of a file in a missing package, of
+ *    a missing scope and of an ES module's import are: the directories of the
+ *    package and of its declarations are awaited, unless the package stands.
+ *    An import of a file or of the package's own names no package
+ *    (samchon/ttsc#2906).
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader reads a whole trace beside the files it names.
  * @evidence contracts/testing.md#independent-expectations The places follow from the authored tree: what a developer would create to repair each import.
- * @evidence contracts/testing.md#distinguishing-cases A resolved import, a missing file, a missing directory, a missing package, a package without an entry and one without declarations.
+ * @evidence contracts/testing.md#distinguishing-cases A resolved import, a missing file, a missing directory, a missing package, a package without an entry and one without declarations; a missing package and a missing scope the trace says nothing of. On the unrepaired code the last two are awaited nowhere.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over a test-owned tree; no compiler starts.
  */
 export function test_unresolved_import_places_follow_the_compilers_trace(): void {
@@ -104,6 +109,10 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
   }
 
   assert.ok(named("directory").includes("node_modules/absent-package"));
+  assert.ok(
+    named("directory").includes("node_modules/@absent/scoped"),
+    "a package whose scope is missing, of which the trace names nothing",
+  );
   assert.ok(named("directory").includes("project/node_modules"));
 
   // A directory beside the missing file was entered in vain, unless it came
@@ -206,4 +215,33 @@ export function test_unresolved_import_places_follow_the_compilers_trace(): void
       ),
       awaited,
     );
+
+  // 5.
+  const packages = at("node_modules");
+  fs.mkdirSync(path.join(packages, "@types"));
+  for (const [specifier, names] of [
+    ["absent", ["absent", "@types/absent"]],
+    ["absent/file.js", ["absent", "@types/absent"]],
+    ["@absent/scoped", ["@absent/scoped", "@types/absent__scoped"]],
+    ["@absent/scoped/file", ["@absent/scoped", "@types/absent__scoped"]],
+    ["broken-package", ["@types/broken-package"]],
+    ["#absent", []],
+    ["./absent", []],
+  ] as const) {
+    const searched = [
+      `======== Resolving module '${specifier}' from '${at("project", "main.ts")}'. ========`,
+      "Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.",
+      `======== Module name '${specifier}' was not resolved. ========`,
+    ];
+    const search = (trace: readonly string[]): string[] =>
+      unresolvedImportPlaces(trace, at("project"), Date.now() + 5_000)
+        .map(({ kind, path: location }) => {
+          assert.equal(kind, "directory");
+          return path.relative(packages, location).split(path.sep).join("/");
+        })
+        // The disk may hold packages above the authored tree.
+        .filter((name) => !name.startsWith("../"));
+    assert.deepEqual(search(searched), names, specifier);
+    assert.deepEqual(search(searched.toSpliced(1, 1)), [], "no search");
+  }
 }

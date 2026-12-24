@@ -14,32 +14,44 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 
 /**
- * Verifies a package an import waits for starts one build when it arrives, with
- * or without declarations.
+ * Verifies a package an import waits for starts one build when it arrives, goes
+ * or is linked elsewhere, with or without declarations.
  *
- * The topology hears the directory of packages itself and asked only whether
- * the Program's members moved. A package without declarations moves none, so its
- * arrival started no build, and nothing in it was heard any more
- * (samchon/ttsc#2906).
+ * The topology hears the directory of packages itself only where a member lies
+ * below it, and asked only whether the Program's members moved. A package
+ * without declarations moves none, so its arrival started no build. Where no
+ * member lies there, the compiler names nothing of a package whose scope is
+ * missing, and nobody heard a link that went (samchon/ttsc#2906).
  *
  * 1. Watch a project whose imports find no package, under the rules of every
- *    platform, with a host that answers for the members, one that cannot, and
- *    none.
+ *    platform: beside a member in the directory of packages with a host that
+ *    answers for the members, one that cannot, and none, and without a member
+ *    there with the first two.
  * 2. Install a package without declarations, remove it and install it again: each
  *    starts one build, and a later file of it starts none.
  * 3. Create the directory of a scope, then its package: only the package starts a
- *    build.
+ *    build. Remove the scope and create it again as a whole: one build each.
  * 4. Create an empty package, and link one to an empty directory outside the
  *    project: nothing starts. Write the file of each: one build starts.
- * 5. Install a package with declarations: one build starts, and an event of the
- *    declarations before that build reports starts no other.
+ * 5. Remove the link, create it again and point it to another package: one build
+ *    each.
+ * 6. Install a package with declarations: one build starts, and an event of the
+ *    declarations before that build reports starts no other. Without a member
+ *    only the host that answers takes part, since a listing takes far longer
+ *    than the build that supersedes it.
  *
  * @evidence contracts/testing.md#behavioral-verification The production topology, trace reader and places act on real directories; the compiler's answers and the watch events are authored, and the events arrive only through watchers it holds.
  * @evidence contracts/testing.md#independent-expectations Each authored change moves what one import resolves to exactly once, or not at all, so the number of builds is known before.
- * @evidence contracts/testing.md#distinguishing-cases A whole, a scoped, a linked and an empty package; one with declarations against those without; recursive and per-directory watches; a host that answers, one that cannot, and none. On the unrepaired code no package without declarations starts a build.
- * @evidence contracts/testing.md#execution-ownership In-process topologies over one test-owned tree with recorded subscriptions; no compiler or native watcher starts.
+ * @evidence contracts/testing.md#distinguishing-cases A whole, a scoped, a linked and an empty package; one with declarations against those without; recursive and per-directory watches; a heard directory of packages against one nothing else hears; a host that answers, one that cannot, and none. On the unrepaired code the scoped package and the link start no build where nothing else hears them.
+ * @evidence contracts/testing.md#execution-ownership In-process topologies over two test-owned trees with recorded subscriptions; no compiler or native watcher starts.
  */
 export async function test_watch_topology_builds_once_when_a_missing_package_arrives(): Promise<void> {
+  await install(true);
+  await install(false);
+}
+
+/** Run every step with or without a member in the directory of packages. */
+async function install(heard: boolean): Promise<void> {
   const base = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-watch-arriving-package-"),
   );
@@ -52,7 +64,10 @@ export async function test_watch_topology_builds_once_when_a_missing_package_arr
   };
   const main = write(path.join(root, "src", "main.ts"), "export {};\n");
   const tsconfig = write(path.join(root, "tsconfig.json"), '{"files":[]}');
-  const present = write(path.join(packages, "present", "index.d.ts"));
+  fs.mkdirSync(packages);
+  const present = heard
+    ? [write(path.join(packages, "present", "index.d.ts"))]
+    : [];
   await waitPastFileTimeSlack(base);
 
   const names = ["plain", "@scope/scoped", "late", "linked", "typed"];
@@ -63,7 +78,7 @@ export async function test_watch_topology_builds_once_when_a_missing_package_arr
   /** What the Program lists now. */
   const list = (): string[] => [
     main,
-    present,
+    ...present,
     ...names.map(declarations).filter((file) => fs.existsSync(file)),
   ];
   /** How the compiler looks for the packages now. */
@@ -78,7 +93,11 @@ export async function test_watch_topology_builds_once_when_a_missing_package_arr
       ];
       return [
         `======== Resolving module '${name}' from '${main}'. ========`,
-        ...missing(`${folder(name)}.ts`),
+        "Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.",
+        // Without its scope the compiler names nothing of a package at all.
+        ...(fs.existsSync(path.dirname(folder(name)))
+          ? missing(`${folder(name)}.ts`)
+          : []),
         // The compiler names nothing in a package that has no directory.
         ...(fs.existsSync(folder(name))
           ? [
@@ -156,7 +175,9 @@ export async function test_watch_topology_builds_once_when_a_missing_package_arr
         deliverWatchEvent(recorder.watchers, location, "rename");
         return told();
       },
-      named: (message: string): string => `${platform}, ${host}: ${message}`,
+      host,
+      named: (message: string): string =>
+        `${platform}, ${host}, ${heard ? "heard" : "unheard"}: ${message}`,
       /** Report a build that reads the project as it stands now. */
       report: (): Promise<number> => {
         program = list();
@@ -173,9 +194,10 @@ export async function test_watch_topology_builds_once_when_a_missing_package_arr
   };
 
   const watches = (["linux", "darwin", "win32"] as const).flatMap((platform) =>
-    (["answers", "unknown", "none"] as const).map((host) =>
-      open(platform, host),
-    ),
+    (heard
+      ? (["answers", "unknown", "none"] as const)
+      : (["answers", "unknown"] as const)
+    ).map((host) => open(platform, host)),
   );
   /** Tell every watch of one entry, and compare how many builds it asks for. */
   const expect = async (
@@ -218,6 +240,15 @@ export async function test_watch_topology_builds_once_when_a_missing_package_arr
     await expect(0, path.dirname(scoped), "the directory of a scope");
     write(path.join(scoped, "index.js"));
     await expect(1, scoped, "a scoped package");
+    fs.rmSync(path.dirname(scoped), { recursive: true });
+    await expect(
+      1,
+      scoped,
+      "a removed scope",
+      heard ? undefined : path.dirname(scoped),
+    );
+    write(path.join(scoped, "index.js"));
+    await expect(1, path.dirname(scoped), "a scope with its package");
 
     // 4.
     const late = folder("late");
@@ -226,11 +257,13 @@ export async function test_watch_topology_builds_once_when_a_missing_package_arr
     await expect(1, write(path.join(late, "index.js")), "its file");
     const target = path.join(base, "elsewhere", "linked");
     fs.mkdirSync(target, { recursive: true });
-    fs.symlinkSync(
-      target,
-      folder("linked"),
-      process.platform === "win32" ? "junction" : "dir",
-    );
+    const link = (to: string): void =>
+      fs.symlinkSync(
+        to,
+        folder("linked"),
+        process.platform === "win32" ? "junction" : "dir",
+      );
+    link(target);
     await expect(0, folder("linked"), "a link to an empty package");
     await expect(
       1,
@@ -239,6 +272,23 @@ export async function test_watch_topology_builds_once_when_a_missing_package_arr
     );
 
     // 5.
+    fs.unlinkSync(folder("linked"));
+    await expect(1, folder("linked"), "a link that went");
+    link(target);
+    await expect(1, folder("linked"), "a link that came back");
+    const other = path.dirname(
+      write(path.join(base, "elsewhere", "other", "index.js")),
+    );
+    fs.unlinkSync(folder("linked"));
+    link(other);
+    await expect(1, folder("linked"), "a link to another package");
+
+    // 6.
+    if (!heard)
+      for (const watch of watches.filter(({ host }) => host !== "answers")) {
+        watch.topology.close();
+        watches.splice(watches.indexOf(watch), 1);
+      }
     write(path.join(folder("typed"), "package.json"), "{}\n");
     const member = write(declarations("typed"));
     await expect(1, folder("typed"), "a package with declarations", member);

@@ -36,11 +36,12 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    same imports again: nothing is asked and no watcher moves, except that of
  *    a directory another one has replaced.
  * 3. Create the first missing directory: the watch moves into it without a build.
- *    Create the second: a build starts, whose report asks again. Create one
- *    file right after that answer and install the package before the next one,
- *    both without an event: each starts one build. Create the last file: its
- *    event starts a build under its path. Remove its directories, and create
- *    them while the watch above them opens: a build starts without an event.
+ *    Create the second: the watch moves on, and another file in it starts a
+ *    build, whose report asks again. Create one file right after that answer
+ *    and install the package before the next one, both without an event: each
+ *    starts one build. Create the last file: its event starts a build under its
+ *    path. Remove its directories, and create them while the watch above them
+ *    opens: a build starts without an event.
  * 4. Name a place that exists already, twice: one build starts, not one for every
  *    report. Remove the imports, which the edit's event tells: every watcher of
  *    the places closes.
@@ -316,7 +317,19 @@ export const test_watch_topology_hears_where_an_unresolved_import_would_appear =
         [packages, at("generated"), packages, at("shared")].sort(),
       );
       fs.mkdirSync(at("generated", "deep"));
-      assert.deepEqual(await event(at("generated", "deep")), build());
+      assert.deepEqual(
+        await event(at("generated", "deep")),
+        [],
+        "an empty directory resolves nothing",
+      );
+      assert.deepEqual(
+        outside(),
+        [packages, at("generated", "deep"), packages, at("shared")].sort(),
+      );
+      assert.deepEqual(
+        await event(write(at("generated", "deep", "other.ts"), "")),
+        build(),
+      );
 
       const shared = at("shared", "value.ts");
       afterAnswer = () => write(shared, "export {};\n");

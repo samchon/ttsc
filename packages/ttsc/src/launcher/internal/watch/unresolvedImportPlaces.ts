@@ -24,6 +24,13 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * the run. One the import was looked for in stood already, however recently its
  * content changed.
  *
+ * Of some packages it names nothing at all: one whose scope or, for an import
+ * of a file in it, whose own directory is missing, and any missing one that an
+ * ES module imports. The trace says only that every `node_modules` directory
+ * above the importer was searched. So the package's directory in each of them,
+ * and that of its declarations in `@types`, is added the same way
+ * (samchon/ttsc#2906).
+ *
  * A path reference, a `files` entry and a project reference are looked up
  * without a trace; the run's own errors name those that were not found
  * (samchon/ttsc#2395).
@@ -41,10 +48,10 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  *   files.
  * @evidence contracts/common.md#principled-implementation Every place comes from the compiler's own lookup of an import or a reference it did not find; a manifest changed since the run began is stamped as moved, because the run may have read either state.
  * @evidence contracts/common.md#clear-and-simple-design One pass collects each unresolved import's section and turns its lines into places; running the compiler belongs to the caller.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No resolution rule is reproduced; the two error sentences read are pinned against the compiler by a Go unit, as the trace is.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The one resolution rule applied is where a package's directory lies, and only for a search the trace names; the two error sentences read are pinned against the compiler by a Go unit, as the trace is.
  * @evidence contracts/common.md#meaningful-documentation The prose states what the trace omits and which places above the project are left out and why.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths become native spellings through path.resolve, and existence is asked of the filesystem.
- * @evidence contracts/performance.md#efficient-algorithms One pass over the lines and one stat per distinct place that needs one.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over the lines, one walk above the importer of each unresolved package, and one stat per distinct place or directory of packages that needs one.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each trace is read once.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the returned places outlive the call.
  */
@@ -65,9 +72,19 @@ export function unresolvedImportPlaces(
   const foundFiles = new Set<string>();
   // The steps of the import being resolved.
   let section: string[] = [];
+  // The import itself and the file, or the package's directory, that has it.
+  let specifier = "";
+  let importer = "";
+  const packagesFor = packageDirectories();
   for (const line of lines) {
     if (/^=+ Resolving (?:module|type reference directive) '/.test(line)) {
       section = [];
+      const asked =
+        /^=+ Resolving (?:module '(.+)' from|type reference directive '(.+)', containing file) '(.+?)'(?:, root directory '.*')?\. =+$/.exec(
+          line,
+        );
+      specifier = asked?.[1] ?? asked?.[2] ?? "";
+      importer = asked === null ? "" : path.resolve(asked[3]!);
       continue;
     }
     const reference =
@@ -148,6 +165,13 @@ export function unresolvedImportPlaces(
       const stem = file.replace(/(?:\.d)?\.[cm]?[jt]sx?$/i, "");
       if (stem !== file && !entered.has(stem)) unnamed.add(stem);
     }
+    if (
+      section.some((step) =>
+        step.startsWith("Searching all ancestor node_modules directories for "),
+      )
+    )
+      for (const directory of packagesFor(specifier, importer))
+        if (!entered.has(directory)) unnamed.add(directory);
     section = [];
   }
   const readAsItIs = (location: string): boolean =>
@@ -199,6 +223,51 @@ const CLOCK_LAG_MS = 32;
  */
 function alwaysLoaded(file: string): boolean {
   return /\.[cm]?ts$/i.test(file) && !/\.d\.[^./\\]+\.ts$/i.test(file);
+}
+
+/**
+ * Where the compiler looks for an imported package and for its declarations, in
+ * each `node_modules` directory that stands at or above the importer. The trace
+ * names those that are missing itself.
+ */
+function packageDirectories(): (
+  specifier: string,
+  importer: string,
+) => string[] {
+  const standing = new Map<string, boolean>();
+  const stands = (directory: string): boolean => {
+    let answer = standing.get(directory);
+    if (answer === undefined)
+      standing.set(directory, (answer = WatchPaths.isDirectory(directory)));
+    return answer;
+  };
+  return (specifier, importer) => {
+    const [first, second] = specifier.split("/");
+    if (
+      importer === "" ||
+      first === undefined ||
+      /^(?:$|[.#])/.test(first) ||
+      path.isAbsolute(specifier)
+    )
+      return [];
+    const scoped = first.startsWith("@") && second !== undefined;
+    const directories: string[] = [];
+    for (let directory = importer; ; directory = path.dirname(directory)) {
+      const packages = path.join(directory, "node_modules");
+      if (path.basename(directory) !== "node_modules" && stands(packages)) {
+        directories.push(path.join(packages, first, scoped ? second : ""));
+        const declarations = path.join(packages, "@types");
+        if (stands(declarations))
+          directories.push(
+            path.join(
+              declarations,
+              scoped ? `${first.slice(1)}__${second}` : first,
+            ),
+          );
+      }
+      if (path.dirname(directory) === directory) return directories;
+    }
+  };
 }
 
 /**

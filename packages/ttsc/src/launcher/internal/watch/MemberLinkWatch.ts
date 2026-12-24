@@ -4,7 +4,9 @@ import path from "node:path";
 import type { DirectoryReadings } from "./DirectoryReadings";
 import { PlaceWatch } from "./PlaceWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
+import { addPassedLinks } from "./addPassedLinks";
 import { directoryIdentity } from "./directoryIdentity";
+import { physicalPathOf } from "./physicalPathOf";
 import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
 import type { watchDirectory } from "./watchDirectory";
 
@@ -252,7 +254,7 @@ export class MemberLinkWatch {
         if (holder === undefined) continue;
         this.holders.set(location, holder);
         holders.push(...holder.scopes);
-        if (this.isLink(location) && directories.has(targetOf(location)))
+        if (this.isLink(location) && directories.has(physicalPathOf(location)))
           this.addLinks(location, links, visited);
         for (const [link, target] of holder.links)
           if (directories.has(target)) this.addLinks(link, links, visited);
@@ -298,7 +300,7 @@ export class MemberLinkWatch {
     const read = new Map(
       [...moved]
         .filter((link) => !links.has(link))
-        .map((link) => [link, targetOf(link)] as const)
+        .map((link) => [link, physicalPathOf(link)] as const)
         .filter(([, target]) => target !== ""),
     );
     const hears = this.topology.hears();
@@ -605,7 +607,7 @@ export class MemberLinkWatch {
           nearer: true,
           path: place,
           target: PRESENT,
-          whole: targetOf(place).split(path.sep).includes("node_modules"),
+          whole: physicalPathOf(place).split(path.sep).includes("node_modules"),
         });
       }
     }
@@ -634,32 +636,13 @@ export class MemberLinkWatch {
     }
   }
 
-  /**
-   * Add every link passed on the way to a location, each with the physical path
-   * it leads to: those above it, itself, and those its own target passes.
-   */
+  /** Add the links passed on the way to a location (`addPassedLinks`). */
   private addLinks(
     location: string,
     links: Map<string, string>,
     visited: Set<string>,
   ): void {
-    if (visited.has(location)) return;
-    visited.add(location);
-    const parent = path.dirname(location);
-    if (parent === location) return;
-    this.addLinks(parent, links, visited);
-    if (!this.isLink(location)) return;
-    links.set(location, targetOf(location));
-    try {
-      // A relative target starts at the directory that physically holds the link.
-      const target = path.resolve(
-        fs.realpathSync.native(parent),
-        fs.readlinkSync(location),
-      );
-      this.addLinks(target, links, visited);
-    } catch {
-      // It vanished; its own place tells.
-    }
+    addPassedLinks(location, links, visited, (passed) => this.isLink(passed));
   }
 
   /** Where resolution finds a package's directory from another one. */
@@ -760,7 +743,7 @@ function readHolder(
     for (const entry of readDirectory(location, { withFileTypes: true })) {
       const child = path.join(location, entry.name);
       entries.add(child);
-      if (entry.isSymbolicLink()) links.set(child, targetOf(child));
+      if (entry.isSymbolicLink()) links.set(child, physicalPathOf(child));
       else if (!entry.isDirectory()) continue;
       if (entry.name.startsWith("@")) scopes.push(child);
     }
@@ -850,19 +833,8 @@ function stateOf(
   { nearer, path: location }: Link,
   realpath?: Realpath,
 ): string {
-  const target = targetOf(location, realpath);
+  const target = physicalPathOf(location, realpath);
   return nearer === true && target !== ""
     ? `${target}\0${directoryIdentity(location) ?? ""}`
     : target;
-}
-
-function targetOf(
-  link: string,
-  realpath: Realpath = fs.realpathSync.native,
-): string {
-  try {
-    return realpath(link);
-  } catch {
-    return "";
-  }
 }

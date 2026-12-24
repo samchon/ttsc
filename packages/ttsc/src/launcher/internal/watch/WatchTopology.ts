@@ -666,12 +666,20 @@ export class WatchTopology {
           ],
         };
       },
-      onAppear: (location) =>
+      inspect: (directory) =>
+        inspectCreatedDirectory(
+          directory,
+          this.trackedFilesIndex().extensions,
+          this.resolved?.mapped,
+        ),
+      onAppear: (location, arrived, alone) => {
+        if (this.noteArrivals(arrived) && alone) return;
         this.callbacks.onInputChange({
           invalidate: true,
           kind: "compiler",
           ...(location === undefined ? {} : { path: location }),
-        }),
+        });
+      },
       onError: (error) =>
         this.callbacks.onError(
           this.options.tsconfig ?? this.options.cwd,
@@ -3666,6 +3674,12 @@ export class WatchTopology {
       return;
     }
     this.markReferencedListingsStale();
+    // An import that waited for one of them can have asked for a build while the
+    // host answered (`noteArrivals`).
+    const asked = [...question.candidates].every(
+      ([key, { state }]) => this.announcedCandidates.get(key) === state,
+    );
+    if (asked && question.candidates.size !== 0) return;
     for (const [key, { state }] of question.candidates)
       this.announcedCandidates.set(key, state);
     if (question.arrivals.length !== 0)
@@ -3681,9 +3695,10 @@ export class WatchTopology {
 
   /**
    * Let a directory an unresolved import waits for start the build itself,
-   * where the question about the members started none (samchon/ttsc#2906). A
-   * member below it, or one announced and not reported yet, told of its arrival
-   * already. A package link names its members by where it leads.
+   * where the question about the members started none (samchon/ttsc#2906), and
+   * so a file that came back with its directory. A member below the directory,
+   * or one announced and not reported yet, told of its arrival already. A
+   * package link names its members by where it leads.
    */
   private settleArrivedPlaces(): void {
     if (this.closed) return;
@@ -3696,6 +3711,38 @@ export class WatchTopology {
           WatchPaths.isPathWithin(directory, key, this.lexicalIdentities),
         ),
     );
+  }
+
+  /**
+   * Take what arrived where an unresolved import waits. A directory of packages
+   * can be watched for the import and for the members, and each of the two asks
+   * for a build. The second one finds the files announced and not reported yet.
+   *
+   * @returns Whether a build was asked for everything that arrived. One that
+   *   vanished again or cannot be read names no file, so nobody asked for it.
+   */
+  private noteArrivals(arrived: readonly string[]): boolean {
+    if (arrived.length === 0) return false;
+    this.beginLexicalTransaction();
+    let asked = true;
+    for (const location of arrived) {
+      const { complete, files } = WatchPaths.isDirectory(location)
+        ? readCreatedDirectory(
+            location,
+            this.trackedFilesIndex().extensions,
+            this.resolved?.mapped,
+          )
+        : { complete: true, files: [location] };
+      if (!complete || files.length === 0) asked = false;
+      for (const file of files) {
+        const key = this.pathKey(file);
+        const state = this.candidateState(file);
+        if (this.announcedCandidates.get(key) === state) continue;
+        asked = false;
+        if (!this.files.has(key)) this.announcedCandidates.set(key, state);
+      }
+    }
+    return asked;
   }
 
   /** What a batch of directory events asks about Program membership. */

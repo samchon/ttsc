@@ -199,7 +199,7 @@ export class PlaceWatch<
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   public hear(location?: string): boolean {
-    if (this.steps.size === 0) return false;
+    if (this.expected.size === 0) return false;
     const step = location === undefined ? undefined : fold(location);
     if (step === undefined || this.steps.has(step) || this.above.has(step))
       this.schedule();

@@ -16,6 +16,11 @@ import type { DirectoryWatcher } from "./DirectoryWatcher";
  * so registration, close, and named event delivery depend on path depth and
  * affected watches rather than every stream in the process.
  *
+ * The removal or the move of a directory names no path below it. The watches
+ * opened on it and below are told as well, each by its own directory's name, as
+ * `fs.watch` tells them (samchon/ttsc#2906). FSEvents can repeat the flag on a
+ * later event of the same path, which costs their owners one more look.
+ *
  * @evidence contracts/common.md#principled-implementation Ancestor streams cover descendant subscriptions; promotion starts replacement observation before retiring old streams and then reports the handoff gap.
  * @evidence contracts/common.md#clear-and-simple-design Stream ownership and descendant indexes are distinct from each watch's listener and close state.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The registry uses the binding's supported watch/stop boundary and explicit gaps instead of patching libuv or assuming queued callbacks survive stop.
@@ -100,7 +105,7 @@ export class FseventsStreams {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Transfer gaps are reported explicitly rather than hidden by repeated registration or assumptions about stopped native callbacks.
    * @evidence contracts/common.md#meaningful-documentation Native parameters explain physical roots, recursion, absent names and idempotent returned ownership following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Physical path.resolve/dirname ancestry qualifies the macOS native stream; callers retain the backend-independent DirectoryWatcher interface.
-   * @evidence contracts/performance.md#efficient-algorithms D path ancestors locate a covering stream; indexed descendants visit displaced roots and W subscriptions, with ancestor-index removal/insertion per displaced root and local displaced/transferred collections. Native watch/stop, path/key text, deferred gap listeners and event delivery contribute delegated costs. Named delivery follows ancestry and eligible watches, while gaps visit the affected stream population. Depth/text/watch populations are uncapped.
+   * @evidence contracts/performance.md#efficient-algorithms D path ancestors locate a covering stream; indexed descendants visit displaced roots and W subscriptions, with ancestor-index removal/insertion per displaced root and local displaced/transferred collections. Native watch/stop, path/key text, deferred gap listeners and event delivery contribute delegated costs. Named delivery follows ancestry and eligible watches; a directory's removal or move also compares each watched directory of the stream once, and gaps visit the affected stream population. Depth/text/watch populations are uncapped.
    * @evidence contracts/performance.md#reuse-equivalent-work Recursive native observation is shared by watches under one live ancestor; promotion preserves each listener/recursion contract while replacing the underlying stream identity.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The registry owns active stream handles and O(SD+W) index/subscription references for S roots and W watches, plus associated path/listener text without a quota. Last-subscription closure unregisters and attempts stop; suppressed stop failures cannot prove native reclamation. Retired returned watcher objects still capture their watch/registry/listeners until callers discard them.
    */
@@ -248,6 +253,7 @@ const MODIFIED = 0x400 | 0x1000 | 0x2000 | 0x4000 | 0x8000;
 const RENAMED = 0x100 | 0x200 | 0x800;
 const CREATED = 0x100;
 const MOVED = 0x200 | 0x800;
+const DIRECTORY = 0x20000;
 
 function addWatch(stream: Stream, watch: Watch): void {
   const watches = stream.watches.get(watch.directory) ?? new Set<Watch>();
@@ -264,7 +270,11 @@ function stopStream(stream: Stream): void {
   }
 }
 
-/** Deliver one event to its parent watch and recursive ancestor watches. */
+/**
+ * Deliver one event to its parent watch and recursive ancestor watches. A
+ * directory that was removed or moved is told to the watches opened on it and
+ * below as well.
+ */
 function deliver(stream: Stream, file: string, flags: number): void {
   if (!stream.active) return;
   if ((flags & GAP) !== 0) {
@@ -313,6 +323,13 @@ function deliver(stream: Stream, file: string, flags: number): void {
     directory = parent;
     depth += 1;
   }
+  // A removed or moved tree is reported by its top alone. Every watch opened on
+  // it or below lost its own directory, which `fs.watch` tells by its name.
+  if ((flags & MOVED) !== 0 && (flags & DIRECTORY) !== 0)
+    for (const [lost, watches] of stream.watches)
+      if (isPathWithin(lost, target))
+        for (const watch of watches)
+          deliveries.push({ name: path.basename(lost), watch });
   for (const { name, watch } of deliveries) {
     if (watch.active && watch.stream === stream) watch.listener(event, name);
   }
