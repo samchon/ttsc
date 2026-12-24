@@ -66,6 +66,9 @@
  *   successful compaction merges it and mints a fresh epoch.
  * - A recreated snapshot carries a fresh epoch id, so it can never alias a key
  *   from an older epoch whose recorded set is unknown.
+ * - A config base that does not resolve is keyed as absent, and a config that
+ *   does not parse by its text, so repairing either moves the key. A config
+ *   that exists and cannot be read folds a nonce.
  * - A plugin-declared volatile output (non-file inputs; unrepresentable in any
  *   file fingerprint) marks the snapshot volatile, which folds a nonce into the
  *   full fingerprint until a later run records the volatile declaration gone.
@@ -651,12 +654,14 @@ function fingerprintProjectViews(props: {
   /** Delivered project configs an earlier static key did not walk. */
   recordedProjects: readonly string[];
 }): TtscMetroFingerprintProjectMap {
-  const configs = new TsconfigReadTransaction(undefined, props.readConfigText);
+  const readText =
+    props.readConfigText ?? ((file: string) => fs.readFileSync(file, "utf8"));
+  const configs = new TsconfigReadTransaction(undefined, readText);
   const primary = resolveProjectView({ ...props, configs });
   if (primary.explicitProject !== undefined) {
     return {
       discoveryInputs: [primary.tsconfig],
-      projects: [withConfigSources(primary, configs)],
+      projects: [withConfigSources(primary, configs, readText)],
     };
   }
   const map = findProjectTsconfigs(
@@ -678,8 +683,9 @@ function fingerprintProjectViews(props: {
         tsconfig,
       }),
       configs,
+      readText,
     );
-  const projects = [withConfigSources(primary, configs)];
+  const projects = [withConfigSources(primary, configs, readText)];
   const seenProjects = new Set<string>([snapshotPathKey(primary.tsconfig)]);
   for (const tsconfig of map.files) {
     const resolved = path.resolve(tsconfig);
@@ -765,16 +771,45 @@ function fingerprintProjectViews(props: {
   };
 }
 
-/** Attach the complete config graph behind one project's policy. */
+/**
+ * Attach the complete config graph behind one project's policy.
+ *
+ * The reading gives no text for a base that no `extends` candidate resolves to,
+ * or for a config that does not parse. Both are states of the project like any
+ * other, so the key names them: one by its absence, the other by its text. One
+ * broken config below the root would otherwise cost every module its cache at
+ * every start (samchon/ttsc#2922).
+ */
 function withConfigSources(
   project: TtscMetroProjectView,
   configs: TsconfigReadTransaction,
+  readConfigText: (file: string) => string,
 ): TtscMetroFingerprintProjectView {
-  const configSources = readTsconfigSourceSnapshot(project.tsconfig, configs);
-  if (configSources.some((entry) => entry.contents === null)) {
-    throw new Error("Unable to read a TypeScript project config graph.");
+  return {
+    ...project,
+    configSources: readTsconfigSourceSnapshot(project.tsconfig, configs).map(
+      (source) =>
+        source.contents === null
+          ? { ...source, contents: textOrAbsence(source.path, readConfigText) }
+          : source,
+    ),
+  };
+}
+
+/** A path's text, or `null` when no file lies there. Any other failure throws. */
+function textOrAbsence(
+  file: string,
+  readConfigText: (file: string) => string,
+): string | null {
+  try {
+    return readConfigText(file);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    // A directory can hold the name of a candidate and is no config.
+    if (code === "ENOENT" || code === "ENOTDIR" || code === "EISDIR")
+      return null;
+    throw error;
   }
-  return { ...project, configSources };
 }
 
 /** Equality of resolved lexical spellings, preserving distinct native names. */
@@ -999,7 +1034,7 @@ function observeProjectFingerprint(props: {
   const staticInputs = new Set<string>();
   const configSources = new Map<
     string,
-    { contents: string; identity: string }
+    { contents: string | null; identity: string }
   >();
   // Only the projection this key consumes. stableStringify sorts its keys, and
   // the two observations compare it together with `inputs` (#2187).
@@ -1042,7 +1077,7 @@ function observeProjectFingerprint(props: {
             staticInputs,
           );
       configSources.set(source.path, {
-        contents: source.contents!,
+        contents: source.contents,
         identity: baseline.identity,
       });
     }

@@ -1410,10 +1410,53 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
     JSON.stringify({ extends: "./missing-base.json", include: ["src"] }),
     "utf8",
   );
+  // One broken config below the root must not cost every module its cache, and
+  // its repair must move the key.
+  const missingBase = path.join(app, "missing-base.json");
+  const unresolvedKey = fingerprint.computeProjectFingerprint({
+    projectRoot: root,
+  });
+  assert.equal(
+    unresolvedKey,
+    fingerprint.computeProjectFingerprint({ projectRoot: root }),
+    "a base that does not resolve is keyed as absent",
+  );
+  fs.writeFileSync(missingBase, "{ broken", "utf8");
+  const unparsedKey = fingerprint.computeProjectFingerprint({
+    projectRoot: root,
+  });
+  assert.notEqual(unparsedKey, unresolvedKey);
+  assert.equal(
+    unparsedKey,
+    fingerprint.computeProjectFingerprint({ projectRoot: root }),
+    "a config that does not parse is keyed by its text",
+  );
+  fs.writeFileSync(missingBase, "{}", "utf8");
   assert.notEqual(
+    unparsedKey,
     fingerprint.computeProjectFingerprint({ projectRoot: root }),
+    "a repaired base moves the key",
+  );
+  fs.rmSync(missingBase);
+  assert.equal(
+    unresolvedKey,
     fingerprint.computeProjectFingerprint({ projectRoot: root }),
-    "an incomplete nested config graph must produce a nonce instead of a reusable key",
+  );
+  const unreadable = (file: string): string => {
+    if (path.basename(file) === path.basename(missingBase))
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    return fs.readFileSync(file, "utf8");
+  };
+  assert.notEqual(
+    fingerprint.computeProjectFingerprint({
+      projectRoot: root,
+      readConfigText: unreadable,
+    }),
+    fingerprint.computeProjectFingerprint({
+      projectRoot: root,
+      readConfigText: unreadable,
+    }),
+    "a config that cannot be read must produce a nonce instead of a reusable key",
   );
   fs.writeFileSync(
     nestedConfig,
