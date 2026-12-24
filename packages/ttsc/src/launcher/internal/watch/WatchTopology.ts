@@ -2661,6 +2661,7 @@ export class WatchTopology {
       files = kept;
     }
     let opening = true;
+    const opened: OpenedDirectories = new Map();
     // A file that is no link lies in its directory's physical one, and a
     // Program holds few directories for its many files (samchon/ttsc#2894).
     const physical = new Map<string, string>();
@@ -2677,8 +2678,12 @@ export class WatchTopology {
       this.fileWatchers,
       files,
       (location, key) => {
+        const registration = registrationPath(location, key);
+        // Windows watches a file through its directory, which can go or move.
+        if (this.backend.platform === "win32")
+          recordOpened(opened, location, path.dirname(registration));
         const watcher = this.openFileWatch(
-          registrationPath(location, key),
+          registration,
           { persistent: true },
           () => {
             this.endedWatches.delete(endedWatchKey("file", location));
@@ -2694,9 +2699,23 @@ export class WatchTopology {
         return watcher;
       },
       (location, error) => {
-        if (!opening && this.reopensEnded("file", location)) {
-          this.beginLexicalTransaction();
-          this.rearmFileWatchers([location], true);
+        if (opening) {
+          // Still wanted until a build reports the members without it.
+          if (
+            this.endedWatches.has(endedWatchKey("file", location)) &&
+            !fs.existsSync(location)
+          )
+            return;
+        } else {
+          const gone = this.endedWithDirectory(location, opened);
+          if (this.reopensEnded("file", location) || gone) {
+            this.beginLexicalTransaction();
+            // It opens the watch again where the file has another owner now.
+            if (gone) this.decideFile(location, true);
+            if (!this.fileWatchers.has(this.pathKey(location)))
+              this.rearmFileWatchers([location], true);
+          }
+          if (gone) return;
         }
         this.callbacks.onError(location, error);
       },
@@ -2948,7 +2967,9 @@ export class WatchTopology {
    * Nothing else opens it before the next build, and every edit below it until
    * then would start none. One that ends again without an event in between
    * waits for that build: a backend that ends every watch it opens would
-   * otherwise keep this thread busy.
+   * otherwise keep this thread busy. One whose directory went
+   * (`endedWithDirectory`) is opened again each time, since each end is a new
+   * change.
    */
   private reopensEnded(
     lane: "file" | "plugin" | PendingNotification["lane"],
@@ -2961,22 +2982,23 @@ export class WatchTopology {
   }
 
   /**
-   * Whether a watch ended because its directory was removed or replaced.
+   * Whether a watch ended because its directory was removed, moved or replaced.
    *
-   * On Windows the watch of a removed directory ends (`endWatchWithDirectory`),
+   * On Windows the watch of such a directory ends (`endWatchWithDirectory`),
    * where the other systems name the directory. That is news about the
    * directory and no failed watch: what it held is compared as after lost names,
    * and nothing is missed. Told as an error, it would make every later edit load
    * the whole Program (samchon/ttsc#2996).
    *
-   * @param opened The directory each watch was opened on, by location.
+   * @param opened The directories the watches of each location stood on.
    */
   private endedWithDirectory(
     location: string,
-    opened: ReadonlyMap<string, string | undefined>,
+    opened: OpenedDirectories,
   ): boolean {
-    const identity = opened.get(location);
-    return identity !== undefined && directoryIdentity(location) !== identity;
+    for (const [directory, identity] of opened.get(location) ?? [])
+      if (directoryIdentity(directory) !== identity) return true;
+    return false;
   }
 
   /**
@@ -2997,15 +3019,14 @@ export class WatchTopology {
   ): { complete: boolean; registered: boolean } {
     let opening = true;
     const created: string[] = [];
-    const opened = new Map<string, string | undefined>();
+    const opened: OpenedDirectories = new Map();
     const complete = syncWatchers(
       watchers,
       desired,
       (location, key) => {
         // Read before the watch opens: a directory replaced in between then
         // differs from the recorded one, and its watcher is renewed.
-        const identity = directoryIdentity(location);
-        opened.set(location, identity);
+        const identity = recordOpened(opened, location, location);
         const registration = watcherRegistrationPath(location);
         const watcher = this.openDirectoryWatch(
           registration,
@@ -3055,9 +3076,10 @@ export class WatchTopology {
           this.scheduleProjectInputWatcherRecovery();
           this.scheduleProjectInputPostRegistrationReconciliation();
           return;
-        } else if (reopen !== undefined && this.reopensEnded(lane, location)) {
-          reopen(location);
-          if (this.endedWithDirectory(location, opened)) return;
+        } else if (reopen !== undefined) {
+          const gone = this.endedWithDirectory(location, opened);
+          if (this.reopensEnded(lane, location) || gone) reopen(location);
+          if (gone) return;
         }
         onError(location, error);
       },
@@ -4562,7 +4584,7 @@ export class WatchTopology {
       }
     }
     let opening = true;
-    const opened = new Map<string, string | undefined>();
+    const opened: OpenedDirectories = new Map();
     syncWatchers(
       this.extraWatchers,
       directories,
@@ -4595,8 +4617,10 @@ export class WatchTopology {
         const registration = registrations.get(key)!;
         const topologyEntry = topologyEntries.get(key);
         // The input also leaves when the directory that holds it does.
-        const identity = directoryIdentity(location);
-        opened.set(location, identity);
+        const identity = recordOpened(opened, location, location);
+        // An entry is watched through its parent, which can go after it.
+        if (topologyEntry !== undefined)
+          recordOpened(opened, location, registration);
         const watcher = this.openDirectoryWatch(
           registration,
           false,
@@ -4630,17 +4654,14 @@ export class WatchTopology {
         this.pluginDirectoriesSettled = false;
         if (!opening) {
           // The decision opens it again before it compares the input.
-          if (this.reopensEnded("plugin", location)) {
+          // An input has several watches, which end together with it, and one
+          // decision stands for all of them.
+          const gone = this.endedWithDirectory(location, opened);
+          if (this.reopensEnded("plugin", location) || gone) {
             this.beginLexicalTransaction();
             this.notePluginNotification(location);
           }
-          // An input has several watches, which end together with it. The
-          // decision that waits stands for all of them.
-          if (
-            this.pluginNotificationsScheduled &&
-            this.endedWithDirectory(location, opened)
-          )
-            return;
+          if (gone) return;
         }
         this.callbacks.onError(location, error);
       },
@@ -7260,6 +7281,22 @@ function pluginWatchBytePath(input: string): Buffer | undefined {
 /** What tells one ended watch from the others. */
 function endedWatchKey(lane: string, location: string): string {
   return `${lane}\0${location}`;
+}
+
+/** The identity of each directory the watches of a location stood on. */
+type OpenedDirectories = Map<string, Map<string, string>>;
+
+/** Note a directory a watch is about to stand on, and answer its identity. */
+function recordOpened(
+  opened: OpenedDirectories,
+  location: string,
+  directory: string,
+): string | undefined {
+  const identity = directoryIdentity(directory);
+  if (identity === undefined) return undefined;
+  const directories = opened.get(location) ?? new Map<string, string>();
+  opened.set(location, directories.set(directory, identity));
+  return identity;
 }
 
 function closeWatchers(watchers: Map<string, DirectoryWatcher>): void {

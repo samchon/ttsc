@@ -16,7 +16,7 @@ import { endWatchWithDirectory } from "./endWatchWithDirectory";
  * @param native The system's own watch.
  * @param limit How many events the queue holds; the kernel's setting by
  *   default.
- * @evidence contracts/common.md#principled-implementation The gauge exists where Node discards the kernel's overflow notice; other platforms' `fs.watch` reports its own. The Windows form exists where Node repeats a removal without end.
+ * @evidence contracts/common.md#principled-implementation The gauge exists where Node discards the kernel's overflow notice; other platforms' `fs.watch` reports its own. The Windows form exists where Node repeats a removal without end and tells no move.
  * @evidence contracts/common.md#clear-and-simple-design One function chooses between the plain call and the two forms that answer for a platform.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither `fs.watch` nor its handles are replaced or patched.
  * @evidence contracts/common.md#meaningful-documentation The prose states why the watches of a thread share one gauge.
