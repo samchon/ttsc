@@ -136,6 +136,10 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "no-unnecessary-type-assertion", source: "declare const text: string;\nconst value = text as string;", lines: []int{2}},
     {rule: "no-unnecessary-type-assertion", source: "declare const input: unknown;\nconst value = input as string;"},
     {rule: "no-unnecessary-type-assertion", source: "class Box<T> { value?: T; }\nclass Plain { value?: string; }\nnew Box() as Box<string>;\nnew Box<string>() as Box<string>;\nnew Plain() as Plain;", lines: []int{4, 5}},
+    // Type arguments given before the call leave nothing to infer, while a
+    // composed function has a type parameter that no source declares.
+    {rule: "no-unnecessary-type-assertion", source: "class Names extends Set<string> {}\ndeclare function make<T>(): T[];\nconst names = make<string>;\nnew Names() as Names;\nnames() as string[];\nmake() as string[];", lines: []int{4, 5}},
+    {rule: "no-unnecessary-type-assertion", source: "declare function id<T>(x: T): T;\ndeclare function pair<A, B, C, D>(f: (a: A) => B, g: (c: C) => D): (a: A, c: C) => [B, D];\nconst both = pair(id, id);\nboth('a', 1) as ['a', 1];"},
     {rule: "no-unnecessary-type-assertion", source: "declare const a: any, s: string, o: {}, u: unknown;\ns as any; a as string; o as { a?: 1 }; a!; u!;\nfunction f<T, U extends string | undefined>(t: T, v: U) { t!; v!; }\nlet m = 'on' as 'on'; declare function get<T>(): T;\nget() as string; ({ a: 'x' }) as { a: 'x' }; [1] as number[]; (() => 1) as () => number;\nlet later: string; if (s) { later = s; } later!;"},
     {rule: "no-unnecessary-type-assertion", source: "enum E { A, B } declare const a: any, b: boolean, s: string, e: E;\na as any;\nb as boolean;\ne as E;\nconst m = 'on' as 'on';\nclass C { readonly k = 1 as 1; }\nfunction f<T extends string, U>(t: T, w: U & {}) { return [t!, w!]; }\nlet x: string = s; x!;\nlet y: string; function g() { y!; }", lines: []int{2, 3, 4, 5, 6, 7, 7, 8, 9}},
     {rule: "no-unsafe-argument", source: "declare const anyValue: any;\ndeclare function takes(value: number): void;\ntakes(anyValue);", lines: []int{3}},

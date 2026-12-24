@@ -113,7 +113,7 @@ func noUnnecessaryTypeArgumentsResolveParameters(ctx *Context, node *shimast.Nod
     }
     target = node.Expression()
   default:
-    return noUnnecessaryTypeArgumentsOfSignature(ctx.Checker.GetResolvedSignature(node))
+    return typeParameterDeclarations(typeParametersOfCall(ctx, node))
   }
   // For property accesses (`a.b.Foo<T>`) the symbol-bearing identifier
   // is the rightmost name, not the dotted root.
@@ -142,19 +142,36 @@ func noUnnecessaryTypeArgumentsResolveParameters(ctx *Context, node *shimast.Nod
   return nil
 }
 
-// noUnnecessaryTypeArgumentsOfSignature returns the declarations of the type
-// parameters that the arguments of a call fill. The call selects an instance of
-// the signature that has them.
+// typeParametersOfCall returns the type parameters that a call fills, with type
+// arguments or by inference. The call selects an instance of the signature that
+// has them.
 //
 // The declaration of a signature does not tell them. A constructor takes those of
 // its class, and a class without a constructor has the signature of its base with
 // type parameters of its own.
-func noUnnecessaryTypeArgumentsOfSignature(selected *shimchecker.Signature) []*shimast.Node {
+func typeParametersOfCall(ctx *Context, call *shimast.Node) []*shimchecker.Type {
+  selected := ctx.Checker.GetResolvedSignature(call)
   if selected == nil || selected.Target() == nil {
     return nil
   }
+  if call.Kind == shimast.KindCallExpression || call.Kind == shimast.KindNewExpression {
+    // The signature of `make<string>` or of `class Names extends Set<string> {}`
+    // is an instance before the call, which then fills nothing.
+    callee := ctx.Checker.GetApparentType(ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(call.Expression())))
+    if callee != nil && (slices.Contains(ctx.Checker.GetSignaturesOfType(callee, shimchecker.SignatureKindCall), selected) ||
+      slices.Contains(ctx.Checker.GetSignaturesOfType(callee, shimchecker.SignatureKindConstruct), selected)) {
+      return nil
+    }
+  }
+  return selected.Target().TypeParameters()
+}
+
+// typeParameterDeclarations returns the declaration of each type parameter, or
+// nil when one has none. The checker declares some itself when it composes
+// generic functions.
+func typeParameterDeclarations(types []*shimchecker.Type) []*shimast.Node {
   var parameters []*shimast.Node
-  for _, parameter := range selected.Target().TypeParameters() {
+  for _, parameter := range types {
     if parameter.Symbol() == nil {
       return nil
     }
