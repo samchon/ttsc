@@ -83,11 +83,11 @@ Options:
 
 - `ignoreIdentifierPattern?: string | readonly string[]`
 
-  Identifier regex string(s) the rule skips. A declaration whose name matches any of them is left alone.
+  Names the rule skips, each given exactly or as a regular expression in Go's RE2 syntax. An invalid one is a configuration error.
 
 - `ignoreCodePattern?: string | readonly string[]`
 
-  Source-code regex string(s) the rule skips. The reported node's own text is matched, so an escape hatch can name a shape rather than a name.
+  Code the rule skips, compared with the reported node's own text. Each entry is that exact code or a regular expression in Go's RE2 syntax. An entry that is no valid expression, such as `count++`, counts as exact code only.
 
 Example:
 
@@ -114,11 +114,11 @@ Options:
 
 - `ignoreIdentifierPattern?: string | readonly string[]`
 
-  Identifier regex string(s) the rule skips. A declaration whose name matches any of them is left alone.
+  Names the rule skips, each given exactly or as a regular expression in Go's RE2 syntax. An invalid one is a configuration error.
 
 - `ignoreCodePattern?: string | readonly string[]`
 
-  Source-code regex string(s) the rule skips. The reported node's own text is matched, so an escape hatch can name a shape rather than a name.
+  Code the rule skips, compared with the reported node's own text. Each entry is that exact code or a regular expression in Go's RE2 syntax. An entry that is no valid expression, such as `count++`, counts as exact code only.
 
 Example:
 
@@ -225,11 +225,11 @@ Options:
 
 - `ignoreIdentifierPattern?: string | readonly string[]`
 
-  Identifier regex string(s) the rule skips. A declaration whose name matches any of them is left alone.
+  Names the rule skips, each given exactly or as a regular expression in Go's RE2 syntax. An invalid one is a configuration error.
 
 - `ignoreCodePattern?: string | readonly string[]`
 
-  Source-code regex string(s) the rule skips. The reported node's own text is matched, so an escape hatch can name a shape rather than a name.
+  Code the rule skips, compared with the reported node's own text. Each entry is that exact code or a regular expression in Go's RE2 syntax. An entry that is no valid expression, such as `count++`, counts as exact code only.
 
 Example:
 
@@ -422,11 +422,11 @@ Options:
 
 - `ignoreIdentifierPattern?: string | readonly string[]`
 
-  Identifier regex string(s) the rule skips. A declaration whose name matches any of them is left alone.
+  Names the rule skips, each given exactly or as a regular expression in Go's RE2 syntax. An invalid one is a configuration error.
 
 - `ignoreCodePattern?: string | readonly string[]`
 
-  Source-code regex string(s) the rule skips. The reported node's own text is matched, so an escape hatch can name a shape rather than a name.
+  Code the rule skips, compared with the reported node's own text. Each entry is that exact code or a regular expression in Go's RE2 syntax. An entry that is no valid expression, such as `count++`, counts as exact code only.
 
 Example:
 
@@ -486,11 +486,11 @@ Options:
 
 - `ignoreIdentifierPattern?: string | readonly string[]`
 
-  Identifier regex string(s) the rule skips. A declaration whose name matches any of them is left alone.
+  Names the rule skips, each given exactly or as a regular expression in Go's RE2 syntax. An invalid one is a configuration error.
 
 - `ignoreCodePattern?: string | readonly string[]`
 
-  Source-code regex string(s) the rule skips. The reported node's own text is matched, so an escape hatch can name a shape rather than a name.
+  Code the rule skips, compared with the reported node's own text. Each entry is that exact code or a regular expression in Go's RE2 syntax. An entry that is no valid expression, such as `count++`, counts as exact code only.
 
 Example:
 
@@ -561,13 +561,13 @@ Options:
 
 - `ignoreIdentifierPattern?: string | readonly string[]`
 
-  Identifier regex string(s) the rule skips. A declaration whose name matches any of them is left alone.
+  Names the rule skips, each given exactly or as a regular expression in Go's RE2 syntax. An invalid one is a configuration error.
 
 - `ignoreCodePattern?: string | readonly string[]`
 
-  Source-code regex string(s) the rule skips. The reported node's own text is matched, so an escape hatch can name a shape rather than a name.
+  Code the rule skips, compared with the reported node's own text. Each entry is that exact code or a regular expression in Go's RE2 syntax. An entry that is no valid expression, such as `count++`, counts as exact code only.
 
-Each policy entry accepts `identifiers`, a type or interface name or regex string (or an array of them) selecting the declarations the policy applies to, plus `immutability` and `comparator`. The latter two are reserved for upstream-compatible configs: the native subset computes no immutability level, so it treats every policy as readonly-required and compares nothing.
+Each policy entry accepts `identifiers`, `immutability` and `comparator`. `identifiers` selects the types and interfaces the policy applies to, by exact name or by a regular expression in Go's RE2 syntax. It takes one string or an array, and an invalid expression is a configuration error. The latter two are reserved for upstream-compatible configs: the native subset computes no immutability level, so it treats every policy as readonly-required and compares nothing.
 
 Example:
 

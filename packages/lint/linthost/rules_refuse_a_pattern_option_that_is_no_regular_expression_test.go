@@ -34,6 +34,13 @@ func TestRulesRefuseAPatternOptionThatIsNoRegularExpression(t *testing.T) {
     "default-case":                           "commentPattern",
     "no-fallthrough":                         "commentPattern",
     "typescript/switch-exhaustiveness-check": "defaultCaseCommentPattern",
+
+    "functional/functional-parameters":         "ignoreIdentifierPattern",
+    "functional/immutable-data":                "ignoreIdentifierPattern",
+    "functional/no-let":                        "ignoreIdentifierPattern",
+    "functional/prefer-immutable-types":        "ignoreIdentifierPattern",
+    "functional/prefer-readonly-type":          "ignoreIdentifierPattern",
+    "functional/type-declaration-immutability": "ignoreIdentifierPattern",
   } {
     for value, want := range map[string]string{
       `"break(?!s)"`: "must be a valid Go regular expression",
