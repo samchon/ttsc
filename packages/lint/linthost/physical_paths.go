@@ -39,9 +39,11 @@ type physicalDirectory struct {
   physical   string
   // linked marks a path that some component changes.
   linked bool
-  // plain holds the entries that are no links, as the directory spells them. It
-  // is nil until confirm lists them again.
-  plain map[string]struct{}
+  // plain holds the entries that were no links when listed, as the directory
+  // spells them. False marks one that an event named since, which answers again
+  // once it proved to be no link. The map is nil until confirm lists the
+  // directory again.
+  plain map[string]bool
 }
 
 func newPhysicalPaths() *physicalPaths {
@@ -69,18 +71,21 @@ func (p *physicalPaths) advanceUnlisted() {
 }
 
 // forget drops the answer of one file that an event named, also under the other
-// known paths of its directory.
+// known paths of its directory. Any link can lead through that file, so the
+// answers of all links go too.
 func (p *physicalPaths) forget(absolute string) {
-  delete(p.files, absolute)
+  clear(p.files)
   named := p.directories[filepath.Dir(absolute)]
   if named == nil {
     return
   }
   name := filepath.Base(absolute)
-  for path, directory := range p.directories {
-    if directory.physical == named.physical {
-      delete(directory.plain, name)
-      delete(p.files, filepath.Join(path, name))
+  for _, directory := range p.directories {
+    if directory.physical != named.physical {
+      continue
+    }
+    if _, listed := directory.plain[name]; listed {
+      directory.plain[name] = false
     }
   }
 }
@@ -152,7 +157,7 @@ func (p *physicalPaths) known(absolute string) (string, bool) {
     return "", false
   }
   name := filepath.Base(absolute)
-  if _, plain := directory.plain[name]; !plain {
+  if !directory.plain[name] {
     return "", false
   }
   if directory.physical == parent {
@@ -169,10 +174,30 @@ func (p *physicalPaths) resolve(absolute string) string {
   if resolved, ok := p.known(absolute); ok {
     return resolved
   }
-  p.work.files++
-  resolved := realProjectPath(absolute)
-  p.files[absolute] = resolved
+  p.answer([]string{absolute}, 1)
+  resolved, _ := p.known(absolute)
   return resolved
+}
+
+// answer resolves files that their directories, already confirmed, leave open.
+func (p *physicalPaths) answer(files []string, workers int) {
+  resolved, plain := make([]string, len(files)), make([]bool, len(files))
+  runWorkers(workers, len(files), func(i int) {
+    resolved[i] = realProjectPath(files[i])
+    info, err := os.Lstat(files[i])
+    plain[i] = err == nil && info.Mode().IsRegular()
+  })
+  p.work.files += len(files)
+  for i, file := range files {
+    if directory := p.directories[filepath.Dir(file)]; plain[i] && directory != nil {
+      name := filepath.Base(file)
+      if _, listed := directory.plain[name]; listed && resolved[i] == filepath.Join(directory.physical, name) {
+        directory.plain[name] = true
+        continue
+      }
+    }
+    p.files[file] = resolved[i]
+  }
 }
 
 // prepare answers every file of one Program on at most workers goroutines and
@@ -199,12 +224,7 @@ func (p *physicalPaths) prepare(files []string, workers int) {
       rest = append(rest, file)
     }
   }
-  resolved := make([]string, len(rest))
-  runWorkers(workers, len(rest), func(i int) { resolved[i] = realProjectPath(rest[i]) })
-  p.work.files += len(rest)
-  for i, file := range rest {
-    p.files[file] = resolved[i]
-  }
+  p.answer(rest, workers)
   p.prepared, p.preparedGeneration = true, p.generation
 }
 
@@ -282,15 +302,15 @@ func readPhysicalDirectory(path string) *physicalDirectory {
 
 // plainEntries lists the entries of a directory that are no links. Without them,
 // as where the listing fails, each file resolves on its own.
-func plainEntries(path string) map[string]struct{} {
-  plain := map[string]struct{}{}
+func plainEntries(path string) map[string]bool {
+  plain := map[string]bool{}
   entries, err := os.ReadDir(path)
   if err != nil {
     return plain
   }
   for _, entry := range entries {
     if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular|fs.ModeDir) == 0 {
-      plain[entry.Name()] = struct{}{}
+      plain[entry.Name()] = true
     }
   }
   return plain
