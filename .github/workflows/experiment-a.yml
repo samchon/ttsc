@@ -1,0 +1,256 @@
+name: experiment-a
+on:
+  push:
+    branches: ["experiment/a-**"]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: pwsh
+env:
+  # The last commit before the first draft of #2884.
+  UNREPAIRED: e9b922ab6
+  # The helper without the compile host, and the compile host alone.
+  HELPER_ONLY: |
+    package main
+
+    import (
+      "os"
+
+      "github.com/samchon/ttsc/packages/ttsc/internal/sourceprocess"
+      "github.com/samchon/ttsc/packages/ttsc/internal/watchhelper"
+    )
+
+    func main() {
+      if os.Args[1] == "__watch" {
+        os.Exit(watchhelper.Run(os.Stdin, os.Stdout, os.Stderr))
+      }
+      os.Exit(sourceprocess.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+    }
+  COMPILE_ONLY: |
+    package main
+
+    import (
+      "os"
+
+      "github.com/samchon/ttsc/packages/ttsc/internal/compileserve"
+    )
+
+    func main() {
+      os.Exit(compileserve.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+    }
+  PROBE: |
+    import cp from "node:child_process";
+    import fs from "node:fs";
+    import os from "node:os";
+    import path from "node:path";
+    import zlib from "node:zlib";
+
+    const [directory] = process.argv.slice(2);
+    const exe = process.platform === "win32" ? ".exe" : "";
+    const binary = (name) => path.join(directory, name + exe);
+    const names = ["released", "head", "helper-only"];
+    const median = (values) => [...values].sort((a, b) => a - b)[values.length >> 1];
+    const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+    const show = (values) =>
+      `${median(values).toFixed(2)} [${Math.min(...values).toFixed(2)}, ${Math.max(...values).toFixed(2)}]`;
+
+    for (const name of [...names, "compile-only"]) {
+      const bytes = fs.readFileSync(binary(name));
+      console.log(`SIZE ${name}: ${bytes.length} bytes, ${zlib.gzipSync(bytes).length} gzipped`);
+    }
+
+    /** Resident, anonymous and file-backed MiB of each process. */
+    const memory = (children) => {
+      if (process.platform === "win32") {
+        const ids = children.map((child) => child.pid).join(",");
+        const rows = JSON.parse(
+          cp.execFileSync("powershell", [
+            "-NoProfile",
+            "-Command",
+            `Get-Process -Id ${ids} | Select-Object Id,WorkingSet64,PrivateMemorySize64 | ConvertTo-Json`,
+          ], { encoding: "utf8" }),
+        );
+        return children.map((child) => {
+          const row = rows.find((entry) => entry.Id === child.pid);
+          return { resident: row.WorkingSet64 / 2 ** 20, private: row.PrivateMemorySize64 / 2 ** 20 };
+        });
+      }
+      return children.map((child) => {
+        const status = fs.readFileSync(`/proc/${child.pid}/status`, "utf8");
+        const field = (key) => Number(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(status)[1]) / 1024;
+        return { resident: field("VmRSS"), anonymous: field("RssAnon"), file: field("RssFile") };
+      });
+    };
+
+    const found = {};
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "probe-"));
+    for (let turn = 0; turn < 11; ++turn) {
+      const order = names.map((_, index) => names[(index + turn) % names.length]);
+      const started = order.flatMap((name) =>
+        [["__watch"], ["__source-process", "--result", path.join(scratch, `${turn}-${name}.json`)]].map((args) => ({
+          key: `${args[0]} ${name}`,
+          child: cp.spawn(binary(name), args, { stdio: ["pipe", "ignore", "inherit"] }),
+        })),
+      );
+      await sleep(2000);
+      const taken = memory(started.map((entry) => entry.child));
+      started.forEach(({ key, child }, index) => {
+        for (const [kind, value] of Object.entries(taken[index])) ((found[key] ??= {})[kind] ??= []).push(value);
+        child.kill();
+      });
+    }
+    for (const [key, kinds] of Object.entries(found))
+      for (const [kind, values] of Object.entries(kinds)) console.log(`REST ${key} ${kind} MiB: ${show(values)}`);
+
+    // How long a start costs: the process ends at once, since its input has.
+    const times = {};
+    const starts = [
+      ["released __watch", "released", ["__watch"]],
+      ["head __watch", "head", ["__watch"]],
+      ["helper-only __watch", "helper-only", ["__watch"]],
+      ["head __compile-serve", "head", ["__compile-serve", "none", "7.0.0", ""]],
+      ["compile-only __compile-serve", "compile-only", ["__compile-serve", "none", "7.0.0", ""]],
+    ];
+    for (let turn = 0; turn < 41; ++turn)
+      for (let index = 0; index < starts.length; ++index) {
+        const [key, name, args] = starts[(index + turn) % starts.length];
+        const begin = performance.now();
+        const ended = cp.spawnSync(binary(name), args, { input: "", encoding: "utf8" });
+        (times[key] ??= []).push(performance.now() - begin);
+        if (turn === 0) console.log(`EXIT ${key}: ${ended.status} ${ended.stderr.slice(0, 200)}`);
+      }
+    for (const [key, values] of Object.entries(times)) console.log(`START ${key} ms: ${show(values)}`);
+
+    for (const name of names) {
+      const traced = cp.spawnSync(binary(name), ["__watch"], {
+        input: "",
+        encoding: "utf8",
+        env: { ...process.env, GODEBUG: "inittrace=1" },
+      });
+      const inits = [...traced.stderr.matchAll(/^init (\S+) @\S+ ms, (\S+) ms clock, (\d+) bytes, (\d+) allocs/gm)].map(
+        ([, name, clock, bytes, allocs]) => ({ name, clock: Number(clock), bytes: Number(bytes), allocs: Number(allocs) }),
+      );
+      const total = (key) => inits.reduce((sum, init) => sum + init[key], 0);
+      console.log(`INIT ${name}: ${inits.length} packages, ${total("bytes")} bytes, ${total("clock").toFixed(2)} ms`);
+      for (const init of inits.sort((a, b) => b.bytes - a.bytes).slice(0, 12))
+        console.log(`  ${init.bytes} bytes ${init.clock} ms ${init.name}`);
+    }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - run: pnpm install --frozen-lockfile
+        id: install
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - name: Patch of the formatters and generators
+        shell: bash
+        run: |
+          (cd packages/ttsc && go -C tools/gen_facade run .) || echo GENERATOR FAILED
+          git diff --name-only --diff-filter=d $UNREPAIRED HEAD -- '*.go' | xargs bash ./.vscode/gofmt-2spaces.sh -w
+          git diff --name-only --diff-filter=d 08222e526930579438e6c86b16e286c0069339d2 HEAD -- 'packages/ttsc/src/*.ts' 'tests/test-ttsc/src/features/watch/*.ts' | xargs pnpm exec prettier --write --log-level warn
+          echo "=== PATCH"
+          git --no-pager diff -- ':!go.work.sum'
+          echo "=== END"
+          git checkout -- .
+      - run: pnpm --filter ttsc --filter @ttsc/lint -r --no-bail --workspace-concurrency=1 run evidence
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+      - run: pnpm run test:go:vet
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+  go:
+    name: go (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: |
+          if ($IsWindows) { fsutil 8dot3name set (Split-Path -Qualifier $env:RUNNER_TEMP) 0; $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          $env:CGO_ENABLED = '0'
+          $failed = 0
+          go -C packages/ttsc test -trimpath github.com/microsoft/TypeScript/tsc/shim/compiler ./driver ./utility ./internal/compileserve
+          $failed += $LASTEXITCODE
+          go -C packages/lint test -trimpath ./linthost -run 'Resident|CheckServe|Membership'
+          $failed += $LASTEXITCODE
+          exit $failed
+  unrepaired:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - shell: bash
+        run: |
+          export CGO_ENABLED=0
+          places="packages/ttsc/bridge packages/ttsc/driver packages/ttsc/utility packages/ttsc/shim packages/ttsc/internal/compileserve packages/lint/linthost"
+          git diff --name-only --diff-filter=A $UNREPAIRED HEAD -- $places | grep -v _test.go | xargs -r rm
+          git diff --name-only --diff-filter=MD $UNREPAIRED HEAD -- $places | grep -v _test.go | xargs -r git checkout $UNREPAIRED --
+          git status --short
+          go -C packages/ttsc test -trimpath github.com/microsoft/TypeScript/tsc/shim/compiler -run TrustsAChange || true
+          go -C packages/ttsc test -trimpath ./driver -run SessionLoadsAgain || true
+          go -C packages/ttsc test -trimpath ./utility -run TellsWhenTheDisk || true
+          go -C packages/lint test -trimpath ./linthost -run ResolvesAgainForAMember || true
+  helper:
+    name: helper (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-latest, package: linux-x64, exe: "" }
+          - { runner: windows-2025, package: win32-x64, exe: ".exe" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: |
+          $env:CGO_ENABLED = '0'
+          $work = Join-Path $env:RUNNER_TEMP 'helper'
+          New-Item -ItemType Directory $work, packages/ttsc/cmd/zzhelper, packages/ttsc/cmd/zzcompile | Out-Null
+          $env:HELPER_ONLY | Set-Content packages/ttsc/cmd/zzhelper/main.go
+          $env:COMPILE_ONLY | Set-Content packages/ttsc/cmd/zzcompile/main.go
+          $env:PROBE | Set-Content (Join-Path $work 'probe.mjs')
+          $flags = '-trimpath', '-ldflags=-s -w'
+          go -C packages/ttsc build @flags -o "$work/head${{ matrix.exe }}" ./cmd/platform
+          go -C packages/ttsc build @flags -o "$work/helper-only${{ matrix.exe }}" ./cmd/zzhelper
+          go -C packages/ttsc build @flags -o "$work/compile-only${{ matrix.exe }}" ./cmd/zzcompile
+          Push-Location $work
+          npm pack "@ttsc/${{ matrix.package }}@0.41.2" --silent
+          tar -xf (Get-ChildItem *.tgz).Name package/bin
+          Copy-Item "package/bin/ttsc${{ matrix.exe }}" "released${{ matrix.exe }}"
+          Pop-Location
+          node (Join-Path $work 'probe.mjs') $work
+          exit $LASTEXITCODE
