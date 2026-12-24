@@ -20,49 +20,62 @@ import { waitFor } from "../../../../../utils/src/internal/waitFor";
  * 2. Deliver config, module and nested-source edits amid pruned writes.
  * 3. Create a populated package before its own subscription exists.
  *
+ * With `linked`, the caller names the project through a link, as macOS names
+ * the temporary folder through `/var`. The config is then reported by its
+ * physical path, which the project reader gives it, and a plugin source by the
+ * path the caller declared (samchon/ttsc#2962).
+ *
  * @evidence contracts/testing.md#behavioral-verification Actual native WatchTopology subscriptions deliver config, go.mod, nested Go source and newly created package inputs with config/plugin kinds. Writes under node_modules and .git never become plugin events.
  * @evidence contracts/testing.md#independent-expectations The authored config and selected plugin tree define literal paths and kinds; the independent source unit contrasts changed bytes with unchanged and excluded entries rather than generating expected events from topology output.
- * @evidence contracts/testing.md#distinguishing-cases Config mutation, module and nested-source mutation, pruned-directory noise and a newly populated directory retain distinct observable transitions. The source unit preserves fresh-session quietness and unchanged-plugin attention.
- * @evidence contracts/testing.md#execution-ownership watchBoundaries calls this built WatchTopology body under watch-plugin-source on Windows x64, Linux arm64 and macOS arm64 with native observer defaults. A stub compiler listing answers its positional source's project; direct source units own portable event classification and content decisions.
+ * @evidence contracts/testing.md#distinguishing-cases Config mutation, module and nested-source mutation, pruned-directory noise and a newly populated directory retain distinct observable transitions. Only a linked root tells the physical spelling of a config from the declared spelling of a plugin source. The source unit preserves fresh-session quietness and unchanged-plugin attention.
+ * @evidence contracts/testing.md#execution-ownership watchBoundaries calls this built WatchTopology body under watch-plugin-source on Windows x64, Linux arm64 and macOS arm64 with native observer defaults, and once more through a link under watch-linked-root on macOS arm64. A stub compiler listing answers its positional source's project; direct source units own portable event classification and content decisions.
  * @evidence contracts/e2e.md#necessary-boundary Actual backend delivery and registration of a newly populated plugin directory cannot be established by supplied callbacks. This one session retains the OS connection previously repeated by the config/plugin, pruning and new-directory entries.
  * @evidence contracts/e2e.md#shared-execution Three former private roots and four topology sessions become one upfront project, one package-owned Go input copy and one native topology lifetime. Existing built libraries are reused; copied Go bytes are inputs, not a Go build or new install. watchBoundaries collects this disjoint observer under watch-plugin-source independently of watch-compiler-topology and watch-resident-inputs.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One TestProject root owns the copied project and module. Each transition records its prior ledger position, every stimulus changes the asserted path, and finally closes the one live topology. Pruned noise changes only excluded directories.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity One TestProject root owns the copied project and module, and a linked run adds a folder that holds only the link. Each transition records its prior ledger position, every stimulus changes the asserted path, and finally closes the one live topology. Pruned noise changes only excluded directories.
  * @evidence contracts/e2e.md#preserved-coverage The former config/plugin classification, pruned-directory exclusion and newly registered package delivery assertions execute here. test_watch_plugin_notifications_report_only_keyed_source_changes preserves unchanged-plugin attention, both nested edits, pruned negative twins and two stable fresh-session refreshes through actual source operations.
  */
 export const test_watch_topology_classifies_config_and_plugin_reload_inputs =
-  async (preparedRoot?: string, onClosed?: () => void): Promise<void> => {
-    const root =
-      preparedRoot ?? TestProject.tmpdir("ttsc-native-plugin-watch-");
-    if (preparedRoot === undefined)
-      TestProject.copyDirectory(
-        path.join(
-          TestProject.WORKSPACE_ROOT,
-          "tests",
-          "test-e2e",
-          "fixtures",
-          "ttsc",
-          "api",
-          "baseline",
-        ),
-        root,
+  async (linked: boolean = false): Promise<void> => {
+    const allocated = TestProject.tmpdir("ttsc-native-plugin-watch-");
+    let root = allocated;
+    if (linked) {
+      root = path.join(
+        TestProject.tmpdir("ttsc-native-plugin-link-"),
+        "project",
       );
+      fs.symlinkSync(allocated, root, "junction");
+    }
+    TestProject.copyDirectory(
+      path.join(
+        TestProject.WORKSPACE_ROOT,
+        "tests",
+        "test-e2e",
+        "fixtures",
+        "ttsc",
+        "api",
+        "baseline",
+      ),
+      allocated,
+    );
     const source = path.join(root, "src", "main.ts");
     const config = path.join(root, "tsconfig.json");
+    // The project reader names the project by its physical path, whatever link
+    // the caller named it through.
+    const physical = TestProject.physicalPath(root);
     const plugin = path.join(root, "plugin");
-    if (preparedRoot === undefined)
-      TestProject.copyDirectory(
-        path.join(
-          TestProject.WORKSPACE_ROOT,
-          "packages",
-          "ttsc",
-          "test",
-          "fixtures",
-          "e2e",
-          "plugin_source_state_holds_takes_a_digest_the_caller_vouches_for",
-          "inputs-1",
-        ),
-        plugin,
-      );
+    TestProject.copyDirectory(
+      path.join(
+        TestProject.WORKSPACE_ROOT,
+        "packages",
+        "ttsc",
+        "test",
+        "fixtures",
+        "e2e",
+        "plugin_source_state_holds_takes_a_digest_the_caller_vouches_for",
+        "inputs-1",
+      ),
+      path.join(allocated, "plugin"),
+    );
     const goMod = path.join(plugin, "go.mod");
     const nested = path.join(plugin, "internal", "rules", "rule.go");
     const pruned = [
@@ -125,17 +138,22 @@ export const test_watch_topology_classifies_config_and_plugin_reload_inputs =
       topology.setExtraInputs([plugin]);
       await verify("config reload", async () => {
         const original = JSON.parse(fs.readFileSync(config, "utf8"));
-        await waitForPath(owner, changes, config, "config", () =>
-          fs.writeFileSync(
-            config,
-            JSON.stringify({
-              ...original,
-              compilerOptions: {
-                ...original.compilerOptions,
-                noUnusedLocals: true,
-              },
-            }),
-          ),
+        await waitForPath(
+          owner,
+          changes,
+          path.join(physical, "tsconfig.json"),
+          "config",
+          () =>
+            fs.writeFileSync(
+              config,
+              JSON.stringify({
+                ...original,
+                compilerOptions: {
+                  ...original.compilerOptions,
+                  noUnusedLocals: true,
+                },
+              }),
+            ),
         );
       });
       for (const edited of [goMod, nested]) {
@@ -181,16 +199,21 @@ export const test_watch_topology_classifies_config_and_plugin_reload_inputs =
           pluginChanges.every((change) => change.kind === "plugin"),
           JSON.stringify(changes),
         );
+        // A watch that may have lost events compares times instead, and takes a
+        // manifest written just before it started for a new one.
+        const manifest = path.join(physical, "package.json");
         assert.ok(
           changes.every(
-            (change) => change.kind === "config" || change.kind === "plugin",
+            (change) =>
+              change.kind === "config" ||
+              change.kind === "plugin" ||
+              (change.kind === "compiler" && change.path === manifest),
           ),
           JSON.stringify(changes),
         );
       });
     } finally {
       topology.close();
-      onClosed?.();
     }
     if (failures.length !== 0)
       throw new AggregateError(

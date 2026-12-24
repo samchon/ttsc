@@ -313,6 +313,9 @@
           "id": "watch-plugin-source"
         },
         {
+          "id": "watch-linked-root"
+        },
+        {
           "id": "watch-directory-alias"
         },
         {

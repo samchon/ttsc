@@ -31,7 +31,7 @@ import { prepareNativeWatchProject } from "./prepareNativeWatchProject";
  *
  * @evidence contracts/testing.md#behavioral-verification Each named callback runs actual compiler, OS or IPC operations. Its receipt follows completed assertions and observes allowed alias capability skips.
  * @evidence contracts/testing.md#independent-expectations The existing boundary callbacks retain authored paths, literal diagnostics and actual child or backend retirement as their oracles. This registry selects them by the CI cell.
- * @evidence contracts/testing.md#distinguishing-cases The three native hosts retain actual watch delivery and compiler check state. Linux arm64 adds helper transport, startup coalescing, native Go and contributor changes, project-rule lifecycle across CLI, API, LSP and watch, and separate check and emit sessions.
+ * @evidence contracts/testing.md#distinguishing-cases The three native hosts retain actual watch delivery and compiler check state. macOS arm64 adds a project named through a link. Linux arm64 adds helper transport, startup coalescing, native Go and contributor changes, project-rule lifecycle across CLI, API, LSP and watch, and separate check and emit sessions.
  * @evidence contracts/testing.md#execution-ownership The candidate boundary runner passes the explicit cell and receipt operation. The test-ttsc and test-unplugin unit runners separately invoke their authored input and policy cases.
  * @evidence contracts/e2e.md#necessary-boundary Real filesystem mutation, child IPC and native compiler results depend on the actual OS, backend and package wiring outside the supplied-operation units.
  * @evidence contracts/e2e.md#shared-execution The compiler topology carrier copies only its graph and response fixture. The native watch and resident config share one isolated producer and cache without the whole BatchWorkspace installation.
@@ -55,6 +55,12 @@ export async function watchBoundaries(
     "watch-plugin-source",
     test_watch_topology_classifies_config_and_plugin_reload_inputs,
   );
+  // macOS names its temporary folder through a link, and this suite's own
+  // temporary folder is always physical.
+  if (cell === "darwin-arm64")
+    await run("watch-linked-root", () =>
+      test_watch_topology_classifies_config_and_plugin_reload_inputs(true),
+    );
   await run(
     "watch-directory-alias",
     test_watch_topology_registers_physical_watch_paths,
