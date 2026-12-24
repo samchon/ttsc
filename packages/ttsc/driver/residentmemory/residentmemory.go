@@ -40,7 +40,8 @@ const busyGrowth = 256 << 20
 // A release forces a full collection, which costs a request that arrives
 // during it and returns pages the next check faults back in. Waiting for the
 // idle period keeps it out of a cycle: a later answer postpones it, and a
-// request cancels one that has not started.
+// request cancels one that has not started. A client that says when it has
+// reported the answers needs no such wait.
 //
 // Under edits that arrive during every cycle no idle period passes. The heap
 // then keeps the size the largest recent collection allowed, which counts two
@@ -48,7 +49,7 @@ const busyGrowth = 256 << 20
 // release also runs without idleness, once the memory the heap holds has grown
 // by half since the last release. It runs beside the next request.
 //
-// @evidence contracts/common.md#principled-implementation A release follows a written answer, when every answer's garbage is unreachable: after the idle period, or without one once the held heap outgrew what the last release left; the live Program is kept.
+// @evidence contracts/common.md#principled-implementation A release follows a written answer, when every answer's garbage is unreachable: after the idle period, or without one when the client has reported the answers or once the held heap outgrew what the last release left; the live Program is kept.
 // @evidence contracts/common.md#clear-and-simple-design One type owns the release function, its idle timer, its cancellation and its join, shared by every resident host.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The runtime's own collection and scavenger return memory; no heap limit or collection percentage is guessed for unknown Programs.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why idle hosts keep garbage, why a release waits for idleness, what it keeps and the issue.
@@ -129,14 +130,52 @@ func (r *Releaser) AfterAnswer() {
   r.cancelLocked()
   r.answers++
   if r.answers >= busyAnswers && !r.releasing && r.outgrownLocked() {
-    r.releasing = true
-    r.done.Add(1)
-    go func() {
-      defer r.done.Done()
-      r.run()
-    }()
+    r.startLocked()
     return
   }
+  r.scheduleLocked()
+}
+
+// AfterReport starts a release at once, on its own goroutine, in place of one
+// already scheduled. Call it when the client says that it has reported the last
+// answers: nothing the user waits for is left to delay, and the client grows to
+// its largest about then, so the garbage of the first load would add to the
+// peak of both (samchon/ttsc#2895).
+//
+// Beside a running release, which may have begun before the last answers, it
+// schedules one as AfterAnswer does.
+//
+// @evidence contracts/common.md#principled-implementation The client's word that its report is out stands for the idleness the period otherwise has to prove.
+// @evidence contracts/common.md#clear-and-simple-design It starts and schedules through the same two steps as AfterAnswer, under the same mutex.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts No shorter period guesses when the report is out.
+// @evidence contracts/common.md#meaningful-documentation Native prose states when to call it, why the period is skipped and what a running release changes.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation The release function owns the native effect.
+// @evidence contracts/performance.md#efficient-algorithms Constant work on the caller's goroutine; the collection runs beside the next request.
+// @evidenceExclude contracts/performance.md#reuse-equivalent-work A release is an effect, not a reusable result.
+// @evidence contracts/performance.md#bound-retention-and-release-resources At most one release runs and one is scheduled, and Wait joins both.
+func (r *Releaser) AfterReport() {
+  r.mutex.Lock()
+  defer r.mutex.Unlock()
+  r.cancelLocked()
+  if r.releasing {
+    r.scheduleLocked()
+    return
+  }
+  r.startLocked()
+}
+
+// startLocked runs a release on its own goroutine.
+func (r *Releaser) startLocked() {
+  r.releasing = true
+  r.done.Add(1)
+  go func() {
+    defer r.done.Done()
+    r.run()
+  }()
+}
+
+// scheduleLocked runs a release once the idle period has passed.
+func (r *Releaser) scheduleLocked() {
   generation := r.generation
   r.done.Add(1)
   r.timer = time.AfterFunc(r.idle, func() { r.fire(generation) })

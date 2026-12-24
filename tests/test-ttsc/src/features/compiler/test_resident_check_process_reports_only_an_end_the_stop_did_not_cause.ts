@@ -135,6 +135,12 @@ export async function test_resident_check_process_reports_only_an_end_the_stop_d
       { answersLookups: 1, lookups: { files: [1], lines: [] } },
       {},
     ],
+    [
+      "a host that hears of a printed report",
+      { answersReported: true },
+      { answersReported: true },
+    ],
+    ["an unproven hearing", { answersReported: 1 }, {}],
     ["unproven diagnostics", { typeScriptDiagnosticsReported: 1 }, {}],
   ] as const)
     await ledger.rowAsync(name, async () => {

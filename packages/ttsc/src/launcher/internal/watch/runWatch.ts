@@ -295,6 +295,8 @@ export function runWatch(
         if (marker !== undefined) {
           host.stdout.write(`[ttsc] ${marker}\n`);
           ++completedBuilds;
+          // With another build due, its report is the one to wait for.
+          if (rerunRequestedAt === undefined) resident?.reported();
         }
         // A cycle that started no host needs no thread for one. The pool's
         // close joins it.
@@ -724,7 +726,12 @@ type WatchEdges = {
     pool: ResidentCheckProcessPool,
   ) => Pick<
     ResidentCheckWatchSession,
-    "close" | "judgeRewrite" | "membership" | "run" | "unresolvedLookups"
+    | "close"
+    | "judgeRewrite"
+    | "membership"
+    | "reported"
+    | "run"
+    | "unresolvedLookups"
   >;
 
   /** Hear the project's inputs. */

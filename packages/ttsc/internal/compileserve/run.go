@@ -32,6 +32,10 @@ type request struct {
   // Lookups asks, in place of a compile, where the compiler looks for what the
   // held Program could not resolve (samchon/ttsc#2895).
   Lookups bool `json:"lookups,omitempty"`
+  // Reported tells, in place of a compile, that the launcher has printed the
+  // report of the last one, so the host gives its garbage back without waiting
+  // until it idles (samchon/ttsc#2895).
+  Reported bool `json:"reported,omitempty"`
 }
 
 // telemetry says how the resident Program served the cycle.
@@ -62,6 +66,10 @@ type response struct {
   AnswersLookups bool `json:"answersLookups,omitempty"`
   // Lookups answers Lookups. A host that holds no Program leaves it out.
   Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
+  // AnswersReported tells the launcher that it may send Reported.
+  AnswersReported bool `json:"answersReported,omitempty"`
+  // reported is true for the answer to Reported, after which the loop releases.
+  reported bool
   // ProgramFiles names the files of a Program that was loaded. An update keeps
   // them, so its answer has ProgramFilesUnchanged instead.
   ProgramFiles          []string `json:"programFiles,omitempty"`
@@ -94,8 +102,9 @@ type state struct {
 // with candidates compiles nothing and compares the held texts of those paths,
 // and the lookups that missed them, with the disk. One with lookups compiles
 // nothing either and says where the compiler looks for what the last compile
-// left unresolved. Exit status 2 reports wrong arguments or a failed stream; a
-// failed compile travels in its answer.
+// left unresolved. One with reported only starts the return of the memory that
+// the answers before it left. Exit status 2 reports wrong arguments or a failed
+// stream; a failed compile travels in its answer.
 //
 // @evidence contracts/common.md#principled-implementation The compile runs through upstream's own command functions with the installed compiler's version and libraries; this package only carries requests and answers.
 // @evidence contracts/common.md#clear-and-simple-design Run reads what the process has, serve owns the stream and state owns the one compilation.
@@ -104,7 +113,7 @@ type state struct {
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
 // @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle of a watch.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation. Once it idles, the compilation gives up its checkers and the freed memory returns to the system.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation. Once it idles or its answer is reported, the compilation gives up its checkers and the freed memory returns to the system.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -180,11 +189,16 @@ func serve(held *state, in io.Reader, out io.Writer, stderr io.Writer) int {
     raw, readErr := reader.ReadString('\n')
     if line := strings.TrimSpace(raw); line != "" {
       memory.BeforeRequest()
-      if err := encoder.Encode(held.handle(line, stderr)); err != nil {
+      answer := held.handle(line, stderr)
+      if err := encoder.Encode(answer); err != nil {
         fmt.Fprintf(stderr, "ttsc compile-serve: write error: %v\n", err)
         return 2
       }
-      memory.AfterAnswer()
+      if answer.reported {
+        memory.AfterReport()
+      } else {
+        memory.AfterAnswer()
+      }
     }
     if readErr == io.EOF {
       return 0
@@ -235,6 +249,9 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   if asked.Lookups {
     return response{AnswersLookups: true, Lookups: s.lookups()}
   }
+  if asked.Reported {
+    return response{AnswersReported: true, reported: true}
+  }
   if s.compilation == nil {
     s.compilation = shimcompiler.NewResidentCompilation(s.options)
   }
@@ -258,6 +275,7 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
     Stdout:                result.Output,
     AnswersCandidates:     true,
     AnswersLookups:        true,
+    AnswersReported:       true,
     ProgramFiles:          result.ProgramFiles,
     ProgramFilesUnchanged: !result.Loaded && s.named,
     Telemetry: telemetry{

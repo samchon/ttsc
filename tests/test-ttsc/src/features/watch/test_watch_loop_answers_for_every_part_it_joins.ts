@@ -34,7 +34,8 @@ type Watch = ReturnType<typeof open>;
  *
  * 1. One transcript per kind of cycle holds the calls, their arguments and the
  *    printed lines in order, from the owner thread that opens before the inputs
- *    are registered to its end when no host took it.
+ *    are registered to its end when no host took it. The session hears that a
+ *    report is out right after it, unless another build is due.
  * 2. A build's request carries the publications, the delegated checks and the
  *    memory of its Program; their arguments and promises pass unchanged.
  * 3. A part that may have missed a change is reported, and no later batch claims
@@ -156,7 +157,12 @@ function cycles(root: string): Rows {
       async () => {
         const watch = open(root, { build });
         await watch.settle();
-        assert.deepEqual(watch.log, [...beginning, ...rest, "owner ends"]);
+        assert.deepEqual(watch.log, [
+          ...beginning,
+          ...rest,
+          "reported",
+          "owner ends",
+        ]);
         await watch.stop();
       },
     ])
@@ -175,8 +181,28 @@ function cycles(root: string): Rows {
             "end",
             "settle true",
             "[ttsc] watch build complete",
+            "reported",
             "owner ends",
           ]);
+          await watch.stop();
+        },
+      ],
+      [
+        // The host would collect beside the build that waits for it.
+        "a build that another one follows",
+        async () => {
+          const watch: Watch = open(root, {
+            build: () => {
+              watch.edit();
+              return {};
+            },
+          });
+          assert.equal(await watch.settle(), 2);
+          const complete = "[ttsc] watch build complete";
+          assert.deepEqual(
+            watch.log.filter((line) => [complete, "reported"].includes(line)),
+            [complete, complete, "reported"],
+          );
           await watch.stop();
         },
       ],
@@ -780,6 +806,7 @@ function open(root: string, parts: Parts = {}) {
             asked.push(paths);
             return "same";
           },
+          reported: () => void log.push("reported"),
           unresolvedLookups: async () => {
             asked.push([]);
             return { files: ["c.ts"], lines: [] };

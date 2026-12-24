@@ -28,6 +28,8 @@ export type ResidentCheckResult = TtscBuildResult & {
   answersCandidates?: true;
   /** The host answers {@link ResidentCheckRequest.lookups}. */
   answersLookups?: true;
+  /** The host takes {@link ResidentCheckRequest.reported}. */
+  answersReported?: true;
   /**
    * The host did nothing, because it cannot answer the command as its process
    * would. The caller starts that process.
