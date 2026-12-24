@@ -243,6 +243,7 @@ export namespace AuthoredWatchLoop {
       }),
       topology: (options, callbacks) =>
         (topology = new AsyncWatchTopology(options, callbacks, shared.connect)),
+      waited: () => 0,
       workspace: (options, callbacks) => {
         delegate = callbacks;
         return new WorkspaceProjectWatch(options, callbacks);

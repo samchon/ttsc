@@ -9,28 +9,29 @@ on:
 permissions:
   contents: read
 
+# A newer push replaces the run that waits or works.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  # Whether an edit of the automovie watch takes longer than in 0.41.2 once the
-  # collections of the host are taken out (#2903). Run 51570861457 (job
-  # 159388979549) says no for Linux at 15d1d815d: the two kinds that seem slower
-  # there are those that meet more collections than before. On macOS all four
-  # kinds were slower in job 159476592455, which that does not explain.
+  # Whether a build starts as early after an edit as in 0.41.2 (#2934): the rows
+  # "until the build starts". On macOS it started 78 ms later before the watch
+  # counted what a change waited in the event stream and heard edits through a
+  # second source. Linux is the control, where neither of the two applies.
   #
   # The edits keep their order, because one takes back the error of the last.
   # Each pair of sessions starts with another number of edits that do not count
   # instead, so a collection that comes at every second or fourth edit falls on
   # each kind alike.
   edits:
-    name: edits ${{ matrix.part }} (${{ matrix.runner }})
+    name: edits (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         runner: [macos-15, ubuntu-latest]
-        part: [1, 2]
-        include:
-          - { runner: macos-15, part: 3 }
     env:
       TTSC_BENCH_RELEASE: 0.41.2
       PROBE: benchmarks/performance/src/experiment-d/automovie.ts

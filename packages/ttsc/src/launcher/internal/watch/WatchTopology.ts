@@ -344,6 +344,20 @@ export class WatchTopology {
   /** Lazily created strict physical identity context shared within one decision. */
   private physicalIdentities: ProjectInputPathIdentityContext | undefined;
   private fileWatchers = new Map<string, DirectoryWatcher>();
+
+  /**
+   * The watches that hear an edit before the event streams of macOS deliver it
+   * (`hearEditsEarly`), by key, with what opens them, and the directories of
+   * the topology they were last derived from.
+   */
+  private readonly earlyWatchers = new Map<string, DirectoryWatcher>();
+  private openEarlyWatch: FilesystemWatch | undefined;
+  private earlyDirectories:
+    | {
+        directories: ReadonlyMap<string, string>;
+        topology: ResolvedWatchTopology;
+      }
+    | undefined;
   private fixedOutputFiles = new Map<string, string>();
   private observedDirectories = new Map<string, string>();
   /**
@@ -689,6 +703,37 @@ export class WatchTopology {
         ),
       openDirectoryWatch: this.openDirectoryWatch,
     });
+  }
+
+  /**
+   * Hear edits of tracked files through a second source on macOS, before the
+   * event streams deliver them. Call it before the first refresh.
+   *
+   * The `fsevents` binding holds the first change after a pause back for 100
+   * ms. Node's own watch of a directory asks for 50 ms and for the first change
+   * at once (`kFSEventStreamCreateFlagNoDefer`), so a build starts as early as
+   * with one watch per file (samchon/ttsc#2934). The streams stay the source of
+   * truth: this one opens after the refresh that named the members, tells no
+   * losses and reports no failure. What it misses costs only the delay. The
+   * stream finds a change it already told in the file's stamp, so the change is
+   * reported once.
+   *
+   * Without the binding every file has a watch of its own (`watchedFiles`), and
+   * other systems deliver at once, so nothing is opened there.
+   *
+   * @param open Opens each recursive watch; the watches of this thread by
+   *   default.
+   * @evidence contracts/common.md#principled-implementation Both sources decide a file from the same stamp, so whichever hears first reports it and the other finds nothing moved.
+   * @evidence contracts/common.md#clear-and-simple-design The caller that watches for a user turns the source on; a topology without the call hears exactly its registered watches.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Its events are hints about tracked files that are compared with the disk, never proof of an edit or of coverage.
+   * @evidence contracts/common.md#meaningful-documentation The prose names both latencies, what a loss costs and where nothing opens.
+   * @evidence contracts/portability.md#os-neutral-implementation The backend decides whether its streams hold changes back; Node's supported recursive watch supplies the second source.
+   * @evidence contracts/performance.md#efficient-algorithms One recursive watch per project root and per outermost member directory outside them; an event of another file ends at one lookup.
+   * @evidence contracts/performance.md#reuse-equivalent-work The directories are derived once per resolved topology, and libuv shares one stream among the watches of a thread.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The watches leave with their directories and close with the topology. A directory keeps no descriptor.
+   */
+  public hearEditsEarly(open: FilesystemWatch = watchFilesystem): void {
+    this.openEarlyWatch = open;
   }
 
   /**
@@ -1599,6 +1644,9 @@ export class WatchTopology {
       memberWatcherRegistered || included.size !== 0;
     // The Program's members decide nothing about the plugins' sources.
     if (!this.pluginDirectoriesSettled) this.syncExtraWatchers();
+    // Opened after the report was applied, which does not wait for them.
+    if (this.openEarlyWatch !== undefined && !rootPending)
+      setImmediate(() => this.syncEarlyWatchers());
     // The members a first report has yet to name lead to no link.
     if (!rootPending) {
       const startedAt = built ? (report.startedAt ?? reportSince) : undefined;
@@ -2187,7 +2235,7 @@ export class WatchTopology {
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shutdown decides no equivalence of compilation or fingerprint work.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Close cancels the alias retry before releasing watchers. On successful completion all five watcher maps clear and the lexical transaction is replaced; other queued tasks observe the closed guard. A thrown close can leave later maps retained, and backend closure is not joined. Snapshot/declaration/pending byte state remains until replaced or the facade is released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Close cancels the alias retry before releasing watchers. On successful completion every watcher map clears and the lexical transaction is replaced; other queued tasks observe the closed guard. A thrown close can leave later maps retained, and backend closure is not joined. Snapshot/declaration/pending byte state remains until replaced or the facade is released.
    */
   public close(): void {
     this.closed = true;
@@ -2200,6 +2248,7 @@ export class WatchTopology {
       clearImmediate(this.pluginAliasRetry.immediate);
       this.pluginAliasRetry = undefined;
     }
+    closeWatchers(this.earlyWatchers);
     closeWatchers(this.fileWatchers);
     closeWatchers(this.directoryWatchers);
     closeWatchers(this.extraWatchers);
@@ -2616,10 +2665,7 @@ export class WatchTopology {
             // receives, and it carries no filename to distinguish an edit from
             // a touch. It answers the same question the unnamed directory event
             // answers, so it answers it the same way: from the bytes.
-            const movement = this.compilerFileMovement(location, true);
-            if (movement.owner) this.rearmFileWatchers([location], true);
-            if (!this.compilerMovementReports(location, movement)) return;
-            this.reportCompilerFileChange(location);
+            this.decideFile(location, true);
           },
         );
         created.push(key);
@@ -2636,6 +2682,84 @@ export class WatchTopology {
     );
     opening = false;
     return created.filter((key) => this.fileWatchers.has(key));
+  }
+
+  /** Report a tracked file if it moved, whichever watch named it. */
+  private decideFile(location: string, strong: boolean): void {
+    const movement = this.compilerFileMovement(location, strong);
+    if (movement.owner) this.rearmFileWatchers([location], true);
+    if (this.compilerMovementReports(location, movement))
+      this.reportCompilerFileChange(location);
+  }
+
+  /**
+   * Open the watches that hear edits early, where the event streams serve: one
+   * for each project's root, and one for each outermost directory outside them
+   * that holds a listed input. A package's own files are left to the streams.
+   * One that failed or ended is opened again by the next refresh.
+   */
+  private syncEarlyWatchers(): void {
+    const open = this.openEarlyWatch;
+    const topology = this.resolved;
+    if (
+      open === undefined ||
+      topology === undefined ||
+      this.closed ||
+      this.backend.platform !== "darwin" ||
+      !this.backend.streams()
+    )
+      return;
+    if (this.earlyDirectories?.topology !== topology) {
+      this.beginLexicalTransaction();
+      const directories = new Map<string, string>();
+      for (const directory of [
+        ...topology.members.projects.map(({ project }) => project.root),
+        ...topology.members.directories.keys(),
+      ])
+        if (!directory.split(path.sep).includes("node_modules"))
+          directories.set(this.pathKey(directory), directory);
+      const outermost = WatchPaths.outermostDirectories(
+        directories,
+        this.lexicalIdentities,
+      );
+      for (const key of [...directories.keys()])
+        if (!outermost.has(key)) directories.delete(key);
+      this.earlyDirectories = { directories, topology };
+    }
+    syncWatchers(
+      this.earlyWatchers,
+      this.earlyDirectories.directories,
+      (location) =>
+        open(
+          watcherRegistrationPath(location),
+          { persistent: true, recursive: true },
+          (_event, filename) => {
+            if (filename !== null)
+              this.hearEarly(path.resolve(location, filename));
+          },
+        ),
+      () => {
+        // The streams hear what this watch would have.
+      },
+      () => !this.closed,
+    );
+  }
+
+  /**
+   * Decide a tracked file an early watch named. Its metadata tells whether it
+   * moved, and any other file is left to the streams, so an install or a build
+   * that writes many files costs one lookup for each.
+   */
+  private hearEarly(named: string): void {
+    if (this.closed || this.rootListingPending()) return;
+    const index = this.trackedFilesIndex();
+    const resolved = resolveFilesystemPath(named);
+    const files = CompilerTrackedFilesIndex.isAscii(resolved)
+      ? index.byLower.get(resolved.toLowerCase())
+      : index.nonAscii.filter((file) => file === named);
+    if (files === undefined || files.length === 0) return;
+    this.beginLexicalTransaction();
+    for (const file of [...files]) this.decideFile(file, false);
   }
 
   /**
@@ -3810,10 +3934,7 @@ export class WatchTopology {
           if (!this.files.has(this.pathKey(file))) ask(file);
       } else if (tracked !== undefined && fs.existsSync(tracked)) {
         // It left and returned before this question.
-        const movement = this.compilerFileMovement(tracked, true);
-        if (movement.owner) this.rearmFileWatchers([tracked], true);
-        if (this.compilerMovementReports(tracked, movement))
-          this.reportCompilerFileChange(tracked);
+        this.decideFile(tracked, true);
         continue;
       } else ask(changed);
       for (const member of this.membersWithin(changed))

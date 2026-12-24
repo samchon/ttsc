@@ -706,7 +706,7 @@ export class WorkspaceProjectWatch {
     if (this.closed) return;
     unit.pending.push(change, reload);
     unit.dirty = true;
-    this.callbacks.onChange();
+    this.callbacks.onChange(change);
   }
 }
 
@@ -727,6 +727,8 @@ export namespace WorkspaceProjectWatch {
     /**
      * A delegated project changed; run another cycle.
      *
+     * @param change What its watch heard, when that asks for the cycle. It tells
+     *   when the wait of the batch began.
      * @evidence contracts/common.md#principled-implementation Called for a project watch's notification, a stale workspace-ownership input a resident check reported, or a differing second check.
      * @evidence contracts/common.md#clear-and-simple-design The launcher's trigger already coalesces requests into one cycle.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts Every observed change is forwarded; none is dropped as redundant here.
@@ -736,7 +738,7 @@ export namespace WorkspaceProjectWatch {
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The signature grants no reuse.
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The signature acquires no resource.
      */
-    onChange(): void;
+    onChange(change?: WatchInputChange): void;
     /**
      * A delegated project's watch reported or met an error.
      *

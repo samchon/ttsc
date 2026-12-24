@@ -16,7 +16,8 @@ import { serveWatchTopologyWorker } from "./serveWatchTopologyWorker";
  *
  * @param options What to watch.
  * @param port The launcher's end is `AsyncWatchTopology`.
- * @param create Create the topology; the default hears the native filesystem.
+ * @param create Create the topology; the default hears the native filesystem,
+ *   and edits as early as the system can tell them.
  * @evidence contracts/common.md#principled-implementation The revision moves before the message that announces the change is sent, so no report can match a revision that is already behind.
  * @evidence contracts/common.md#clear-and-simple-design The callbacks translate to messages here and the operations are served by `serveWatchTopologyWorker`.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Every callback of the topology reaches the launcher; none is dropped or decided here.
@@ -32,8 +33,11 @@ export function openWatchTopology(
   create: (
     options: WatchTopologyWorkerProtocol.Options,
     callbacks: ConstructorParameters<typeof WatchTopology>[1],
-  ) => WatchTopology = (selected, callbacks) =>
-    new WatchTopology(selected, callbacks),
+  ) => WatchTopology = (selected, callbacks) => {
+    const topology = new WatchTopology(selected, callbacks);
+    topology.hearEditsEarly();
+    return topology;
+  },
 ): void {
   let membershipRevision = 0;
   // When the revision last moved. A build whose report still matches the
