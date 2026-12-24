@@ -261,6 +261,16 @@ func TestFormatTrailingCommaFollowsTheModeForEveryList(t *testing.T) {
       src:     "const f = <T,>(x: T) => x;\nconst g = <T extends object,>(x: T) => x;\nconst h = <T, U,>(x: T, y: U) => x;\nfunction i<T,>(x: T) {}\n",
       want:    "const f = <T,>(x: T) => x;\nconst g = <T extends object>(x: T) => x;\nconst h = <T, U>(x: T, y: U) => x;\nfunction i<T>(x: T) {}\n",
     },
+    // Without the comma the compiler reports TS7060 for these two extensions
+    // (#2959).
+    {
+      name:    "none of the type parameters in mts",
+      ext:     ".mts",
+      options: `{"mode":"none"}`,
+      src:     "const f = <T,>(x: T) => x;\nconst g = <T extends object,>(x: T) => x;\nconst h = <T, U,>(x: T, y: U) => x;\nfunction i<T,>(x: T) {}\n",
+      want:    "const f = <T,>(x: T) => x;\nconst g = <T extends object>(x: T) => x;\nconst h = <T, U>(x: T, y: U) => x;\nfunction i<T>(x: T) {}\n",
+    },
+    {name: "none of a lone type parameter in cts", ext: ".cts", options: `{"mode":"none"}`, src: "const f = <T,>(x: T) => x;\nconst g = <T = string,>(x: T) => x;\n"},
     {
       name:    "none behind comments",
       options: `{"mode":"none"}`,
