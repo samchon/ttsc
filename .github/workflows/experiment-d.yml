@@ -19,19 +19,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: peaks, runner: windows-2025, old: "peaks 20" }
-          - { name: peaks, runner: ubuntu-latest, old: "peaks 20" }
+          # Run 51531141631 has the jobs peaks, control, inside, all, heap,
+          # profile and entries. These two follow `ttsx` with the strip plugin.
+          - { name: strip, runner: ubuntu-latest, old: "peaks 30" }
           # Both variants are the published version, which shows the noise.
-          - { name: control, runner: windows-2025, old: "peaks 20" }
-          - { name: control, runner: ubuntu-latest, old: "peaks 20" }
-          - { name: inside, runner: windows-2025, new: "inside 15,cpu 15" }
-          - { name: inside, runner: ubuntu-latest, new: "inside 15,cpu 15" }
-          - { name: all, runner: macos-15, old: "peaks 15", new: "inside 10,cpu 10" }
-          - { name: heap, runner: ubuntu-latest, new: "heap 2" }
-          - { name: profile, runner: ubuntu-latest, old: "profile 30" }
-          - { name: entries, runner: windows-2025 }
-          - { name: entries, runner: ubuntu-latest }
-          - { name: entries, runner: macos-15 }
+          - { name: strip-control, runner: ubuntu-latest, old: "peaks 30" }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -57,13 +49,28 @@ jobs:
           git fetch --depth=1 origin experiment/d-launch
           git checkout FETCH_HEAD -- benchmarks/performance/src/experiment
       - name: Install the published version twice
-        if: matrix.name == 'control'
+        if: endsWith(matrix.name, 'control')
         run: |
           $file = "benchmarks/performance/src/TtscBenchmarkPerformanceReleaseInstallation.ts"
           $text = Get-Content $file -Raw
           $next = $text.Replace('...(variant === "release" ? published : tarballs)', '...published')
           if ($next -eq $text) { throw "nothing replaced" }
           Set-Content $file $next -NoNewline
+      - name: Follow ttsx with the strip plugin
+        if: startsWith(matrix.name, 'strip')
+        run: |
+          $file = "benchmarks/performance/src/experiment/probe.ts"
+          $text = Get-Content $file -Raw
+          foreach ($pair in @(
+            @('"plain"', '"strip"'),
+            @('async function peaks(): Promise<void> {', 'async function peaks(): Promise<void> { await installation.prepare("strip");'),
+            @('["ttsc --noEmit", [ttsc, "--noEmit", "-p", "tsconfig.json"]],', ''),
+            @('["ttsc", [ttsc, "-p", "tsconfig.json"]],', '')
+          )) {
+            if (-not $text.Contains($pair[0])) { throw "nothing to replace: $($pair[0])" }
+            $text = $text.Replace($pair[0], $pair[1])
+          }
+          Set-Content $file $text -NoNewline
       - name: Earlier probe
         if: matrix.old != ''
         working-directory: benchmarks/performance
