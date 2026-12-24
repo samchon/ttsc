@@ -41,8 +41,8 @@ export class TtscBenchmarkPerformanceRelease {
   /**
    * Turns that read the memory of each variant, where one takes minutes. The
    * lanes of short commands read it in as many turns as the time: the peak of
-   * one `ttsc` moves by 35 MiB between equal runs, so two lists of three samples
-   * often lie apart by chance.
+   * one `ttsc` moves by 35 MiB between equal runs, so two lists of three
+   * samples often lie apart by chance.
    */
   private static readonly MEMORY_TURNS: number = 3;
 

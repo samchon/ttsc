@@ -13,8 +13,8 @@ import { TtscBenchmarkPerformanceReleaseMemory } from "../../../../../benchmarks
  *
  * 1. Read a table before the command is in it: nothing counts.
  * 2. Read one with the command, its child and its grandchild, listed in the wrong
- *    order, beside an older process that names the command as its parent and has
- *    a child younger than the command.
+ *    order, beside an older process that names the command as its parent and
+ *    has a child younger than the command.
  * 3. End the child and give its identifier to a stranger with a child: the
  *    grandchild still counts, and the strangers do not.
  * 4. Give that identifier to a child of the grandchild, and end the command right
