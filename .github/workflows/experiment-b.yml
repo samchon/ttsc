@@ -343,6 +343,7 @@ jobs:
               (cd "$RUNNER_TEMP/$name/node_modules/ttsc" && node -p "'BACKEND $name ' + (typeof require('fsevents').watch === 'function' ? 'fsevents' : 'none')")
             done
           fi
+          node -e 'const { compilerOptions } = JSON.parse(fs.readFileSync("config/tsconfig.json", "utf8")); fs.writeFileSync(process.argv[1], JSON.stringify({ compilerOptions: { ...compilerOptions, types: ["node"], outDir: "lib", rootDir: "src" }, include: ["src"] }))' "$RUNNER_TEMP/project/tsconfig.json"
           cat > "$RUNNER_TEMP/span.cjs" <<\SCRIPT
           // Times the topology worker from the report of the first build to its answer.
           const wt = require("node:worker_threads");
@@ -472,8 +473,6 @@ jobs:
           const { at, round, run, sleep, spread, temp, watch } = require("./watch.cjs");
           const os = process.platform;
           const project = path.join(temp, "project");
-          const options = JSON.parse(fs.readFileSync("config/tsconfig.json", "utf8")).compilerOptions;
-          fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { ...options, types: ["node"], outDir: "lib", rootDir: "src" }, include: ["src"] }));
           const names = process.env.NAMES.split(",");
           let sequence = 0;
           async function session(name, mode) {
