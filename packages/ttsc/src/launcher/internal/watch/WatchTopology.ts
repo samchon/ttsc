@@ -2957,10 +2957,30 @@ export class WatchTopology {
   }
 
   /**
+   * Whether a watch ended because its directory was removed or replaced.
+   *
+   * Windows ends the watch of a removed directory with an error, where the other
+   * systems name the directory. That is news about the directory and no failed
+   * watch: what it held is compared as after lost names, and nothing is missed.
+   * Told as an error, it made every later edit load the whole Program
+   * (samchon/ttsc#2996).
+   *
+   * @param opened The directory each watch was opened on, by location.
+   */
+  private endedWithDirectory(
+    location: string,
+    opened: ReadonlyMap<string, string | undefined>,
+  ): boolean {
+    const identity = opened.get(location);
+    return identity !== undefined && directoryIdentity(location) !== identity;
+  }
+
+  /**
    * All directory lanes must preserve rename and gap flags through batching.
    *
    * @param reopen Opens a watch again that the system ended after it was open;
-   *   without it, `onError` does.
+   *   without it, `onError` does. It also reconciles what a compiler directory
+   *   held that was removed or replaced, which is then no error.
    */
   private syncInputDirectories(
     watchers: Map<string, DirectoryWatcher>,
@@ -2972,6 +2992,7 @@ export class WatchTopology {
   ): { complete: boolean; registered: boolean } {
     let opening = true;
     const created: string[] = [];
+    const opened = new Map<string, string | undefined>();
     const complete = syncWatchers(
       watchers,
       desired,
@@ -2980,6 +3001,7 @@ export class WatchTopology {
         // differs from the recorded one, and its watcher is renewed.
         const identity =
           lane === "compiler" ? directoryIdentity(location) : undefined;
+        opened.set(location, identity);
         const registration = watcherRegistrationPath(location);
         const watcher = this.openDirectoryWatch(
           registration,
@@ -3013,12 +3035,18 @@ export class WatchTopology {
         // naming the replacement.
         this.forgetHeldDirectories();
         this.links.forget();
-        if (
-          !opening &&
-          reopen !== undefined &&
-          this.reopensEnded(lane, location)
-        )
+        if (opening) {
+          // Still wanted until a build reports the members without it.
+          if (
+            lane === "compiler" &&
+            this.endedWatches.has(endedWatchKey(lane, location)) &&
+            !WatchPaths.isDirectory(location)
+          )
+            return;
+        } else if (reopen !== undefined && this.reopensEnded(lane, location)) {
           reopen(location);
+          if (this.endedWithDirectory(location, opened)) return;
+        }
         onError(location, error);
       },
       () => !this.closed,
@@ -4522,6 +4550,7 @@ export class WatchTopology {
       }
     }
     let opening = true;
+    const opened = new Map<string, string | undefined>();
     syncWatchers(
       this.extraWatchers,
       directories,
@@ -4553,8 +4582,9 @@ export class WatchTopology {
           );
         const registration = registrations.get(key)!;
         const topologyEntry = topologyEntries.get(key);
-        const identity =
-          topologyEntry === undefined ? directoryIdentity(location) : undefined;
+        // The input also leaves when the directory that holds it does.
+        const identity = directoryIdentity(location);
+        opened.set(location, identity);
         const watcher = this.openDirectoryWatch(
           registration,
           false,
@@ -4586,10 +4616,19 @@ export class WatchTopology {
       },
       (location, error) => {
         this.pluginDirectoriesSettled = false;
-        // The decision opens it again before it compares the input.
-        if (!opening && this.reopensEnded("plugin", location)) {
-          this.beginLexicalTransaction();
-          this.notePluginNotification(location);
+        if (!opening) {
+          // The decision opens it again before it compares the input.
+          if (this.reopensEnded("plugin", location)) {
+            this.beginLexicalTransaction();
+            this.notePluginNotification(location);
+          }
+          // An input has several watches, which end together with it. The
+          // decision that waits stands for all of them.
+          if (
+            this.pluginNotificationsScheduled &&
+            this.endedWithDirectory(location, opened)
+          )
+            return;
         }
         this.callbacks.onError(location, error);
       },
