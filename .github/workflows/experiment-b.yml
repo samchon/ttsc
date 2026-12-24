@@ -1,0 +1,624 @@
+# Temporary, for one round of worker B. Not for merging.
+name: experiment-b
+on:
+  push:
+    branches: [perf/campaign-handover]
+    paths: [.github/workflows/experiment-b.yml]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+env:
+  # The last commit before the first draft of #2894.
+  BASE: 9c05fc7a6
+jobs:
+  # Every new case has to fail where its repair is missing.
+  unrepaired:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - run: pnpm install --frozen-lockfile
+        id: install
+      - run: |
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
+          pnpm --filter ttsc exec node build/pack.cjs
+      - name: Cases without their repair
+        run: |
+          failed=0
+          expect_failure() {
+            echo "=== UNREPAIRED $1"
+            if pnpm run test:units --include="$1"; then echo "=== PASSES WITHOUT ITS REPAIR: $1"; failed=1; fi
+            git checkout --quiet HEAD -- packages
+          }
+          build=packages/ttsc/src/compiler/internal/build
+          watch=packages/ttsc/src/launcher/internal/watch
+
+          git checkout 59f75edf6~1 -- $build/CompilerTraceObservations.ts $build/RuntimeBuildInputs.ts $build/RuntimeInputContents.ts
+          expect_failure runtimebuildinputs_refuses_every_request_it_cannot_prove
+          git checkout 59f75edf6~1 -- $build/CompilerTraceObservations.ts $build/RuntimeBuildInputs.ts $build/RuntimeInputContents.ts
+          expect_failure runtimeinputcontents_refuses_inputs_the_clock_cannot_order
+          git checkout 59f75edf6~1 -- packages/ttsc/src/plugin/internal/source/PluginContentIdentities.ts
+          expect_failure plugincontentidentities_orders_the_folders
+
+          git checkout 7479c8226~1 -- packages/ttsc/driver/resolutioninputs/recorder.cjs
+          expect_failure resolution_inputs_name_every_file
+
+          for name in watch_topology_hears_when_a_file_an_import_ended_at_goes the_same_places_whichever_compiler_answers unresolved_import_places_follow_the_compilers_trace; do
+            git checkout 8084d3395~1 -- packages/ttsc/src/compiler/internal/ResidentCheckLookups.ts $watch/UnresolvedImportPlace.ts $watch/UnresolvedImportWatch.ts $watch/WatchTopology.ts $watch/unresolvedImportPlaces.ts $watch/unresolvedImportsOf.ts
+            expect_failure $name
+          done
+
+          sed -i 's/setImmediate(() => this.followReportedMembers())/this.followReportedMembers()/' $watch/WatchTopology.ts
+          git diff --stat
+          expect_failure watch_topology_follows_links_after_it_applied_the_report
+          for name in path_identity_is_the_same_with_and_without_entry_numbers filesystem_case_probe_stops_at_current_name_evidence; do
+            git checkout 1c52f9130~1 -- packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations.ts
+            expect_failure $name
+          done
+          exit $failed
+      # A probe that trusts an accepted spelling, and one that keeps the kind a
+      # listing showed, are the mistakes the identity case has to notice.
+      - name: Planted faults of the path identity
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          failed=0
+          probe=packages/ttsc/src/internal/pathIdentity/createCaseSensitivityObservations.ts
+          sed -i 's/isSameEntry(found, operations.lstat(pathApi.join(directory, name)))/operations.lstat(pathApi.join(directory, name)) !== undefined/' $probe
+          git diff --stat -- $probe
+          if pnpm run test:units --include=path_identity_is_the_same_with_and_without_entry_numbers; then echo "=== THE PLANT IS NOT NOTICED"; failed=1; fi
+          git checkout --quiet HEAD -- packages
+          exit $failed
+      - uses: ./.github/actions/prepare-test-caches
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - name: The Go lookups with and without their repair
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          export CGO_ENABLED=0
+          failed=0
+          ask() { go -C packages/ttsc test -count=1 -trimpath github.com/microsoft/TypeScript/tsc/shim/compiler -run AnImportWouldAppear; }
+          ask || failed=1
+          git checkout 8084d3395~1 -- packages/ttsc/bridge/compiler/unresolvedlookups.go
+          if ask; then echo "=== PASSES WITHOUT ITS REPAIR: the Go lookups"; failed=1; fi
+          git checkout --quiet HEAD -- packages
+          exit $failed
+      - name: The formatter's patch
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          changed=$(git diff --name-only --diff-filter=d 08222e526930579438e6c86b16e286c0069339d2 HEAD)
+          echo "$changed" | grep -E '\.(ts|md|mdx)$' | grep -v '^website/' | xargs pnpm exec prettier --write --log-level warn
+          git --no-pager diff
+          git checkout -- .
+  measure:
+    name: measure (${{ matrix.runner }}, ${{ matrix.part }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025, part: 1 }
+          - { runner: windows-2025, part: 2 }
+          - { runner: macos-15, part: 1 }
+          - { runner: macos-15, part: 2 }
+          - { runner: ubuntu-latest, part: 1 }
+    env:
+      ROUNDS: 20
+      NAMES: before,base,now
+      PROFILE: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 0 }
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        id: go
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      - name: Prepare the three versions
+        id: prepare
+        run: |
+          export CGO_ENABLED=0
+          exe=; if [ "$RUNNER_OS" = Windows ]; then exe=.exe; fi
+          compiler=$(node -p "require('./packages/ttsc/node_modules/typescript/package.json').version")
+          types=$(node -p "require('./packages/ttsc/node_modules/@types/node/package.json').version")
+          dependencies="typescript@$compiler acorn@8.16.0 cjs-module-lexer@2.2.1 tinyglobby@0.2.12 yaml@2"
+          # The released package installs it as its optional dependency.
+          if [ "$RUNNER_OS" = macOS ]; then dependencies="$dependencies fsevents@2.3.3"; fi
+          mkdir -p "$RUNNER_TEMP/project"
+          git archive "$BASE" packages/ttsc/src | (cd "$RUNNER_TEMP/project" && tar -x --strip-components=2)
+          (cd "$RUNNER_TEMP/project" && npm init -y > /dev/null && npm install --no-audit --no-fund "@types/node@$types" $dependencies)
+          (cd packages/ttsc && go build -trimpath -ldflags "-s -w" -o "$RUNNER_TEMP/ttsc-now$exe" ./cmd/platform)
+          head=$(git rev-parse HEAD)
+          for name in ${NAMES//,/ }; do
+            mkdir -p "$RUNNER_TEMP/$name"
+            if [ "$name" = before ]; then
+              (cd "$RUNNER_TEMP/$name" && npm init -y > /dev/null && npm install --no-audit --no-fund ttsc@0.41.2 $dependencies)
+              continue
+            fi
+            if [ "$name" = base ]; then git checkout --quiet "$BASE" -- packages/ttsc; else git checkout --quiet "$head" -- packages/ttsc; fi
+            pnpm --filter ttsc run build
+            (cd "$RUNNER_TEMP/$name" && npm init -y > /dev/null && npm install --no-audit --no-fund $dependencies)
+            mkdir -p "$RUNNER_TEMP/pack-$name" "$RUNNER_TEMP/$name/node_modules/ttsc"
+            (cd packages/ttsc && pnpm pack --pack-destination "$RUNNER_TEMP/pack-$name" > /dev/null)
+            (cd "$RUNNER_TEMP/pack-$name" && tar -xzf ./*.tgz --strip-components=1 -C "../$name/node_modules/ttsc")
+          done
+          if [ "$RUNNER_OS" = macOS ]; then
+            for name in ${NAMES//,/ }; do
+              (cd "$RUNNER_TEMP/$name/node_modules/ttsc" && node -p "'BACKEND $name ' + (typeof require('fsevents').watch === 'function' ? 'fsevents' : 'none')")
+            done
+          fi
+          cat > "$RUNNER_TEMP/span.cjs" <<\SCRIPT
+          // Times the topology worker from the report of the first build to its answer.
+          const wt = require("node:worker_threads");
+          const fs = require("node:fs");
+          const clock = () => Number(process.hrtime.bigint()) / 1e6;
+          if (!wt.isMainThread && process.env.SPAN_MODE !== undefined) {
+            const mode = process.env.SPAN_MODE;
+            const write = fs.writeFileSync;
+            let state = 0, startedAt = 0, depth = 0, session;
+            const calls = {};
+            const wrap = (name, call) => function () {
+              if (state !== 1 || depth !== 0) return call.apply(this, arguments);
+              ++depth;
+              const from = clock();
+              try { return call.apply(this, arguments); } finally {
+                --depth;
+                const row = (calls[name] ??= [0, 0]);
+                ++row[0]; row[1] += clock() - from;
+              }
+            };
+            if (mode === "count") {
+              const native = fs.realpathSync.native;
+              for (const name of Object.keys(fs)) if (/Sync$/.test(name) || name === "watch") fs[name] = Object.assign(wrap(name, fs[name]), fs[name]);
+              fs.realpathSync.native = wrap("realpathSync.native", native);
+            }
+            const on = wt.MessagePort.prototype.on;
+            wt.MessagePort.prototype.on = function (name, listener) {
+              if (name !== "message") return on.apply(this, arguments);
+              return on.call(this, name, function (request) {
+                if (state === 0 && request?.method === "refresh" && request.programFiles !== undefined) {
+                  state = 1;
+                  if (mode === "profile") {
+                    const { Session } = require("node:inspector");
+                    session = new Session();
+                    session.connect();
+                    session.post("Profiler.enable");
+                    session.post("Profiler.setSamplingInterval", { interval: 100 });
+                    session.post("Profiler.start");
+                  }
+                  startedAt = clock();
+                }
+                return listener.apply(this, arguments);
+              });
+            };
+            const post = wt.MessagePort.prototype.postMessage;
+            wt.MessagePort.prototype.postMessage = function (message) {
+              if (state === 1 && message?.event === "roots") {
+                state = 2;
+                const ms = clock() - startedAt;
+                if (mode === "profile") session.post("Profiler.stop", (error, result) => write(process.env.SPAN_FILE, JSON.stringify({ ms, profile: result?.profile, error })));
+                else write(process.env.SPAN_FILE, JSON.stringify({ ms, calls }));
+              }
+              return post.apply(this, arguments);
+            };
+          }
+          SCRIPT
+          cat > "$RUNNER_TEMP/watch.cjs" <<\SCRIPT
+          // Starts one `ttsc --watch` and tells when its builds end.
+          const cp = require("node:child_process");
+          const path = require("node:path");
+          const temp = require("node:fs").realpathSync.native(process.env.RUNNER_TEMP);
+          const windows = process.platform === "win32";
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const round = (value) => Math.round(value * 10) / 10;
+          const at = (values, share) => values.toSorted((a, b) => a - b)[Math.floor((values.length - 1) * share)];
+          const spread = (values) => `${round(at(values, 0.5))} (${round(at(values, 0.25))} to ${round(at(values, 0.75))})`;
+          const environment = (name, extra) => ({
+            ...process.env,
+            ...(name === "before" ? {} : { TTSC_BINARY: path.join(temp, "ttsc-now" + (windows ? ".exe" : "")) }),
+            ...extra,
+          });
+          function watch(name, project, extra = {}) {
+            const startedAt = performance.now();
+            const child = cp.fork(path.join(temp, name, "node_modules/ttsc/lib/launcher/ttsc.js"), ["--watch", "--preserveWatchOutput", "--noEmit", "-p", "tsconfig.json"], {
+              cwd: project,
+              env: environment(name, extra),
+              execArgv: extra.SPAN_MODE === undefined ? [] : ["--require", path.join(temp, "span.cjs")],
+              stdio: ["ignore", "pipe", "pipe", "ipc"],
+            });
+            let text = "", ended = false;
+            const builds = [];
+            let wake = () => {};
+            for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (chunk) => {
+              text += chunk;
+              const count = [...text.matchAll(/watch build (?:complete|failed)/g)].length;
+              while (builds.length < count) builds.push(performance.now());
+              wake();
+            });
+            const exit = new Promise((resolve) => child.on("exit", () => { ended = true; wake(); resolve(); }));
+            return {
+              builds,
+              startedAt,
+              text: () => text,
+              until: async (count) => {
+                const deadline = performance.now() + 60000;
+                while (builds.length < count) {
+                  if (ended || performance.now() > deadline) { child.kill("SIGKILL"); throw new Error(`${name}: ${builds.length} of ${count} builds\n${text.slice(-3000)}`); }
+                  await Promise.race([new Promise((resolve) => { wake = resolve; }), sleep(1000)]);
+                }
+                return builds[count - 1];
+              },
+              stop: async () => {
+                child.send({ type: "ttsc.watch.stop", id: "stop" });
+                await Promise.race([exit, sleep(20000)]);
+                if (!ended) { child.kill("SIGKILL"); throw new Error(`${name}: no exit`); }
+              },
+            };
+          }
+          let finished = false;
+          process.on("exit", () => { if (!finished) { console.error("the script did not finish"); process.exitCode = 1; } });
+          const run = (main) => main().then(() => { finished = true; }, (error) => { console.error(error); process.exitCode = 1; });
+          module.exports = { environment, round, at, spread, sleep, temp, watch, run, windows };
+          SCRIPT
+      - name: The first report
+        run: |
+          cat > "$RUNNER_TEMP/first.cjs" <<\SCRIPT
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { at, round, run, sleep, spread, temp, watch } = require("./watch.cjs");
+          const os = process.platform;
+          const project = path.join(temp, "project");
+          const options = JSON.parse(fs.readFileSync("config/tsconfig.json", "utf8")).compilerOptions;
+          fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { ...options, types: ["node"], outDir: "lib", rootDir: "src" }, include: ["src"] }));
+          const names = process.env.NAMES.split(",");
+          let sequence = 0;
+          async function session(name, mode) {
+            const file = path.join(temp, `span-${++sequence}.json`);
+            const watching = watch(name, project, { SPAN_FILE: file, SPAN_MODE: mode });
+            const first = (await watching.until(1)) - watching.startedAt;
+            await sleep(500);
+            await watching.stop();
+            if (!fs.existsSync(file)) throw new Error(`${name}: no span\n${watching.text()}`);
+            if (sequence <= names.length && /watches through `fs.watch`/.test(watching.text())) console.log(`BACKEND ${name} fell back to fs.watch`);
+            return { first, ...JSON.parse(fs.readFileSync(file, "utf8")) };
+          }
+          function report(name, rows) {
+            const self = new Map(), total = new Map();
+            const add = (map, key, time) => map.set(key, (map.get(key) ?? 0) + time);
+            for (const { profile } of rows) {
+              const nodes = new Map(profile.nodes.map((node) => [node.id, { ...node, time: 0 }]));
+              for (const node of nodes.values()) for (const child of node.children ?? []) nodes.get(child).parent = node;
+              profile.samples.forEach((id, n) => { nodes.get(id).time += profile.timeDeltas[n] / 1000 / rows.length; });
+              const label = ({ callFrame: f }) => `${f.functionName || "(anonymous)"} ${f.url.split(/[\\/]/).at(-1)}:${f.lineNumber + 1}`;
+              for (const node of nodes.values()) {
+                if (node.time === 0) continue;
+                add(self, label(node), node.time);
+                const chain = [];
+                for (let one = node; one?.parent; one = one.parent) chain.unshift(label(one));
+                for (const one of new Set(chain)) add(total, one, node.time);
+              }
+            }
+            const top = (map, count) => [...map].sort((a, b) => b[1] - a[1]).slice(0, count).map(([key, ms]) => `  ${ms.toFixed(2)} ${key}`).join("\n");
+            console.log(`SELF ${os} ${name}\n${top(self, 25)}\nTOTAL ${os} ${name}\n${top(total, 60)}`);
+          }
+          run(async () => {
+            for (const name of names) await session(name, "count");
+            const rows = () => Object.fromEntries(names.map((name) => [name, []]));
+            const plain = rows(), counted = rows(), profiled = rows();
+            for (let turn = 0; turn < Number(process.env.ROUNDS); ++turn)
+              for (let n = 0; n < names.length; ++n) { const name = names[(turn + n) % names.length]; plain[name].push(await session(name, "plain")); }
+            for (const name of names) console.log(`SPAN ${os} ${name} ${spread(plain[name].map((row) => row.ms))}`);
+            for (const name of names) console.log(`FIRST BUILD ${os} ${name} ${spread(plain[name].map((row) => row.first))}`);
+            for (let turn = 0; turn < 3; ++turn) for (const name of names) counted[name].push(await session(name, "count"));
+            for (const key of new Set(names.flatMap((name) => counted[name].flatMap((row) => Object.keys(row.calls))))) {
+              const value = (name, n) => round(at(counted[name].map((row) => row.calls[key]?.[n] ?? 0), 0.5));
+              console.log(`FS ${os} ${key}: ` + names.map((name) => `${name} ${value(name, 0)} in ${value(name, 1)} ms`).join(", "));
+            }
+            if (process.env.PROFILE !== "1") return;
+            const compared = names.filter((name) => name !== "base");
+            for (let turn = 0; turn < 8; ++turn) for (const name of compared) profiled[name].push(await session(name, "profile"));
+            for (const name of compared) report(name, profiled[name]);
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/first.cjs"
+      - name: The build after an edit
+        if: ${{ !cancelled() && steps.prepare.outcome == 'success' }}
+        run: |
+          cat > "$RUNNER_TEMP/edit.cjs" <<\SCRIPT
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { run, sleep, spread, temp, watch } = require("./watch.cjs");
+          const project = path.join(temp, "project");
+          const file = path.join(project, "src", "internal", "pathIdentity", "foldAsciiCase.ts");
+          const text = fs.readFileSync(file, "utf8");
+          run(async () => {
+            const times = { before: [], now: [] };
+            for (let turn = 0; turn < 3; ++turn)
+              for (const name of Object.keys(times)) {
+                const watching = watch(name, project);
+                await watching.until(1);
+                await sleep(1500);
+                for (let edit = 0; edit < 11; ++edit) {
+                  const count = watching.builds.length + 1;
+                  const from = performance.now();
+                  fs.writeFileSync(file, `${text}\nexport const edited${turn}_${edit} = ${edit};\n`);
+                  const ended = await watching.until(count);
+                  if (edit !== 0) times[name].push(ended - from);
+                  await sleep(400);
+                }
+                await watching.stop();
+                fs.writeFileSync(file, text);
+              }
+            for (const [name, rows] of Object.entries(times)) console.log(`EDIT ${process.platform} ${name} ${spread(rows)} of ${rows.length}`);
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/edit.cjs"
+      # An untyped import resolves to a JavaScript file. Its end starts one build,
+      # and its return another one.
+      - name: An untyped file that goes and returns
+        if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
+        run: |
+          cat > "$RUNNER_TEMP/untyped.cjs" <<\SCRIPT
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { run, sleep, temp, watch } = require("./watch.cjs");
+          run(async () => {
+            let wrong = 0;
+            for (const name of ["before", "now"])
+              for (const strict of [false, true]) {
+                const project = path.join(temp, `untyped-${name}-${strict}`);
+                const file = path.join(project, "node_modules", "untyped", "index.js");
+                fs.mkdirSync(path.dirname(file), { recursive: true });
+                fs.mkdirSync(path.join(project, "src"));
+                fs.writeFileSync(path.join(project, "package.json"), '{"private":true}');
+                fs.writeFileSync(path.join(path.dirname(file), "package.json"), '{"name":"untyped","version":"1.0.0","main":"./index.js"}');
+                fs.writeFileSync(file, "exports.one = 1;\n");
+                fs.writeFileSync(path.join(project, "src", "main.ts"), 'import * as untyped from "untyped";\nexport const one = untyped;\n');
+                fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { module: "nodenext", target: "es2022", types: [], strict }, include: ["src"] }));
+                const watching = watch(name, project);
+                await watching.until(1);
+                await sleep(2500);
+                const started = watching.builds.length;
+                fs.rmSync(file);
+                await sleep(3000);
+                const gone = watching.builds.length - started;
+                fs.writeFileSync(file, "exports.one = 1;\n");
+                await sleep(3000);
+                const back = watching.builds.length - started - gone;
+                await watching.stop();
+                console.log(`UNTYPED ${process.platform} ${name} strict=${strict}: ${started} at first, ${gone} after it went, ${back} after it returned`);
+                if (name === "now" && (started !== 1 || gone !== 1 || back !== 1)) { ++wrong; console.log(watching.text()); }
+              }
+            if (wrong !== 0) throw new Error(`${wrong} watches built another number of times`);
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/untyped.cjs"
+      # The program writes beside its project, as an editor or a build does.
+      - name: An unchanged ttsx beside another writer
+        if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
+        run: |
+          cat > "$RUNNER_TEMP/spawns.cjs" <<\SCRIPT
+          const cp = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          for (const name of ["spawn", "spawnSync", "execFile", "execFileSync", "fork"]) {
+            const call = cp[name];
+            cp[name] = function (file, args) {
+              fs.appendFileSync(process.env.SPAWN_FILE, `${name} ${path.basename(String(file))} ${(Array.isArray(args) ? args : []).slice(0, 3).map((arg) => String(arg).slice(0, 60)).join(" ")}\n`);
+              return call.apply(this, arguments);
+            };
+          }
+          SCRIPT
+          cat > "$RUNNER_TEMP/reuse.cjs" <<\SCRIPT
+          const cp = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { environment, round, run, sleep, temp } = require("./watch.cjs");
+          run(async () => {
+            for (const name of ["before", "base", "now"])
+              for (const writes of [false, true]) {
+                const holder = path.join(temp, `reuse-${name}-${writes}`);
+                const project = path.join(holder, "app");
+                fs.mkdirSync(project, { recursive: true });
+                fs.writeFileSync(path.join(project, "package.json"), '{"private":true,"type":"commonjs"}');
+                fs.writeFileSync(path.join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { module: "nodenext", target: "es2022", types: [], strict: true }, include: ["*.ts"] }));
+                fs.writeFileSync(path.join(project, "main.ts"), [
+                  "declare const require: (name: string) => any;",
+                  "declare const process: any;",
+                  'const fs = require("node:fs");',
+                  'const path = require("node:path");',
+                  writes ? 'fs.writeFileSync(path.join(process.cwd(), "run-" + process.pid + ".log"), "");' : "",
+                  writes ? 'fs.mkdtempSync(path.join(process.cwd(), "..", "beside-"));' : "",
+                  'process.stdout.write("ran\\n");',
+                  "export {};",
+                ].join("\n"));
+                await sleep(300);
+                for (let turn = 1; turn <= 4; ++turn) {
+                  const file = path.join(holder, `spawns-${turn}.txt`);
+                  fs.writeFileSync(file, "");
+                  const from = performance.now();
+                  const ended = cp.spawnSync(process.execPath, ["--require", path.join(temp, "spawns.cjs"), path.join(temp, name, "node_modules/ttsc/lib/launcher/ttsx.js"), "main.ts"], { cwd: project, encoding: "utf8", env: environment(name, { SPAWN_FILE: file }) });
+                  const took = round(performance.now() - from);
+                  await sleep(1200);
+                  const spawns = fs.readFileSync(file, "utf8").trim().split("\n").filter(Boolean);
+                  console.log(`REUSE ${process.platform} ${name} writes=${writes} run ${turn}: ${took} ms, exit ${ended.status}, ${ended.stdout.trim()} ${ended.stderr.slice(0, 500)}`);
+                  for (const line of spawns) console.log(`    ${line}`);
+                }
+              }
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/reuse.cjs"
+      - name: One identity on real filesystems
+        if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then powershell -Command "fsutil 8dot3name set (Split-Path -Qualifier '$RUNNER_TEMP') 0"; fi
+          if [ "$RUNNER_OS" = macOS ]; then
+            hdiutil create -quiet -size 20m -fs "Case-sensitive APFS" -volname Strict "$RUNNER_TEMP/strict.dmg"
+            mkdir -p "$RUNNER_TEMP/identity-volume"
+            hdiutil attach -quiet -mountpoint "$RUNNER_TEMP/identity-volume" "$RUNNER_TEMP/strict.dmg"
+          fi
+          cat > "$RUNNER_TEMP/identity.cjs" <<\SCRIPT
+          const cp = require("node:child_process");
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { run, temp, windows } = require("./watch.cjs");
+          const native = { ...fs };
+          const load = (name) => {
+            const exported = require(path.join(temp, name, "node_modules/ttsc/lib/internal/projectInputPathIdentity.js"));
+            return Object.values(exported).find((value) => typeof value === "function" && /Context$/.test(value.name));
+          };
+          run(async () => {
+            const root = path.join(temp, "Identity");
+            const at = (...parts) => path.join(root, ...parts);
+            const folder = (location) => { fs.mkdirSync(location, { recursive: true }); fs.writeFileSync(path.join(location, "Main.ts"), ""); fs.writeFileSync(path.join(location, "über.ts"), ""); };
+            const link = (target, location, type) => { fs.mkdirSync(path.dirname(location), { recursive: true }); fs.symlinkSync(target, location, type); };
+            folder(at("Plain", "Inner"));
+            folder(at("Long Folder Name", "Deep"));
+            fs.mkdirSync(at("Empty"));
+            fs.mkdirSync(at("Linked"));
+            fs.writeFileSync(at("Linked", "One.ts"), "");
+            fs.linkSync(at("Linked", "One.ts"), at("Linked", "oNE2.ts"));
+            let strict = at("Strict");
+            if (windows) {
+              const policy = (location, to) => cp.execFileSync("fsutil.exe", ["file", "setCaseSensitiveInfo", location, to]);
+              fs.mkdirSync(strict);
+              policy(strict, "enable");
+              folder(path.join(strict, "Src"));
+              fs.mkdirSync(path.join(strict, "src"));
+              const loose = path.join(strict, "Loose");
+              fs.mkdirSync(loose);
+              policy(loose, "disable");
+              fs.writeFileSync(path.join(loose, "File.ts"), "");
+            } else {
+              if (process.platform === "darwin") strict = path.join(temp, "identity-volume");
+              folder(path.join(strict, "Src"));
+              fs.mkdirSync(path.join(strict, "src"), { recursive: true });
+              folder(path.join(strict, "Loose"));
+            }
+            link(strict, at("Links", "Junction"), "junction");
+            link(at("Plain"), at("Links", "Symbolic"), "dir");
+            link(at("Plain", "Inner"), path.join(strict, "Out"), "junction");
+            const folders = [
+              root, path.dirname(root), path.parse(root).root,
+              at("Plain"), at("Plain", "Inner"), at("PLAIN", "inner"), at("Empty"), at("Linked"), at("Links"),
+              at("Links", "Junction"), at("LINKS", "junction", "Src"), at("Links", "Symbolic"), at("Links", "Symbolic", "Inner"),
+              strict, path.join(strict, "Src"), path.join(strict, "src"), path.join(strict, "SRC"), path.join(strict, "Loose"), path.join(strict, "Out"),
+              at("Long Folder Name"), at("LONGFO~1"), at("longfo~1", "Deep"), at("Gone"),
+              ...(windows ? [
+                `\\\\?\\${root}`, `\\\\?\\${strict}`,
+                `\\\\localhost\\${root[0]}$${root.slice(2)}`, `\\\\localhost\\${root[0]}$${strict.slice(2)}`,
+                `\\\\?\\UNC\\localhost\\${root[0]}$${root.slice(2)}`,
+              ] : []),
+            ];
+            const names = ["Main.ts", "mAIN.ts", "über.ts", "ÜBER.ts", "New.ts", "new.ts", "Folder/Late.ts"];
+            const versions = { before: load("before"), base: load("base"), now: load("now") };
+            const answer = (create, location, context = create()) => {
+              const ask = (name, ...args) => { try { return typeof context[name] === "function" ? context[name](...args) : undefined; } catch (error) { return `throws ${error.code ?? error.message}`; } };
+              return JSON.stringify([
+                ask("caseSensitive", location) ?? null,
+                ...names.flatMap((name) => { const file = path.join(location, name); return [ask("resolve", file), ask("lexicalKey", file), ask("lexicalIsWithin", root, file)]; }),
+              ]);
+            };
+            const compare = (title) => {
+              let differences = 0;
+              const shared = Object.fromEntries(Object.entries(versions).map(([name, create]) => [name, create()]));
+              for (const location of folders)
+                for (const [mode, contexts] of [["fresh", {}], ["shared", shared]]) {
+                  const now = answer(versions.now, location, contexts.now);
+                  for (const name of ["before", "base"]) {
+                    const other = answer(versions[name], location, contexts[name]);
+                    if (other !== now) { ++differences; console.log(`IDENTITY DIFFERS ${title} ${mode} ${location}\n  ${name} ${other}\n  now    ${now}`); }
+                  }
+                }
+              console.log(`IDENTITY ${process.platform} ${title}: ${folders.length} folders, ${differences} differences`);
+              for (const location of [root, strict, path.join(strict, "Loose"), at("LONGFO~1")]) console.log(`  ${location}: ${versions.now().caseSensitive?.(location)}`);
+              return differences;
+            };
+            let differences = compare("as created");
+            // A folder that stood in a listing gives way to a link.
+            const held = Object.fromEntries(Object.entries(versions).map(([name, create]) => [name, create()]));
+            for (const context of Object.values(held)) context.resolve(path.join(root, "Main.ts"));
+            fs.renameSync(at("Plain"), at("Former"));
+            fs.symlinkSync(strict, at("Plain"), "junction");
+            const replaced = Object.entries(held).map(([, context]) => JSON.stringify(context.resolve(at("Plain", "Loose", "File.ts"))));
+            console.log(`IDENTITY REPLACED ${replaced.join(" ")}`);
+            if (new Set(replaced).size !== 1) ++differences;
+            differences += compare("with a folder replaced by a link");
+            if (differences !== 0) throw new Error(`${differences} answers differ`);
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/identity.cjs"
+      # Whose clock is wrong where a text of the same size follows at once.
+      - name: Two texts within one step of the clock
+        if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
+        run: |
+          cat > "$RUNNER_TEMP/witness.cjs" <<\SCRIPT
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { createRequire } = require("node:module");
+          const { run, temp } = require("./watch.cjs");
+          const { createResolutionInputRecorder } = require(path.join(process.cwd(), "packages/ttsc/driver/resolutioninputs/recorder.cjs"));
+          const clocks = { far: () => 1n << 62n, live: () => BigInt(Date.now()) * 1000000n };
+          run(async () => {
+            const count = 1500;
+            let stale = 0;
+            for (const [clock, now] of Object.entries(clocks)) {
+              let proven = 0, equal = 0;
+              for (let index = 0; index < count; ++index) {
+                const directory = path.join(temp, "witness", clock, String(index));
+                fs.mkdirSync(directory, { recursive: true });
+                const entry = path.join(directory, "entry.cjs"), file = path.join(directory, "local.cjs");
+                fs.writeFileSync(entry, "// importer");
+                fs.writeFileSync(path.join(directory, "package.json"), '{"imports":{"#dep":"./local.cjs"}}');
+                const recorder = createResolutionInputRecorder({ extensions: [".cjs"], now });
+                fs.writeFileSync(file, "module.exports=1;");
+                const token = recorder.beginResolution("#dep", entry);
+                const selected = createRequire(entry).resolve("#dep");
+                const first = fs.statSync(file, { bigint: true });
+                fs.writeFileSync(file, "module.exports=2;");
+                const second = fs.statSync(file, { bigint: true });
+                if (first.mtimeNs === second.mtimeNs && first.ctimeNs === second.ctimeNs) ++equal;
+                recorder.endResolution(token, selected);
+                if (Object.hasOwn(recorder.finish().hashes, selected)) ++proven;
+              }
+              if (clock === "live") stale = proven;
+              console.log(`WITNESS ${process.platform} ${clock}: ${equal} of ${count} rewrites left equal stamps, ${proven} proofs outlived one`);
+            }
+            if (stale !== 0) throw new Error("the clock of the product keeps a stale proof");
+          });
+          SCRIPT
+          node "$RUNNER_TEMP/witness.cjs"
+      - name: The cases of the round
+        if: ${{ !cancelled() && matrix.part == 1 && steps.prepare.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          if ($IsWindows) { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence exec tsc --noCheck
+          pnpm run test:units --include=runtimeinput,runtimebuild,plugincontentidentities,resolution_input,plugin_load,unresolved,waits_at_the_same,the_same_places,an_import_ended_at,path_identity,case_probe,case_policy,snapshot,watch_topology,member_link,directory_readings,package_manifests,watch_openers,compiler_entries
+          $failed = $LASTEXITCODE
+          foreach ($round in 1..15) {
+            pnpm run test:units --include=mapped_resolution_witnesses | Select-Object -Last 3
+            if ($LASTEXITCODE -ne 0) { $failed = 1; "WITNESS CASE FAILED in round $round" }
+          }
+          $env:CGO_ENABLED = '0'
+          go -C packages/ttsc test -trimpath github.com/microsoft/TypeScript/tsc/shim/compiler ./driver ./utility -run 'AnImportWouldAppear|ResolutionInput'
+          if ($LASTEXITCODE -ne 0) { $failed = 1 }
+          exit $failed
