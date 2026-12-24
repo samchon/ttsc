@@ -65,7 +65,8 @@ env:
         } catch {}
       });
     };
-    export const test_zz_innocent_emitter = () => {
+    // The cases of a file run in the order of their names.
+    export const test_zz_listener_innocent_emitter = () => {
       process.emit("zz-plant" as never);
     };
     export const test_zz_global = () => swallow(() => (Date.now = () => 0));
@@ -84,7 +85,7 @@ env:
       const end = Date.now() + 5;
       while (Date.now() < end);
     };
-    export const test_zz_timer = () =>
+    export const test_zz_zz_timer = () =>
       new Promise((done) => setTimeout(done, 2));
   PLANTED_TESTS: |
     package zzplant
@@ -252,7 +253,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, ubuntu-latest, macos-15]
+        runner: ${{ fromJSON(github.ref_name == 'experiment/c-guards' && '["windows-2025","ubuntu-latest","macos-15"]' || '["ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -295,11 +296,12 @@ jobs:
           "PLANTS EXIT $LASTEXITCODE"
           exit 0
   unrepaired-units:
+    if: ${{ github.ref_name == 'experiment/c-guards' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: d1fca2b1bad9c3017b7f05fce97a6ec3a7a053ad
+          ref: f814b691629d3bf01e73973e12ab03a5ebc3bcea
       - uses: pnpm/action-setup@v6
         with:
           version: 10.6.4
@@ -323,8 +325,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [windows-2025, ubuntu-latest, macos-15]
-        guard: [guarded, plain]
+        # experiment/c-guards measures; every other branch only asks Linux.
+        runner: ${{ fromJSON(github.ref_name == 'experiment/c-guards' && '["windows-2025","ubuntu-latest","macos-15"]' || '["ubuntu-latest"]') }}
+        guard: ${{ fromJSON(github.ref_name == 'experiment/c-guards' && '["guarded","plain"]' || '["guarded"]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -374,7 +377,32 @@ jobs:
           }
           git status --short
           exit $failed
+  # Compiles the tests of every system on Linux.
+  vet:
+    if: ${{ github.ref_name != 'experiment/c-guards' }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows, darwin]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run test:go:vet
+        env:
+          GOOS: ${{ matrix.system }}
   programs:
+    if: ${{ github.ref_name == 'experiment/c-guards' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
