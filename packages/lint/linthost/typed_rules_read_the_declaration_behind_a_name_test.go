@@ -81,6 +81,9 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     // The keys of a literal name the properties of the type that takes it, in
     // any part of that type. Without such a type they declare their own.
     {rule: "no-deprecated", source: "interface Options {\n  /** @deprecated Use fresh. */\n  old?: number;\n  fresh?: number;\n}\ndeclare function open(options: Options | undefined): void;\nopen({ old: 1, fresh: 2 });\nconst a: Options & { more: 1 } = { 'old': 1, more: 1 };\nconst b = { old: 1 };\nconst old = 1;\nopen({ old });\nopen({ ['old']: 1 });", lines: []int{7, 8, 11, 12}, texts: []string{"old", "'old'", "old", "['old']"}, message: "`old` is deprecated. Use fresh."},
+    // An assignment pattern reads what it takes apart, at every depth.
+    {rule: "no-deprecated", source: "import { box } from './lib';\nlet a: number, oldField: number, freshField: number;\n({ oldField: a, freshField } = box);\n({ oldField } = box);\n({ 'oldField': a, freshField: a } = box);\n({ freshField: a = box.freshField } = box);", lines: []int{3, 4, 5}, texts: []string{"oldField", "oldField", "'oldField'"}, message: "`oldField` is deprecated."},
+    {rule: "no-deprecated", source: "interface Inner {\n  /** @deprecated */\n  old?: number;\n  fresh?: number;\n}\ndeclare const o: { inner?: Inner; pair: [number, Inner]; list: Inner[] };\nlet a: number | undefined;\n({ inner: { old: a, fresh: a } = {} } = o);\n({ pair: [, { old: a }], list: [{ fresh: a }] } = o);\n[{ old: a }] = o.list;\n[, { fresh: a }] = o.pair;", lines: []int{8, 9, 10}, texts: []string{"old", "old", "old"}, message: "`old` is deprecated."},
     {rule: "no-deprecated", source: "declare function Box(p: {\n  /** @deprecated */\n  old?: number;\n  fresh?: number;\n}): null;\nconst x = <Box old={1} fresh={2} />;\nconst y = <Box fresh={2}></Box>;", lines: []int{6}, texts: []string{"old"}, tsx: true},
     // A name alone picks no overload, so all of them have to be deprecated.
     {rule: "no-deprecated", source: "declare function f(a: string): void;\n/** @deprecated */\ndeclare function f(a: number): void;\nconst g = f;"},
@@ -153,6 +156,8 @@ func TestTypedRulesReadTheDeclarationBehindAName(t *testing.T) {
     {rule: "prefer-promise-reject-errors", source: "Promise.reject({ code: 1 });\nnew Promise((_, reject) => { reject(new Date()); });", lines: []int{1, 2}},
     // Without an argument the reason is `undefined`.
     {rule: "prefer-promise-reject-errors", source: "Promise.reject();\nnew Promise((_, reject) => { reject(); });", lines: []int{1, 2}, texts: []string{"Promise.reject()", "reject()"}},
+    // A spread is judged by what it holds.
+    {rule: "prefer-promise-reject-errors", source: "declare const errors: [Error], names: [string], any: [any];\nPromise.reject(...errors); Promise.reject(...any);\nPromise.reject(...names);\nnew Promise((_, reject) => { reject(...errors); });\nnew Promise((_, reject) => { reject(...names); });", lines: []int{3, 5}, texts: []string{"Promise.reject(...names)", "reject(...names)"}},
     {rule: "prefer-find", source: "declare const arr: string[];\nconst first = arr.filter((s) => s.length > 0)[0];", lines: []int{2}},
     {rule: "prefer-find", source: "declare const arr: string[];\nconst first = arr.find((s) => s.length > 0);"},
     {rule: "prefer-includes", source: "declare const arr: string[];\nconst found = arr.indexOf('a') !== -1;", lines: []int{2}},

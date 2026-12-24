@@ -537,6 +537,8 @@ The rule resolves the symbol at each identifier, property access, call, `new`, `
 
 A key of an object literal or a JSX attribute names a property of the type that takes it. A key in brackets is read when it is a literal, as in `box["old"]`. Unlike upstream, any other key passes, even where its type is one literal.
 
+An assignment pattern reads the value it takes apart. Unlike upstream, `({ old } = box)` is therefore reported as `const { old } = box` is.
+
 A call is judged by the overload it resolves to, and a function that is only named by all of its overloads. The names of import and export specifiers are skipped, and so is the declaration itself. A member of a deprecated class is not deprecated by its class.
 
 Example:

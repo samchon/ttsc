@@ -21,12 +21,17 @@
 // key in brackets that is no literal passes, unlike upstream, because nearly
 // every one of them is an index.
 //
+// The keys of an assignment pattern read the value it takes apart. Upstream looks
+// them up in the pattern itself, where no tag stands, and so reports
+// `const { old } = box` but not `({ old } = box)`. This rule reports both.
+//
 // Identifiers at a declaration-name position (`function foo`, `const foo`,
 // `class Foo`, …) are skipped — they are the marker, not a reference.
 package linthost
 
 import (
   "slices"
+  "strconv"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -123,7 +128,7 @@ func noDeprecatedTagBehind(ctx *Context, node *shimast.Node, symbol *shimast.Sym
 
 // noDeprecatedCheckKeys reports the keys of an object literal or of the
 // attributes of a JSX element that name a deprecated property of the type that
-// takes them. In a destructuring target, a key declares nothing and takes nothing.
+// takes them.
 func noDeprecatedCheckKeys(ctx *Context, node *shimast.Node) {
   var taker *shimchecker.Type
   for _, property := range node.Properties() {
@@ -133,6 +138,7 @@ func noDeprecatedCheckKeys(ctx *Context, node *shimast.Node) {
     }
     if taker == nil {
       if node.Kind == shimast.KindObjectLiteralExpression && isDestructuringAssignmentTarget(node) {
+        noDeprecatedCheckPattern(ctx, node)
         return
       }
       if taker = ctx.Checker.GetContextualType(node, 0); taker == nil {
@@ -144,6 +150,61 @@ func noDeprecatedCheckKeys(ctx *Context, node *shimast.Node) {
     }
     noDeprecatedReport(ctx, property.Name(), key, noDeprecatedTagOfKey(ctx, taker, key))
   }
+}
+
+// noDeprecatedCheckPattern reports the keys of an assignment pattern that read a
+// deprecated property, as the names in `const { old: a } = object` do.
+func noDeprecatedCheckPattern(ctx *Context, pattern *shimast.Node) {
+  source := typeTakenApart(ctx, pattern)
+  if source == nil {
+    return
+  }
+  for _, property := range pattern.Properties() {
+    key, known := staticPropertyName(property.Name())
+    if !known {
+      continue
+    }
+    if symbol := ctx.Checker.GetPropertyOfType(source, key); symbol != nil {
+      noDeprecatedReport(ctx, property.Name(), key, deprecatedTagOfSymbol(ctx, symbol))
+    }
+  }
+}
+
+// typeTakenApart returns the type of the value that an assignment pattern takes
+// apart, or nil when no assignment names that value, as in the head of a
+// `for...of`. A nested pattern takes the property or the element at its place,
+// whatever default stands beside it.
+func typeTakenApart(ctx *Context, pattern *shimast.Node) *shimchecker.Type {
+  child, parent := outsideWrappers(pattern)
+  if parent.Kind == shimast.KindBinaryExpression {
+    if !isDestructuringAssignmentTarget(parent) {
+      return ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(parent.AsBinaryExpression().Right))
+    }
+    child, parent = outsideWrappers(parent)
+  }
+  var taken *shimchecker.Type
+  switch parent.Kind {
+  case shimast.KindPropertyAssignment:
+    if key, known := staticPropertyName(parent.Name()); known {
+      if holder := typeTakenApart(ctx, parent.Parent); holder != nil {
+        taken = shimchecker.Checker_getTypeOfPropertyOfType(ctx.Checker, holder, key)
+      }
+    }
+  case shimast.KindArrayLiteralExpression:
+    holder := typeTakenApart(ctx, parent)
+    if holder == nil {
+      return nil
+    }
+    // Only a tuple has a property for the place.
+    place := strconv.Itoa(slices.Index(parent.Elements(), child))
+    if taken = shimchecker.Checker_getTypeOfPropertyOfType(ctx.Checker, holder, place); taken == nil {
+      taken = shimchecker.Checker_getSynchronousIterationYieldType(ctx.Checker, holder)
+    }
+  }
+  if taken == nil {
+    return nil
+  }
+  return ctx.Checker.GetNonNullableType(taken)
 }
 
 // noDeprecatedTagOfKey returns the tag of the property that key names in taker,

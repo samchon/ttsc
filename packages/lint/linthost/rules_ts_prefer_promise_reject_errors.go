@@ -38,7 +38,8 @@ func (preferPromiseRejectErrors) Check(ctx *Context, node *shimast.Node) {
   if !preferPromiseRejectErrorsIsRejectCall(ctx, call, node) {
     return
   }
-  // Without an argument the reason is `undefined`.
+  // Without an argument the reason is `undefined`. The type of a spread is that of
+  // its elements, so `reject(...errors)` passes, as upstream.
   if arguments := node.Arguments(); len(arguments) == 0 || isNonErrorReason(ctx, arguments[0]) {
     ctx.Report(node, "Reject promises with an Error object instead of a non-Error value.")
   }

@@ -305,7 +305,8 @@ export interface ITtscLintTypeScriptRules {
    * destructured name, follows its imports, and reports the reference with the
    * reason the tag gives. A key of an object literal or a JSX attribute names a
    * property of the type that takes it, and a key in brackets is read when it is
-   * a literal.
+   * a literal. An assignment pattern, as in `({ old } = box)`, reads the value it
+   * takes apart.
    *
    * A call is judged by the overload it resolves to, and a function that is only
    * named by all of its overloads. The names of import and export specifiers and
