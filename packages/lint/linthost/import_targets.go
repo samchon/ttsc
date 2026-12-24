@@ -8,6 +8,7 @@ import (
   "path/filepath"
   "strings"
   "sync"
+  "time"
 )
 
 // importTargets resolves relative imports to files on disk for the boundary
@@ -28,7 +29,14 @@ type importTargets struct {
   version uint64
   // retained is the number of targets the last sweep left.
   retained int
-  work     importTargetWork
+  // inputs records the directories and links this cycle's answers rest on. It is
+  // nil where nobody asked for them, and between two cycles of a resident host.
+  inputs *projectInputReader
+  // paths and pathsGeneration name the state of the host's physical paths the
+  // kept proofs belong to, since each holds the physical path of its directory.
+  paths           *physicalPaths
+  pathsGeneration uint64
+  work            importTargetWork
 }
 
 // importTargetWork counts the filesystem work of an importTargets.
@@ -47,7 +55,10 @@ type importTarget struct {
 
 // probedDirectory is a directory some target read.
 type probedDirectory struct {
-  digest  uint64
+  digest uint64
+  // proof is the listing's proof for as long as digest stays, or nil when the
+  // directory must be read through inputs again.
+  proof   *nativeInputPredicate
   targets map[string]struct{}
 }
 
@@ -64,7 +75,13 @@ const (
 type directoryListing struct {
   digest uint64
   // failed marks a directory that exists and could not be listed.
-  failed  bool
+  failed bool
+  // missing marks a directory that does not exist.
+  missing bool
+  // linked marks an entry whose target digest does not hold.
+  linked bool
+  // proof is what inputs recorded, if digest covers all of it.
+  proof   *nativeInputPredicate
   entries map[string]entryKind
   // folded holds the names without case, which a filesystem may ignore.
   folded map[string]struct{}
@@ -80,14 +97,42 @@ func newImportTargets() *importTargets {
 
 var importTargetSeed = maphash.MakeSeed()
 
-func readDirectoryListing(directory string) *directoryListing {
-  return newDirectoryListing(os.ReadDir(directory))
+// read lists directory and records it in inputs. The record is one predicate for
+// all names of the directory, since most probed names are absent and a record for
+// each would cost every later check a question per name.
+func (t *importTargets) read(directory string) *directoryListing {
+  if t.inputs == nil {
+    return newDirectoryListing(os.ReadDir(directory))
+  }
+  entries, proof, err := t.inputs.readDirectory(directory)
+  listing := newDirectoryListing(entries, err)
+  if listing.missing {
+    // A missing directory has no listing to prove, but its absence is a fact.
+    if _, err := t.inputs.Stat(directory); err == nil {
+      t.inputs.Unavailable()
+    }
+    return listing
+  }
+  t.inputs.recordDirectory(directory, proof)
+  if !listing.linked {
+    listing.proof = proof
+  }
+  return listing
+}
+
+// stat asks what path leads to, and records the answer in inputs.
+func (t *importTargets) stat(path string) (os.FileInfo, error) {
+  if t.inputs == nil {
+    return os.Stat(path)
+  }
+  return t.inputs.Stat(path)
 }
 
 func newDirectoryListing(entries []fs.DirEntry, err error) *directoryListing {
   listing := &directoryListing{entries: map[string]entryKind{}, folded: map[string]struct{}{}}
   if err != nil {
-    listing.failed = !os.IsNotExist(err)
+    listing.missing = os.IsNotExist(err)
+    listing.failed = !listing.missing
     return listing
   }
   var hash maphash.Hash
@@ -97,7 +142,7 @@ func newDirectoryListing(entries []fs.DirEntry, err error) *directoryListing {
     kind := entryFile
     switch mode := entry.Type(); {
     case mode&(fs.ModeSymlink|fs.ModeIrregular) != 0:
-      kind = entryFollowed
+      kind, listing.linked = entryFollowed, true
     case mode.IsDir():
       kind = entryDirectory
     }
@@ -147,7 +192,7 @@ func (t *importTargets) listing(directory string) *directoryListing {
   if listing != nil {
     return listing
   }
-  read := readDirectoryListing(directory)
+  read := t.read(directory)
   t.mu.Lock()
   defer t.mu.Unlock()
   if listing = t.listings[directory]; listing == nil {
@@ -177,7 +222,8 @@ func (t *importTargets) resolve(target string) *importTarget {
   for _, directory := range read {
     probed := t.directories[directory]
     if probed == nil {
-      probed = &probedDirectory{digest: t.listings[directory].digest, targets: map[string]struct{}{}}
+      listing := t.listings[directory]
+      probed = &probedDirectory{digest: listing.digest, proof: listing.proof, targets: map[string]struct{}{}}
       t.directories[directory] = probed
     }
     probed.targets[target] = struct{}{}
@@ -200,7 +246,7 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
     t.mu.Lock()
     t.work.stats++
     t.mu.Unlock()
-    info, err := os.Stat(path)
+    info, err := t.stat(path)
     switch {
     case err != nil:
       return entryMissing
@@ -248,8 +294,27 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   return answer, read
 }
 
+// followPaths drops the kept proofs once a directory may have another physical
+// path. A link that leads to equal names elsewhere leaves every listing as it is.
+func (t *importTargets) followPaths(paths *physicalPaths) {
+  if paths != nil && t.paths == paths && t.pathsGeneration == paths.generation {
+    return
+  }
+  t.paths, t.pathsGeneration = paths, 0
+  if paths != nil {
+    t.pathsGeneration = paths.generation
+  }
+  for _, probed := range t.directories {
+    probed.proof = nil
+  }
+}
+
 // refresh starts a cycle: it lists the directories earlier answers read and
 // resolves again what their changes can have moved. No walk may run meanwhile.
+//
+// The kept answers rest on these directories in this cycle too, so inputs gets a
+// record of each. An unchanged directory without links brings its earlier proof,
+// which spares it the questions a new proof asks beside the listing.
 func (t *importTargets) refresh(workers int) {
   clear(t.listings)
   directories := make([]string, 0, len(t.directories))
@@ -258,12 +323,23 @@ func (t *importTargets) refresh(workers int) {
   }
   listings := make([]*directoryListing, len(directories))
   runWorkers(workers, len(directories), func(i int) {
-    listings[i] = readDirectoryListing(directories[i])
+    directory := directories[i]
+    if probed := t.directories[directory]; t.inputs != nil && probed.proof != nil {
+      listing := newDirectoryListing(os.ReadDir(directory))
+      if listing.digest == probed.digest && !listing.failed && !listing.missing {
+        t.inputs.recordDirectory(directory, probed.proof)
+        listing.proof = probed.proof
+        listings[i] = listing
+        return
+      }
+    }
+    listings[i] = t.read(directory)
   })
   t.work.listings += len(directories)
   moved := map[string]struct{}{}
   for i, directory := range directories {
     probed := t.directories[directory]
+    probed.proof = listings[i].proof
     if probed.digest == listings[i].digest && !listings[i].failed {
       continue
     }
@@ -345,6 +421,47 @@ func (c *Context) readsUnwatchedState() {
   if c != nil && c.external != nil {
     c.external.unwatched = true
   }
+}
+
+// ruleInputs answers a built-in rule that reads a file or the clock. While the
+// inputs of the check are recorded, each answer becomes part of its proof, and a
+// path that does not exist counts as one. The zero value records nothing.
+type ruleInputs struct{ reader *projectInputReader }
+
+// unwatchedInputs returns the reader of a rule whose answer depends on a file no
+// index confirms between cycles, or on the clock. The rule then runs in every
+// cycle. It must ask before it takes an answer another file left in the cycle's
+// memo, since that answer rests on the same reads (samchon/ttsc#2981).
+func (c *Context) unwatchedInputs() ruleInputs {
+  c.readsUnwatchedState()
+  if c == nil || c.cycleMemo == nil {
+    return ruleInputs{}
+  }
+  return ruleInputs{reader: c.cycleMemo.inputs}
+}
+
+// ReadFile is os.ReadFile.
+func (i ruleInputs) ReadFile(name string) ([]byte, error) {
+  if i.reader == nil {
+    return os.ReadFile(name)
+  }
+  return i.reader.ReadFile(name)
+}
+
+// Stat is os.Stat.
+func (i ruleInputs) Stat(name string) (os.FileInfo, error) {
+  if i.reader == nil {
+    return os.Stat(name)
+  }
+  return i.reader.Stat(name)
+}
+
+// Now is time.Now. Asking it withdraws the proof of the check.
+func (i ruleInputs) Now() time.Time {
+  if i.reader != nil {
+    i.reader.readsClock()
+  }
+  return time.Now()
 }
 
 // importTarget resolves an import path through the cycle's index.

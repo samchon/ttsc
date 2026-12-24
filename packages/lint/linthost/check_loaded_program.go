@@ -174,9 +174,14 @@ func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine
   }
   prog.discovery = s.discovery
   prog.ownership = &s.ownership
-  if s.importTargets == nil {
+  first := s.importTargets == nil
+  if first {
     s.importTargets = newImportTargets()
-  } else {
+  }
+  if s.importTargets.inputs = prog.inputReader; prog.inputReader != nil {
+    s.importTargets.followPaths(prog.physicalPaths)
+  }
+  if !first {
     s.importTargets.refresh(physicalPathWorkers())
   }
   prog.importTargets = s.importTargets
@@ -249,6 +254,7 @@ func (s *LoadedProgramCheckState) finishLintCycle(prog *program) {
   prog.projectResults = nil
   if s.importTargets != nil {
     clear(s.importTargets.listings)
+    s.importTargets.inputs = nil
     if s.importTargets.crowded() {
       live := map[*importTarget]struct{}{}
       s.fileCache.collectTargets(live)

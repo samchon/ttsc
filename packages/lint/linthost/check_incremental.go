@@ -132,6 +132,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   prog.fileCache.prepare(engine, opts.cwd)
   if prog.importTargets == nil {
     prog.importTargets = newImportTargets()
+    prog.importTargets.inputs = prog.inputReader
   }
 
   // Record every non-bundled source's version and resolved references once. The

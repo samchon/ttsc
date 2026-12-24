@@ -28,6 +28,10 @@ type projectInputReader struct {
   nativeInputs    map[string]nativeInputPredicate
   directoryInputs map[string]nativeInputPredicate
   incomplete      bool
+  // clock marks an answer that depends on the time. No later process can repeat
+  // it, so nothing may be reused on the strength of this reader. A check that
+  // runs the rule again may still use what else it stored.
+  clock bool
   // physicalPath is configevaluations.PhysicalPath. A test passes its own to
   // move a path between two steps of one call.
   physicalPath func(name string) *string
@@ -44,6 +48,13 @@ func (r *projectInputReader) Unavailable() {
   r.mu.Lock()
   defer r.mu.Unlock()
   r.incomplete = true
+}
+
+// readsClock records that an answer of this check depends on the time.
+func (r *projectInputReader) readsClock() {
+  r.mu.Lock()
+  defer r.mu.Unlock()
+  r.clock = true
 }
 
 // record preserves the OS call's absolute address and compares both digest and
@@ -78,6 +89,7 @@ func (r *projectInputReader) mergeFrom(other *projectInputReader) {
   r.mu.Lock()
   defer r.mu.Unlock()
   r.incomplete = r.incomplete || other.incomplete
+  r.clock = r.clock || other.clock
   for name, digest := range other.inputs {
     if prior, seen := r.inputs[name]; seen &&
       (!equalObservedString(prior, digest) || !equalObservedString(r.realpaths[name], other.realpaths[name])) {
@@ -231,20 +243,43 @@ func (r *projectInputReader) Lstat(name string) (os.FileInfo, error) {
 // stringPointer preserves a present string predicate independently of absence.
 func stringPointer(value string) *string { return &value }
 
-// ReadDir returns the native caller's listing unchanged, but does not label it
-// as compiler GetAccessibleEntries: native links and special entries have
-// different selection semantics. Its native directory predicate retains names,
-// kinds and link bytes in the same versioned encoding as executable config
-// membership. Metadata and physical spelling bracket the actual listing and
-// supplemental entry/link reads; any unexplained error withdraws this cycle.
-// No child content is read and no I/O occurs while the record lock is held.
+// ReadDir returns the native caller's listing unchanged and records its proof.
+// A listing without one, as of a missing directory, withdraws this cycle.
 func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
+  entries, proof, err := r.readDirectory(name)
+  r.recordDirectory(name, proof)
+  return entries, err
+}
+
+// recordDirectory records the proof of a directory's listing, or withdraws the
+// cycle without one. Two different proofs of one directory withdraw it too.
+func (r *projectInputReader) recordDirectory(name string, proof *nativeInputPredicate) {
+  if proof == nil {
+    r.Unavailable()
+    return
+  }
+  key := filepath.Clean(absoluteInputName(name))
+  r.mu.Lock()
+  defer r.mu.Unlock()
+  if prior, exists := r.directoryInputs[key]; exists && (prior.Digest != proof.Digest || !equalObservedString(prior.Realpath, proof.Realpath)) {
+    r.incomplete = true
+  }
+  r.directoryInputs[key] = *proof
+}
+
+// readDirectory lists a directory with the proof of the listing, which is nil
+// when any part of it could not be settled. It is not the compiler's
+// GetAccessibleEntries: native links and special entries have different
+// selection semantics. The native directory predicate retains names, kinds and
+// link bytes in the same versioned encoding as executable config membership.
+// Metadata and physical spelling bracket the actual listing and supplemental
+// entry/link reads. No child content is read.
+func (r *projectInputReader) readDirectory(name string) ([]os.DirEntry, *nativeInputPredicate, error) {
   before, beforeErr := os.Stat(name)
   physicalBefore := r.physicalPath(name)
   entries, err := os.ReadDir(name)
   if err != nil {
-    r.Unavailable()
-    return entries, err
+    return entries, nil, err
   }
   records := make([][]byte, 0, len(entries))
   complete := beforeErr == nil && physicalBefore != nil
@@ -263,20 +298,11 @@ func (r *projectInputReader) ReadDir(name string) ([]os.DirEntry, error) {
     complete = os.SameFile(before, after) && before.Mode() == after.Mode() && before.Size() == after.Size() && before.ModTime().Equal(after.ModTime())
   }
   if !complete {
-    r.Unavailable()
-    return entries, err
+    return entries, nil, nil
   }
   sort.Slice(records, func(i, j int) bool { return bytes.Compare(records[i], records[j]) < 0 })
   sum := sha256.Sum256(bytes.Join(records, []byte{0}))
-  predicate := nativeInputPredicate{Version: 1, Kind: "directory", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"}
-  key := filepath.Clean(absoluteInputName(name))
-  r.mu.Lock()
-  if prior, exists := r.directoryInputs[key]; exists && (prior.Digest != predicate.Digest || !equalObservedString(prior.Realpath, predicate.Realpath)) {
-    r.incomplete = true
-  }
-  r.directoryInputs[key] = predicate
-  r.mu.Unlock()
-  return entries, err
+  return entries, &nativeInputPredicate{Version: 1, Kind: "directory", Digest: hex.EncodeToString(sum[:]), IdentityStable: true, Realpath: physical, Scope: "cache"}, nil
 }
 
 // Readlink records the selected entry's kind or link bytes alongside its native

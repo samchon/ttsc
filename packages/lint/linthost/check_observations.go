@@ -79,6 +79,7 @@ func (p *program) appendRuleConfigInputs(rules RuleResolver, proofs *configProof
 }
 
 // rawRuleInputs projects only raw file bytes read by rules, not compiler text.
+// complete is false when a read has no proof or an answer depends on the time.
 func (p *program) rawRuleInputs() (hashes, realpaths map[string]*string, complete bool) {
   if p == nil || p.inputReader == nil {
     return nil, nil, false
@@ -86,7 +87,7 @@ func (p *program) rawRuleInputs() (hashes, realpaths map[string]*string, complet
   reader := p.inputReader
   reader.mu.Lock()
   defer reader.mu.Unlock()
-  return maps.Clone(reader.inputs), maps.Clone(reader.realpaths), !reader.incomplete
+  return maps.Clone(reader.inputs), maps.Clone(reader.realpaths), !reader.incomplete && !reader.clock
 }
 
 // checkGraph projects this Program's resident sources and observed predicates.

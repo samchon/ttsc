@@ -801,7 +801,7 @@ func (p *program) packageLint(
     (checkers.borrow == nil && engine.needsTypeChecker && engine.readsProjectState())
   cycle := p.cycleMemo
   if cycle == nil {
-    cycle = &cycleMemo{targets: p.importTargets}
+    cycle = &cycleMemo{targets: p.importTargets, inputs: p.inputReader}
   }
   var compiler ruleCompilerOptions
   if p.tsProgram != nil {

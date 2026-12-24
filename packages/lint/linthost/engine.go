@@ -272,12 +272,16 @@ type cycleMemo struct {
   // targets is the resident host's index, or one made for this cycle.
   targets     *importTargets
   targetsOnce sync.Once
+  // inputs records what the rules read outside the Program, and is nil while
+  // nobody asked for the inputs of the check.
+  inputs *projectInputReader
 }
 
 func (m *cycleMemo) importTargets() *importTargets {
   m.targetsOnce.Do(func() {
     if m.targets == nil {
       m.targets = newImportTargets()
+      m.targets.inputs = m.inputs
     }
   })
   return m.targets
@@ -976,8 +980,9 @@ func isBuiltInFileRule(name string, rule Rule) bool {
 
 // externalStateRule marks built-in rules that read state outside the source (such
 // as disk manifests, sibling file existence, or the clock). Such a rule reports
-// each read through its Context, with importTarget or readsUnwatchedState, so the
-// findings of a file stand until something it read can have moved.
+// each read through its Context, with importTarget or unwatchedInputs, so the
+// findings of a file stand until something it read can have moved, and a stored
+// result of the check names what it rests on.
 type externalStateRule interface {
   ReadsExternalState() bool
 }
