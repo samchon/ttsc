@@ -273,10 +273,14 @@ func (r *projectInputReader) recordDirectory(name string, proof *nativeInputPred
 // selection semantics. The native directory predicate retains names, kinds and
 // link bytes in the same versioned encoding as executable config membership.
 // Metadata and physical spelling bracket the actual listing and supplemental
-// entry/link reads. No child content is read.
+// entry/link reads. No child content is read. A missing directory has no path to
+// name, as in settledEntry.
 func (r *projectInputReader) readDirectory(name string) ([]os.DirEntry, *nativeInputPredicate, error) {
   before, beforeErr := os.Stat(name)
-  physicalBefore := r.physicalPath(name)
+  var physicalBefore *string
+  if beforeErr == nil {
+    physicalBefore = r.physicalPath(name)
+  }
   entries, err := os.ReadDir(name)
   if err != nil {
     return entries, nil, err

@@ -127,13 +127,16 @@ func TestCheckObservationsHoldWhatABoundaryRuleRead(t *testing.T) {
 // linked check names the folders behind answers an earlier cycle resolved
 // (#2981). The rule itself does not run again there.
 //
-//  1. Check one Program again after no change, once with a full report of the
-//     changes and once without a report.
+//  1. Check one Program again after no change: with a full report of the changes,
+//     without a report, and with a source of a folder the check does not know. The
+//     last two start the path index anew.
 //  2. Create and remove a file, and point the folder link at equal names.
+//  3. Count the folders each cycle takes a new proof of, since each costs an edit
+//     several questions to the disk.
 //
-// @evidence contracts/testing.md#behavioral-verification The linked check returns the observations its host stores beside the result.
-// @evidence contracts/testing.md#independent-expectations Equal entries at one physical path have equal proofs. The link's two targets hold the same name, so only the physical path tells them apart.
-// @evidence contracts/testing.md#distinguishing-cases A kept proof, one taken again, a changed folder, a restored one, a missing one and a moved link.
+// @evidence contracts/testing.md#behavioral-verification The linked check returns the observations its host stores beside the result, and its index counts the proofs it took.
+// @evidence contracts/testing.md#independent-expectations Equal entries at one physical path have equal proofs. The link's two targets hold the same name, so only the physical path tells them apart. Of the three folders the missing one has no proof to keep, so a cycle takes one new proof and one more for a folder that moved.
+// @evidence contracts/testing.md#distinguishing-cases A kept proof under a kept and under a new path index, a changed folder, a restored one, a missing one and a moved link.
 // @evidence contracts/testing.md#execution-ownership In-process cycles over one Program of a temporary project.
 func TestResidentObservationsHoldWhatKeptAnswersRead(t *testing.T) {
   root := seedBoundaryProject(t, boundaryRulesOfApp)
@@ -154,24 +157,27 @@ func TestResidentObservationsHoldWhatKeptAnswersRead(t *testing.T) {
     reported bool
     // shared and linked tell whether the folder has another proof than at first.
     shared, linked bool
+    proofs         int
   }{
-    {name: "the first cycle"},
-    {name: "no change", reported: true},
-    {name: "no report"},
-    {name: "a created file", change: func() error { return os.WriteFile(created, nil, 0o644) }, changed: []string{created}, reported: true, shared: true},
-    {name: "no further change", reported: true, shared: true},
-    {name: "the file removed", change: func() error { return os.Remove(created) }, changed: []string{created}, reported: true},
+    {name: "the first cycle", proofs: 3},
+    {name: "no change", reported: true, proofs: 1},
+    {name: "no report", proofs: 1},
+    {name: "a source of an unknown folder", changed: []string{filepath.Join(root, "elsewhere", "new.ts")}, reported: true, proofs: 1},
+    {name: "a created file", change: func() error { return os.WriteFile(created, nil, 0o644) }, changed: []string{created}, reported: true, shared: true, proofs: 2},
+    {name: "no further change", reported: true, shared: true, proofs: 1},
+    {name: "the file removed", change: func() error { return os.Remove(created) }, changed: []string{created}, reported: true, proofs: 2},
     {name: "a moved link", change: func() error {
       if err := os.Remove(linked); err != nil {
         return err
       }
       linkWorkspaceDirectory(t, linked, filepath.Join(root, "src", "two"))
       return nil
-    }, changed: []string{linked}, reported: true, linked: true},
-    {name: "no change after it", reported: true, linked: true},
+    }, changed: []string{linked}, reported: true, linked: true, proofs: 2},
+    {name: "no change after it", reported: true, linked: true, proofs: 1},
   }
   var first map[string]transformInputObservation
   var runs int64
+  proofs := 0
   for _, step := range steps {
     if step.change != nil {
       if err := step.change(); err != nil {
@@ -191,6 +197,10 @@ func TestResidentObservationsHoldWhatKeptAnswersRead(t *testing.T) {
     if first == nil {
       first, runs = observed.InputObservations, state.fileCache.observedRuns.Load()
     }
+    if taken := state.importTargets.work.proofs - proofs; taken != step.proofs {
+      t.Errorf("%s: the cycle took %d new proofs, want %d", step.name, taken, step.proofs)
+    }
+    proofs = state.importTargets.work.proofs
     if gone := observed.InputObservations[filepath.Join(root, "src", "gone")]; gone.Stat == nil || *gone.Stat != "missing" {
       t.Errorf("%s: the missing folder has the record %+v", step.name, gone)
     }

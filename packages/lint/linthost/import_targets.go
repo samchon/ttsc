@@ -39,8 +39,9 @@ type importTargets struct {
   work            importTargetWork
 }
 
-// importTargetWork counts the filesystem work of an importTargets.
-type importTargetWork struct{ listings, stats, resolutions int }
+// importTargetWork counts the filesystem work of an importTargets. A proof costs
+// several questions beside its listing.
+type importTargetWork struct{ listings, proofs, stats, resolutions int }
 
 // importTarget is the file an import path named when it was resolved.
 type importTarget struct {
@@ -104,6 +105,9 @@ func (t *importTargets) read(directory string) *directoryListing {
   if t.inputs == nil {
     return newDirectoryListing(os.ReadDir(directory))
   }
+  t.mu.Lock()
+  t.work.proofs++
+  t.mu.Unlock()
   entries, proof, err := t.inputs.readDirectory(directory)
   listing := newDirectoryListing(entries, err)
   if listing.missing {
@@ -294,18 +298,30 @@ func (t *importTargets) probe(target string) (*importTarget, []string) {
   return answer, read
 }
 
-// followPaths drops the kept proofs once a directory may have another physical
-// path. A link that leads to equal names elsewhere leaves every listing as it is.
-func (t *importTargets) followPaths(paths *physicalPaths) {
-  if paths != nil && t.paths == paths && t.pathsGeneration == paths.generation {
+// followPaths drops the kept proofs whose directory has another physical path
+// now. A link that leads to equal names elsewhere leaves every listing as it is.
+//
+// The host's path index answers for the directories. It asks the disk for each at
+// most once in a cycle, and nearly all hold sources, which the cycle asks it for
+// anyway. The caller lists the directories afterwards, so a link that moves in
+// between leaves the old path in a proof, which a later comparison refuses.
+func (t *importTargets) followPaths(paths *physicalPaths, workers int) {
+  if t.paths == paths && t.pathsGeneration == paths.generation {
     return
   }
-  t.paths, t.pathsGeneration = paths, 0
-  if paths != nil {
-    t.pathsGeneration = paths.generation
+  t.paths, t.pathsGeneration = paths, paths.generation
+  var proven []string
+  for directory, probed := range t.directories {
+    if probed.proof != nil {
+      proven = append(proven, directory)
+    }
   }
-  for _, probed := range t.directories {
-    probed.proof = nil
+  paths.confirm(proven, workers)
+  for _, directory := range proven {
+    probed := t.directories[directory]
+    if !equalObservedString(probed.proof.Realpath, &paths.directories[directory].physical) {
+      probed.proof = nil
+    }
   }
 }
 

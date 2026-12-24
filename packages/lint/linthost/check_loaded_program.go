@@ -179,7 +179,7 @@ func (s *LoadedProgramCheckState) prepareLintCycle(prog *program, engine *Engine
     s.importTargets = newImportTargets()
   }
   if s.importTargets.inputs = prog.inputReader; prog.inputReader != nil {
-    s.importTargets.followPaths(prog.physicalPaths)
+    s.importTargets.followPaths(prog.physicalPaths, physicalPathWorkers())
   }
   if !first {
     s.importTargets.refresh(physicalPathWorkers())
