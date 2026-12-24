@@ -1190,9 +1190,12 @@ async function runResidentLoaderPool(): Promise<void> {
       workspace.root,
       "descriptors/node_modules/batch-observation-selection",
     );
+    // In a searched folder whose own parent holds still. The workspace lies in
+    // the temporary directory `ttsx` writes to, and entries that appear in a
+    // folder and in its parent alike look like a rename, which proves nothing.
     const selectionSibling = path.join(
       workspace.root,
-      "descriptor-search-sibling",
+      "descriptors/descriptor-search-sibling",
     );
     const scopedSelectionOuter = path.join(
       workspace.root,

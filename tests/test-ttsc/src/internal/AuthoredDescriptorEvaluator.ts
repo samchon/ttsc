@@ -90,7 +90,9 @@ export class AuthoredDescriptorEvaluator {
     command: answerCommands.ICommand,
   ): AuthoredDescriptorEvaluator.IEvaluation {
     const request = command.env.TTSC_PLUGIN_ENTRY!;
-    const recorder = createResolutionInputRecorder();
+    // A real evaluation starts a process, which is longer than a stamp needs to
+    // grow old enough for a proof. This one is as long after the last write.
+    const recorder = createResolutionInputRecorder({ now: () => 1n << 62n });
     recorder.recordFile(request);
     for (const input of this.inputs()) recorder.recordFile(input);
     const finished = recorder.finish();

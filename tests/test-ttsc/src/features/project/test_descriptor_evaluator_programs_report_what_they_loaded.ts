@@ -53,8 +53,9 @@ interface IHost {
  * 1. Select the descriptor from each export form and call a factory with its
  *    context. Refuse the removed transform functions before JSON drops them,
  *    and report every thrown value with its reason.
- * 2. Record each resolution of the descriptor alone, also under Bun, and take the
- *    snapshot only after the value was read.
+ * 2. Record each resolution of the descriptor alone, with the error of a failed
+ *    one and also under Bun. Read every input again after the value was read,
+ *    take the snapshot after that, and stay incomplete when the recorder is.
  * 3. Ask for `ttsx` only when TypeScript is what Node could not load.
  * 4. Report the startup modules of trusted preloads only when all were recorded.
  *
@@ -120,8 +121,10 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
             log.push(`begin ${specifier} ${name(parent)}`);
             return specifier;
           },
-          end: (token: string, selected?: string) =>
-            log.push(`end ${token} ${name(selected)}`),
+          end: (token: string, selected?: string, error?: { code: string }) =>
+            log.push(
+              `end ${token} ${error === undefined ? name(selected) : error.code}`,
+            ),
           finish: () => {
             log.push("finish");
             const read = recorded.filter(
@@ -309,14 +312,14 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
       }),
     });
     assert.deepEqual(lazy.payload.descriptor, { name: "lazy" });
-    assert.deepEqual(
-      lazy.log,
-      kind === "commonjs"
-        ? ["load", "finish", "report", "snapshot"]
-        : ["load", "report", "snapshot"],
-    );
+    assert.deepEqual(lazy.log, ["load", "finish", "report", "snapshot"]);
     assert.deepEqual(lazy.payload.observation, {
       complete: true,
+      lines: ["row\n"],
+    });
+    const partial = await evaluate(kind, { complete: false, load: () => clean });
+    assert.deepEqual(partial.payload.observation, {
+      complete: false,
       lines: ["row\n"],
     });
   }
@@ -352,15 +355,18 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
     observation: { complete: true, lines: ["row\n"] },
     startupPreloadFiles: [],
   });
-  const partial = await evaluate("commonjs", {
+  const hookless = await evaluate("commonjs", {
     complete: false,
     hooks: false,
     load: () => clean,
   });
-  assert.deepEqual(partial.payload.observation, {
+  assert.deepEqual(hookless.payload.observation, {
     complete: false,
     lines: ["row\n"],
   });
+
+  /** A failure as a resolver throws it. */
+  const refused = (code: string) => Object.assign(new Error(code), { code });
 
   // Bun has no such hooks: its static imports are scanned, its lazy ones asked.
   let ask: ((args: { importer?: string; path: string }) => void) | undefined;
@@ -372,7 +378,7 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
         }),
       resolveSync: (specifier: string, directory: string): string => {
         assert.equal(directory, root);
-        if (specifier === "gone") throw new Error("not installed");
+        if (specifier === "gone") throw refused("ERR_MODULE_NOT_FOUND");
         return specifier === "./dep" ? file("dep.ts") : request;
       },
       Transpiler: class {
@@ -399,19 +405,18 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
     "begin ./descriptor.mjs dep.ts",
     "end ./descriptor.mjs descriptor.mjs",
     "begin gone descriptor.mjs",
-    "end gone -",
+    "end gone ERR_MODULE_NOT_FOUND",
     "load",
     "begin ./dep descriptor.mjs",
     "end ./dep dep.ts",
     "begin gone -",
-    "end gone -",
+    "end gone ERR_MODULE_NOT_FOUND",
     "finish",
     "report",
     "snapshot",
   ]);
 
   // 3. What sends a descriptor to ttsx.
-  const refused = (code: string) => Object.assign(new Error(code), { code });
   const missing = (specifier: string, parent?: string) => (hooks?: IHooks) =>
     hooks!.resolve(
       specifier,
@@ -441,9 +446,12 @@ export async function test_descriptor_evaluator_programs_report_what_they_loaded
     ["a syntax error", unloadable("ERR_INVALID_SYNTAX"), false],
   ] as const)
     await ledger.rowAsync(label, async () => {
-      const { exits, payload } = await evaluate("commonjs", { load });
+      const { exits, log, payload } = await evaluate("commonjs", { load });
       assert.equal(payload.__ttscRetryWithTtsx, retry);
       assert.deepEqual(exits, [1]);
+      // The recorder is told why a resolution failed.
+      for (const line of log.filter((line) => line.startsWith("end ")))
+        assert.match(line, / ERR_MODULE_NOT_FOUND$/);
     });
 
   // 4. Startup modules.

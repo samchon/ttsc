@@ -1,4 +1,5 @@
 import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvironment";
+import { TrustedPreloadGraph } from "./TrustedPreloadGraph";
 
 /**
  * The `NODE_OPTIONS` a ttsx run received, beside the value it gave its program
@@ -22,7 +23,7 @@ import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvir
  *
  * @evidence contracts/common.md#principled-implementation The received and given values are recorded together before the program starts, and the received value is restored only while the given one is still in force, so helpers see exactly the options their process was started with by its user.
  * @evidence contracts/common.md#clear-and-simple-design One channel, one producer for launchers, one reader for nested launchers and one environment projection for helpers.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No option string is parsed or filtered; values are carried and compared verbatim.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The received value is carried and compared verbatim; only the given one is cut, where Node itself stops reading.
  * @evidence contracts/common.md#meaningful-documentation Native prose names the preloads, the helpers, the cache refusals, the descendant case and the user case that stays conservative.
  * @evidence contracts/portability.md#os-neutral-implementation Reads and writes go through SidecarEnvironment, which applies Windows' case-insensitive variable identity.
  * @evidence contracts/performance.md#efficient-algorithms Each call reads at most two variables, decodes one short JSON pair and copies one environment.
@@ -32,6 +33,39 @@ import { SidecarEnvironment } from "../compiler/internal/sharedHost/SidecarEnvir
 export namespace TtsxNodeOptions {
   /** The channel carrying `[received, given]` as JSON. */
   export const RECORD = "TTSX_NODE_OPTIONS_RECORD";
+
+  /**
+   * `received` with `option` after it, where Node still reads it.
+   *
+   * Node splits the value at spaces alone and stops at the first token that is
+   * no option, so a line break after the last space hides whatever is appended.
+   * The value is therefore cut before a token of blanks, as Node cuts it. A
+   * token of other text stays: only Node knows whether it is the value of the
+   * option before it.
+   *
+   * @param received The `NODE_OPTIONS` to keep, if any.
+   * @param option The option to append.
+   * @evidence contracts/common.md#principled-implementation The value ends where OptionsParser::Parse of Node's src/node_options-inl.h ends it, so nothing Node read is lost and the appended option is read.
+   * @evidence contracts/common.md#clear-and-simple-design One owner splits the text, and the text is rebuilt only when it holds such a token.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed text is kept as it is, so Node reports it.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states why the text is cut and what is left alone.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation Node splits the text alike on every system, and no path or process is touched.
+   * @evidence contracts/performance.md#efficient-algorithms One pass splits a short text.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A launcher calls it once per child.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function append(received: string | undefined, option: string): string {
+    if (received === undefined || received.trim() === "") return option;
+    const tokens = TrustedPreloadGraph.parse(received) ?? [];
+    const end = tokens.findIndex((token) => token.trim() === "");
+    if (end === -1) return `${received} ${option}`;
+    return [
+      ...tokens
+        .slice(0, end)
+        .map((token) => `"${token.replace(/[\\"]/g, "\\$&")}"`),
+      option,
+    ].join(" ");
+  }
 
   /**
    * The variables a ttsx run gives its program: `given` as `NODE_OPTIONS` and

@@ -37,6 +37,9 @@ function become(root: string): void {
   const { AuthoredCompiler: Compiler } = runtime(
     at("tests/test-ttsc/src/internal/AuthoredCompiler.ts"),
   ) as { AuthoredCompiler: typeof AuthoredCompiler };
+  const { PluginDescriptorInputRecorder } = runtime(
+    "./PluginDescriptorInputRecorder",
+  ) as typeof import("../../../../packages/ttsc/src/launcher/internal/runtime/PluginDescriptorInputRecorder");
   const { PluginDescriptorInputReport } = runtime(
     "./PluginDescriptorInputReport",
   ) as typeof import("../../../../packages/ttsc/src/launcher/internal/runtime/PluginDescriptorInputReport");
@@ -88,9 +91,16 @@ function become(root: string): void {
   Object.assign(globalThis, {
     // Ends the report of a descriptor evaluation and returns what it holds.
     descriptorInputs: () => {
+      const recorded = PluginDescriptorInputRecorder.finish();
       PluginDescriptorInputReport.finish();
       // The snapshot compiles the served sources once more to prove them.
-      return answer(() => PluginDescriptorInputObservation.snapshot());
+      const observation = answer(() =>
+        PluginDescriptorInputObservation.snapshot(),
+      );
+      return {
+        ...observation,
+        complete: observation.complete && recorded.complete,
+      };
     },
     report: (value: unknown) => parentPort!.postMessage({ report: value }),
   });

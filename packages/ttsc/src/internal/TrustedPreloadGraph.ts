@@ -245,11 +245,16 @@ export namespace TrustedPreloadGraph {
    * Extract `--require`/`-r` targets from parsed `NODE_OPTIONS` tokens, passing
    * over inert options; `--import`, any other option, or a missing/empty target
    * refuses.
+   *
+   * Node's `OptionsParser::Parse` (`src/node_options-inl.h`) ends at the first
+   * token that is no option and ignores whatever follows. A line break after
+   * the last space of the value is such a token.
    */
   function extractRequireTargets(tokens: readonly string[]): string[] | null {
     const targets: string[] = [];
     for (let index = 0; index < tokens.length; ++index) {
       const token = tokens[index]!;
+      if (token.length <= 1 || !token.startsWith("-")) break;
       if (token === "--require" || token === "-r") {
         const target = tokens[++index];
         if (target === undefined || target.length === 0) return null;

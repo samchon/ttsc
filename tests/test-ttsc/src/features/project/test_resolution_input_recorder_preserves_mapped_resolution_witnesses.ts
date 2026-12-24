@@ -12,11 +12,21 @@ import { createResolutionInputRecorder as openRecorder } from "../../../../../pa
 type Recorder = openRecorder.Recorder;
 type Observation = ReturnType<Recorder["finish"]>;
 
-const { createResolutionInputRecorder } = createRequire(import.meta.url)(
+const native = createRequire(import.meta.url)(
   RESOLUTION_INPUT_RECORDER_PATH,
 ) as {
-  createResolutionInputRecorder(options: { extensions: string[] }): Recorder;
+  createResolutionInputRecorder(options: {
+    extensions: string[];
+    now: () => bigint;
+  }): Recorder;
 };
+
+/** A clock far ahead, under which every fixture is old enough to be proven. */
+const now = (): bigint => 1n << 62n;
+
+const createResolutionInputRecorder = (options: {
+  extensions: string[];
+}): Recorder => native.createResolutionInputRecorder({ ...options, now });
 
 /**
  * Verifies a resolution records what the resolver read, as it was before the
@@ -410,7 +420,7 @@ export function test_resolution_input_recorder_preserves_mapped_resolution_witne
       ] as const) {
         const recorder =
           parent === undefined
-            ? openRecorder()
+            ? openRecorder({ now })
             : createResolutionInputRecorder({ extensions: [".js"] });
         const token = recorder.beginResolution(specifier, parent);
         assert.equal(createRequire(importer).resolve(specifier), selected);

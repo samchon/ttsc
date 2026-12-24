@@ -19,6 +19,7 @@ interface Host {
 interface Recording {
   createResolutionInputRecorder(options: {
     extensions: string[];
+    now: () => bigint;
   }): createResolutionInputRecorder.Recorder;
   moduleResolutionBaseSelects(
     base: string,
@@ -71,15 +72,17 @@ interface Row {
  * 1. Settle one request per form of a map, a manifest, a path, an importer and a
  *    failure, and look for the files it names. Refuse the requests that name no
  *    file.
- * 2. Let a file appear beside a request whose resolver chose freely, an unrelated
- *    one in the directories a search passed, and a state that only the resolver
- *    met before it was gone.
+ * 2. Let a file appear beside a request whose resolver chose freely, unrelated ones
+ *    in the directories a search passed, and a state that only the resolver met
+ *    before it was gone. Look which answers stay proven, for a caller that ends
+ *    the evaluation, one that verifies it early and one that learns of a file
+ *    late.
  * 3. Ask which base a selected file belongs to.
  * 4. Install the hooks on hosts that support, lack and refuse them.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads real files between the two calls that bracket a resolution, and its hook is called as Node calls it.
  * @evidence contracts/testing.md#independent-expectations Each row lists its files by hand from Node's documented resolution of the authored layout.
- * @evidence contracts/testing.md#distinguishing-cases Every row names files that are inputs beside near ones that are not: another extension, the index a manifest hides, a pattern that does not match, a source beside a JavaScript importer.
+ * @evidence contracts/testing.md#distinguishing-cases Every row names files that are inputs beside near ones that are not: another extension, the index a manifest hides, a pattern that does not match, a source beside a JavaScript importer. The moments that withdraw a proof stand beside harmless ones that differ only in the error, the place or the time of an entry.
  * @evidence contracts/testing.md#execution-ownership A unit over one private folder that starts nothing. The hook of the running Node is asked once and removed by the product; the others belong to authored hosts.
  */
 export function test_resolution_inputs_name_every_file_a_resolver_could_choose(): void {
@@ -87,7 +90,9 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     TestProject.tmpdir("ttsc-resolution-inputs-"),
   );
   const extensions = [".cjs", ".js"];
-  const open = () => recording.createResolutionInputRecorder({ extensions });
+  // A clock far ahead makes every fixture old enough to be proven.
+  const open = (now = () => 1n << 62n) =>
+    recording.createResolutionInputRecorder({ extensions, now });
   const failures: Error[] = [];
   const check = (name: string, run: (directory: string) => void): void => {
     try {
@@ -364,7 +369,10 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     }
   });
 
-  // 2. What is read after the choice proves only what did not move.
+  // 2. What is read after the choice proves only what did not move. The clock
+  // stands where all that is written so far is just old enough to show a change,
+  // and all that is written from here on is not.
+  const settle = (): bigint => nextFilesystemTick() + 20_000_000n;
   for (const moves of [false, true])
     check(`a spelling beside a mapped path ${moves}`, (directory) => {
       TestProject.writeFiles(directory, {
@@ -372,8 +380,8 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
         "app/entry.cjs": "",
         "other/real.cjs": "",
       });
-      nextFilesystemTick();
-      const recorder = open();
+      const begun = settle();
+      const recorder = open(() => begun);
       const app = path.join(directory, "app");
       const token = recorder.beginResolution(
         "./data",
@@ -394,7 +402,6 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       "node_modules/pkg/index.cjs": "",
       "node_modules/pkg/package.json": "{}",
     });
-    nextFilesystemTick();
     const recorder = open();
     const found = path.join(directory, "node_modules", "pkg");
     const nearer = path.join(directory, "app", "node_modules", "pkg");
@@ -413,8 +420,9 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     assert.equal(recorder.finish().hashes[nearer], undefined, "it arrived");
   });
 
-  // An answer the first readings contradict was made from another state, even
-  // when that state is gone again.
+  // An answer is proven when the state the recorder read gives it and nothing
+  // else could have been there for a moment. Entries that appear beside what was
+  // read cost no proof unless the answer needs an explanation.
   const manifestPasses =
     (manifest: object) =>
     (found: string): void => {
@@ -422,37 +430,114 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       fs.writeFileSync(file, pkg(manifest));
       fs.rmSync(file);
     };
+  const away = (found: string): void => {
+    fs.renameSync(found, `${found}-away`);
+    fs.renameSync(`${found}-away`, found);
+  };
+  const beside = (found: string): void =>
+    fs.writeFileSync(path.join(path.dirname(found), "unrelated.txt"), "");
+  const within = (found: string): void =>
+    fs.writeFileSync(path.join(found, "unrelated.txt"), "");
   const passing: Record<
     string,
     {
       /** Whether an earlier importer resolved the package. */
       again?: boolean;
+      /** What happens between the earlier request and this one. */
+      before?: (found: string) => void;
       chosen?: string;
-      passes: (found: string) => void;
+      /** The code of the failure, when nothing was chosen. */
+      code?: string;
+      manifest?: object;
+      /** What happens while the request runs. */
+      passes?: (found: string) => void;
       request?: string;
-      stands?: boolean;
+      /** Whether the manifest of the requested package stays proven. */
+      stands: boolean;
+      /** Whether the fixtures are too new to show a change. */
+      young?: boolean;
     }
   > = {
     "a package that was away": {
+      code: "MODULE_NOT_FOUND",
+      passes: away,
+      stands: false,
+    },
+    "an exporting package that was away for the second importer": {
+      again: true,
+      code: "MODULE_NOT_FOUND",
+      manifest: { exports: "./index.cjs" },
+      passes: away,
+      stands: false,
+    },
+    "another package in its place for a moment": {
+      chosen: "index.cjs",
+      manifest: { exports: "./index.cjs" },
       passes: (found) => {
+        const twin = path.join(found, "..", "twin");
         fs.renameSync(found, `${found}-away`);
+        fs.renameSync(twin, found);
+        fs.renameSync(found, twin);
         fs.renameSync(`${found}-away`, found);
       },
+      stands: false,
     },
-    "a map that refused": { passes: manifestPasses({ exports: {} }) },
+    "a map that refused": {
+      code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+      passes: manifestPasses({ exports: {} }),
+      stands: false,
+    },
     "a main for the second importer": {
       again: true,
       chosen: "other.cjs",
       passes: manifestPasses({ main: "other.cjs" }),
+      stands: false,
     },
     "a package that was never there": {
-      passes: (found) => {
-        const entry = path.join(path.dirname(found), "unrelated.txt");
-        fs.writeFileSync(entry, "");
-        fs.rmSync(entry);
-      },
+      code: "MODULE_NOT_FOUND",
+      passes: beside,
       request: "gone",
       stands: true,
+    },
+    "a failure nothing explains": {
+      passes: beside,
+      request: "gone",
+      stands: false,
+    },
+    "a failure nothing explains after an entry": {
+      again: true,
+      before: within,
+      stands: true,
+    },
+    "a map whose conditions refuse": {
+      code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+      manifest: { exports: { unknown: "./index.cjs" } },
+      passes: beside,
+      stands: true,
+    },
+    "an entry beside the package": {
+      chosen: "index.cjs",
+      passes: beside,
+      stands: true,
+    },
+    "an entry in the package": {
+      chosen: "index.cjs",
+      passes: within,
+      stands: true,
+    },
+    // The two look like a rename of the package.
+    "an entry in the package and one beside it": {
+      chosen: "index.cjs",
+      passes: (found) => {
+        beside(found);
+        within(found);
+      },
+      stands: false,
+    },
+    "a package written just now": {
+      chosen: "index.cjs",
+      stands: false,
+      young: true,
     },
   };
   for (const [name, row] of Object.entries(passing))
@@ -461,25 +546,85 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
         "entry.cjs": "",
         "node_modules/pkg/index.cjs": "",
         "node_modules/pkg/other.cjs": "",
+        "node_modules/twin/index.cjs": "",
+        ...(row.manifest && {
+          "node_modules/pkg/package.json": pkg(row.manifest),
+          "node_modules/twin/package.json": pkg(row.manifest),
+        }),
       });
-      nextFilesystemTick();
+      let clock = row.young ? 1n : settle();
       const importer = path.join(directory, "entry.cjs");
       const found = path.join(directory, "node_modules", "pkg");
       const request = row.request ?? "pkg";
-      const recorder = open();
+      const recorder = open(() => clock);
       if (row.again)
         recorder.endResolution(
           recorder.beginResolution(request, importer),
           path.join(found, "index.cjs"),
         );
+      if (row.before) {
+        row.before(found);
+        clock = settle();
+      }
       const token = recorder.beginResolution(request, importer);
-      row.passes(found);
-      recorder.endResolution(token, row.chosen && path.join(found, row.chosen));
+      row.passes?.(found);
+      if (row.chosen !== undefined)
+        recorder.endResolution(token, path.join(found, row.chosen));
+      else
+        recorder.endResolution(
+          token,
+          undefined,
+          Object.assign(new Error("refused"), { code: row.code }),
+        );
       const manifest = path.join(found, "..", request, "package.json");
       const { hashes, inputs } = recorder.finish();
       assert.ok(inputs.includes(manifest));
-      assert.equal(hashes[manifest], row.stands ? null : undefined);
+      assert.equal(Object.hasOwn(hashes, manifest), row.stands);
+      if (row.stands)
+        assert.equal(
+          typeof hashes[manifest],
+          row.manifest ? "string" : "object",
+          "present or null",
+        );
     });
+
+  // A caller that reads the content again itself asks for the moves alone, and
+  // one that learns of a file late says since when it can have been read.
+  check("a caller of its own", (directory) => {
+    TestProject.writeFiles(directory, {
+      "entry.cjs": "",
+      "node_modules/pkg/index.cjs": "",
+      "node_modules/pkg/package.json": "{}",
+      "package.json": "{}",
+    });
+    settle();
+    const found = path.join(directory, "node_modules", "pkg");
+    const file = path.join(found, "index.cjs");
+    const recorder = open();
+    recorder.endResolution(
+      recorder.beginResolution("pkg", path.join(directory, "entry.cjs")),
+      file,
+    );
+    recorder.takeInputs();
+    beside(found);
+    recorder.verify();
+    assert.deepEqual(recorder.takeInputs(), [], "another program's entry");
+    away(found);
+    recorder.verify();
+    assert.ok(
+      recorder
+        .takeInputs()
+        .some(({ resolved, unstable }) => resolved === file && unstable),
+    );
+    for (const [since, proven] of [
+      [1, false],
+      [4_000_000_000_000, true],
+    ] as const) {
+      const late = open();
+      late.recordFile(file, since);
+      assert.equal(Object.hasOwn(late.finish().hashes, file), proven);
+    }
+  });
 
   // 3. The base of a selected file.
   check("bases", (directory) => {
@@ -535,6 +680,12 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       },
     };
     const recorder = open();
+    const { endResolution } = recorder;
+    const errors: unknown[] = [];
+    recorder.endResolution = (token, resolved, error) => {
+      errors.push(error);
+      endResolution(token, resolved, error);
+    };
     recording.observeResolutions(recorder, host);
     assert.deepEqual(
       installed.map(({ removed }) => removed),
@@ -560,6 +711,9 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
         }),
       (error) => error === missing,
     );
+    assert.equal(errors.length, 2);
+    assert.equal(errors[0], undefined);
+    assert.equal(errors[1], missing, "it tells whether it is explained");
     const { complete, hashes } = recorder.finish();
     assert.equal(complete, false, "this host never asked its probe");
     assert.equal(typeof hashes[file], "string");

@@ -8,6 +8,9 @@ import { RESOLUTION_INPUT_RECORDER_PATH } from "./RESOLUTION_INPUT_RECORDER_PATH
  * plugin entry with it, and the runtime hooks bracket every resolution of a
  * descriptor evaluation, so neither keeps a candidate list of its own.
  *
+ * @param options Another clock than the system's for the stamps of the inputs,
+ *   in nanoseconds.
+ *
  * @evidence contracts/common.md#principled-implementation Every caller receives the ledger of the one shared recorder, whose searches follow the resolver's order and stop where it stops.
  * @evidence contracts/common.md#clear-and-simple-design A typed adapter over the recorder's own factory; callers supply only the resolutions they bracket.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The adapter adds no candidate, extension or resolver rule and replaces no resolver method.
@@ -17,8 +20,10 @@ import { RESOLUTION_INPUT_RECORDER_PATH } from "./RESOLUTION_INPUT_RECORDER_PATH
  * @evidence contracts/performance.md#reuse-equivalent-work The recorder module is loaded once, and one ledger reads each path once however many resolutions name it.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The returned ledger belongs to its caller and holds no native handle.
  */
-export function createResolutionInputRecorder(): createResolutionInputRecorder.Recorder {
-  return RECORDER.createResolutionInputRecorder();
+export function createResolutionInputRecorder(options?: {
+  now?: () => bigint;
+}): createResolutionInputRecorder.Recorder {
+  return RECORDER.createResolutionInputRecorder(options);
 }
 
 /**
@@ -60,12 +65,27 @@ export namespace createResolutionInputRecorder {
 
     /**
      * Settle the resolution {@link beginResolution} began with the module it
-     * selected, a path or a file URL, or `undefined` when it failed.
+     * selected, a path or a file URL, or `undefined` when it failed. The error
+     * of a failure tells whether the recorded state explains it.
      */
-    endResolution(resolution: object, resolved: string | undefined): void;
+    endResolution(
+      resolution: object,
+      resolved: string | undefined,
+      error?: unknown,
+    ): void;
 
-    /** Record a file loaded outside a resolution, with its package scope. */
-    recordFile(file: string): void;
+    /**
+     * Record a file loaded outside a resolution, with its package scope. `since`
+     * is the earliest moment it can have been loaded, in milliseconds of the
+     * system clock, when that was before this call.
+     */
+    recordFile(file: string, since?: number): void;
+
+    /**
+     * Withdraw the inputs that moved since they were first read, for a caller
+     * that takes them and reads their content again itself.
+     */
+    verify(): void;
 
     /** Re-read every input once and return the proof of those that held still. */
     finish(): {
@@ -82,5 +102,5 @@ export namespace createResolutionInputRecorder {
 
 /** The recorder, loaded once as a module of its own. */
 const RECORDER = require(RESOLUTION_INPUT_RECORDER_PATH) as {
-  createResolutionInputRecorder(): createResolutionInputRecorder.Recorder;
+  createResolutionInputRecorder: typeof createResolutionInputRecorder;
 };

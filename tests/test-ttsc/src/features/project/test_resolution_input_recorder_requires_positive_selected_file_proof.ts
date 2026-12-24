@@ -34,7 +34,10 @@ const RECORDER_PATH = fileURLToPath(
 const { createResolutionInputRecorder } = createRequire(import.meta.url)(
   RECORDER_PATH,
 ) as {
-  createResolutionInputRecorder(options: { extensions: string[] }): Recorder;
+  createResolutionInputRecorder(options: {
+    extensions: string[];
+    now: () => bigint;
+  }): Recorder;
 };
 
 /**
@@ -63,8 +66,12 @@ export function test_resolution_input_recorder_requires_positive_selected_file_p
   const parent = path.join(root, "entry.cjs");
   fs.writeFileSync(parent, "// importer\n");
   fs.writeFileSync(path.join(root, "package.json"), "{}");
+  // A clock far ahead makes every fixture old enough to be proven.
   const recorder = (): Recorder =>
-    createResolutionInputRecorder({ extensions: [".cjs", ".js"] });
+    createResolutionInputRecorder({
+      extensions: [".cjs", ".js"],
+      now: () => 1n << 62n,
+    });
   const refused = (result: Observation, selected: string): void => {
     assert.equal(result.complete, true);
     assert.ok(result.inputs.includes(selected), selected);

@@ -18,20 +18,34 @@ import { answerCommands } from "../../internal/answerCommands";
  * record of the received value reaches every descendant of the program, so it
  * applies only while the value ttsx gave is still in force.
  *
- * 1. Assert the projections: the received value is restored while the given value
+ * 1. Append an option to values Node reads to their end and to values it stops in.
+ * 2. Assert the projections: the received value is restored while the given value
  *    holds, a nested run records the outermost received value, a descendant's
  *    own value is kept, and an environment without a record is unchanged.
- * 2. Probe Node with a preload given by a ttsx-like record over an empty received
+ * 3. Probe Node with a preload given by a ttsx-like record over an empty received
  *    value: the probe must not receive it.
- * 3. Probe with that preload as the user's own received value: every probe gets
+ * 4. Probe with that preload as the user's own received value: every probe gets
  *    it, so the cache stays refused for a user preload.
  *
  * @evidence contracts/testing.md#behavioral-verification The production projections and capability probe run, and the environment of each probe command is read.
  * @evidence contracts/testing.md#independent-expectations Literal option strings and the number of probes set every expectation.
- * @evidence contracts/testing.md#distinguishing-cases A record in force, a nested record, a descendant's own value, no record, ttsx-like preloads and a user's own preload are separate rows.
+ * @evidence contracts/testing.md#distinguishing-cases A record in force, a nested record, a descendant's own value, no record, ttsx-like preloads, a user's own preload and values that Node reads whole or in part are separate rows.
  * @evidence contracts/testing.md#execution-ownership The probe is answered in this process, so nothing starts.
  */
 export function test_ttsc_helpers_run_with_the_node_options_ttsx_received(): void {
+  // Node stops at a token of blanks, so nothing after one would be read.
+  for (const [value, expected] of [
+    [undefined, "--ttsx"],
+    [" \n", "--ttsx"],
+    ["--title 'a", "--title 'a --ttsx"],
+    ["--user\n", "--user\n --ttsx"],
+    ["--user \n", '"--user" --ttsx'],
+    ["--title C:\\a \t --ignored", '"--title" "C:\\\\a" --ttsx'],
+    ['--title "a \n b"', '--title "a \n b" --ttsx'],
+    ['"--unterminated \n', '"--unterminated \n --ttsx'],
+  ] as const)
+    assert.equal(TtsxNodeOptions.append(value, "--ttsx"), expected);
+
   const given = TtsxNodeOptions.give(
     { NODE_OPTIONS: "--user" },
     "--user --ttsx",

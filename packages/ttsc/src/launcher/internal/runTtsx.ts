@@ -271,7 +271,7 @@ function runtimeEnvironment(
     // ttsc's own helpers run with what the user passed (#1740).
     ...TtsxNodeOptions.give(
       process.env,
-      appendNodeOption(
+      TtsxNodeOptions.append(
         prependNodeOption(
           process.env.NODE_OPTIONS,
           `--require ${JSON.stringify(packagedLauncherPath("internal", "runtimeOwnerPreload.js"))}`,
@@ -343,20 +343,6 @@ const HELP = [
   "  ttsx --project tsconfig.json src/index.ts -- --port 3000",
 ].join("\n");
 
-/**
- * Append a Node flag to an existing `NODE_OPTIONS` value (or start one). Used
- * to propagate the runtime-hook installer into every child process the program
- * spawns, so workers launched as `node worker.ts` inherit the source loader.
- */
-function appendNodeOption(
-  existing: string | undefined,
-  option: string,
-): string {
-  return existing && existing.trim().length !== 0
-    ? `${existing} ${option}`
-    : option;
-}
-
 /** Run an owner claim before inherited preloads and the program's own code. */
 function prependNodeOption(
   existing: string | undefined,
@@ -410,7 +396,7 @@ async function runJavaScriptEntry(
     // ttsc's own helpers run with what the user passed (#1740).
     ...TtsxNodeOptions.give(
       process.env,
-      appendNodeOption(
+      TtsxNodeOptions.append(
         process.env.NODE_OPTIONS,
         `--require ${JSON.stringify(packagedCompiledPath("register.js"))}`,
       ),

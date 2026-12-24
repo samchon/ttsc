@@ -82,7 +82,8 @@ export namespace PluginDescriptorInputRecorder {
 
   /**
    * Settle what {@link begin} returned with the selected module, a path or a
-   * file URL, or with `undefined` when the resolution failed.
+   * file URL, or with `undefined` and what was thrown when the resolution
+   * failed.
    *
    * @evidence contracts/common.md#principled-implementation A failed resolution settles too, because the paths it found missing decide its outcome as well.
    * @evidence contracts/common.md#clear-and-simple-design It closes the entry, hands the selection to the recorder and reports the difference.
@@ -96,30 +97,33 @@ export namespace PluginDescriptorInputRecorder {
   export function end(
     resolution: Resolution | undefined,
     selected: string | undefined,
+    error?: unknown,
   ): void {
     if (resolution === undefined) return;
     open.splice(open.lastIndexOf(resolution), 1);
     attempt((recorder) => {
-      recorder.endResolution(resolution.token, selected);
+      recorder.endResolution(resolution.token, selected, error);
       report(recorder);
     });
   }
 
   /**
-   * Record a file the evaluation loads outside a resolution.
+   * Record a file the evaluation loads outside a resolution. One that was loaded
+   * before this call names the earliest moment `since` when that can have been,
+   * in milliseconds of the system clock.
    *
    * @evidence contracts/common.md#principled-implementation A file loaded without a resolution decides the evaluation as much as a resolved module does.
    * @evidence contracts/common.md#clear-and-simple-design One recorder call and one report.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An unreadable file is recorded as the recorder observes it, and a failure refuses completeness.
-   * @evidence contracts/common.md#meaningful-documentation The sentence states which files need this entry.
+   * @evidence contracts/common.md#meaningful-documentation The prose states which files need this entry and what `since` means.
    * @evidence contracts/portability.md#os-neutral-implementation The path passes unchanged to the recorder.
    * @evidence contracts/performance.md#efficient-algorithms One input is observed and only the difference is reported.
    * @evidence contracts/performance.md#reuse-equivalent-work The shared ledger answers a path a resolution already read.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The recorder owns the record; this call retains nothing.
    */
-  export function recordFile(file: string): void {
+  export function recordFile(file: string, since?: number): void {
     attempt((recorder) => {
-      recorder.recordFile(file);
+      recorder.recordFile(file, since);
       report(recorder);
     });
   }

@@ -56,7 +56,11 @@ import("selected")
   .then(() => report({ values, observed: descriptorInputs() }));
 `,
   );
-  fs.mkdirSync(at("source"));
+  // The system's temporary directory gains entries of other programs at any
+  // moment. An entry the project gained beside them would look like a rename of
+  // the project, so all that an evaluation writes lies in folders that exist.
+  for (const folder of ["node_modules/.cache/ttsc", "reports", "source"])
+    fs.mkdirSync(at(folder), { recursive: true });
   fs.writeFileSync(
     at("base.json"),
     '{"compilerOptions":{"module":"commonjs"}}',
@@ -126,10 +130,10 @@ import("selected")
 
   // 1. Both channels hold the same lines.
   const selects = `--require "${at("selects.cjs").replace(/\\/g, "/")}"`;
-  const whole = await evaluate(at("inputs.ndjson"), selects);
+  const whole = await evaluate(at("reports/inputs.ndjson"), selects);
   assert.equal(whole.complete, true);
   assert.equal(
-    fs.readFileSync(at("inputs.ndjson"), "utf8"),
+    fs.readFileSync(at("reports/inputs.ndjson"), "utf8"),
     whole.lines.join(""),
   );
   const records = (observed: { lines: string[] }) =>
@@ -150,9 +154,10 @@ import("selected")
     "base.json",
   ])
     assert.ok(resolved.includes(at(file)), file);
-  // The hook answers outside the search for "selected", so what that search read
-  // proves nothing below a directory that moved. The runtime compiled in the
-  // system's temporary directory meanwhile, and the project lies there.
+  // The hook answers outside the search for "selected", so what that search did
+  // not find proves nothing below a directory that moved while it was asked or
+  // just before. The system's temporary directory, where the project lies, can
+  // move at any moment.
   const unstable = records(whole)
     .filter((record) => record.unstable)
     .map((record) => record.resolved!);
@@ -185,5 +190,5 @@ import("selected")
   // inlined `const enum` does.
   fs.writeFileSync(at("source/word.ts"), 'export const word = "one";\n');
   configure("three", 'import { word } from "./word";\n');
-  assert.equal((await evaluate(at("emits.ndjson"))).complete, false);
+  assert.equal((await evaluate(at("reports/emits.ndjson"))).complete, false);
 }

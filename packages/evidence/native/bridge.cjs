@@ -53,7 +53,8 @@ async function runEvidenceBridge(host) {
 
 // recordWebAssembly records the .wasm files beside the modules that were loaded
 // since `known`. Prisma's parser reads its own through the file system, which no
-// resolution shows.
+// resolution shows. It read them before this call, at the earliest when this
+// process started.
 function recordWebAssembly(recorder, known) {
   const directories = new Set();
   for (const file of Object.keys(require.cache))
@@ -61,5 +62,5 @@ function recordWebAssembly(recorder, known) {
   for (const directory of directories)
     for (const name of fs.readdirSync(directory))
       if (name.endsWith(".wasm"))
-        recorder.recordFile(path.join(directory, name));
+        recorder.recordFile(path.join(directory, name), performance.timeOrigin);
 }

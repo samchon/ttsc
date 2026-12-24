@@ -19,8 +19,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Split empty, spaced, quoted and malformed text as Node's
  *    `ParseNodeOptionsEnvVar` does.
- * 2. Key options that load no code by their text, without a trust list, and refuse
- *    them once a child reports a startup module.
+ * 2. Key options that load no code by their text without a trust list, also before
+ *    a token that ends Node's reading, and refuse them once a child reports a
+ *    startup module.
  * 3. Refuse every option that loads code, changes resolution, is unknown or is
  *    incomplete, although a trust list is present.
  * 4. Key trusted preloads by their observed module graph, for each way to name
@@ -28,7 +29,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    match.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the parser and the shared key function with real preload files and asserts exact tokens, keys and refusals.
- * @evidence contracts/testing.md#independent-expectations Tokens follow ParseNodeOptionsEnvVar in Node's src/node_options.cc (v22.15.0 and v24.0.0), and each option is accepted or refused by what Node documents it to do, not by reading the list under test.
+ * @evidence contracts/testing.md#independent-expectations Tokens follow ParseNodeOptionsEnvVar in Node's src/node_options.cc (v22.15.0 and v24.0.0) and end where OptionsParser::Parse in src/node_options-inl.h ends, and each option is accepted or refused by what Node documents it to do, not by reading the list under test.
  * @evidence contracts/testing.md#distinguishing-cases Covers quoting, escapes, two values of one option, both name spellings, a missing and a detached value, loader and resolution options, untrusted, missing, unloaded and glob-listed preloads, edited bytes, an added child, a foreign working directory, NODE_PATH, home and runtime.
  * @evidence contracts/testing.md#execution-ownership Unit test over one owned temp folder and a supplied module cache; it starts no process.
  */
@@ -119,6 +120,11 @@ export function test_trustednodeoptions_parses_node_options_env_rules(): void {
     "--no-warnings",
     "--openssl-legacy-provider",
     "--trace-uncaught --trace-warnings --trace-deprecation",
+    // Node ends at the first token that is no option.
+    "--no-warnings \n",
+    "\t --no-warnings",
+    "--no-warnings - --import ./loader.mjs",
+    "--no-warnings text --require ./missing.cjs",
   ];
   const untrusting = { TTSC_CACHE_TRUSTED_PRELOADS: undefined };
   const inertKeys = inert.map((options) => key(options, { env: untrusting }));
@@ -150,6 +156,9 @@ export function test_trustednodeoptions_parses_node_options_env_rules(): void {
     "--max-old-space-size=",
     "--max-old-space-size 8192",
     "--no-warnings=1",
+    // Without a space the line break belongs to the option.
+    "--no-warnings\n",
+    "--no-warnings\t--expose-gc",
     '"--no-warnings',
     "--require",
     "--require=",

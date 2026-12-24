@@ -236,9 +236,11 @@ function resolveCommonJsRequest(
     PluginDescriptorInputRecorder.begin(specifier, parent),
   );
   let selected: string | undefined;
+  let failure: unknown;
   try {
     try {
       let resolved = native(specifier, options);
+      selected = resolved;
       if (path.isAbsolute(resolved)) {
         selected = pathToFileURL(resolved).href;
         const compiled = compiledSourceOf(
@@ -259,11 +261,12 @@ function resolveCommonJsRequest(
         selected = rescued;
         return fileURLToPath(rescued);
       }
+      failure = error;
       throw error;
     }
   } finally {
     for (const observation of observations)
-      PluginDescriptorInputRecorder.end(observation, selected);
+      PluginDescriptorInputRecorder.end(observation, selected, failure);
   }
 }
 
@@ -370,8 +373,10 @@ function resolve(
     specifier,
     context.parentURL,
   );
-  // The URL the resolution settled on, or `undefined` while it has not.
+  // The URL the resolution settled on, or `undefined` while it has not, and
+  // what a failed one threw.
   let selected: string | undefined;
+  let failure: unknown;
   try {
     let result: ResolveResult;
     try {
@@ -396,6 +401,7 @@ function resolve(
         !hasCondition(context, "require"),
       );
       if (rescued === null) {
+        failure = error;
         throw error;
       }
       result = rememberRuntimeEntry(
@@ -419,7 +425,7 @@ function resolve(
       esmEntryUrls.add(result.url);
     return result;
   } finally {
-    PluginDescriptorInputRecorder.end(observation, selected);
+    PluginDescriptorInputRecorder.end(observation, selected, failure);
   }
 }
 

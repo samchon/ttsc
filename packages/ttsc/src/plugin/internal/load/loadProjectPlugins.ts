@@ -440,6 +440,7 @@ export namespace loadProjectPlugins {
         baseDir,
       );
       recorder.endResolution(resolution, request);
+      recorder.verify();
       const found = { inputs: recorder.takeInputs(), request };
       lookups.set(key, found);
       return found;
