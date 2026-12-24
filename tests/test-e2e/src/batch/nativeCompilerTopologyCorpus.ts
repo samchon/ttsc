@@ -67,6 +67,8 @@ export async function nativeCompilerTopologyCorpus(
     check: () => {
       if (topologyFailure) throw topologyFailure;
     },
+    // The topology never tells that an event will not come.
+    turns: 300,
   };
   // A finite window serves only an assertion that nothing arrives, or a lane
   // whose next count a late event of the previous edit could satisfy.
@@ -401,6 +403,7 @@ export async function nativeCompilerTopologyCorpus(
           check: () => {
             if (forwardedFailure) throw forwardedFailure;
           },
+          turns: 300,
         },
       );
     } finally {
@@ -527,6 +530,7 @@ export async function nativeCompilerTopologyCorpus(
             check: () => {
               if (caseFailure) throw caseFailure;
             },
+            turns: 300,
           },
         );
       }

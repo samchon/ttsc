@@ -90,6 +90,8 @@ export async function test_directory_observer_watches_only_admitted_directories(
   );
   const owner = {
     check: () => assert.deepEqual(failures, [], "native observer failure"),
+    // The observer never tells that an event will not come.
+    turns: 300,
   };
   try {
     assert.deepEqual(

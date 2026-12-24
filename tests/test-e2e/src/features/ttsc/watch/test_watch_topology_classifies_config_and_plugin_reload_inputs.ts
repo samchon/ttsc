@@ -77,6 +77,8 @@ export const test_watch_topology_classifies_config_and_plugin_reload_inputs =
       check: () => {
         if (topologyFailure) throw topologyFailure;
       },
+      // The topology never tells that an event will not come.
+      turns: 300,
     };
     const failures: unknown[] = [];
     const topology = new WatchTopology(
@@ -198,28 +200,34 @@ export const test_watch_topology_classifies_config_and_plugin_reload_inputs =
   };
 
 async function waitForPath(
-  owner: { check: () => void },
+  owner: { check: () => void; turns: number },
   changes: readonly WatchInputChange[],
   file: string,
   kind: WatchInputChange["kind"],
   stimulus: () => void,
 ): Promise<void> {
   const before = changes.length;
-  await waitFor(
-    () => {
-      owner.check();
-      if (
-        changes
-          .slice(before)
-          .some((change) => change.kind === kind && change.path === file)
-      )
-        return true;
-      stimulus();
-      return false;
-    },
-    `expected ${kind} change for ${file}`,
-    owner,
-  );
+  try {
+    await waitFor(
+      () => {
+        owner.check();
+        if (
+          changes
+            .slice(before)
+            .some((change) => change.kind === kind && change.path === file)
+        )
+          return true;
+        stimulus();
+        return false;
+      },
+      `expected ${kind} change for ${file}`,
+      owner,
+    );
+  } catch (cause) {
+    throw new Error(`heard ${JSON.stringify(changes.slice(before))}`, {
+      cause,
+    });
+  }
 }
 
 function within(root: string, location: string): boolean {

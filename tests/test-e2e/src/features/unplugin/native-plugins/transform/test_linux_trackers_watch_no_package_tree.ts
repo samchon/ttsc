@@ -85,6 +85,8 @@ export async function test_linux_trackers_watch_no_package_tree(): Promise<
   const many = await openProjectTracker();
   const owner = {
     check: () => assert.equal(many.failed, false, "project observer failed"),
+    // The observer never tells that an event will not come.
+    turns: 300,
   };
   try {
     assert.deepEqual(
