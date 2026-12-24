@@ -10,21 +10,21 @@ permissions:
   contents: read
 
 jobs:
-  # Where the later edits of the automovie lane lose their time and memory
-  # (#2903), and what holds the open files on macOS.
+  # Where the later edits of the automovie lane lose their time (#2903).
+  # Earlier jobs: run 51542611473 (phases, profile, rest, files, pack,
+  # threadless, threadless-strip, profile of the launchers).
   automovie:
-    name: automovie ${{ matrix.mode }}${{ matrix.raised && ' raised' || '' }} (${{ matrix.runner }})
+    name: automovie ${{ matrix.mode }} (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { mode: phases 3, runner: ubuntu-latest }
-          - { mode: profile, runner: ubuntu-latest }
-          - { mode: rest 3, runner: ubuntu-latest }
-          - { mode: files, runner: macos-15 }
-          - { mode: files, runner: macos-15, raised: true }
+          - { mode: phases 3, runner: windows-2025 }
+          - { mode: cpu, runner: windows-2025 }
+          - { mode: cpu, runner: ubuntu-latest }
+          - { mode: calls, runner: ubuntu-latest }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -45,148 +45,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Before the build, so that a wrong probe costs none.
       - run: pnpm --dir benchmarks/performance run check
-      - name: Install perf
-        if: matrix.mode == 'profile'
+      - name: Install strace
+        if: matrix.mode == 'calls'
         run: |
           sudo apt-get update
-          sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)"
-          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
-          sudo perf record -e cpu-clock -F 99 -a -g -o /dev/null -- sleep 1
+          sudo apt-get install -y strace
       - run: pnpm run build --host
-      - name: Raise the limit of open files
-        if: matrix.raised
-        run: |
-          sudo sysctl kern.maxfiles=1048576 kern.maxfilesperproc=524288
-          node -p "process.report.getReport().userLimits.open_files"
       - working-directory: benchmarks/performance
         run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/automovie.ts ${{ matrix.mode }}
-
-  # The two cases of the packed build, and the first one against the packer
-  # before its repair.
-  pack:
-    name: pack (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: pwsh
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, macos-15, windows-2025]
-    env:
-      BUILT: test_built_entries_start_from_one_packed_file
-      PATCHED: test_a_patched_package_runs_its_separate_files
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.6.4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Formatter
-        if: runner.os == 'Linux'
-        run: pnpm exec prettier --check packages/ttsc/build/pack.cjs "tests/test-ttsc/src/features/build/$env:BUILT.ts" "tests/test-ttsc/src/features/build/$env:PATCHED.ts"
-      - name: Build
-        if: ${{ !cancelled() }}
-        run: |
-          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter ttsc exec node build/pack.cjs
-          exit $LASTEXITCODE
-      - name: Repaired
-        if: ${{ !cancelled() }}
-        run: |
-          pnpm --filter @ttsc/test-ttsc start "--include=$env:BUILT"
-          $built = $LASTEXITCODE
-          pnpm --filter @ttsc/test-ttsc start "--include=$env:PATCHED"
-          exit ($built -bor $LASTEXITCODE)
-      - name: Before the repair
-        if: ${{ !cancelled() }}
-        run: |
-          git fetch --depth=1 origin 909204b18bf789d289754acfd27d04c6ca42bbd6
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git checkout FETCH_HEAD -- packages/ttsc/build/pack.cjs
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          pnpm --filter @ttsc/test-ttsc start "--include=$env:BUILT"
-          if ($LASTEXITCODE -eq 0) { throw "the case passes without the repair" }
-          exit 0
-
-  # Earlier jobs: run 51531141631 (peaks, control, inside, all, heap, profile),
-  # run 51532344092 (strip, strip-control) and run 51536550006 (sign, entries).
-  probe:
-    name: ${{ matrix.name }} (${{ matrix.runner }})
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: pwsh
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The code without the thread, compared with the published version.
-          - { name: threadless, runner: windows-2025, old: "peaks 20" }
-          - { name: threadless-strip, runner: ubuntu-latest, old: "peaks 30" }
-          - { name: profile, runner: ubuntu-latest, old: "profile 30" }
-    steps:
-      - uses: actions/checkout@v7
-      # First of all, so that a missing commit costs no build.
-      - name: Take the earlier probe
-        run: |
-          git fetch --depth=1 origin 02931ca37d68733181cce29d0ece65c7f8fe4559
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git checkout FETCH_HEAD -- benchmarks/performance/src/experiment
-          exit $LASTEXITCODE
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.6.4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-          cache: pnpm
-      - uses: actions/setup-go@v7
-        id: go
-        with:
-          go-version-file: packages/ttsc/go.mod
-          cache: false
-      - uses: ./.github/actions/prepare-test-caches
-        with:
-          go-version: ${{ steps.go.outputs.go-version }}
-      - run: pnpm install --frozen-lockfile
-      - name: Start no thread for a compile
-        if: startsWith(matrix.name, 'threadless')
-        run: |
-          $file = "packages/ttsc/src/compiler/internal/build/RuntimeBuildAdmission.ts"
-          $text = Get-Content $file -Raw
-          $next = $text.Replace('compiling: () => LockHolder.sustain(lockDir, lease.generation),', 'compiling: () => LockHolder.sustain(lockDir, lease.generation, () => () => undefined),')
-          if ($next -eq $text) { throw "nothing replaced" }
-          Set-Content $file $next -NoNewline
-      - run: pnpm run build --host
-      - name: Follow ttsx alone
-        if: startsWith(matrix.name, 'threadless')
-        run: |
-          $file = "benchmarks/performance/src/experiment/probe.ts"
-          $text = Get-Content $file -Raw
-          $pairs = @(
-            @('["ttsc --noEmit", [ttsc, "--noEmit", "-p", "tsconfig.json"]],', ''),
-            @('["ttsc", [ttsc, "-p", "tsconfig.json"]],', '')
-          )
-          if ("${{ matrix.name }}".EndsWith("strip")) {
-            $pairs += ,@('"plain"', '"strip"')
-            $pairs += ,@('async function peaks(): Promise<void> {', 'async function peaks(): Promise<void> { await installation.prepare("strip");')
-          }
-          foreach ($pair in $pairs) {
-            if (-not $text.Contains($pair[0])) { throw "nothing to replace: $($pair[0])" }
-            $text = $text.Replace($pair[0], $pair[1])
-          }
-          Set-Content $file $text -NoNewline
-      - name: Earlier probe
-        working-directory: benchmarks/performance
-        run: |
-          $mode, $turns = "${{ matrix.old }}".Split(" ")
-          node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment/probe.ts $mode $turns
-          exit $LASTEXITCODE

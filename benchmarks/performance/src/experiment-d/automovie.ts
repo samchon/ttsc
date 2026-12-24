@@ -8,7 +8,7 @@ import { TtscBenchmarkPerformanceReleaseInstallation } from "../TtscBenchmarkPer
 import type { ITtscBenchmarkPerformanceRelease } from "../structures/ITtscBenchmarkPerformanceRelease.ts";
 
 // Temporary, not for merging. Takes the edits of the automovie lane apart
-// (samchon/ttsc#2903). Modes: phases, profile, rest, files.
+// (samchon/ttsc#2903). Modes: phases, cpu, calls, profile, rest, files.
 
 type Variant = ITtscBenchmarkPerformanceRelease.Variant;
 
@@ -63,7 +63,11 @@ class Session {
   private ended: boolean = false;
   private asked: number = 0;
 
-  public constructor(variant: Variant, env: NodeJS.ProcessEnv) {
+  public constructor(
+    variant: Variant,
+    env: NodeJS.ProcessEnv,
+    options: string[] = [],
+  ) {
     this.directory = installation.project(variant, "automovie");
     this.child = fork(
       installation.file(variant, "ttsc", "lib/launcher/ttsc.js"),
@@ -75,7 +79,7 @@ class Session {
           TTSC_WATCH_DEBUG_INPUTS: "1",
           ...env,
         },
-        execArgv: [],
+        execArgv: options,
         stdio: ["ignore", "pipe", "pipe", "ipc"],
       },
     );
@@ -451,6 +455,244 @@ function pprof(...arguments_: string[]): string {
   });
 }
 
+interface ICpuProfile {
+  nodes: {
+    id: number;
+    callFrame: { functionName: string; url: string; lineNumber: number };
+    children?: number[];
+  }[];
+  startTime: number;
+  samples: number[];
+  timeDeltas: number[];
+}
+
+/** Time of each thread of the launcher between two moments, by function. */
+function threads(
+  folder: string,
+  pid: number,
+  from: number,
+  to: number,
+  edits: number,
+): void {
+  const read = (name: string): ICpuProfile =>
+    JSON.parse(fs.readFileSync(path.join(folder, name), "utf8"));
+  const names = fs
+    .readdirSync(folder)
+    .filter((name) => name.split(".")[3] === String(pid))
+    .sort((a, b) => Number(a.split(".")[4]) - Number(b.split(".")[4]));
+  if (names.length === 0) {
+    say(`no profile of the launcher in ${fs.readdirSync(folder).join(", ")}`);
+    return;
+  }
+  // The main thread's profile starts with the process, and every thread
+  // measures by the same clock.
+  const origin = read(names[0]!).startTime;
+  for (const name of names) {
+    const profile = read(name);
+    const nodes = new Map(profile.nodes.map((node) => [node.id, node]));
+    const parents = new Map<number, number>();
+    for (const node of profile.nodes)
+      for (const child of node.children ?? []) parents.set(child, node.id);
+    const labels = new Map(
+      profile.nodes.map(({ id, callFrame }) => [
+        id,
+        `${callFrame.functionName || "(anonymous)"} ${callFrame.url.split(/[\\/]/).slice(-2).join("/")}:${callFrame.lineNumber + 1}`,
+      ]),
+    );
+    const self = new Map<string, number>();
+    const whole = new Map<string, number>();
+    const add = (to: Map<string, number>, label: string, value: number) =>
+      to.set(label, (to.get(label) ?? 0) + value);
+    let busy = 0;
+    let clock = profile.startTime;
+    profile.samples.forEach((sample, index) => {
+      clock += profile.timeDeltas[index]!;
+      if (clock < origin + from * 1000 || clock > origin + to * 1000) return;
+      // A sample stands for the time until the next one.
+      const took = (profile.timeDeltas[index + 1] ?? 0) / 1000 / edits;
+      const own = nodes.get(sample)!.callFrame.functionName;
+      if (own === "(idle)") return;
+      busy += took;
+      add(self, labels.get(sample)!, took);
+      const seen = new Set<string>();
+      for (
+        let id: number | undefined = sample;
+        id !== undefined;
+        id = parents.get(id)
+      )
+        seen.add(labels.get(id)!);
+      for (const label of seen) add(whole, label, took);
+    });
+    if (busy < 1) continue;
+    const top = (times: Map<string, number>, count: number): string =>
+      [...times]
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, count)
+        .map(([label, value]) => `${value.toFixed(2).padStart(9)}  ${label}`)
+        .join("\n");
+    say(
+      `--- thread ${name.split(".")[4]}: ${busy.toFixed(1)} ms an edit, self`,
+    );
+    say(top(self, 40));
+    say(`--- thread ${name.split(".")[4]}, with callees`);
+    say(top(whole, 90));
+  }
+}
+
+/** Processor time by function without perf: Node's profiler and Go's own. */
+async function cpu(): Promise<void> {
+  const profiles = path.join(installation.root, "go-profiles");
+  fs.mkdirSync(profiles);
+  for (const variant of VARIANTS)
+    // The short session is what the long one is compared with, which leaves
+    // the edits.
+    for (const rounds of [1, 11]) {
+      installation.empty(variant);
+      const folder = path.join(
+        installation.root,
+        `node-profiles-${variant}-${rounds}`,
+      );
+      fs.mkdirSync(folder);
+      const session = new Session(
+        variant,
+        {
+          TTSC_LINT_CPUPROFILE: path.join(
+            profiles,
+            `${variant}-${rounds}.pprof`,
+          ),
+        },
+        rounds === 1 ? [] : ["--cpu-prof", `--cpu-prof-dir=${folder}`],
+      );
+      let from = 0;
+      let to = 0;
+      const took: number[] = [];
+      try {
+        await session.first();
+        await session.settle(500);
+        for (let index = 0; index < rounds; ++index)
+          for (const edit of round(index)) {
+            if (index === 1 && from === 0)
+              from = performance.now() - session.started;
+            const lines = await session.edit(edit);
+            await session.settle(150);
+            took.push(
+              lines.find((line) =>
+                /watch build (complete|failed)/.test(line.text),
+              )!.at,
+            );
+          }
+        to = performance.now() - session.started;
+      } finally {
+        await session.close();
+      }
+      say(
+        `=== ${variant}, ${rounds} rounds: ${took.map((time) => time.toFixed(0)).join(", ")}`,
+      );
+      if (rounds !== 1)
+        threads(folder, session.child.pid!, from, to, (rounds - 1) * 4);
+    }
+  for (const variant of VARIANTS) {
+    const file = (rounds: number): string =>
+      path.join(profiles, `${variant}-${rounds}.pprof`);
+    say(
+      `lint profiles of ${variant}: ${[1, 11].map((rounds) => (fs.existsSync(file(rounds)) ? fs.statSync(file(rounds)).size : "none")).join(", ")} bytes`,
+    );
+    for (const order of [[], ["-cum"]])
+      try {
+        say(`=== lint host, 40 edits, ${variant} ${order.join("")}`);
+        say(
+          pprof(
+            "-top",
+            ...order,
+            `-nodecount=${order.length === 0 ? 45 : 120}`,
+            "-base",
+            file(1),
+            file(11),
+          ),
+        );
+      } catch (error) {
+        say(`pprof failed: ${String(error).slice(0, 500)}`);
+      }
+  }
+}
+
+/** Requests to the filesystem and process starts of sixteen edits. */
+async function calls(): Promise<void> {
+  for (const variant of VARIANTS) {
+    installation.empty(variant);
+    const session = new Session(variant, {});
+    try {
+      await session.first();
+      await session.settle(500);
+      for (const edit of round(0)) {
+        await session.edit(edit);
+        await session.settle(150);
+      }
+      const names = session.hosts();
+      names.set(session.child.pid!, "launcher");
+      const file = path.join(installation.root, `${variant}.strace`);
+      const tracer = spawn(
+        "sudo",
+        [
+          "strace",
+          "-f",
+          "-qq",
+          "-s",
+          "300",
+          "-e",
+          "trace=%file,%process,getdents64",
+          "-o",
+          file,
+          ...[...names.keys()].flatMap((pid) => ["-p", String(pid)]),
+        ],
+        { stdio: "ignore" },
+      );
+      const traced = new Promise((resolve) => tracer.once("exit", resolve));
+      await sleep(2_000);
+      for (let index = 1; index < 5; ++index)
+        for (const edit of round(index)) {
+          await session.edit(edit);
+          await session.settle(150);
+        }
+      execFileSync("sudo", ["pkill", "-INT", "-x", "strace"]);
+      await traced;
+      execFileSync("sudo", ["chmod", "a+r", file]);
+      const owner = new Map<string, string>();
+      for (const [pid, name] of names)
+        for (const task of fs.readdirSync(`/proc/${pid}/task`))
+          owner.set(task, name);
+      const kinds = new Map<string, number>();
+      const places = new Map<string, number>();
+      const add = (to: Map<string, number>, label: string): void =>
+        void to.set(label, (to.get(label) ?? 0) + 1);
+      for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+        const match = /^(\d+)\s+([a-z0-9_]+)\((.*)$/.exec(line);
+        if (match === null) continue;
+        const label = `${owner.get(match[1]!) ?? "other"} ${match[2]}`;
+        add(kinds, label);
+        const place = /"([^"]*)"/.exec(match[3]!)?.[1];
+        if (place !== undefined)
+          add(places, `${label} ${place.replace(installation.root, "")}`);
+      }
+      const top = (from: Map<string, number>, count: number): string =>
+        [...from]
+          .sort((a, b) => b[1] - a[1])
+          .slice(0, count)
+          .map(
+            ([label, value]) =>
+              `${(value / 16).toFixed(1).padStart(9)}  ${label.slice(0, 220)}`,
+          )
+          .join("\n");
+      say(`=== ${variant}: calls an edit`);
+      say(top(kinds, 40));
+      say(`=== ${variant}: calls an edit, by place`);
+      say(top(places, 90));
+    } finally {
+      await session.close();
+    }
+  }
+}
+
 /** Open files of the session, by process, kind and place. */
 async function files(): Promise<void> {
   say(
@@ -540,11 +782,13 @@ try {
   if (mode === "phases") await phases(turns);
   else if (mode === "profile") await profile();
   else if (mode === "rest") await rest(turns);
+  else if (mode === "cpu") await cpu();
+  else if (mode === "calls") await calls();
   else if (mode === "files") await files();
   else throw new Error(`unknown mode ${mode}`);
 } finally {
-  // The files of perf belong to root.
-  if (mode === "profile")
+  // The files of perf and strace belong to root.
+  if (mode === "profile" || mode === "calls")
     execFileSync("sudo", ["rm", "-rf", installation.root]);
   installation.dispose();
 }
