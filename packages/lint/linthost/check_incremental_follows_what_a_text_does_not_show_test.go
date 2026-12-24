@@ -31,6 +31,8 @@ import (
 //     the finding only a script has.
 //  4. Move the type and the import target of a file while another package owns
 //     it. Take the package out of the workspace, and require both findings.
+//  5. Do the same with an import that a rule resolves through the checker, so
+//     that no import target tells of the move.
 //
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO's command body runs separate invocations that share only the incremental directory. Their printed reports and the number of linted files are compared.
 // @evidence contracts/testing.md#independent-expectations The deprecation, the package type, the return type and the created file of each step decide what each rule has to report.
@@ -163,6 +165,53 @@ func TestCheckIncrementalFollowsWhatATextDoesNotShow(t *testing.T) {
       if promises != step.promises || edges != step.edges {
         t.Errorf("%s: %d floating promises and %d forbidden imports, want %d and %d\n%s",
           step.name, promises, edges, step.promises, step.edges, report)
+      }
+    }
+  })
+
+  t.Run("an import the checker resolves for a rule", func(t *testing.T) {
+    t.Parallel()
+    root := realProjectPath(t.TempDir())
+    write := func(name, text string) { writeFile(t, filepath.Join(root, filepath.FromSlash(name)), text) }
+    const alone, together = "packages: [packages/*, '!packages/api']\n", "packages: [packages/*]\n"
+    write("pnpm-workspace.yaml", alone)
+    write("package.json", `{"name":"app"}`)
+    write("tsconfig.json", `{"compilerOptions":{"skipDefaultLibCheck":true,"lib":["ES5"],"strict":true,"noEmit":true,"target":"es2022","module":"esnext","moduleResolution":"bundler","types":[]},"files":["src/main.ts"]}`)
+    // A rule that records the target would run every such rule again.
+    write("lint.config.json", `{"rules":{
+      "boundaries/dependencies": ["error", {
+        "default": "allow",
+        "policies": [{"from": "api", "disallow": "flat"}],
+        "elements": [
+          {"type": "api", "pattern": "packages/api/src/index.ts"},
+          {"type": "flat", "pattern": "packages/api/src/part.ts"}
+        ]
+      }]
+    }}`)
+    write("src/main.ts", "import \"../packages/api/src/index\";\n")
+    write("packages/api/package.json", `{"name":"api"}`)
+    write("packages/api/tsconfig.json", `{"files":["src/index.ts"]}`)
+    write("packages/api/src/index.ts", "export { part } from \"./part\";\n")
+    write("packages/api/src/part/index.ts", "export const part = 1;\n")
+
+    check := checker(t, root)
+    for _, step := range []struct {
+      name  string
+      move  func()
+      edges int
+    }{
+      {"the file of the project", func() {}, 0},
+      {"the file of the other package", func() {
+        write("pnpm-workspace.yaml", together)
+        write("packages/api/src/part.ts", "export const part = 1;\n")
+      }, 0},
+      {"the file of the project again", func() { write("pnpm-workspace.yaml", alone) }, 1},
+      {"an unchanged check", func() {}, 1},
+    } {
+      step.move()
+      report, _ := check(step.name)
+      if edges := strings.Count(report, "[boundaries/dependencies]"); edges != step.edges {
+        t.Errorf("%s: %d forbidden imports, want %d\n%s", step.name, edges, step.edges, report)
       }
     }
   })

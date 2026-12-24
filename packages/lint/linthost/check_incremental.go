@@ -398,6 +398,10 @@ func (s *incrementalCheckSession) finish() {
     }
     key := sf.PathKey()
     refs := s.fileRefs[key]
+    // An observed rule that reads types too has findings of old types where this
+    // check left an affected file to another workspace package. No target tells
+    // the next check so (samchon/ttsc#2930).
+    unwatched := entry.observedUnwatched || s.engine.observedReadsTypes && !entry.observedTypesValid
     saved := persistedFileLint{
       FileVersion:           s.fileVersions[key],
       Details:               s.details[key],
@@ -410,10 +414,10 @@ func (s *incrementalCheckSession) finish() {
       HasTypeRules:          entry.hasTypeRules,
       HasObservedRules:      entry.hasObservedRules,
       HasUncacheableRules:   entry.hasUncacheableRules,
-      ObservedUnwatched:     entry.observedUnwatched,
+      ObservedUnwatched:     entry.hasObservedRules && unwatched,
       UnknownDirectiveRules: extractUnknownDirectiveRules(entry.directives),
     }
-    if entry.hasObservedRules && !entry.observedUnwatched {
+    if entry.hasObservedRules && !unwatched {
       saved.ObservedFindings = dehydrateFindings(entry.observedFindings)
       if len(entry.observedTargets) > 0 {
         targets := make([]persistedObservedTarget, 0, len(entry.observedTargets))

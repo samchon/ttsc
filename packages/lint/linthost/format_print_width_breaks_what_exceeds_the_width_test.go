@@ -161,7 +161,7 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
       want:    "run(() => {\n  call(\n    alpha,\n    bravo,\n  );\n});\n",
     },
     {name: "semicolon at the width in a callback", options: `{"printWidth":21}`, src: "run(() => { call(alpha, bravo); });\n", want: "run(() => {\n  call(alpha, bravo);\n});\n"},
-    {name: "comment behind the call",options: `{"printWidth":30}`, src: "myCall(arg1, arg2, arg3); // hi\n"},
+    {name: "comment behind the call", options: `{"printWidth":30}`, src: "myCall(arg1, arg2, arg3); // hi\n"},
     {name: "comment behind the last argument", options: `{"printWidth":10}`, src: "foo(a, b /* tail */);\n"},
     {name: "nested object that fits", options: `{"printWidth":80}`, src: nested, want: "register(\"svc\", {\n  name: \"alpha\",\n  opts: { retries: 3, timeout: 1000 },\n});\n"},
     {
