@@ -55,7 +55,7 @@ func (noUnnecessaryTypeArguments) Check(ctx *Context, node *shimast.Node) {
   // their declared defaults. Stop at the first mismatch — only the
   // suffix is droppable.
   for i := min(len(args), len(params)) - 1; i >= 0; i-- {
-    defaultNode := params[i].AsTypeParameterDeclaration().DefaultType
+    defaultNode := typeParameterDefault(ctx, params[i])
     if defaultNode == nil {
       break
     }
@@ -75,6 +75,23 @@ func (noUnnecessaryTypeArguments) Check(ctx *Context, node *shimast.Node) {
     }
     ctx.Report(argNode, "This type argument equals the declared default — drop it.")
   }
+}
+
+// typeParameterDefault returns the default of a type parameter. A class and the
+// interfaces merged with it declare the same parameters, and only one of them
+// has to write the default.
+func typeParameterDefault(ctx *Context, parameter *shimast.Node) *shimast.Node {
+  if symbol := ctx.Checker.GetSymbolAtLocation(parameter.Name()); symbol != nil {
+    for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
+      if declaration.Kind != shimast.KindTypeParameter {
+        continue
+      }
+      if defaultNode := declaration.AsTypeParameterDeclaration().DefaultType; defaultNode != nil {
+        return defaultNode
+      }
+    }
+  }
+  return parameter.AsTypeParameterDeclaration().DefaultType
 }
 
 // noUnnecessaryTypeArgumentsResolveParameters uses the selected signature for

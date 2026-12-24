@@ -1155,7 +1155,7 @@ const a = `${"abc"}`;
 
 Reject `Foo<DefaultT>` calls where the supplied generic argument is the same as the parameter's default, the argument adds nothing.
 
-Type-aware via the Checker. Calls, tagged templates and JSX elements use the selected signature, including overloads and callable interfaces. Type references, heritage and class construction resolve imported aliases to their owning generic declarations before comparing arguments with declared defaults.
+Type-aware via the Checker. Calls, class construction, tagged templates and JSX elements use the selected signature, including overloads and callable interfaces. Type references and heritage resolve imported aliases to their owning generic declarations before comparing arguments with declared defaults.
 
 Function and class value instantiations such as `const specialized = make<string>` retain their arguments because they specialize the value's callable or constructable type.
 
