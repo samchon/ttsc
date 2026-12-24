@@ -20,7 +20,9 @@ export namespace LspCompletionPublication {
   /**
    * Wait for generation one's terminal producer result, rejecting actual native
    * failure, trace corruption or child close without that observation. A
-   * pending wait reads the trace again every `rescan` milliseconds.
+   * pending wait reads the trace again every `rescan` milliseconds and whenever
+   * `watch` reports a change. The system's watcher may report a write late or
+   * never, so a case that needs a report, or its absence, supplies its own.
    *
    * @evidence contracts/common.md#principled-implementation Registering the watcher before replaying complete newline-delimited records covers publication both before and after admission. Only schema-one matching producer/cwd/generation events end the wait; publication errors and actual close stay distinct from absence.
    * @evidence contracts/common.md#clear-and-simple-design One scan and one terminal settle operation share watcher and timer cleanup. The timer only requests a scan.
@@ -36,11 +38,12 @@ export namespace LspCompletionPublication {
     cwd: string,
     producer: string,
     closed: Promise<unknown>,
-    rescan = 1_000,
+    options: { rescan?: number; watch?: typeof watchDirectory } = {},
   ): Promise<void> {
+    const { rescan = 1_000, watch = watchDirectory } = options;
     return new Promise<void>((resolve, reject) => {
       let settled = false;
-      let watcher: fs.FSWatcher | undefined;
+      let watcher: { close(): void } | undefined;
       let fallback: NodeJS.Timeout | undefined;
       let directory = root;
       const settle = (error?: unknown) => {
@@ -92,8 +95,7 @@ export namespace LspCompletionPublication {
         // parent can otherwise abort the entire process before JS can catch
         // anything (#1717). Pin only private trace storage, never protocol cwd.
         directory = fs.realpathSync.native(root);
-        watcher = fs.watch(directory, scan);
-        watcher.on("error", settle);
+        watcher = watch(directory, scan, settle);
         scan();
         // Directory notifications can miss the final append (#2196). Only
         // a complete producer record can establish readiness on a rescan.
@@ -117,5 +119,16 @@ export namespace LspCompletionPublication {
           ),
       );
     });
+  }
+
+  /** Watch a directory with the system's own watcher. */
+  function watchDirectory(
+    directory: string,
+    changed: () => void,
+    failed: (error: unknown) => void,
+  ): { close(): void } {
+    const watcher = fs.watch(directory, changed);
+    watcher.on("error", failed);
+    return watcher;
   }
 }
