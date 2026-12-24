@@ -43,15 +43,17 @@ func DefaultFS() vfs.FS {
 // compilerFS is DefaultFS over disk.
 func compilerFS(disk vfs.FS) vfs.FS {
   metadata := cachedvfs.From(disk)
-  return renewableFS{FS: bundled.WrapFS(metadata), metadata: metadata}
+  return renewableFS{FS: bundled.WrapFS(metadata), metadata: metadata, disk: disk}
 }
 
 // renewableFS keeps the metadata cache below the library adapter reachable.
 // The cache never expires, so a resident host clears it when the disk moved, as
-// TypeScript-Go's own build watch does between two cycles.
+// TypeScript-Go's own build watch does between two cycles. disk is what the
+// cache asks, for a question about the present state.
 type renewableFS struct {
   vfs.FS
   metadata *cachedvfs.FS
+  disk     vfs.FS
 }
 
 // DefaultHost returns a CompilerHost over fs that can find tsgo's bundled

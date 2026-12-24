@@ -226,7 +226,9 @@ type ResidentCompilation struct {
   command *innertsoptions.ParsedCommandLine
   config  *innertsoptions.ParsedCommandLine
   program *Program
-  state   ResidentDiagnostics
+  // missed are the files of program that its resolutions did not find.
+  missed MissedMembers
+  state  ResidentDiagnostics
   // broken is true after a config that could not be read. The held Program then
   // belongs to the config before it.
   broken bool
@@ -258,7 +260,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // Compile answers the command for the disk as it is now. change names what
 // moved since the previous call; the first call loads whatever it says.
 //
-// @evidence contracts/common.md#principled-implementation The held Program is updated only when every change is known and is the text of one of its sources; the report and the emit then run over upstream's incremental state.
+// @evidence contracts/common.md#principled-implementation The held Program is updated only when every change is known and is the text of one of its sources that its resolutions found; the report and the emit then run over upstream's incremental state.
 // @evidence contracts/common.md#clear-and-simple-design Follow or load, take the generation over, report and emit: four steps in one place.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
@@ -269,7 +271,8 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   c.rested = false
-  disk := cachedvfs.From(c.options.FS)
+  recorder := RecordMissedLookups(c.options.FS)
+  disk := cachedvfs.From(recorder)
   defer disk.DisableAndClearCache()
   process := c.options.Start(&c.options, disk)
   host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, tspath.RootedDirectoryPathFromAbsolute(c.options.LibraryDirectory), process.ExtendedConfigs(), nil, nil)}
@@ -289,6 +292,10 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     program, loaded = loadOver(ctx, c.config, c.program, host), true
   }
   emit.ParseTime = since()
+  // An update keeps every resolution, and so what they missed.
+  if missed := recorder.Settle(); loaded {
+    c.missed = missed.Members(program, c.options.FS)
+  }
 
   started = process.Now()
   if recorded := c.buildInfo(); recorded != c.recorded {
@@ -338,18 +345,21 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
 }
 
-// Holds reports whether path names a file of the held Program, and whether the
-// Program read that file as the disk has it now: it was parsed from the same
-// text, and no import that missed the file finds it by now. After a config that
-// could not be read, the held Program belongs to another one, and no path is its
-// member.
+// Holds reports whether the held Program can answer for path, and whether it
+// read that file as the disk has it now: it was parsed from the same text, and
+// no lookup that missed the file finds it by now.
 //
-// @evidence contracts/common.md#principled-implementation The parsed text is compared with a new read of the uncached disk, and ResolvesAnewTo compares the imports.
+// member is false for a path outside the Program, and for a package.json or a
+// config that an import made a member: more than its text depends on it. After a
+// config that could not be read, the held Program belongs to another one and
+// answers for no path.
+//
+// @evidence contracts/common.md#principled-implementation The parsed text is compared with a new read of the uncached disk, and MissedMembers asks the failed lookups again.
 // @evidence contracts/common.md#clear-and-simple-design One lookup, one read and two comparisons; nothing held changes.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text, and a file that cannot be read is not the same.
-// @evidence contracts/common.md#meaningful-documentation Native prose states both results and the broken config.
+// @evidence contracts/common.md#meaningful-documentation Native prose states both results, the members it does not answer for and the broken config.
 // @evidence contracts/portability.md#os-neutral-implementation The path is converted by the compiler's own rooted conversion and looked up under its case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and the read of one file; only an equal text asks for the imports.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and the read of one file; only a JSON member is compared with the configs.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is about the disk as it is now, so none is kept.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
 func (c *ResidentCompilation) Holds(path string) (member, same bool) {
@@ -357,12 +367,13 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
   if !ok || c.program == nil || c.broken {
     return false, false
   }
-  file := c.program.GetSourceFileByPath(c.program.PathKeyForFileName(name))
-  if file == nil {
+  key := c.program.PathKeyForFileName(name)
+  file := c.program.GetSourceFileByPath(key)
+  if file == nil || c.configures(file) {
     return false, false
   }
   text, ok := c.options.FS.ReadFile(file.FileName())
-  return true, ok && text == file.OriginalText() && !ResolvesAnewTo(c.program, name, cachedvfs.From(c.options.FS))
+  return true, ok && text == file.OriginalText() && !c.missed.Has(key, c.options.FS)
 }
 
 // UnresolvedLookups says where the compiler looks now for the imports the held
@@ -512,14 +523,16 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     if !ok {
       return nil, false
     }
-    file := c.program.GetSourceFileByPath(c.program.PathKeyForFileName(name))
+    key := c.program.PathKeyForFileName(name)
+    file := c.program.GetSourceFileByPath(key)
     if file == nil {
       if _, foreign := external[path]; foreign && !tspath.FileExtensionIs(name.AsString(), ".json") {
         continue
       }
       return nil, false
     }
-    if c.configures(file) || c.respelled(file, name) {
+    // An update keeps the resolutions that missed the file, whatever its text.
+    if c.configures(file) || c.respelled(file, name) || c.missed.Has(key, c.options.FS) {
       return nil, false
     }
     text, ok := host.FS().ReadFile(file.FileName())

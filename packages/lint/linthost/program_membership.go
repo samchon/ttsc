@@ -160,9 +160,10 @@ func isJSONDocument(path string) bool {
 //
 // Four things select a Program's files, and each is compared with the disk as it
 // is now: the config's file selection, every lookup resolution made at, above or
-// below a candidate, the manifests it read, and the text of its own sources.
-// Nothing else is read, so a path the compiler never asked for answers `same`
-// without a load.
+// below a candidate, the manifests it read, and the text of its own sources. A
+// lookup can also have missed a source under the name of a package link that
+// leads to it. Nothing else is read, so a path the compiler never asked for
+// answers `same` without a load.
 func (s *residentCheckState) membershipAnswer(candidates []string) string {
   p := s.program
   if p == nil || p.tsProgram == nil || p.parsed == nil || p.lookups == nil {
@@ -182,7 +183,7 @@ func (s *residentCheckState) membershipAnswer(candidates []string) string {
     }
     if file := p.sourceFileByPath(candidate); file != nil {
       text, ok := p.readSource(file.FileName())
-      if !ok || text != shimast.SourceFileInputText(file) {
+      if !ok || text != shimast.SourceFileInputText(file) || p.missed.Has(file.PathKey(), p.sourceDisk()) {
         return membershipMoved
       }
     }

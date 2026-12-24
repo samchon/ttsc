@@ -103,12 +103,12 @@ type state struct {
 // Every request is declined when this program holds the compiler of another
 // commit, and so is a command it cannot answer as the compiler would. A request
 // with candidates compiles nothing and compares the held texts of those paths,
-// and the imports of them, with the disk. One with lookups compiles nothing
-// either and says where the compiler looks for what the last compile left
-// unresolved. One with leave
-// answers the held state, which the first compile of another process takes, so
-// that this one can end. Exit status 2 reports wrong arguments or a failed
-// stream; a failed compile travels in its answer.
+// and the lookups that missed them, with the disk. One with lookups compiles
+// nothing either and says where the compiler looks for what the last compile
+// left unresolved. One with leave answers the held state, which the first
+// compile of another process takes, so that this one can end. Exit status 2
+// reports wrong arguments or a failed stream; a failed compile travels in its
+// answer.
 //
 // @evidence contracts/common.md#principled-implementation The compile runs through upstream's own command functions with the installed compiler's version and libraries; this package only carries requests and answers.
 // @evidence contracts/common.md#clear-and-simple-design Run reads what the process has, serve owns the stream and state owns the one compilation.
@@ -284,9 +284,11 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
   }
 }
 
-// membership answers moved when the held Program read a candidate otherwise than
-// the disk has it, and same when it read all of them so. A path outside the
-// Program is unknown: this host cannot say whether another load would have it.
+// membership answers moved when the held Program read or missed a candidate that
+// the disk has otherwise by now, and same when it read all of them so. A path
+// outside the Program is unknown: this host cannot say whether another load
+// would have it. So is a config or a manifest inside, which decides more than
+// its own text.
 func (s *state) membership(candidates []string) string {
   if s.compilation == nil {
     return "unknown"

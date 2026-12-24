@@ -166,7 +166,7 @@ func (p *residentProject) tsc(disk *residentDisk, args []string) (int, string) {
 func (p *residentProject) compile(name string, change ResidentChange) ResidentCompilationResult {
   p.t.Helper()
   copied := func() *residentDisk {
-    return &residentDisk{files: maps.Clone(p.disk.files), refused: p.disk.refused, clock: p.disk.clock, folds: p.disk.folds}
+    return &residentDisk{files: maps.Clone(p.disk.files), refused: p.disk.refused, clock: p.disk.clock, folds: p.disk.folds, links: p.disk.links}
   }
   _, listing := p.tsc(copied(), append(slices.Clone(p.options.Args), "--listFilesOnly", "--pretty", "false"))
   disk, full := copied(), copied()
@@ -353,9 +353,28 @@ type residentDisk struct {
   asked []string
   // overtaken holds the text a file gets right after it was read next.
   overtaken map[string]string
-  // missing is a file that is listed and read, and gone whenever a resolution
-  // asks for it.
+  // missing is a file or a directory that is listed and read, and gone whenever
+  // a resolution asks for it or for something below it.
   missing string
+  // links maps directories that are links to where they lead.
+  links map[string]string
+}
+
+// follow returns name with the link it passes through followed.
+func (d *residentDisk) follow(name string) string {
+  for link, target := range d.links {
+    if below, inside := strings.CutPrefix(name, link); inside && (below == "" || below[0] == '/') {
+      return target + below
+    }
+  }
+  return name
+}
+
+// gone reports whether a resolution that asks for name is told that it is not
+// there.
+func (d *residentDisk) gone(name string) bool {
+  below, inside := strings.CutPrefix(d.follow(name), d.missing)
+  return d.missing != "" && inside && (below == "" || below[0] == '/')
 }
 
 func (d *residentDisk) note(act, name string) {
@@ -366,8 +385,10 @@ func (d *residentDisk) note(act, name string) {
 
 var _ innervfs.FS = (*residentDisk)(nil)
 
-// spelling returns the name the disk holds file under, or file itself.
+// spelling returns the name the disk holds file under, or file itself behind
+// its link.
 func (d *residentDisk) spelling(file string) string {
+  file = d.follow(file)
   if _, ok := d.files[file]; !ok && d.folds {
     for held := range d.files {
       if strings.EqualFold(held, file) {
@@ -402,7 +423,7 @@ func (d *residentDisk) CaseSensitivity() tspath.CaseSensitivity {
 func (d *residentDisk) FileExists(file tspath.RootedFilePath) bool {
   d.note("ask", file.AsString())
   _, ok := d.find(file.AsString())
-  return ok && file.AsString() != d.missing
+  return ok && !d.gone(file.AsString())
 }
 
 func (d *residentDisk) ReadFile(file tspath.RootedFilePath) (string, bool) {
@@ -454,12 +475,12 @@ func (d *residentDisk) Chtimes(name tspath.RootedPath, _ time.Time, modified tim
 
 func (d *residentDisk) DirectoryExists(directory tspath.RootedDirectoryPath) bool {
   entries := d.GetAccessibleEntries(directory)
-  return len(entries.Files)+len(entries.Directories) != 0
+  return len(entries.Files)+len(entries.Directories) != 0 && !d.gone(directory.AsString())
 }
 
 func (d *residentDisk) GetAccessibleEntries(directory tspath.RootedDirectoryPath) innervfs.Entries {
   d.note("list", directory.AsString())
-  prefix := strings.TrimSuffix(directory.AsString(), "/") + "/"
+  prefix := strings.TrimSuffix(d.follow(directory.AsString()), "/") + "/"
   var entries innervfs.Entries
   d.mutex.RLock()
   defer d.mutex.RUnlock()

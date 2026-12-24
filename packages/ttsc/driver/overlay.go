@@ -116,6 +116,14 @@ func (o *OverlayFS) Renew() {
   }
 }
 
+// disk answers without an override, and without the cache that DefaultFS keeps.
+func (o *OverlayFS) disk() vfs.FS {
+  if inner, ok := o.FS.(renewableFS); ok {
+    return inner.disk
+  }
+  return o.FS
+}
+
 // ReadFile uses an override when present, including an empty string, otherwise
 // delegates the read and its success flag to the inner filesystem.
 //

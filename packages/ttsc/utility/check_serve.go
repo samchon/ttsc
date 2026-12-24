@@ -131,9 +131,6 @@ type checkServeState struct {
   updates int
   // listed is the last file list an answer carried.
   listed []string
-  // missed names the files that an import of the resident Program found and the
-  // same import did not find when the last emit resolved it.
-  missed []shimtspath.PathKey
 }
 
 // RunCheckServe is the linked utility host's resident analysis check for
@@ -148,9 +145,9 @@ type checkServeState struct {
 // stays resident and a known changed source is applied incrementally through
 // driver.Session; an unknown path, an unreadable change or an invalidation
 // loads it again. A request with candidates checks nothing and compares the
-// resident Program's texts of those paths, and the imports of them, with the
-// disk. Exit status 2 reports a startup, read or response-write failure; check
-// failures travel in each response.
+// resident Program's texts of those paths, and the lookups that missed them,
+// with the disk. Exit status 2 reports a startup, read or response-write
+// failure; check failures travel in each response.
 //
 // @evidence contracts/common.md#principled-implementation Every request reports the current generation's diagnostics, linked check workspace inputs and hook outcome with check's status policy; residency is limited to Programs whose linked ProgramPlugins all answer through the non-mutating CheckProgram, and unknown or unreadable paths reload rather than guess.
 // @evidence contracts/common.md#clear-and-simple-design The loop owns the stream protocol while checkServeState owns the one resident Program and its reload policy.
@@ -285,10 +282,12 @@ func (s *checkServeState) lookups() *shimcompiler.UnresolvedLookups {
 }
 
 // membership compares what the resident Program was parsed from with the disk.
-// It answers moved when a candidate differs, or when the last cycle wrote or
-// reported an import as if the candidate were missing, and same when neither is
-// so. A path outside the Program, or no resident Program, is unknown: this host
-// cannot say whether another load would have it.
+// It answers moved when a candidate differs, or when an import that missed the
+// candidate finds it by now, and same when neither is so. The emit of a cycle
+// resolves over what the Program's own load found, so this holds for its output
+// too. A path outside the Program, or no resident Program, is unknown: this host
+// cannot say whether another load would have it. So is a config or a manifest
+// inside, which decides more than its own text.
 func (s *checkServeState) membership(candidates []string) string {
   if s.session == nil {
     return "unknown"
@@ -299,13 +298,12 @@ func (s *checkServeState) membership(candidates []string) string {
       answer = "unknown"
       continue
     }
-    name, program := shimtspath.RootedFilePathFromAbsolute(filepath.Clean(location)), s.session.Program().TSProgram
-    text, ok := disk.ReadFile(name)
+    text, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(filepath.Clean(location)))
     if _, same := s.session.Holds(location, text); !ok || !same {
       return "moved"
     }
-    if slices.Contains(s.missed, shimcompiler.ProgramPathKey(program, name)) || shimcompiler.ResolvesAnewTo(program, name, disk) {
-      return "moved"
+    if !s.session.Accepts(location) {
+      answer = "unknown"
     }
   }
   return answer

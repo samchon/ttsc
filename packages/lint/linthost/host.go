@@ -105,6 +105,9 @@ type program struct {
   // lookups is what resolution asked the filesystem for this Program; nil
   // outside resident check-serve, which answers membership questions with it.
   lookups *programLookups
+  // missed are the files of the Program that its resolutions did not find. An
+  // update keeps the resolutions, so such a file needs a new Program.
+  missed shimcompiler.MissedMembers
   // sourceFS is the filesystem updates read. Nil reads the operating system.
   // A resident editor sets an overlay so unsaved buffers and in-memory fix
   // passes reach the compiler without a project copy (#2177, #2178).
@@ -214,6 +217,13 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if !ok {
     return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
   }
+  // A one-shot check never updates its Program.
+  disk := base
+  var recorder *shimcompiler.MissedLookupRecorder
+  if !options.configOnly && !options.batch {
+    recorder = shimcompiler.RecordMissedLookups(disk)
+    base = recorder
+  }
   var fs vfs.FS = bundled.WrapFS(cachedvfs.From(base))
   fs, resolved, err := configoverlay.Open(fs, cwd, resolved)
   if err != nil {
@@ -314,6 +324,10 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if tsProgram == nil {
     return nil, nil, errors.New("compiler.NewProgram returned nil")
   }
+  var missed shimcompiler.MissedMembers
+  if recorder != nil {
+    missed = recorder.Settle().Members(tsProgram, disk)
+  }
   if onProgramBound != nil {
     tsProgram.BindSourceFiles()
     onProgramBound()
@@ -335,7 +349,8 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     argumentsReusable: arguments.reusable,
     parsedFiles:       options.parsedFiles,
     lookups:           lookups,
-    sourceFS:          options.fs,
+    missed:            missed,
+    sourceFS:         options.fs,
   }, nil, nil
 }
 
@@ -1016,13 +1031,13 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
 // Program never changes, so it answers as before for the texts it was built
 // from. The caller has put those texts back first.
 func (p *program) rememberGeneration() (restore func()) {
-  tsProgram, checker, lookups := p.tsProgram, p.checker, p.lookups
+  tsProgram, checker, lookups, missed := p.tsProgram, p.checker, p.lookups, p.missed
   diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
   return func() {
     if p.tsProgram == tsProgram {
       return
     }
-    p.tsProgram, p.checker, p.lookups = tsProgram, checker, lookups
+    p.tsProgram, p.checker, p.lookups, p.missed = tsProgram, checker, lookups, missed
     p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
     p.projectCycle = nil
   }
@@ -1031,21 +1046,22 @@ func (p *program) rememberGeneration() (restore func()) {
 // readSource reads a file through the program's overlay, or the operating
 // system when the program has none.
 func (p *program) readSource(name shimtspath.RootedFilePath) (string, bool) {
+  return p.sourceDisk().ReadFile(name)
+}
+
+// sourceDisk is the filesystem this program updates from, without a cache.
+func (p *program) sourceDisk() vfs.FS {
   if p != nil && p.sourceFS != nil {
-    return p.sourceFS.ReadFile(name)
+    return p.sourceFS
   }
-  return osvfs.FS().ReadFile(name)
+  return osvfs.FS()
 }
 
 // compilerHostFS is a fresh cache over the filesystem this program updates
 // from. A fresh cache keeps an overlay Set visible and does not reuse a disk
 // read from before that Set.
 func (p *program) compilerHostFS() vfs.FS {
-  base := vfs.FS(osvfs.FS())
-  if p != nil && p.sourceFS != nil {
-    base = p.sourceFS
-  }
-  return bundled.WrapFS(cachedvfs.From(base))
+  return bundled.WrapFS(cachedvfs.From(p.sourceDisk()))
 }
 
 // replacedSources counts files whose SourceFile pointer changed. The parse
@@ -1082,7 +1098,9 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 // from full Program reconstruction in product telemetry.
 // It returns false, leaving the Program unchanged, when absPath has no rooted
 // file name. A file whose disk text, read once more, equals the parsed text
-// keeps the generation and returns true.
+// keeps the generation and returns true. One that was gone when the Program's
+// imports were resolved, and is back, gets a new Program whatever its text is,
+// since an update would keep those imports (samchon/ttsc#2884).
 func (p *program) applyChange(absPath string) bool {
   if p == nil || p.tsProgram == nil {
     return false
@@ -1093,10 +1111,13 @@ func (p *program) applyChange(absPath string) bool {
   }
   // A save that left the text as parsed changes nothing; a new generation
   // would only re-parse the file and withdraw diagnostic reuse (#2011).
-  if file := p.findSourceFile(absPath); file != nil && p.readsAsParsed(file) {
+  key := shimcompiler.ProgramPathKey(p.tsProgram, name)
+  missed := p.missed.Has(key, p.sourceDisk())
+  if file := p.findSourceFile(absPath); file != nil && !missed && p.readsAsParsed(file) {
     return true
   }
-  fs := p.compilerHostFS()
+  recorder := shimcompiler.RecordMissedLookups(p.sourceDisk())
+  var fs vfs.FS = bundled.WrapFS(cachedvfs.From(recorder))
   var lookups *programLookups
   if p.lookups != nil {
     lookups = newProgramLookups(fs)
@@ -1111,7 +1132,14 @@ func (p *program) applyChange(absPath string) bool {
   // project of the process parsed its new text. The second result is the
   // changed file as parsed, returned so a host with a reference-counted parse
   // cache can release it; the weak cache needs no release.
-  newProg, _, reused := shimcompiler.UpdateProgram(p.tsProgram, shimcompiler.ProgramPathKey(p.tsProgram, name), shareParsedFiles(p.parsedFiles, host))
+  var newProg *shimcompiler.Program
+  reused := false
+  if shared := shareParsedFiles(p.parsedFiles, host); missed {
+    // The context is never cancelled, the only error this call reports.
+    newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(p.parsed, shared, true))
+  } else {
+    newProg, _, reused = shimcompiler.UpdateProgram(p.tsProgram, key, shared)
+  }
   if newProg != nil {
     // An updated generation cannot inherit a one-shot check's observed inputs.
     // Resident commands currently negotiate no check sidecar; keep an explicit
@@ -1126,6 +1154,9 @@ func (p *program) applyChange(absPath string) bool {
       p.lookups.merge(lookups)
     } else {
       p.lookups = lookups
+    }
+    if answers := recorder.Settle(); !reused {
+      p.missed = answers.Members(newProg, p.sourceDisk())
     }
     // The previous generation's answer would keep its Program reachable.
     p.diagnostics, p.diagnosticsOf = nil, nil
