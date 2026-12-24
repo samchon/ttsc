@@ -6,11 +6,13 @@ import { type WatchInputChange } from "../../../../../packages/ttsc/src/launcher
 import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/internal/watch/WatchTopology";
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import {
   deliverWatchEvent,
   recordWatchers,
 } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a watch session takes each reported plugin input's baseline from the
@@ -21,7 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * the plugin cache's records a moment later; typia's Go module cost each watch
  * start 0.3-0.6 s. Corrupting only the recorded digest makes the baseline's
  * provenance observable: a baseline taken from the record differs from a
- * content reading of unchanged files.
+ * content reading of unchanged files. A load records nothing for a file that
+ * changed in the tick of its clock reference, so the sources are settled before
+ * each load, and every case under a store requires the record itself.
  *
  * 1. Record the plugin module's digest in a store and corrupt it, then report the
  *    module with that store: the baseline is the record, so a later
@@ -74,6 +78,7 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
   const settle = (): void => {
     const past = new Date(Date.now() - 3_600_000);
     for (const file of listFiles(plugin)) fs.utimesSync(file, past, past);
+    nextFilesystemTick();
   };
   const cache = path.join(root, "cache");
   const open = (): PluginContentIdentities.Store => {
@@ -85,17 +90,20 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
     assert.ok(store, "a store opens over the private cache root");
     return store;
   };
-  const corrupt = (): void => {
+  /** The module's record, the only one of its cache. */
+  const recorded = (): { entry: { digest: string }; file: string } => {
     const directory = path.join(cache, "identities");
-    for (const name of fs.readdirSync(directory)) {
-      if (!name.endsWith(".json")) continue;
-      const file = path.join(directory, name);
-      const entry = JSON.parse(fs.readFileSync(file, "utf8")) as {
-        digest: string;
-      };
-      entry.digest = "0".repeat(64);
-      fs.writeFileSync(file, JSON.stringify(entry));
-    }
+    const names = fs
+      .readdirSync(directory)
+      .filter((name) => name.endsWith(".json"));
+    assert.equal(names.length, 1, "the load recorded the module");
+    const file = path.join(directory, names[0]!);
+    return { entry: JSON.parse(fs.readFileSync(file, "utf8")), file };
+  };
+  const corrupt = (): void => {
+    const { entry, file } = recorded();
+    entry.digest = "0".repeat(64);
+    fs.writeFileSync(file, JSON.stringify(entry));
   };
   const failures: unknown[] = [];
   const verify = async (
@@ -178,6 +186,7 @@ export async function test_watch_topology_baselines_plugin_inputs_from_the_loads
     async ({ topology, changes, watchers }) => {
       topology.setExtraInputs([plugin], open());
       await topology.whenIdle();
+      assert.equal(recorded().entry.digest, pluginSourceDigest(plugin));
       changes.length = 0;
       deliverWatchEvent(watchers, plugin, "change");
       await topology.whenIdle();
