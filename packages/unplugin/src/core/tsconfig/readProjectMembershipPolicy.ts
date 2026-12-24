@@ -35,9 +35,10 @@ const DEFAULT_INCLUDE_SPEC = "**/*";
  * directories as implicit exclusions only when no top-level `exclude` replaces
  * that default.
  *
- * A glob in `exclude` is skipped rather than approximated. Failing to exclude
- * costs a walk; excluding the wrong tree hides real sources, and this function
- * refuses to guess in the direction that loses correctness.
+ * A glob in `exclude` is no directory exclusion. Failing to exclude costs a
+ * walk; excluding the wrong tree hides real sources, and this function refuses
+ * to guess in the direction that loses correctness. The globs are kept beside
+ * the root specs, for the question which project a file belongs to.
  *
  * Source, identity and extends observations share this transaction. Completed
  * selections, including absence, require matching physical ancestry
@@ -47,7 +48,8 @@ const DEFAULT_INCLUDE_SPEC = "**/*";
  * @evidence contracts/common.md#principled-implementation
  *   Config-derived root specs, allowed extensions and exclusion provenance
  *   model compiler selection. Inherited path anchors remain with their owner;
- *   unreadable config roots and unsupported exclusion globs stay conservative.
+ *   unreadable config roots stay permissive, and exclusion globs stay apart from
+ *   the directory exclusions that prune the walk.
  *
  * @evidence contracts/common.md#clear-and-simple-design
  *   Shared declaration readers own inheritance; this operation assembles one
@@ -60,7 +62,7 @@ const DEFAULT_INCLUDE_SPEC = "**/*";
  *
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
  *   Directory admission comes from configuration rather than a consumer-name
- *   table; unsupported globs cost extra observation instead of hiding sources.
+ *   table; globs cost extra observation instead of hiding sources.
  *
  * @evidence contracts/common.md#meaningful-documentation
  *   Native paragraphs explain defaults, output exclusion provenance and the
@@ -235,18 +237,22 @@ export function readProjectMembershipPolicy(
     excludeList === undefined || excludeList === null
       ? excluded === null || excluded.value.value === null
       : false;
+  const excludeGlobs: string[] = [];
   if (excludeList !== null && excludeList !== undefined) {
     for (const entry of excludeList.specs) {
       if (typeof entry !== "string" || entry.length === 0) {
         continue;
       }
-      // `dist/**` names exactly one directory; `**/*.spec.ts` names a set this
-      // walk cannot evaluate without a matcher, so it is left in.
+      // `dist/**` names exactly one directory; `**/*.spec.ts` names a set the
+      // walk does not prune.
       const normalizedEntry = normalizeTypeScriptPathSeparators(entry);
       const plain = normalizedEntry.endsWith("/**")
         ? normalizedEntry.slice(0, -3)
         : normalizedEntry;
       if (plain.length === 0 || /[*?]/.test(plain)) {
+        excludeGlobs.push(
+          absolutizePathsTarget(excludeList.baseDir, entry, configDir),
+        );
         continue;
       }
       directoryExclusionOrigins.exclude.push(
@@ -267,7 +273,10 @@ export function readProjectMembershipPolicy(
     mapperExtensions: [...extensions],
   };
   return {
-    rootFileSpecs,
+    rootFileSpecs:
+      rootFileSpecs === undefined || excludeGlobs.length === 0
+        ? rootFileSpecs
+        : { ...rootFileSpecs, exclude: excludeGlobs },
     directoryExclusionOrigins,
     excludedDirectories: flattenDirectoryExclusionOrigins(
       directoryExclusionOrigins,

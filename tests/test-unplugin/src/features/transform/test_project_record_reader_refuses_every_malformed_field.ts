@@ -48,6 +48,7 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     },
     inputExtensions: [".ts"],
     rootFileSpecs: {
+      exclude: ["**/*.spec.ts"],
       files: ["main.ts"],
       include: ["src"],
       root: { nativepath: "/Root", path: "/root", realpath: "/root" },
@@ -157,6 +158,7 @@ export function test_project_record_reader_refuses_every_malformed_field(): void
     [`${P}.extensionOptionOrigins.moduleResolution`]: text,
     [`${P}.extensionOptionOrigins.resolveJsonModule`]: flag,
     [`${P}.rootFileSpecs`]: dictionary,
+    [`${P}.rootFileSpecs.exclude`]: list,
     [`${P}.rootFileSpecs.root`]: dictionary,
     [`${P}.rootFileSpecs.root.nativepath`]: text,
     [`${P}.useCaseSensitiveFileNames`]: flag,

@@ -1,5 +1,6 @@
 /**
- * One compiled root-file specification from a tsconfig's `files` or `include`.
+ * One compiled root-file specification from a tsconfig's `files`, `include` or
+ * `exclude`.
  *
  * `components` holds one matcher per path segment: a literal string, the
  * recursive `**` marker, or compiled literal/wildcard predicates. `literal`
@@ -62,6 +63,13 @@ export interface IRootPattern {
         wildcard: boolean;
       }
   )[];
+
+  /**
+   * Whether this is an `exclude` entry. Its wildcards enter hidden names,
+   * package folders and `.min.js` files, and it holds for everything below a
+   * path it matches.
+   */
+  exclude: boolean;
 
   /**
    * Whether the spec can admit a `.json` root file: a `files` entry, or an

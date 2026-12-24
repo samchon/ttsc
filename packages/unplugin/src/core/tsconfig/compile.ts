@@ -3,7 +3,8 @@ import path from "node:path";
 import type { IRootPattern } from "./IRootPattern";
 
 /**
- * Compile one `include` or `files` specification into a component pattern.
+ * Compile one `include`, `files` or `exclude` specification into a component
+ * pattern.
  *
  * A literal `files` entry matches exactly one path. An `include` entry follows
  * TypeScript's wildcard grammar: `*` and `?` within one component, and `**` for
@@ -11,7 +12,8 @@ import type { IRootPattern } from "./IRootPattern";
  * followed by `*`. Components compare under the compiler's case policy, and a
  * trailing bare `**` is rejected, as TypeScript rejects it. Only a literal
  * entry, or an include spec that itself ends in `.json`, can admit a JSON root
- * file.
+ * file. An `exclude` entry has the same grammar, but its trailing `**` is
+ * valid.
  *
  * The filesystem view's platform selects path grammar; the compiler's
  * comparison policy independently selects case sensitivity. Resolved specs use
@@ -60,16 +62,18 @@ export function compile(
   literal: boolean,
   caseSensitive: boolean,
   platform: NodeJS.Platform = process.platform,
+  exclude: boolean = false,
 ): IRootPattern | undefined {
   const paths = platform === "win32" ? path.win32 : path.posix;
   const parts = paths.resolve(spec).replace(/\\/g, "/").split("/");
   if (!literal) {
     const last = parts.at(-1)!;
-    if (last === "**") return undefined;
+    if (last === "**" && !exclude) return undefined;
     if (!/[.*?]/.test(last)) parts.push("**", "*");
   }
   return {
     caseSensitive,
+    exclude,
     json: literal || spec.endsWith(".json"),
     literal,
     components: parts.map((part) => {

@@ -138,7 +138,8 @@ function isPolicy(value: unknown): boolean {
     if (
       !isRecord(specs) ||
       !isStrings(specs.files) ||
-      !isStrings(specs.include)
+      !isStrings(specs.include) ||
+      (specs.exclude !== undefined && !isStrings(specs.exclude))
     )
       return false;
     const root = specs.root;

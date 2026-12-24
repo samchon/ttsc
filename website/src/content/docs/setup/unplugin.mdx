@@ -286,9 +286,9 @@ Like the other options, `filter` is locked when the first TypeScript module outs
 
 Most projects need none: the adapter finds `tsconfig.json` on its own, and your plugins and `lint.config.ts` apply unchanged.
 
-The adapter starts from the nearest `tsconfig.json`. For a solution config with `"files": []` and `references`, it searches referenced projects depth-first in declaration order and uses the first that includes the file. A reference may name a config file or a directory containing `tsconfig.json`. In a Vite layout, this selects `tsconfig.app.json` for `src/App.tsx` and `tsconfig.node.json` for `vite.config.ts`.
+The adapter starts from the nearest `tsconfig.json`. For a solution config with `"files": []` and `references`, it searches referenced projects depth-first in declaration order and uses the first that includes the file and does not exclude it. A reference may name a config file or a directory containing `tsconfig.json`. In a Vite layout, this selects `tsconfig.app.json` for `src/App.tsx` and `tsconfig.node.json` for `vite.config.ts`.
 
-Searched configs and missing candidates remain watched. Changes to `references` or `include`, or creation of a missing config, can change project selection. A file admitted by no project passes through untransformed with a notice naming the searched projects.
+Searched configs and missing candidates remain watched. Changes to `references`, `include` or `exclude`, or creation of a missing config, can change project selection. A file admitted by no project passes through untransformed with a notice naming the searched projects.
 
 These options layer on top:
 
