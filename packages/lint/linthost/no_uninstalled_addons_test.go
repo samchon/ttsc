@@ -17,7 +17,7 @@ import (
 //
 // 1. Write package.json with one declared Storybook addon dependency, plain and then with a byte order mark.
 // 2. Parse .storybook/main.ts containing one declared addon and one absent addon, and assert only storybook/no-uninstalled-addons reports the missing addon literal, for both manifests.
-// 3. List addons by subpath, object, path and ignored name, and assert only the absent package is reported.
+// 3. List addons by subpath, object, path and ignored name, also behind `as const` and `satisfies`, and assert only the absent package is reported.
 // 4. Name another manifest by a path relative to the project, which declares the absent addon only.
 //
 // @evidence contracts/testing.md#behavioral-verification Engine.Run resolves the nearest fixture package manifest and reports only missing addon-essentials, keeping manifest-declared addon-links clean.
@@ -50,14 +50,17 @@ func TestRuleCorpusStorybookNoUninstalledAddons(t *testing.T) {
       recordFindingBehavioralWitnesses(t, findings, behavioralWitnessPlatform)
 
       // A subpath or a file name still names its package, and a path names none.
-      forms := "export const addons = ['@storybook/addon-links/register', '@storybook/addon-links/preset.js', { name: '@storybook/addon-links' }, './local', '/root/local', 'C:/local', 'skipped', { name: 'absent' }, name];"
+      forms := "export const addons = ['@storybook/addon-links/register', '@storybook/addon-links/preset.js', { name: '@storybook/addon-links' }, './local', '/root/local', 'C:/local', 'skipped', { name: 'absent' }, name]"
       engine, err := newRuleSnapshotEngine("storybook/no-uninstalled-addons", json.RawMessage(`{"ignore":["skipped"]}`))
       if err != nil {
         t.Fatal(err)
       }
-      findings = engine.Run([]*shimast.SourceFile{parseTSFile(t, filepath.Join(dir, ".storybook", "main.ts"), forms)}, nil)
-      if len(findings) != 1 || forms[findings[0].Pos:findings[0].End] != "'absent'" {
-        t.Fatalf("the forms of an addon give %+v, want only the absent one", findings)
+      for _, end := range []string{";", " as const;", " satisfies unknown[];"} {
+        text := forms + end
+        findings = engine.Run([]*shimast.SourceFile{parseTSFile(t, filepath.Join(dir, ".storybook", "main.ts"), text)}, nil)
+        if len(findings) != 1 || text[findings[0].Pos:findings[0].End] != "'absent'" {
+          t.Fatalf("the forms of an addon before %q give %+v, want only the absent one", end, findings)
+        }
       }
 
       writeFile(t, filepath.Join(dir, "config", "package.json"), mark+`{"dependencies":{"@storybook/addon-essentials":"latest"}}`)

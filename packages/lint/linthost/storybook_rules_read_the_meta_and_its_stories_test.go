@@ -41,15 +41,24 @@ func TestStorybookRulesReadTheMetaAndItsStories(t *testing.T) {
     {"no-redundant-story-name", "export const Step2 = { name: 'Step2' }; export const HTMLPage = { name: 'HTMLPage' }; export const One = { name: 'Two' }; export const Three = { title: 'Three' }; const Four = { name: 'Four' }; export const Five = run({ name: 'Five' });", nil},
     {"no-redundant-story-name", "export const One = {}; One.storyName = 'One'; One.name = 'One'; One.storyName = 'Two'; Two.storyName = 'Two'; { One.storyName = 'One'; }", []string{"One.storyName = 'One';"}},
 
-    {"csf-component", "export default { title: 'a' };", []string{"export default { title: 'a' };"}},
+    {"no-redundant-story-name", "export const One = { name: 'One' } satisfies Story; export const Two = { name: 'Other' } satisfies Story;", []string{"name: 'One'"}},
+
+    {"csf-component", "const meta = { title: 'a' }; export default meta satisfies Meta;", []string{"export default meta satisfies Meta;"}},
+    {"csf-component", "const meta = { title: 'a' }; export { meta as default };", []string{"export { meta as default };"}},
+    // This `meta` belongs to the other module.
+    {"csf-component", "const meta = { title: 'a' }; export { meta as default } from './meta';", nil},
+    {"csf-component", "export default { title: 'a' };",[]string{"export default { title: 'a' };"}},
     {"csf-component", "export default { component };", nil},
     {"csf-component", "const meta = (<Meta>{ title: 'a' }); export default meta;", []string{"export default meta;"}},
     {"csf-component", "export default { title: 'a' } as Meta;", []string{"export default { title: 'a' } as Meta;"}},
     {"csf-component", "export default run({ title: 'a' });", nil},
     {"meta-satisfies-type", "const meta = { a: 1 } as Meta; export default meta;", []string{"{ a: 1 }"}},
     {"meta-satisfies-type", "const meta = ({ a: 1 } satisfies Meta) as Meta; export default meta;", nil},
+    {"meta-satisfies-type", "const meta = { a: 1 }; export default meta satisfies Meta;", nil},
 
-    {"meta-inline-properties", "export default { title: name, args: base };", []string{"title: name", "args: base"}},
+    {"meta-inline-properties", "export default { title: 'X' as const, args: {} satisfies Args };", nil},
+    {"meta-inline-properties", "export default { title: name as const, args: base satisfies Args };", []string{"title: name as const", "args: base satisfies Args"}},
+    {"meta-inline-properties", "export default { title: name, args: base };",[]string{"title: name", "args: base"}},
     {"meta-inline-properties", "export default { title, args };", []string{"title", "args"}},
     {"meta-inline-properties", "export default { title: `a`, args: ({ b }), component: C };", nil},
 
@@ -65,6 +74,10 @@ func TestStorybookRulesReadTheMetaAndItsStories(t *testing.T) {
     {"story-exports", "const One = {}; export default {}; export { One };", nil},
     {"story-exports", "export default {}; export const _one = {};", nil},
     {"story-exports", "export default {}; export { Two } from './two';", nil},
+    // Only the other module tells what these export.
+    {"story-exports", "export default {}; export * from './a';", nil},
+    {"story-exports", "export default {}; export type * from './a';", []string{"export default {};"}},
+    {"story-exports", "export default {}; export const { One } = stories;", nil},
     // A type is no value, so it is no story, which upstream does not tell apart.
     {"story-exports", "export default {}; export const __namedExportsOrder = []; export type { Three };", []string{"export default {};"}},
     {"story-exports", "export default { excludeStories: ['One', /^T/] }; export const One = {}; export const Two = {};", []string{"export default { excludeStories: ['One', /^T/] };"}},

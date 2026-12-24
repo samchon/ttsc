@@ -3,8 +3,8 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
 /**
  * Playwright end-to-end test rules from `eslint-plugin-playwright`, applied to
  * TypeScript source patterns associated with the `@playwright/test` runner. The
- * native family matches source call-chain names without resolving imports or
- * receiver types and does not execute a runner.
+ * native family follows the declarations of `test` and `expect`, matches other
+ * receivers such as `page` by name, and does not execute a runner.
  *
  * Guard Playwright-specific patterns — locator usage, web-first assertions,
  * focused/slowed tests — that would otherwise compile and run silently.

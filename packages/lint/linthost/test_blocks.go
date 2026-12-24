@@ -21,7 +21,7 @@ const (
 
 // testBlockOf names the block a call of one runner opens with its callback. It
 // answers testBlockNone for every other call.
-type testBlockOf func(call *shimast.CallExpression) testBlock
+type testBlockOf func(ctx *Context, call *shimast.Node) testBlock
 
 // isCalleeOfCall reports whether another call calls what this one returns, as
 // `test.each(table)` in `test.each(table)("title", callback)`.
@@ -43,7 +43,7 @@ func outsideWrappers(node *shimast.Node) (*shimast.Node, *shimast.Node) {
 // enclosingTestBlock returns the block that runs node. The callback of another
 // call belongs to the block around that call, and so does a function called
 // where it is written.
-func enclosingTestBlock(node *shimast.Node, blockOf testBlockOf) testBlock {
+func enclosingTestBlock(ctx *Context, node *shimast.Node, blockOf testBlockOf) testBlock {
   helper := false
   for fn := nearestFunction(node); fn != nil; fn = nearestFunction(fn) {
     child, parent := outsideWrappers(fn)
@@ -51,11 +51,10 @@ func enclosingTestBlock(node *shimast.Node, blockOf testBlockOf) testBlock {
       helper = true
       continue
     }
-    call := parent.AsCallExpression()
-    if call.Expression == child {
+    if parent.Expression() == child {
       continue
     }
-    switch block := blockOf(call); block {
+    switch block := blockOf(ctx, parent); block {
     case testBlockNone:
     case testBlockDescribe:
       if helper {
@@ -74,16 +73,19 @@ func enclosingTestBlock(node *shimast.Node, blockOf testBlockOf) testBlock {
 
 // runsWithoutTest reports whether node runs while the file loads, so that no
 // test or hook owns its failure.
-func runsWithoutTest(node *shimast.Node, blockOf testBlockOf) bool {
-  block := enclosingTestBlock(node, blockOf)
+func runsWithoutTest(ctx *Context, node *shimast.Node, blockOf testBlockOf) bool {
+  block := enclosingTestBlock(ctx, node, blockOf)
   return block == testBlockNone || block == testBlockDescribe
 }
 
 // runsConditionally reports whether a branch between node and the callback of
 // its test can skip node. The kinds are branches besides those every runner's
 // rule names.
-func runsConditionally(node *shimast.Node, blockOf testBlockOf, kinds ...shimast.Kind) bool {
+func runsConditionally(ctx *Context, node *shimast.Node, blockOf testBlockOf, kinds ...shimast.Kind) bool {
   for child, parent := node, node.Parent; parent != nil; child, parent = parent, parent.Parent {
+    if decidesBranch(child, parent) {
+      continue
+    }
     switch parent.Kind {
     case shimast.KindIfStatement, shimast.KindConditionalExpression, shimast.KindSwitchStatement, shimast.KindCatchClause:
       return true
@@ -103,16 +105,31 @@ func runsConditionally(node *shimast.Node, blockOf testBlockOf, kinds ...shimast
     }
     if isFunctionLikeKind(parent) {
       if _, taker := outsideWrappers(parent); taker != nil && taker.Kind == shimast.KindCallExpression {
-        if blockOf(taker.AsCallExpression()) == testBlockTest {
+        if blockOf(ctx, taker) == testBlockTest {
           return false
         }
-        if callee := stripParens(taker.AsCallExpression().Expression); callee != nil &&
-          callee.Kind == shimast.KindPropertyAccessExpression && identifierText(callee.Name()) == "catch" {
+        if _, name, member := callChainStep(unwrapReferenceExpression(taker.Expression())); member && name == "catch" {
           // The promise may never reject.
           return true
         }
       }
     }
+  }
+  return false
+}
+
+// decidesBranch reports whether child is the part of a branch or loop that runs
+// whenever the statement does, as the condition of an `if`.
+func decidesBranch(child, parent *shimast.Node) bool {
+  switch parent.Kind {
+  case shimast.KindIfStatement, shimast.KindSwitchStatement, shimast.KindWhileStatement,
+    shimast.KindForInStatement, shimast.KindForOfStatement:
+    return parent.Expression() == child
+  case shimast.KindConditionalExpression:
+    return parent.AsConditionalExpression().Condition == child
+  case shimast.KindForStatement:
+    loop := parent.AsForStatement()
+    return loop.Initializer == child || loop.Condition == child
   }
   return false
 }
@@ -256,10 +273,10 @@ func expectUseOf(expect *shimast.Node) expectUse {
 func isAssertionHandled(ctx *Context, call *shimast.Node) bool {
   for {
     _, parent := outsideWrappers(call)
-    if parent == nil || parent.Kind != shimast.KindPropertyAccessExpression || !isCalleeOfCall(parent) {
+    if parent == nil || !isCalleeOfCall(parent) {
       return isPromiseHandled(ctx, call)
     }
-    switch identifierText(parent.Name()) {
+    switch _, name, _ := callChainStep(parent); name {
     case "then", "catch", "finally":
       _, call = outsideWrappers(parent)
     default:
@@ -270,18 +287,30 @@ func isAssertionHandled(ctx *Context, call *shimast.Node) bool {
 
 // matchedExpectCall returns the call of `expect` whose result the matcher is
 // read from, past `not`, `resolves` and `rejects`.
-func matchedExpectCall(matcher *shimast.Node, isExpect func(*shimast.Node) bool) *shimast.CallExpression {
-  matcher = stripParens(matcher)
-  if matcher == nil || matcher.Kind != shimast.KindPropertyAccessExpression {
-    return nil
+func matchedExpectCall(ctx *Context, matcher *shimast.Node, isExpect func(*Context, *shimast.Node) bool) *shimast.CallExpression {
+  matcher = unwrapReferenceExpression(matcher)
+  members := 0
+  for ; matcher != nil; members++ {
+    member, ok := referenceMemberParts(matcher)
+    if !ok {
+      break
+    }
+    matcher = unwrapReferenceExpression(member.object)
   }
-  for matcher != nil && matcher.Kind == shimast.KindPropertyAccessExpression {
-    matcher = stripParens(matcher.AsPropertyAccessExpression().Expression)
-  }
-  if !isExpect(matcher) {
+  if members == 0 || !isExpect(ctx, matcher) {
     return nil
   }
   return matcher.AsCallExpression()
+}
+
+// readsLength reports whether node reads the member `length` of a value.
+func readsLength(node *shimast.Node) bool {
+  node = unwrapReferenceExpression(node)
+  if node == nil {
+    return false
+  }
+  member, ok := referenceMemberParts(node)
+  return ok && member.staticKey != nil && !member.private && *member.staticKey == "length"
 }
 
 // expectsNoThrow reports whether the chain of a matcher negates it, so there is

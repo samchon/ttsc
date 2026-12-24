@@ -4,6 +4,8 @@ Storybook CSF and configuration rules from `eslint-plugin-storybook`.
 
 They check Component Story Format conventions (default export meta, named story exports, play-function shape) and configuration pitfalls in `.storybook/main.ts`.
 
+The meta is the object that the file exports as its default: directly, through a variable, or as `export { meta as default }`. `satisfies` and `as` around the object or the variable change nothing about it.
+
 Source: [`eslint-plugin-storybook`](https://github.com/storybookjs/eslint-plugin-storybook) (MIT).
 
 ## Rule index
@@ -149,7 +151,7 @@ export const Primary = {};
 
 Require `title` and `args` in CSF meta to be inline literals, not references to outside variables or function calls.
 
-Storybook's indexer and upgrade codemods read these via static analysis and skip stories where the value is not literal.
+Storybook's indexer and upgrade codemods read these via static analysis and skip stories where the value is not literal. A literal behind `as const` or `satisfies` is still inline.
 
 Example:
 
@@ -326,7 +328,7 @@ Require every story file to export at least one named story alongside the defaul
 
 A file with only the default export contributes nothing to the sidebar and usually means a story was deleted but the file was not.
 
-It reads `includeStories` and `excludeStories` as `storybook/prefer-pascal-case` does. Unlike upstream, an exported type does not count, because it is no value.
+It reads `includeStories` and `excludeStories` as `storybook/prefer-pascal-case` does. Unlike upstream, an exported type does not count, because it is no value. The rule stays silent on a file with `export * from`, because only the other module tells those names.
 
 Example:
 

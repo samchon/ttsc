@@ -2,6 +2,8 @@
 
 Playwright end-to-end test rules from `eslint-plugin-playwright`, applied to TypeScript test files driven by the `@playwright/test` runner.
 
+`test` and `expect` count when the file does not declare them, or when they are imported from `@playwright/test`. The import may give them another name or a namespace. Names imported from a project file or a fixture package and the result of `test.extend(...)` count too. Those of another test library do not.
+
 They guard Playwright-specific patterns that would otherwise compile and run silently: locator usage, web-first assertions, focused and slowed tests.
 
 Source: [`eslint-plugin-playwright`](https://github.com/playwright-community/eslint-plugin-playwright) (MIT).
@@ -107,7 +109,7 @@ test("has many assertions", async () => {
 
 Reject `expect(...)` calls in a branch of a Playwright test: `if`, `switch`, a conditional expression, `catch`, the callback of `.catch(...)`, or the right side of `&&`, `||` and `??`.
 
-A branch that never executes turns the assertion into a silent no-op, so the test passes without verifying anything.
+A branch that never executes turns the assertion into a silent no-op, so the test passes without verifying anything. An `expect` in the condition itself always runs, so it is not reported.
 
 Example:
 
@@ -593,7 +595,7 @@ test("checks visibility", async ({ page }) => {
 
 Require an explicit `timeout` option on `expect(...).toPass(...)`.
 
-The matcher otherwise inherits the suite-wide timeout and can strand CI when the underlying assertion never settles.
+The matcher otherwise inherits the suite-wide timeout and can strand CI when the underlying assertion never settles. An options object with a spread passes, since the spread may hold the `timeout`.
 
 Example:
 
