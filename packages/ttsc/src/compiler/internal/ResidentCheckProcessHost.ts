@@ -611,9 +611,6 @@ function parseResidentCheckResult(line: string): HostResult | undefined {
       ? { answersCandidates: true as const }
       : {}),
     ...(value.answersLookups === true ? { answersLookups: true as const } : {}),
-    ...(value.answersReported === true
-      ? { answersReported: true as const }
-      : {}),
     ...(value.declined === true ? { declined: true as const } : {}),
     ...(isRecord(value.lookups) &&
     isTextList(value.lookups.files) &&

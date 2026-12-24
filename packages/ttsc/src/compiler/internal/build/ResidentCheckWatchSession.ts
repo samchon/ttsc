@@ -155,12 +155,6 @@ export class ResidentCheckWatchSession {
   private lookupHosts: readonly ResidentCheckProcessPool.Process[] = [];
 
   /**
-   * The compiler host that loaded a Program since the last printed report and
-   * takes word of one.
-   */
-  private loadedHost: ResidentCheckProcessPool.Process | undefined;
-
-  /**
    * The hosts that answer `candidates` about the texts of their Program, each
    * with the entry whose undelivered changes it takes next.
    */
@@ -845,34 +839,6 @@ export class ResidentCheckWatchSession {
   }
 
   /**
-   * Say that the watch has printed the report of the last cycle, so a compiler
-   * host that loaded its Program for it gives the garbage of the load back at
-   * once (samchon/ttsc#2895).
-   *
-   * The launcher grows to its largest about when its first report is out. A host
-   * that kept that garbage until it idled made the peak of both higher, and one
-   * that collected before the report could delay it. Only a load leaves enough
-   * to matter: after an update the host waits until it idles.
-   *
-   * Nothing waits for the host. One that fails here fails the next cycle's
-   * request too, which replaces it.
-   *
-   * @evidence contracts/common.md#principled-implementation Only the caller knows when its report is out, and only the reply says whether a Program was loaded, so the session joins both.
-   * @evidence contracts/common.md#clear-and-simple-design One retained host is told once and forgotten; the host owns what it gives back.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts No delay guesses when the report is out, and a host that never said it takes the word is not told.
-   * @evidence contracts/common.md#meaningful-documentation Prose states the moment, the reason for it, the cycles that tell nothing and who meets a failure.
-   * @evidenceExclude contracts/portability.md#os-neutral-implementation The message has no path and no native operation.
-   * @evidence contracts/performance.md#efficient-algorithms One line for each load, and nothing after an update.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Nothing is computed.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The host's garbage goes back before the launcher's own peak; the reference is dropped here and with the host.
-   */
-  public reported(): void {
-    const host = this.loadedHost;
-    this.loadedHost = undefined;
-    void host?.request({ reported: true }).catch(() => {});
-  }
-
-  /**
    * Tell whether the last cycle read a source as the disk holds it now, so a
    * build that read a text which stood only for a moment is found
    * (samchon/ttsc#2881).
@@ -1036,7 +1002,6 @@ export class ResidentCheckWatchSession {
   ): Promise<void> {
     this.retiringProcesses.add(child);
     this.lookupHosts = this.lookupHosts.filter((host) => host !== child);
-    if (this.loadedHost === child) this.loadedHost = undefined;
     if (this.readers?.has(child) === true) this.readers = undefined;
     child.dispose();
     const joined = child.waitForExit();
@@ -1485,8 +1450,6 @@ export class ResidentCheckWatchSession {
     if (reply.answersCandidates === true)
       this.textHosts.set(host, COMPILER_HOST_ENTRY);
     if (reply.answersLookups === true) this.tellsLookups(host);
-    if (reply.answersReported === true && !reply.telemetry.reused)
-      this.loadedHost = host;
     return reply;
   }
 

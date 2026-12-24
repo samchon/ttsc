@@ -62,14 +62,6 @@ export interface ResidentCheckRequest {
   lookups?: true;
 
   /**
-   * Tell, instead of checking, that the watch has printed the report of the last
-   * reply. The host then gives back the memory that reply no longer needs at
-   * once, not only after it has idled. Sent only to the host that stands for the
-   * installed compiler, after a reply that had `answersReported`.
-   */
-  reported?: true;
-
-  /**
    * The `check` argv, without its subcommand, of the project this request
    * checks, sent only to a host that declares `residentCheckProjects`. Each
    * distinct argv names one project with its own resident state; absent names

@@ -49,10 +49,6 @@ import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers"
  * 5. Let any time pass after a cycle, twice (samchon/ttsc#2893): no host is asked
  *    or ended, even one that offers to end, and the same hosts answer the next
  *    edit. Close the watch: every host ends.
- * 6. Say that a report is out (samchon/ttsc#2895): the host that loaded its
- *    Program since the last one is told once. Nobody is told after an update,
- *    after the host ended, or when the host never said that it hears of it. A
- *    pipe that breaks over it is left to the next cycle.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each start, request and compiler run follows from the authored edits and answers, and the arguments are the compiler's command line.
@@ -272,13 +268,6 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
       /** Where the last cycle's unresolved imports are looked for. */
       lookups: () => session.unresolvedLookups(),
       other,
-      /** What is asked when a report is out, until the answer is heard. */
-      reported: async (): Promise<string[]> => {
-        log.length = 0;
-        session.reported();
-        await new Promise<void>((resolve) => setImmediate(resolve));
-        return [...log];
-      },
       /** Whether the last compiler run found a state of an earlier one. */
       resumed: () => resumed,
       run,
@@ -672,39 +661,4 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     await rested.close();
   }
   assert.deepEqual(rested.log, [...saved, "lint ends", "tsc ends"]);
-
-  // 6. One word for each load, once its report is out.
-  const told = open();
-  const word = ['tsc {"reported":true}'];
-  const telemetry = { pid: 1, programLoads: 1, programUpdates: 0 };
-  const deaf = { telemetry: { ...telemetry, reused: false } };
-  const update = { answersReported: true as const };
-  const load = { ...deaf, ...update };
-  const closed = new Error("pipe closed");
-  const change = { changed: [told.index] };
-  try {
-    assert.deepEqual(await told.reported(), [], "no host started");
-    for (const [name, replies, asked] of [
-      ["a load", [load], word],
-      ["an update", [update], []],
-      ["a load by a host that never said it hears", [deaf], []],
-      ["a load whose report waited for an update", [load, update], word],
-      ["a host that ended after its load", [load, closed], []],
-      ["a load that is reported to a broken pipe", [load], word],
-    ] satisfies [string, Reply[], string[]][]) {
-      for (const reply of replies) {
-        told.answer("tsc", reply);
-        await told.run(change);
-      }
-      if (name.endsWith("broken pipe")) told.answer("tsc", closed);
-      assert.deepEqual(await told.reported(), asked, name);
-      assert.deepEqual(await told.reported(), [], `${name}, a second time`);
-    }
-    assert.deepEqual(await told.steps(change), [edited], "the next cycle");
-    told.answer("tsc", load);
-    await told.run(change);
-  } finally {
-    await told.close();
-  }
-  assert.deepEqual(await told.reported(), [], "no host is left");
 }

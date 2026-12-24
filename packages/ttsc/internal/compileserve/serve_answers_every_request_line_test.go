@@ -188,21 +188,19 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
 }
 
 // TestServeRestsTheIdleCompilation verifies the host gives up the checkers of
-// its Program once no request came for the idle period or the launcher says that
-// the report is out, and not before or after the end of its input.
+// its Program once no request came for the idle period, and not before or after
+// the end of its input.
 //
 //  1. Ask for one build, as a watch without a further edit does, and let the
 //     idle period pass but for a moment: the Program is the one that was built.
 //  2. Let the moment pass: another Program stands in its place, and the next
 //     request is answered from it without a load.
-//  3. Build an edit and tell the host that its report is out: the Program is
-//     replaced without any wait, and nothing is compiled (samchon/ttsc#2895).
-//  4. Build again, end the input and let the idle period pass: the Program is
+//  3. Build again, end the input and let the idle period pass: the Program is
 //     the one the host ended with.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop runs with the release it makes for itself, over a real project.
 // @evidence contracts/testing.md#independent-expectations residentmemory.IdlePeriod states when a host is idle; a Program keeps its checkers for life, so only another one is without them.
-// @evidence contracts/testing.md#distinguishing-cases One moment before and after the period separate a release that never comes, one that comes at once and one that drops the Program; only a printed report has the one that comes at once.
+// @evidence contracts/testing.md#distinguishing-cases One moment before and after the period separate a release that never comes, one that comes at once and one that drops the Program.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit in a synctest bubble, so the period costs no time; no process starts.
 func TestServeRestsTheIdleCompilation(t *testing.T) {
   root := t.TempDir()
@@ -259,25 +257,13 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
       t.Errorf("after the rest: %+v", next)
     }
     // Only a file to check gives the rested Program its checkers back.
-    edit := func(text string) (response, uintptr) {
-      if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte(text), 0o644); err != nil {
-        t.Fatal(err)
-      }
-      edited := ask(`{"invalidate":true}`)
-      if edited.Declined || !edited.AnswersReported {
-        t.Fatalf("the edit: %+v", edited)
-      }
-      return edited, program()
+    if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte("const main = 2;\n"), 0o644); err != nil {
+      t.Fatal(err)
     }
-    edited, checked := edit("const main = 2;\n")
-    told := ask(`{"reported":true}`)
-    if now := program(); now == checked || now == 0 {
-      t.Errorf("the host of a printed report holds the Program %#x, built as %#x", now, checked)
+    if edited := ask(`{"invalidate":true}`); edited.Declined {
+      t.Fatalf("the edit: %+v", edited)
     }
-    if told.Declined || !told.AnswersReported || told.Telemetry.ProgramLoads != edited.Telemetry.ProgramLoads || told.Telemetry.ProgramUpdates != edited.Telemetry.ProgramUpdates {
-      t.Errorf("the printed report compiled something: %+v", told)
-    }
-    _, left := edit("const main = 3;\n")
+    left := program()
     if err := requests.Close(); err != nil {
       t.Fatal(err)
     }
