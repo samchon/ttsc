@@ -7,7 +7,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A group of its own, so that the round of the measures runs on.
+  group: ${{ github.workflow }}-hang-${{ github.ref }}
   cancel-in-progress: true
 defaults:
   run:
@@ -16,8 +17,171 @@ env:
   # The last commit before the first draft of #2894.
   BASE: 9c05fc7a6
 jobs:
+  # `ttsx` hung for 20 minutes in typia run 51536902510. Its case is repeated
+  # here, and a launch that is still there after a minute is looked into.
+  hang:
+    name: hang (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: hung-1, commit: 909204b18bf789d289754acfd27d04c6ca42bbd6, beside: 1 }
+          - { name: hung-2, commit: 909204b18bf789d289754acfd27d04c6ca42bbd6, beside: 1 }
+          - { name: hung-3, commit: 909204b18bf789d289754acfd27d04c6ca42bbd6, beside: 2 }
+          - { name: base-1, commit: 9c05fc7a6af772d2498ca94dae651a95aed211b8, beside: 1 }
+          - { name: base-2, commit: 9c05fc7a6af772d2498ca94dae651a95aed211b8, beside: 2 }
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: "${{ matrix.commit }}" }
+      - uses: pnpm/action-setup@v6
+        with: { version: 10.6.4 }
+      - uses: actions/setup-node@v7
+        with: { node-version: 24.x }
+      - uses: actions/setup-go@v7
+        with: { go-version-file: packages/ttsc/go.mod, cache: false }
+      - uses: actions/checkout@v7
+        with: { repository: samchon/typia, path: experimental/typia }
+      - run: echo "GOCACHE=$(go env GOCACHE)" >> "$GITHUB_ENV"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gdb strace
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 -r --workspace-concurrency=1 build
+      - run: pnpm --filter ttsc --filter @ttsc/unplugin --filter @ttsc/lint --filter @ttsc/evidence --filter ./packages/ttsc-linux-x64 exec pnpm pack --out "../../experimental/tarballs/%s.tgz"
+      - run: node .github/workflows/scripts/consumer.cjs experimental/typia --package=@ttsc/lint --package=@ttsc/evidence --go=experimental/typia/packages/typia/native --go=experimental/typia/packages/typia/test
+      - run: pnpm install --no-frozen-lockfile
+        working-directory: experimental/typia
+      - run: pnpm run build
+        working-directory: experimental/typia
+      - name: Repeat the failure and the recoveries of the case
+        working-directory: experimental/typia/tests/test-typia-schema
+        run: |
+          cat > "$RUNNER_TEMP/repeat.cjs" <<\SCRIPT
+          const fs = require("node:fs");
+          const file = "src/features/compiler/test_ttsx_observed_emit_reuse.ts";
+          let text = fs.readFileSync(file, "utf8");
+          const replace = (from, to) => {
+            if (text.split(from).length !== 2) throw new Error(`not found once: ${from}`);
+            text = text.replace(from, () => to);
+          };
+          replace("timeout: 1_200_000", "timeout: 240_000");
+          replace(`    write("src/check.ts", checkedSource.replace(`, `    for (let round = 0; round < 12; ++round) {\n    write("src/check.ts", checkedSource.replace(`);
+          replace(`    run("recovery", [false, true, 11], true);`, `    run("recovery", [false, true, 11], true);\n    }`);
+          replace("    if (result.error || result.signal !== null) {", "    if (result.error || result.signal !== null) {\n      console.error(\"OUTPUT OF THE HANGING LAUNCH\", result.stdout, result.stderr);");
+          fs.writeFileSync(file, text);
+          SCRIPT
+          node "$RUNNER_TEMP/repeat.cjs"
+          git --no-pager diff --stat
+
+          # What an idle event loop still waits for. A blocked thread gives no
+          # answer here, and gdb names its frames instead.
+          cat > "$RUNNER_TEMP/inspect.cjs" <<\SCRIPT
+          const pid = Number(process.argv[2]);
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          (async () => {
+            process.kill(pid, "SIGUSR1");
+            await sleep(1000);
+            const [target] = await (await fetch("http://127.0.0.1:9229/json/list", { signal: AbortSignal.timeout(3000) })).json();
+            const socket = new WebSocket(target.webSocketDebuggerUrl);
+            await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+            let id = 0;
+            const waiting = new Map();
+            socket.onmessage = ({ data }) => {
+              const message = JSON.parse(data);
+              if (message.method === "Debugger.paused")
+                for (const { functionName, url, location } of message.params.callFrames) console.log(`  at ${functionName} ${url}:${location.lineNumber + 1}`);
+              waiting.get(message.id)?.(message.result ?? message.error);
+            };
+            const ask = (method, params = {}) => Promise.race([new Promise((resolve) => { waiting.set(++id, resolve); socket.send(JSON.stringify({ id, method, params })); }), sleep(3000).then(() => "no answer")]);
+            console.log(target.title, target.url);
+            await ask("Debugger.enable");
+            await ask("Debugger.pause");
+            await sleep(500);
+            await ask("Debugger.resume");
+            console.log(JSON.stringify(await ask("Runtime.evaluate", { returnByValue: true, expression: `JSON.stringify({
+              resources: process.getActiveResourcesInfo(),
+              signals: Object.fromEntries(["SIGTERM", "SIGINT", "SIGHUP"].map((name) => [name, process.listeners(name).map(String)])),
+              handles: process._getActiveHandles().map((handle) => ({ kind: handle.constructor.name, pid: handle.pid, args: handle.spawnargs, exit: handle.exitCode, signal: handle.signalCode, fd: handle.fd })),
+            })` }), null, 1));
+            await ask("Runtime.evaluate", { expression: "setTimeout(() => process._debugEnd(), 200)" });
+            socket.close();
+          })().catch((error) => { console.log("no inspector:", String(error)); process.exit(0); });
+          setTimeout(() => process.exit(0), 20000).unref();
+          SCRIPT
+
+          cat > "$RUNNER_TEMP/look.sh" <<\SCRIPT
+          fixture=$1
+          echo "=== HANG of $2 in $fixture at $(date -u +%T.%N)"
+          ps -eo pid,ppid,pgid,stat,etimes,wchan:28,args --forest | cut -c1-400
+          pids=$(sudo grep -lz "TTSC_E2E_TRACE=$fixture" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3)
+          for pid in $pids; do
+            echo "=== PROCESS $pid: $(sudo tr '\0' ' ' < /proc/$pid/cmdline | cut -c1-600)"
+            sudo ls -l "/proc/$pid/fd" | awk '{ print "   ", $9, $10, $11 }'
+            for task in $(sudo ls "/proc/$pid/task"); do
+              echo "    task $task $(sudo cat /proc/$pid/task/$task/comm) $(sudo cat /proc/$pid/task/$task/wchan) $(sudo cat /proc/$pid/task/$task/syscall)"
+            done
+            sudo timeout 4 strace -f -tt -s 200 -p "$pid" 2>&1 | head -n 150
+          done
+          echo "=== RECORDS"
+          for file in $(ls -tr "$fixture"/trace/*.jsonl | tail -n 8); do
+            echo "--- $file"; tail -n 25 "$file" | cut -c1-900
+          done
+          echo "=== STORE"
+          find "$fixture/cache" -maxdepth 4 -not -path '*/source/*' -printf '%TT %y %s %p\n' | sort | tail -n 150
+          find "$fixture/cache" "${GOCACHE}" -name '*.lock*' 2>/dev/null | head -n 40 | while read -r lock; do
+            echo "--- $lock"; ls -la "$lock"; find "$lock" -type f | head -n 5 | while read -r file; do echo "$file: $(head -c 600 "$file")"; done
+          done
+          for pid in $pids; do
+            echo "=== STACKS $pid"
+            case "$(sudo readlink /proc/$pid/exe)" in
+              */node) node "$RUNNER_TEMP/inspect.cjs" "$pid" ;;
+            esac
+            sudo gdb -p "$pid" -batch -ex "set pagination off" -ex "thread apply all bt 25" 2>&1 | grep -E '^(Thread|#)' | cut -c1-260
+            case "$(sudo readlink /proc/$pid/exe)" in
+              */node)
+                sudo gdb -p "$pid" -batch -ex 'thread 1' -ex 'print (int)open("/tmp/js-stack.txt", 1089, 0666)' -ex 'print (int)dup2($1, 1)' -ex 'call (void)_v8_internal_Print_StackTrace()' -ex 'print (int)fflush(0)' > /dev/null 2>&1
+                sudo cat /tmp/js-stack.txt | cut -c1-400 | head -n 150; sudo rm -f /tmp/js-stack.txt ;;
+              *) exec 9< "/proc/$pid/fd/2"; sudo kill -QUIT "$pid"; sleep 1; timeout 2 cat <&9 | tail -n 200; exec 9<&- ;;
+            esac
+          done
+          echo "=== END OF THE LOOK"
+          SCRIPT
+
+          touch "$RUNNER_TEMP/running"
+          (
+            while [ -e "$RUNNER_TEMP/running" ]; do
+              sleep 2
+              for pid in $(pgrep -f 'lib/launcher/ttsx.js'); do
+                place=$(readlink "/proc/$pid/cwd") || continue
+                case "$place" in *.observed-emit-*) ;; *) continue ;; esac
+                age=$(ps -o etimes= -p "$pid" | tr -d ' ')
+                if [ "${age:-0}" -ge 60 ]; then
+                  touch "$RUNNER_TEMP/hung"
+                  bash "$RUNNER_TEMP/look.sh" "$(echo "$place" | sed -E 's|(\.observed-emit-[^/]*).*|\1|')" "$pid" || true
+                  exit 0
+                fi
+              done
+            done
+          ) &
+          looking=$!
+          end=$((SECONDS + 1800))
+          round=0
+          while [ $SECONDS -lt $end ] && [ ! -e "$RUNNER_TEMP/hung" ]; do
+            round=$((round + 1))
+            cases=()
+            for beside in $(seq ${{ matrix.beside }}); do
+              (pnpm exec ttsx src/index.ts --include test_ttsx_observed_emit_reuse 2>&1 | grep -vE '^\s*$' | tail -n 60 | sed "s/^/$round.$beside: /") &
+              cases+=($!)
+            done
+            wait "${cases[@]}" || true
+          done
+          rm "$RUNNER_TEMP/running"
+          wait $looking || true
+          echo "ROUNDS $round of 12 failures and 24 recoveries, ${{ matrix.beside }} beside each other"
+          test ! -e "$RUNNER_TEMP/hung"
   # Every new case has to fail where its repair is missing.
   unrepaired:
+    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -111,6 +275,7 @@ jobs:
           git checkout -- .
   measure:
     name: measure (${{ matrix.runner }}, ${{ matrix.part }})
+    if: false
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
