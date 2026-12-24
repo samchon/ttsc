@@ -1,0 +1,33 @@
+name: experiment-format
+
+# Temporary, not for merging. It runs only when a push changes this file, and
+# prints what `pnpm format` would change.
+on:
+  push:
+    branches: [perf/campaign-handover]
+    paths: [.github/workflows/experiment-format.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm format
+      - run: |
+          git status --short
+          git --no-pager diff
+          git diff --quiet
