@@ -32,8 +32,9 @@ func isCalleeOfCall(node *shimast.Node) bool {
 }
 
 // testFunctionMakers are the members of a test or suite function that take a
-// table or a condition and return the function to call with the title.
-var testFunctionMakers = []string{"each", "for", "if", "runIf", "skipIf", "todoIf"}
+// table or a condition and return the function to call with the title. Bun has
+// all of them, and the other runners some.
+var testFunctionMakers = []string{"concurrentIf", "each", "failingIf", "for", "if", "runIf", "serialIf", "skipIf", "todoIf"}
 
 // makesTestFunction reports whether a call that starts at a test or suite
 // function declares nothing yet, as `test.each(table)`. What it returns may be
