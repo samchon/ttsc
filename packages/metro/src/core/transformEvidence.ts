@@ -84,7 +84,18 @@ export interface TransformEvidenceRound {
   /** Digest of each environment value read in this round, by native name. */
   environment: Map<string, string>;
 
-  /** Whether a project still selects the root files a result was compiled with. */
+  /**
+   * Whether a project still selects the root files a result was compiled with.
+   *
+   * @evidence contracts/common.md#principled-implementation The project is walked when the round asks, so a file added or removed since the compilation changes the answer.
+   * @evidence contracts/common.md#clear-and-simple-design One project and its recorded state give one answer.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The recorded state is compared with the project, not trusted for its age.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the question the member answers.
+   * @evidence contracts/portability.md#os-neutral-implementation The project keeps its native spelling; the owner of the walk applies the identity rules.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A signature performs no work.
+   * @evidence contracts/performance.md#reuse-equivalent-work The round keeps the answer as the verdict of the fact, so results that share the fact ask once.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A signature retains nothing.
+   */
   membership: (root: string, state: MembershipState) => boolean;
 
   /** Current baseline of an input with the facts its evidence needs. */
