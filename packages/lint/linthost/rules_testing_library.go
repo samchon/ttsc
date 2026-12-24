@@ -1105,16 +1105,11 @@ func containsNode(node *shimast.Node, match func(*shimast.Node) bool) bool {
   if node == nil {
     return false
   }
-  found := false
-  walkDescendants(node, func(child *shimast.Node) {
-    if found {
-      return
-    }
-    if match(child) {
-      found = true
-    }
-  })
-  return found
+  var search func(*shimast.Node) bool
+  search = func(child *shimast.Node) bool {
+    return child != nil && !isJSDocGraft(child) && (match(child) || child.ForEachChild(search))
+  }
+  return match(node) || node.ForEachChild(search)
 }
 
 func containsCall(node *shimast.Node, match func(*shimast.CallExpression) bool) bool {
