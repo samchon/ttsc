@@ -123,6 +123,14 @@ func TestPromiseAndSecurityRulesFollowPathsAndSyntax(t *testing.T) {
     {"promise/prefer-await-to-callbacks", "cb(1); callback(); function f(a, cb) {} const g = function (callback) {}; const h = (cb) => {}; f(1, (err) => {}); f(function (error) {}); async.map(xs, work, (err) => {});", []string{"cb(1)", "callback()", "cb", "callback", "cb", "f(1, (err) => {})", "f(function (error) {})", "async.map(xs, work, (err) => {})"}},
     {"promise/prefer-await-to-callbacks", "next(); done(); function f(cb, a) {} f((x) => {}); xs.map((err) => {}); map(xs, (err) => {}); _.filter(xs, (err) => {}); a.on('b', (err) => {}); a.once('b', (err) => {}); async () => { await f((err) => {}); };", nil},
 
+    // `p["catch"]` names the method of `p.catch`. `p[then]` and `p.#then` name others.
+    {"promise/valid-params", "p['then'](); Promise['resolve'](1, 2); p[`catch`](a, b); p[then](); class A { #then; f() { this.#then(); } }", []string{"p['then']()", "Promise['resolve'](1, 2)", "p[`catch`](a, b)"}},
+    {"promise/spec-only", "Promise['delay'](1); Promise.prototype['done']; Promise['resolve'](1); Promise[delay](1); Promise['prototype']['then'];", []string{"Promise['delay']", "Promise.prototype['done']"}},
+    {"promise/no-return-wrap", "p['then'](() => Promise['resolve'](1)); p.then(function () { return Promise.resolve(2); }['bind'](this)); p[then](() => Promise.resolve(3));", []string{"Promise['resolve'](1)", "Promise.resolve(2)"}},
+    {"promise/prefer-await-to-then", "function f() { p['then'](a); p[then](a); }", []string{"p['then'](a)"}},
+    {"promise/catch-or-return", "p['then'](a); p.then(a)['catch'](b); p.then(a)[b]();", []string{"p['then'](a);"}},
+    {"promise/always-return", "p['then'](() => { a(); }); p.then((x) => { globalThis.a = x; })['catch'](c);", []string{"() => { a(); }"}},
+
     {"security/detect-unsafe-regex", `/(a+)+b/; /(?:a*?)+/; /([+]+)+/; new RegExp("(x+)+");`, []string{"/(a+)+b/", "/(?:a*?)+/", "/([+]+)+/", `new RegExp("(x+)+")`}},
     {"security/detect-unsafe-regex", `/(a\+)+b/; /[+)+]/; /[\]+)+]/; /(a+)b+/; /\(a+\)+/;`, nil},
     {"security/detect-unsafe-regex", `/(a+b)*/; /(a*|b)+/; /((a+))+/; /(a{2,})+/; /(a+){2,}/; /(?<n>a+)*/; /[[a]b](c+)+/v;`, []string{"/(a+b)*/", "/(a*|b)+/", "/((a+))+/", "/(a{2,})+/", "/(a+){2,}/", "/(?<n>a+)*/", "/[[a]b](c+)+/v"}},
