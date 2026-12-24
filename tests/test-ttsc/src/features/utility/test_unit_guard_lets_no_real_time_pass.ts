@@ -113,7 +113,7 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
   assert.equal(node.last().kept, false);
   await node.guard.expire(20);
   assert.equal((signal.reason as DOMException).name, "TimeoutError");
-  assert.deepEqual(node.refused, []);
+  assert.equal(node.refused.length, 0);
 
   // 3.
   timers.setTimeout(see, 30);
