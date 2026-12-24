@@ -502,7 +502,8 @@ export class WatchTopology {
 
   /**
    * A report whose members' links wait to be followed
-   * (`followReportedMembers`), with the start of the earliest build among them.
+   * (`followReportedMembers`), with the start of the earliest build among
+   * them.
    */
   private unfollowed:
     | { readings: DirectoryReadings; release: boolean; since: number }

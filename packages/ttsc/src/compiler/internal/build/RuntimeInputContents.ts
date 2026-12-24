@@ -114,10 +114,11 @@ export namespace RuntimeInputContents {
      *   may write files beside its sources. A folder is refused when its change
      *   time moved alone, or when its parent's entries moved as well. The
      *   second also refuses a folder and a parent that each gained an entry.
-     * - A folder of the session's `inPlace` stood there when the compile ended. The
-     *   program writes after that, so what moved since says nothing about the
-     *   compile (samchon/ttsc#2897). It may have been away for a read of this
-     *   session, so every witness is taken again while the folder holds still.
+     * - A folder of the session's `inPlace` stood there when the compile ended.
+     *   The program writes after that, so what moved since says nothing about
+     *   the compile (samchon/ttsc#2897). It may have been away for a read of
+     *   this session, so every witness is taken again while the folder holds
+     *   still.
      *
      * Call it once, after the last batch: a path that has not moved by then did
      * not move during the compile or between two batches either. A component on

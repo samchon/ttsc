@@ -35,8 +35,7 @@ const live = (): bigint => BigInt(Date.now()) * 1_000_000n;
 const createResolutionInputRecorder = (
   options: { extensions: string[] },
   clock = now,
-): Recorder =>
-  native.createResolutionInputRecorder({ ...options, now: clock });
+): Recorder => native.createResolutionInputRecorder({ ...options, now: clock });
 
 /**
  * Verifies a resolution records what the resolver read, as it was before the

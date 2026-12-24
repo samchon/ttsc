@@ -21,7 +21,8 @@ import { changedBeforeRead } from "./planCompilerDirectoryWatchEvent";
  * @param report What the build could not resolve (`unresolvedImportsOf`).
  * @param startedAt When that build began.
  * @returns The missing files and directories, in the compiler's order. A
- *   missing `node_modules` is none, since the compiler looks for one everywhere.
+ *   missing `node_modules` is none, since the compiler looks for one
+ *   everywhere.
  * @evidence contracts/common.md#principled-implementation Two answers of the compiler about one import are compared, and the directory's own time tells whether anything can have moved between them.
  * @evidence contracts/common.md#clear-and-simple-design One pass over the trace; what follows from a lost file stays with the caller.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No resolution rule is repeated, and the message is searched for the import's own text, never for a sentence of one language.

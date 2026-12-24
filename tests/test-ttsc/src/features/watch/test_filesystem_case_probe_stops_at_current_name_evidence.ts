@@ -132,7 +132,8 @@ export function test_filesystem_case_probe_stops_at_current_name_evidence(): voi
     {
       name: "the other spelling leads to another entry",
       entries: ["live"],
-      lstat: (location: string) => numbered(location === "/root/live" ? 7n : 8n),
+      lstat: (location: string) =>
+        numbered(location === "/root/live" ? 7n : 8n),
       physical: (location: string) => location,
       expected: true,
       reads: 2,
@@ -140,7 +141,8 @@ export function test_filesystem_case_probe_stops_at_current_name_evidence(): voi
     {
       name: "the entry was replaced between the two reads",
       entries: ["live"],
-      lstat: (location: string) => numbered(location === "/root/live" ? 7n : 8n),
+      lstat: (location: string) =>
+        numbered(location === "/root/live" ? 7n : 8n),
       physical: (location: string) => location.toLowerCase(),
       expected: false,
       reads: 2,

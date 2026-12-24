@@ -246,9 +246,7 @@ function runWindowsCommand(
  * Windows file number exactly, some network filesystems report none, and a file
  * with several names can carry both spellings.
  */
-function isNumbered(
-  stats: fs.Stats | fs.BigIntStats,
-): stats is fs.BigIntStats {
+function isNumbered(stats: fs.Stats | fs.BigIntStats): stats is fs.BigIntStats {
   return (
     typeof stats.ino === "bigint" &&
     stats.ino !== 0n &&

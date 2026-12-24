@@ -17,12 +17,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Lay the recorded trace and the recorded errors over a real tree. Read the
  *    host's answer, which holds all of them.
- * 2. Take the errors of sources away, as the process does: places are missing.
- *    Add what the report tells, in every wording the compiler has for a quoted
+ * 2. Take the errors of sources away, as the process does: places are missing. Add
+ *    what the report tells, in every wording the compiler has for a quoted
  *    path: the places are those of the host.
  * 3. Report files an import ended at, in several languages: exactly their absolute
- *    paths are read. A reference written with backslashes, one that is the end of
- *    another one, and a source that is gone.
+ *    paths are read. A reference written with backslashes, one that is the end
+ *    of another one, and a source that is gone.
  *
  * @evidence contracts/testing.md#behavioral-verification The production readers take the compiler's recorded lines and messages beside real files.
  * @evidence contracts/testing.md#independent-expectations The host's recorded answer is the expectation of the process's; the messages are the compiler's own localized sentences.

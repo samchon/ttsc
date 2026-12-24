@@ -12,11 +12,11 @@ import { createFilesystemPathIdentityContext } from "../../../../../packages/tts
  * (samchon/ttsc#2894). A wrong answer would fold two files into one, or take
  * one for two, for every host that compares paths.
  *
- * 1. Ask a modelled Windows namespace for the policy of folders: sensitive ones
- *    in insensitive ones and the reverse, some that hold links alone, and one
+ * 1. Ask a modelled Windows namespace for the policy of folders: sensitive ones in
+ *    insensitive ones and the reverse, some that hold links alone, and one
  *    whose other spelling is the short name of another entry.
- * 2. Name them by a junction, a symbolic link, a short name, another spelling of
- *    a parent, a share and extended-length paths. Compare keys and physical
+ * 2. Name them by a junction, a symbolic link, a short name, another spelling of a
+ *    parent, a share and extended-length paths. Compare keys and physical
  *    paths.
  * 3. Replace a folder a listing showed by a link: the next question follows it.
  * 4. Do all of it where entries have numbers and where they have none. Only the

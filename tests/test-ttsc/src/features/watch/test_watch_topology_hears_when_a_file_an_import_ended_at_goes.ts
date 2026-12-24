@@ -24,8 +24,8 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *
  * 1. For each kind of file, in a directory outside the project and in one the
  *    topology hears, with the answer of a resident host and with that of the
- *    compiler: rewrite it, then delete it. Only the deletion starts a build, and
- *    it starts one.
+ *    compiler: rewrite it, then delete it. Only the deletion starts a build,
+ *    and it starts one.
  * 2. Report the build that found the file missing, twice: nothing starts while it
  *    stays absent. Create it again: one build starts. Create its declarations:
  *    one more does.
