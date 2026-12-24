@@ -276,7 +276,7 @@ func (n *testNames) pathOfResult(ctx *Context, node *shimast.Node, name string) 
     case chain[last] == "extend" || chain[last] == "configure":
       return chain[:last:last]
     case slices.Contains(testFunctionMakers, chain[last]):
-      return chain
+      return slices.Concat(chain, []string{madeTestFunction})
     }
     return nil
   }

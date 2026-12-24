@@ -302,7 +302,7 @@ func vitestCallInfoOf(ctx *Context, call *shimast.Node) vitestCallInfo {
   }
   info := vitestCallInfo{root: root, mods: mods}
   info.testLike = info.isTest() || info.isDescribe()
-  if info.testLike && makesTestFunction(call) {
+  if info.testLike && makesTestFunction(chain, call) {
     return vitestCallInfo{}
   }
   return info

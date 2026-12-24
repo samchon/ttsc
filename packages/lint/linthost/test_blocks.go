@@ -36,12 +36,24 @@ func isCalleeOfCall(node *shimast.Node) bool {
 // all of them, and the other runners some.
 var testFunctionMakers = []string{"concurrentIf", "each", "failingIf", "for", "if", "runIf", "serialIf", "skipIf", "todoIf"}
 
-// makesTestFunction reports whether a call that starts at a test or suite
-// function declares nothing yet, as `test.each(table)`. What it returns may be
-// called at once, kept in a variable or asked for another member.
-func makesTestFunction(call *shimast.Node) bool {
-  _, name, member := callChainStep(unwrapReferenceExpression(call.Expression()))
-  return member && slices.Contains(testFunctionMakers, name) || isCalleeOfCall(call)
+// madeTestFunction ends the path of a variable that holds what one of
+// testFunctionMakers returned. A variable that holds the member itself has the
+// same path without it.
+const madeTestFunction = "()"
+
+// makesTestFunction reports whether a call with a chain that starts at a test or
+// suite function declares nothing yet, as `test.each(table)`. What it returns may
+// be called at once, kept in a variable or asked for another member.
+func makesTestFunction(chain []string, call *shimast.Node) bool {
+  if isCalleeOfCall(call) {
+    return true
+  }
+  switch unwrapReferenceExpression(call.Expression()).Kind {
+  case shimast.KindCallExpression, shimast.KindTaggedTemplateExpression:
+    // The chain leaves out that the member was called here.
+    return false
+  }
+  return slices.Contains(testFunctionMakers, chain[len(chain)-1])
 }
 
 // outsideWrappers climbs the parentheses and type assertions around node. It

@@ -130,7 +130,7 @@ func walkJestBody(root *shimast.Node, visit func(*shimast.Node)) {
 // called.
 func forEachJestCall(ctx *Context, match func([]string) bool, visit func(*shimast.Node, *shimast.CallExpression, []string)) {
   forEachTestCall(ctx, unitTestTool, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    if match(chain) && !makesTestFunction(node) {
+    if match(chain) && !makesTestFunction(chain, node) {
       visit(node, call, chain)
     }
   })

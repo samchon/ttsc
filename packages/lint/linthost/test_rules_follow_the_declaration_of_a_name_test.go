@@ -49,6 +49,10 @@ func TestTestRulesFollowTheDeclarationOfAName(t *testing.T) {
     {"jest/valid-title", "import { test } from 'bun:test'; test.skipIf(ci)('', f); test.if(ci)('', f); const cases = test.each; cases(rows)('', f);", []string{"test.skipIf(ci)('', f)", "test.if(ci)('', f)", "cases(rows)('', f)"}},
     {"jest/valid-describe-callback", "const run = describe.skipIf(ci); run('a', () => {}); run('b');", []string{"run('b')"}},
     {"jest/valid-title", "import { test } from 'bun:test'; const a = test.concurrentIf(ci); a('', f); const b = test.serialIf(ci); b('', f); const c = test.failingIf(ci); c('', f);", []string{"a('', f)", "b('', f)", "c('', f)"}},
+    // A variable may also hold the member that makes the function.
+    {"vitest/valid-describe-callback", "const { skipIf } = describe; const run = skipIf(ci); run('a', () => {}); run('b');", []string{"run('b')"}},
+    {"vitest/valid-title", "const cases = test.each; const run = cases(rows); run('', f); cases(rows)('', g);", []string{"run('', f)", "cases(rows)('', g)"}},
+    {"jest/valid-describe-callback", "const { each } = describe; const run = each(rows); run('a', (row) => {}); run('b');", []string{"run('b')"}},
     // The runner hands its own `expect` to the callback.
     {"vitest/valid-expect", "test('a', ({ expect }) => { expect(b); }); test('c', ({ check: expect }) => { expect(d); });", []string{"expect(b)"}},
 
