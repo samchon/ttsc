@@ -254,9 +254,6 @@ func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommand
   if old == nil {
     return false
   }
-  // The anchor is no option of the project. Read as one, it would count as a
-  // changed option, and upstream would emit every file again (samchon/ttsc#2893).
-  old.Options().TsBuildInfoFile = parsed.CompilerOptions().TsBuildInfoFile
   s.restore(old)
   s.spellings = spellings
   return true

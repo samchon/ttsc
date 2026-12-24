@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 
 import { findClockLoops } from "../../../../../config/findClockLoops";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers";
 import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 import { guardUnitTime } from "../../../../utils/src/internal/guardUnitTime";
 
@@ -18,7 +19,8 @@ import { guardUnitTime } from "../../../../utils/src/internal/guardUnitTime";
  * 1. Start each kind of timer with a turn, which Node gets unchanged, and with a
  *    period, which only the limit of a hung case ends.
  * 2. End periods by their length: the oldest first, an interval more than once, a
- *    cleared one never. A period that never began is refused.
+ *    cleared one never. A period that never began is refused. End all of them:
+ *    one that another one clears or starts meanwhile stays out.
  * 3. Reach the limit with a timer that keeps the thread and with one that does
  *    not, and release all timers.
  * 4. Block a thread for a turn, for a look and for a deadline, in a main and in a
@@ -82,6 +84,20 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
   await node.guard.expire(7);
   assert.deepEqual(seen.splice(0), ["beat", "beat"]);
   timers.clearInterval(interval);
+
+  timers.setTimeout(() => {
+    see("clears");
+    timers.clearTimeout(unwanted);
+    timers.setTimeout(see, 9, "started");
+  }, 8);
+  const unwanted = timers.setTimeout(see, 7, "unwanted");
+  const beating = timers.setInterval(see, 6, "beat");
+  assert.deepEqual(node.guard.expireAll(), [8, 6]);
+  assert.deepEqual(seen.splice(0), ["clears", "beat"]);
+  assert.deepEqual(node.guard.expireAll(), [6, 9]);
+  assert.deepEqual(seen.splice(0), ["beat", "started"]);
+  timers.clearInterval(beating);
+  assert.deepEqual(node.guard.expireAll(), []);
 
   // The case may ask before the code under test starts the timer.
   const early = node.guard.expire(9);
@@ -187,6 +203,9 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
     await expireTimer(minute);
     assert.deepEqual(seen.splice(0), ["installed"]);
   }
+  setTimeout(see, minute, "installed");
+  assert.deepEqual(expireAllTimers(), [minute]);
+  assert.deepEqual(seen.splice(0), ["installed"]);
   const installed = pause(minute, "installed");
   await expireTimer(minute);
   assert.equal(await installed, "installed");

@@ -26,8 +26,6 @@ export type ResidentCheckResult = TtscBuildResult & {
    * Program has, without declaring `residentCheckCandidates`.
    */
   answersCandidates?: true;
-  /** The host answers {@link ResidentCheckRequest.leave}. */
-  answersLeave?: true;
   /** The host answers {@link ResidentCheckRequest.lookups}. */
   answersLookups?: true;
   /**
@@ -35,12 +33,6 @@ export type ResidentCheckResult = TtscBuildResult & {
    * would. The caller starts that process.
    */
   declined?: true;
-  /**
-   * The host's answer to {@link ResidentCheckRequest.leave}, for the `state` of
-   * the next process. It is empty when the project keeps that state itself, and
-   * absent when the host has to stay.
-   */
-  left?: string;
   /** The host's answer to {@link ResidentCheckRequest.lookups}. */
   lookups?: ResidentCheckLookups;
   /** The host's answer to {@link ResidentCheckRequest.candidates}. */

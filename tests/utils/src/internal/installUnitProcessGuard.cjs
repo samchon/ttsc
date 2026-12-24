@@ -21,7 +21,7 @@
  * Windows, which is short: the pool answers each report of a file at once.
  *
  * @evidence contracts/common.md#principled-implementation One guard covers the thread's only node:child_process, node:net, node:dgram, node:dns and node:fs, and the prototypes of every emitter, for ESM and CommonJS importers alike, and its shared globals.
- * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and owns the pipe's descriptor. Its worker opens cases with enterCase, ends the last with forgetTimers, reports with write and limits its own end with startTimer. A case ends a period with expireTimer, through the helper of that name, and the unit loader's own guard refuses with refuse.
+ * @evidence contracts/common.md#clear-and-simple-design The module installs the guards as it loads and owns the pipe's descriptor. Its worker opens cases with enterCase, ends the last with forgetTimers, reports with write and limits its own end with startTimer. A case ends a period with expireTimer and every one with expireAllTimers, through the helpers of those names, and the unit loader's own guard refuses with refuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Each installation is proven by an attempt through the module object, so an unguarded worker runs no case. A refusal in any thread, and before the first case, reaches the pool.
  * @evidence contracts/common.md#meaningful-documentation The comment states who loads it, why as a CommonJS preload, what a thread gets and how a deed without a case is told.
  * @evidence contracts/portability.md#os-neutral-implementation It depends on Node's module system alone; guardUnitWrites adds the physical name of each folder it is given.
@@ -101,7 +101,11 @@ guardUnitWrites(
   workerThreads.getEnvironmentData(PLACES) ?? places(),
   refuse,
 );
-const { expire: expireTimer, forget: forgetTimers } = guardUnitTime(
+const {
+  expire: expireTimer,
+  expireAll: expireAllTimers,
+  forget: forgetTimers,
+} = guardUnitTime(
   {
     timers: globalThis,
     promises: timers.promises,
@@ -182,6 +186,7 @@ const enterCase = (name, onRefused) => {
 };
 module.exports = {
   enterCase,
+  expireAllTimers,
   expireTimer,
   forgetTimers,
   refuse,

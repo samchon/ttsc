@@ -36,15 +36,10 @@ export class TtscBenchmarkPerformanceRelease {
     "plugin-lint": 3,
     "plugin-strip": 3,
     watch: 11,
-    // One turn takes minutes.
-    "watch-rest": 5,
   };
 
   /** Turns that read the memory, whose spread is far smaller than a time's. */
   private static readonly MEMORY_TURNS: number = 3;
-
-  /** Longer than a watch waits for an edit before its compiler host ends. */
-  private static readonly REST: number = 330_000;
 
   private readonly installation: TtscBenchmarkPerformanceReleaseInstallation =
     new TtscBenchmarkPerformanceReleaseInstallation();
@@ -111,8 +106,6 @@ export class TtscBenchmarkPerformanceRelease {
         await this.watch("plain");
         await this.installation.prepare("lint");
         return this.watch("lint");
-      case "watch-rest":
-        return this.rest();
       case "automovie":
         await this.installation.prepare("automovie");
         return this.watch("automovie");
@@ -375,59 +368,6 @@ export class TtscBenchmarkPerformanceRelease {
         change: { file, addition: "", error: false },
       },
     ];
-  }
-
-  /**
-   * Measures an edit after minutes without one, and the memory meanwhile.
-   *
-   * One session of each variant stays open for every turn, and both wait at
-   * once. Their edits follow one another.
-   */
-  private async rest(): Promise<void> {
-    const sessions: Map<
-      ITtscBenchmarkPerformanceRelease.Variant,
-      TtscBenchmarkPerformanceReleaseWatch
-    > = new Map();
-    try {
-      for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS) {
-        this.installation.empty(variant);
-        const session = new TtscBenchmarkPerformanceReleaseWatch(
-          this.installation,
-          variant,
-          "plain",
-        );
-        sessions.set(variant, session);
-        await session.first();
-        await session.edit();
-        await session.settle(0);
-      }
-      // The second variant of a turn waited together with the first one.
-      let rested: boolean = false;
-      await this.alternate(async (variant, record, observed) => {
-        if (!rested) await sleep(TtscBenchmarkPerformanceRelease.REST);
-        rested = !rested;
-        const session: TtscBenchmarkPerformanceReleaseWatch =
-          sessions.get(variant)!;
-        const memory: TtscBenchmarkPerformanceReleaseMemory | undefined =
-          observed
-            ? await TtscBenchmarkPerformanceReleaseMemory.ready()
-            : undefined;
-        try {
-          memory?.follow(session.pid);
-          const idle: number | undefined = await memory?.now();
-          memory?.reset();
-          const took: number = await session.edit();
-          await session.settle(500);
-          record("watch, five minutes after an edit", "MiB", idle);
-          record("watch, edit after a rest", "ms", took);
-          record("watch, peak of the edit after a rest", "MiB", memory?.peak);
-        } finally {
-          await memory?.stop();
-        }
-      });
-    } finally {
-      for (const session of sessions.values()) await session.close();
-    }
   }
 
   /** Runs a role of the host process and records its times or its memory. */

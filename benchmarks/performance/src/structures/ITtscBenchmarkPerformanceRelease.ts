@@ -26,7 +26,6 @@ export namespace ITtscBenchmarkPerformanceRelease {
     | "launch"
     | "lint"
     | "watch"
-    | "watch-rest"
     | "automovie"
     | "bundler"
     | "metro"

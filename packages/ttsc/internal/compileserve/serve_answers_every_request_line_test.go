@@ -36,11 +36,9 @@ import (
 //  3. Ask where an import without a file is looked for, before a build and after
 //     one that left it: the second answer names the place and compiles nothing
 //     (samchon/ttsc#2895).
-//  4. Ask to leave before a build and after one, and give the state to another
-//     host: it answers the same and checks nothing (samchon/ttsc#2893).
-//  5. Send a request to a host of another compiler and to one that panics: both
+//  4. Send a request to a host of another compiler and to one that panics: both
 //     decline, and only the panic is told on the error stream.
-//  6. Break the output and the input: the host ends with status two.
+//  5. Break the output and the input: the host ends with status two.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop reads lines and writes the answers this case decodes; the build's output file is read from disk.
 // @evidence contracts/testing.md#independent-expectations The protocol gives one answer per line, and the project holds one source, so the counts are zero or one.
@@ -166,25 +164,6 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
   }
   if text := strings.Join(left[1].Lookups.Lines, "\n"); !strings.Contains(text, "/absent.ts' does not exist.") || len(left[1].Lookups.Files) != 0 {
     t.Errorf("the places of an import: %+v", left[1].Lookups)
-  }
-
-  // A file with an unresolved import would be checked again by the next process.
-  write("main.ts", library+"var main = 2;\n")
-  const leaving = `{"leave":true}`
-  if stays, _ := ask(&state{options: options}, leaving); len(stays) != 1 || !stays[0].AnswersLeave || stays[0].Left != nil || stays[0].Declined {
-    t.Errorf("a host that compiled nothing leaves: %+v", stays)
-  }
-  gone, _ := ask(held, "{}", leaving)
-  if len(gone) != 2 || !gone[0].AnswersLeave || gone[0].Left != nil || gone[1].Left == nil || *gone[1].Left == "" || gone[1].Telemetry.ProgramLoads != 2 {
-    t.Fatalf("leaving: %+v", gone)
-  }
-  resumed, err := json.Marshal(request{State: *gone[1].Left})
-  if err != nil {
-    t.Fatal(err)
-  }
-  back, _ := ask(&state{options: options}, string(resumed))
-  if len(back) != 1 || back[0].Status != gone[0].Status || back[0].Stdout != gone[0].Stdout || back[0].Telemetry.CheckedFiles != 0 || len(back[0].ProgramFiles) != 1 {
-    t.Errorf("the next process: %+v, want the answer %+v", back, gone[0])
   }
 
   foreign, told := ask(&state{foreign: true, options: options}, "{}")

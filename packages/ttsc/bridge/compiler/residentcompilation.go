@@ -236,8 +236,6 @@ type ResidentCompilation struct {
   rested bool
   // recorded is the project's own build information as the last compile left it.
   recorded fileStamp
-  // left is the state another process left, until the first load takes it.
-  left string
 }
 
 // NewResidentCompilation returns a host that has compiled nothing yet.
@@ -301,13 +299,6 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   if recorded := c.buildInfo(); recorded != c.recorded {
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
-  }
-  if left := c.left; left != "" {
-    c.left = ""
-    // A project that keeps build information by now is answered from its own.
-    if !c.config.CompilerOptions().IsIncremental() {
-      c.state.LoadBuildInfo(c.config, host, c.anchor(), []byte(left))
-    }
   }
   read := since()
   c.program = program
@@ -393,66 +384,6 @@ func (c *ResidentCompilation) UnresolvedLookups() (lookups UnresolvedLookups, kn
     return UnresolvedLookups{}, false
   }
   return UnresolvedLookupsOf(c.program, cachedvfs.From(c.options.FS)), true
-}
-
-// Leave returns what a compilation of the same command in another process needs
-// to go on from here, so that this one can end while nobody edits
-// (samchon/ttsc#2893). left is upstream's own build information of the held
-// state, for Resume. It is empty for a project that keeps build information,
-// since the next process reads that file.
-//
-// leaves is false while no state says what the outputs were written from: before
-// the first compile, after a config that could not be read, and after an output
-// or build information that could not be written. The owner keeps this process
-// then. A compilation that left still answers as before.
-//
-// @evidence contracts/common.md#principled-implementation Upstream writes its own state, and a state that does not describe the outputs is refused instead of written.
-// @evidence contracts/common.md#clear-and-simple-design One value carries the state and one flag says whether the owner may end the process.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts No field of the state is chosen here, and a failed serialization keeps the process instead of claiming an empty state.
-// @evidence contracts/common.md#meaningful-documentation Native prose states both results, each refusal and what the call leaves behind.
-// @evidence contracts/portability.md#os-neutral-implementation The state names its files relative to the config's directory, by upstream's own conversion.
-// @evidence contracts/performance.md#efficient-algorithms One pass over the snapshot, and one declaration per file whose signature nobody computed yet, which the next edit of that file would need.
-// @evidence contracts/performance.md#reuse-equivalent-work The next process neither checks nor writes a file that stayed the same.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The text belongs to the caller, and the checkers it needed go with the next Rest.
-func (c *ResidentCompilation) Leave() (left string, leaves bool) {
-  if c.program == nil || c.broken || !c.state.Settled() {
-    return "", false
-  }
-  pending := snapshotOf(c.state.wrapper).buildInfoEmitPending
-  if c.config.CompilerOptions().IsIncremental() {
-    // Upstream clears it once the project's file says what the state holds.
-    return "", !pending.Load()
-  }
-  c.rested = false
-  // Upstream writes nothing while it takes an earlier document for current.
-  pending.Store(true)
-  document, err := c.state.WriteBuildInfo(context.Background(), c.anchor())
-  if err != nil || len(document) == 0 {
-    return "", false
-  }
-  return string(document), true
-}
-
-// Resume gives a compilation that has compiled nothing yet the state that Leave
-// returned in another process, for the same command and compiler. The first
-// compile loads the disk as it is, compares it with that state and then checks
-// and writes only what moved meanwhile. A state that upstream does not accept
-// counts as none, so that compile checks and writes every file.
-//
-// @evidence contracts/common.md#principled-implementation Upstream compares every file's text and references with the recorded ones, as tsc --incremental does with its own file.
-// @evidence contracts/common.md#clear-and-simple-design The method keeps the text; the first load decides whether it serves.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is trusted without the load, and a refused state leaves no partial one.
-// @evidence contracts/common.md#meaningful-documentation Native prose states the required command, what the compile does with the state and what a refused one costs.
-// @evidenceExclude contracts/portability.md#os-neutral-implementation The method keeps a text.
-// @evidenceExclude contracts/performance.md#efficient-algorithms The method assigns one field.
-// @evidence contracts/performance.md#reuse-equivalent-work The results of the process that left serve this one.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The text is released by the first load.
-func (c *ResidentCompilation) Resume(left string) { c.left = left }
-
-// anchor is the place the paths of a left state are relative to. Nothing is
-// read or written there.
-func (c *ResidentCompilation) anchor() string {
-  return c.config.ConfigName().Directory().ResolveFile("ttsc.tsbuildinfo").AsString()
 }
 
 // Rest gives up the checkers of the held Program, which hold every type the last

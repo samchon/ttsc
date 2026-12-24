@@ -5,7 +5,6 @@ import path from "node:path";
 import type { ResidentCheckProcessOptions } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckProcessOptions";
 import type { ResidentCheckRequest } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckRequest";
 import type { ResidentCheckResult } from "../../../../../packages/ttsc/src/compiler/internal/ResidentCheckResult";
-import type { BuildEdges } from "../../../../../packages/ttsc/src/compiler/internal/build/BuildEdges";
 import { CompilerInputs } from "../../../../../packages/ttsc/src/compiler/internal/build/CompilerInputs";
 import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
 import { ResidentCheckWatchSession } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchSession";
@@ -13,7 +12,7 @@ import type { RunBuildOptions } from "../../../../../packages/ttsc/src/compiler/
 import type { loadProjectPlugins } from "../../../../../packages/ttsc/src/plugin/internal/load/loadProjectPlugins";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { TestProject } from "../../../../utils/src/TestProject";
-import { expireTimer } from "../../../../utils/src/internal/expireTimer";
+import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers";
 
 /**
  * Verifies that a watch asks one resident host for every run of the installed
@@ -47,21 +46,17 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  *    none is looked for. Count what an edit asks the filesystem to prove its
  *    compiler: one stat for each place that decided it, at three depths of the
  *    project.
- * 5. Let five minutes pass after a cycle (samchon/ttsc#2893): a host that can
- *    leave its state does and ends, and the next cycle's host starts from it,
- *    however many edits came between. A cycle that arrives meanwhile waits. A
- *    host that stays, or that fails, leaves nothing. Other arguments, a reload
- *    and another compiler drop the state, a question starts no host, and a
- *    closed watch waits for nothing.
+ * 5. Let any time pass after a cycle, twice (samchon/ttsc#2893): no host is asked
+ *    or ended, even one that offers to end, and the same hosts answer the next
+ *    edit. Close the watch: every host ends.
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each start, request and compiler run follows from the authored edits and answers, and the arguments are the compiler's command line.
- * @evidence contracts/testing.md#distinguishing-cases Emit and check, no plugin, a check plugin and a workspace, a failed check, a joined source, four ways a host cannot serve, four selections it must not, four replacements of the compiler beside unchanged ones, and a rest that ends in each answer, use and loss of the state.
+ * @evidence contracts/testing.md#distinguishing-cases Emit and check, no plugin, a check plugin and a workspace, a failed check, a joined source, four ways a host cannot serve, four selections it must not, four replacements of the compiler beside unchanged ones, and a rest beside the end of the watch.
  * @evidence contracts/testing.md#execution-ownership One in-process unit over test-owned projects; no compiler, host or plugin build starts.
  */
 export async function test_watch_asks_a_resident_compiler_instead_of_starting_one(): Promise<void> {
-  type Answer = Partial<ResidentCheckResult> | Error;
-  type Reply = Answer | Promise<Answer>;
+  type Reply = Partial<ResidentCheckResult> | Error;
   const broken =
     "src/index.ts(1,14): error TS2322: Type 'string' is not assignable to type 'number'.\n";
   const platform = `typescript-${process.platform}-${process.arch}`;
@@ -72,7 +67,6 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
 
   const open = (
     props: {
-      clock?: "own";
       compilerOptions?: Record<string, unknown>;
       host?: "none";
       manifest?: Record<string, unknown>;
@@ -156,12 +150,11 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     let state: string | undefined;
     let resumed = false;
     let status = 0;
-    const waits: { end: () => void; milliseconds: number }[] = [];
     const text = (request: ResidentCheckRequest): string =>
       JSON.stringify(request, (_key, value: unknown) =>
         typeof value === "string" ? path.basename(value) : value,
       );
-    const edges: BuildEdges = {
+    const session = new ResidentCheckWatchSession(undefined, {
       node: () => process.execPath,
       plugins: function* ({ tsconfig, workspaceOwner }) {
         if (workspaceOwner !== true)
@@ -197,7 +190,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
           dispose: end,
           request: async (request) => {
             log.push(`${name} ${text(request)}`);
-            const reply = (await replies.get(name)?.shift()) ?? {};
+            const reply = replies.get(name)?.shift() ?? {};
             if (reply instanceof Error) throw reply;
             return {
               diagnostics: [],
@@ -242,21 +235,7 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
           stdout: program.map((file) => `${file}\n`).join(""),
         };
       },
-    };
-    const session =
-      props.clock === "own"
-        ? new ResidentCheckWatchSession(undefined, edges)
-        : new ResidentCheckWatchSession(
-            undefined,
-            edges,
-            (end, milliseconds) => {
-              const wait = { end, milliseconds };
-              waits.push(wait);
-              return () => {
-                if (waits.includes(wait)) waits.splice(waits.indexOf(wait), 1);
-              };
-            },
-          );
+    });
     const run = async (
       change: ResidentCheckWatchChange,
       options: RunBuildOptions = {},
@@ -308,8 +287,6 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
         await run(change, options);
         return [...log];
       },
-      /** The idle periods that run now. */
-      waits,
     };
   };
 
@@ -663,141 +640,25 @@ export async function test_watch_asks_a_resident_compiler_instead_of_starting_on
     }
   }
 
-  // 5. An idle watch keeps no Program.
-  const period = 300_000;
-  const leaves = { answersLeave: true } as const;
-  const asked = 'tsc {"leave":true}';
-  const cold = ["tsc starts", "tsc {}"];
-  const resumed = ["tsc starts", 'tsc {"state":"first"}'];
-  const turn = () => new Promise<void>((resolve) => setImmediate(resolve));
-  /** Let the idle period pass and tell what the watch did by itself. */
-  const elapse = async (
-    watch: ReturnType<typeof open>,
-    reply: Reply,
-  ): Promise<string[]> => {
-    watch.answer("tsc", reply);
-    watch.log.length = 0;
-    const waits = watch.waits.splice(0);
-    assert.deepEqual(
-      waits.map(({ milliseconds }) => milliseconds),
-      [period],
-    );
-    waits[0]!.end();
-    await turn();
-    return [...watch.log];
-  };
-  const idle = open();
+  // 5. The hosts stay however long the watch rests.
+  const rested = open({ plugins: "lint" });
+  const saved = ['lint {"changed":["index.ts"]}', edited];
   try {
-    const change: ResidentCheckWatchChange = { changed: [idle.index] };
-    const save = (options?: RunBuildOptions, next = change) => {
-      idle.answer("tsc", leaves);
-      return idle.steps(next, options);
-    };
-
-    // A host that never said that it can leave is not asked to.
-    await idle.run({});
-    assert.deepEqual(idle.waits, []);
-
-    // Every cycle begins the period again, also one that asks no host.
-    assert.deepEqual(await save(), [edited]);
-    assert.deepEqual(await save(), [edited]);
-    assert.deepEqual(await idle.steps({ delegated: true }), []);
-    assert.deepEqual(await elapse(idle, { left: "first" }), [
-      asked,
-      "tsc ends",
-    ]);
-
-    // No question starts a host or ends the rest.
-    assert.equal(await idle.judgeRewrite(idle.index), "unknown");
-    assert.equal(await idle.lookups(), undefined);
-    assert.deepEqual(idle.log, [asked, "tsc ends"]);
-    assert.deepEqual(idle.waits, []);
-    assert.deepEqual(await save(), resumed);
-    assert.deepEqual(await save(), [edited]);
-
-    // One that has to stay is asked again only after another cycle.
-    assert.deepEqual(await elapse(idle, {}), [asked]);
-    assert.deepEqual(idle.waits, []);
-    assert.deepEqual(await save(), [edited]);
-
-    // The project's own build info is the state, or there is none.
-    for (const reply of [{ left: "" }, new Error("pipe closed")]) {
-      assert.deepEqual(await elapse(idle, reply), [asked, "tsc ends"]);
-      assert.deepEqual(await save(), cold);
+    // A host once offered to end and leave its state, and the watch took it up
+    // after five minutes.
+    const offer = { answersLeave: true, left: "state", status: 0 };
+    rested.answer("tsc", offer, offer, offer);
+    let steps = await rested.steps({});
+    for (const rest of ["the first rest", "the second rest"]) {
+      expireAllTimers();
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      assert.deepEqual(rested.log, steps, rest);
+      steps = await rested.steps({ changed: [rested.index] });
+      assert.deepEqual(steps, saved, rest);
     }
-
-    // A state that ends its host is not given to another one, which serves.
-    await elapse(idle, { left: "first" });
-    idle.answer("tsc", new Error("pipe closed"));
-    assert.deepEqual(await idle.steps(change), [
-      ...resumed,
-      "tsc ends",
-      "compile",
-    ]);
-    assert.deepEqual(await save(), cold);
-
-    // The state belongs to one command of one compiler.
-    await elapse(idle, { left: "first" });
-    assert.deepEqual(await save({ outDir: "other" }), cold);
-    await elapse(idle, { left: "first" });
-    assert.deepEqual(await save({}, { ...change, reload: true }), cold);
-    await elapse(idle, { left: "first" });
-    fs.writeFileSync(
-      idle.at("node_modules", "typescript", "package.json"),
-      JSON.stringify({ name: "typescript", version: "7.1.2", gitHead: "fedc" }),
-    );
-    assert.deepEqual(await save(), cold);
-
-    // A cycle that arrives meanwhile waits until the host ended.
-    let leave!: (reply: Answer) => void;
-    assert.deepEqual(
-      await elapse(idle, new Promise<Answer>((resolve) => (leave = resolve))),
-      [asked],
-    );
-    const waiting = save();
-    await turn();
-    assert.deepEqual(idle.log, []);
-    leave({ left: "first" });
-    assert.deepEqual(await waiting, ["tsc ends", ...resumed]);
-
-    // A host that a closed watch ended leaves nothing.
-    await elapse(idle, new Promise<Answer>((resolve) => (leave = resolve)));
-    await idle.close();
-    leave({ left: "first" });
-    await turn();
-    assert.deepEqual(idle.log, [asked, "tsc ends"]);
-    assert.deepEqual(idle.waits, []);
+    assert.equal(rested.starts.length, 1);
   } finally {
-    await idle.close();
+    await rested.close();
   }
-
-  // The next host loads the disk, so it is told no edit of a failed check.
-  const unasked = open({ plugins: "lint" });
-  try {
-    unasked.answer("tsc", leaves);
-    await unasked.run({});
-    await elapse(unasked, { left: "first" });
-    const change = { changed: [unasked.index] };
-    const linting = 'lint {"changed":["index.ts"]}';
-    unasked.answer("lint", { status: 1, stderr: "lint error\n" });
-    assert.deepEqual(await unasked.steps(change), [linting]);
-    unasked.answer("tsc", leaves);
-    assert.deepEqual(await unasked.steps(change), [linting, ...resumed]);
-    assert.equal(unasked.waits.length, 1);
-  } finally {
-    await unasked.close();
-  }
-  assert.deepEqual(unasked.waits, []);
-
-  // A watch that is given no clock takes Node's.
-  const timed = open({ clock: "own" });
-  try {
-    timed.answer("tsc", leaves, { left: "first" });
-    await timed.run({});
-    await expireTimer(period);
-    await turn();
-    assert.deepEqual(timed.log, [...cold, asked, "tsc ends"]);
-  } finally {
-    await timed.close();
-  }
+  assert.deepEqual(rested.log, [...saved, "lint ends", "tsc ends"]);
 }

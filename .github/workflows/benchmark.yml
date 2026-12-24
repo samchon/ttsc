@@ -32,7 +32,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [launch, lint, watch, watch-rest, automovie]
+        lane: [launch, lint, watch, automovie]
         runner: [ubuntu-latest, macos-15, windows-2025]
         include:
           - { lane: bundler, runner: ubuntu-latest }
