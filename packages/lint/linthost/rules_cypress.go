@@ -311,14 +311,15 @@ func hasCypressRoot(node *shimast.Node) bool {
 }
 
 // isCypressCommandChain reports whether node queues Cypress commands. `cy.stub()`
-// and `cy.spy()` are no commands: they return the function at once.
+// and `cy.spy()` are no commands: they return the function at once. `cy[name]()`
+// may be either.
 func isCypressCommandChain(node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
     return false
   }
   chain := callChain(node)
-  return len(chain) > 1 && chain[0] == "cy" && chain[1] != "stub" && chain[1] != "spy"
+  return len(chain) > 1 && chain[0] == "cy" && chain[1] != "" && chain[1] != "stub" && chain[1] != "spy"
 }
 
 var cypressForceActionMethods = map[string]bool{

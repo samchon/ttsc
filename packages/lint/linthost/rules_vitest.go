@@ -283,7 +283,7 @@ func vitestCallInfoOf(call *shimast.CallExpression) vitestCallInfo {
 
 func vitestCalleeRootAndMods(node *shimast.Node) (string, []string) {
   chain := callChain(node)
-  if len(chain) == 0 {
+  if len(chain) == 0 || callChainHasUnknown(chain) {
     return "", nil
   }
   return chain[0], chain[1:]

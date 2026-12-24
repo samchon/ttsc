@@ -22,7 +22,7 @@ func (r jestRule) Check(ctx *Context, node *shimast.Node) {
 }
 
 func isJestTestCall(chain []string) bool {
-  if len(chain) == 0 {
+  if len(chain) == 0 || callChainHasUnknown(chain) {
     return false
   }
   switch chain[0] {
@@ -33,7 +33,7 @@ func isJestTestCall(chain []string) bool {
 }
 
 func isJestDescribeCall(chain []string) bool {
-  if len(chain) == 0 {
+  if len(chain) == 0 || callChainHasUnknown(chain) {
     return false
   }
   switch chain[0] {
@@ -130,9 +130,11 @@ func walkJestBody(root *shimast.Node, visit func(*shimast.Node)) {
 // that function is called.
 func forEachJestCall(ctx *Context, match func([]string) bool, visit func(*shimast.Node, *shimast.CallExpression, []string)) {
   forEachFileCall(ctx, func(node *shimast.Node, call *shimast.CallExpression, chain []string) {
-    callee := stripParens(call.Expression)
-    takesTable := callee.Kind == shimast.KindPropertyAccessExpression && identifierText(callee.Name()) == "each"
-    if match(chain) && !takesTable {
+    if !match(chain) {
+      return
+    }
+    _, name, member := callChainStep(unwrapReferenceExpression(call.Expression))
+    if takesTable := member && name == "each"; !takesTable {
       visit(node, call, chain)
     }
   })

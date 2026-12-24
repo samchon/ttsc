@@ -57,7 +57,8 @@ func declaresPlaywrightTest(call *shimast.CallExpression, chain []string) bool {
 // isPlaywrightDescribeCall reports whether the chain opens a suite.
 // `test.describe.configure` only sets the mode of the one around it.
 func isPlaywrightDescribeCall(chain []string) bool {
-  return len(chain) >= 2 && chain[0] == "test" && chain[1] == "describe" && chain[len(chain)-1] != "configure"
+  return len(chain) >= 2 && chain[0] == "test" && chain[1] == "describe" && chain[len(chain)-1] != "configure" &&
+    !callChainHasUnknown(chain)
 }
 
 // playwrightBlockOf names the block a call of Playwright opens.
@@ -194,7 +195,7 @@ func runPlaywrightNoEval(ctx *Context, root *shimast.Node) {
 
 func runPlaywrightNoElementHandle(ctx *Context, root *shimast.Node) {
   reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    if len(chain) < 2 {
+    if len(chain) < 2 || callsOwnMethod(chain) {
       return false
     }
     text := playwrightChainText(chain)
@@ -204,13 +205,13 @@ func runPlaywrightNoElementHandle(ctx *Context, root *shimast.Node) {
 
 func runPlaywrightNoGetByTitle(ctx *Context, root *shimast.Node) {
   reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    return len(chain) > 0 && chain[len(chain)-1] == "getByTitle"
+    return len(chain) > 0 && chain[len(chain)-1] == "getByTitle" && !callsOwnMethod(chain)
   }, "Unexpected getByTitle().")
 }
 
 func runPlaywrightNoNthMethods(ctx *Context, root *shimast.Node) {
   reportMatchingCall(ctx, root, func(chain []string, _ *shimast.CallExpression) bool {
-    if len(chain) == 0 {
+    if len(chain) == 0 || callsOwnMethod(chain) {
       return false
     }
     switch chain[len(chain)-1] {
@@ -250,7 +251,7 @@ func runPlaywrightNoForceOption(ctx *Context, root *shimast.Node) {
 }
 
 func isPlaywrightForceOptionMethod(chain []string) bool {
-  if len(chain) < 2 {
+  if len(chain) < 2 || callsOwnMethod(chain) {
     return false
   }
   switch chain[len(chain)-1] {
@@ -279,7 +280,7 @@ func runPlaywrightNoNetworkidle(ctx *Context, root *shimast.Node) {
 }
 
 func isPlaywrightNetworkidleMethod(chain []string) bool {
-  if len(chain) < 2 {
+  if len(chain) < 2 || callsOwnMethod(chain) {
     return false
   }
   switch chain[len(chain)-1] {
