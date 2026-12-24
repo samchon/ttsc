@@ -201,7 +201,7 @@ After a cold source-plugin build attempt, including an ordinary failed build, `t
 
 When a running `ttsc` cannot confirm that a Go command it started has ended, it keeps the lock of that plugin and the command's inputs until the `ttsc` process itself ends. Other plugins still build. The next build of the plugin then takes the lock over, also after a `ttsc` that was killed. Earlier versions left files named `.ttsc-native-retirements/*.json` that blocked a plugin and `ttsc clean` for good; they no longer have an effect.
 
-`ttsc clean` refuses a cache in which a process of this machine is building a plugin, and names that process. It cannot ask a process in another container or on another host, so stop those builds first.
+`ttsc clean` refuses a cache in which a process of this machine is building a plugin, and names that process. The same holds for a `--cache-dir` that contains such a cache at any depth. It cannot ask a process in another container or on another host, so stop those builds first.
 
 A root named through `TTSC_CACHE_DIR` or `--cache-dir` is not garbage-collected automatically because its caller owns its lifetime. For a `TTSC_CACHE_DIR` root, `ttsc clean` removes `plugins`, `descriptors`, `capabilities`, `identities`, `answers`, `ttsx-orphan`, runtime directories whose recorded owners are provably gone, and the nested `go-build` when the root's basename is `ttsc`. A runtime directory stays when its process is alive or its owner record is absent or unreadable. An owner in another container or on another host cannot be asked, so its directory stays until the owner has not renewed its record for 30 days; a record of an earlier version promises no renewal and always stays.
 
