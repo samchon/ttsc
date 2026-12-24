@@ -1,9 +1,9 @@
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { TextDecoder } from "node:util";
 
 import { readCompilerOptionOccurrence } from "../../flags/readCompilerOptionOccurrence";
+import { digestFile } from "../../internal/digestFile";
 
 /**
  * Inspect compiler argument frames without replacing the emitting producer.
@@ -114,20 +114,20 @@ export namespace CompilerArgumentsInspection {
    *
    * @param source File to observe.
    * @param kind Whether the observation spans commands that may move ctime.
-   * @param read Reads the bytes; a test supplies it to count the reads.
+   * @param digest Hashes the bytes; a test supplies it to count the reads.
    * @evidence contracts/common.md#principled-implementation Real paths, object metadata and SHA256 bytes describe the actual observed file; before/after equality rejects an unstable read, with executable ctime omitted only from the returned cross-command signature. A kept digest needs equal physical path, device, inode, size, mtime and ctime.
    * @evidence contracts/common.md#clear-and-simple-design One serialized signature is shared by source, executable and response observation consumers.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No path spelling, same-stem output or version label substitutes for observed physical identity and bytes; the documented gap is not claimed atomic.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains metadata bracketing, executable ctime and the observation gap.
    * @evidence contracts/portability.md#os-neutral-implementation Native realpath and bigint stat values represent physical objects without assuming platform case policy or inode precision in JavaScript numbers.
-   * @evidence contracts/performance.md#efficient-algorithms One file read and SHA256 hash scan the file bytes; two native realpath resolutions and two bigint stats also contribute filesystem cost. Signature construction, comparisons and JSON serialization follow path and metadata text, with a transient file-sized buffer and returned signature.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over the file hashes its bytes in parts; two native realpath resolutions and two bigint stats also contribute filesystem cost. Signature construction, comparisons and JSON serialization follow path and metadata text.
    * @evidence contracts/performance.md#reuse-equivalent-work Unchanged settled metadata of the last executable answers with its digest, so the observations around one emission and those of later builds share one read. Small source and response files are read each time.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One digest with its metadata text is kept per process, that of the last settled executable. Synchronous readFile and stat operations retain no open handle; the signature transfers to its caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One digest with its metadata text is kept per process, that of the last settled executable. The hashing pass holds one 64 KiB buffer and closes its file; the signature transfers to its caller.
    */
   export function observeInputFile(
     source: string,
     kind: "source" | "executable" = "source",
-    read: (file: string) => Uint8Array = fs.readFileSync,
+    digest: (file: string) => string = digestFile,
   ): string {
     const physical = fs.realpathSync.native(source);
     const before = fs.statSync(source, { bigint: true });
@@ -144,8 +144,7 @@ export namespace CompilerArgumentsInspection {
       settled && settledExecutable?.identity === identity
         ? settledExecutable.hash
         : undefined;
-    const hash =
-      kept ?? createHash("sha256").update(read(source)).digest("hex");
+    const hash = kept ?? digest(source);
     const after = fs.statSync(source, { bigint: true });
     if (
       fullSignature(before) !== fullSignature(after) ||
