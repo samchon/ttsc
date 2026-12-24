@@ -172,11 +172,13 @@ export class WatchTopology {
 
   /**
    * The directory each compiler and plugin watcher was opened on, to tell when
-   * another one took its place (`retireReplacedWatchers`).
+   * another one took its place (`retireReplacedWatchers`). A compiler watcher's
+   * `name` is the one the system tells of the directory itself, which behind a
+   * link is the target's (`losesItsDirectory`).
    */
   private readonly watchedDirectories = new WeakMap<
     DirectoryWatcher,
-    { identity: string | undefined; location: string }
+    { identity: string | undefined; location: string; name?: string }
   >();
 
   /**
@@ -2456,21 +2458,36 @@ export class WatchTopology {
   }
 
   /**
-   * The watched directories a notification says may have been replaced: the
-   * entry a rename names, and the watched directory itself where that entry
-   * carries its name and does not exist, which is how inotify reports the
-   * watched directory's own removal or move.
+   * Whether a notification tells that the watched directory itself was removed
+   * or moved. Inotify and `FseventsStreams` report it as an entry that carries
+   * the directory's own name, and no such entry exists.
    */
-  private directoriesNamed(notification: PendingNotification): string[] {
-    const { changed, location } = notification;
-    if (changed === undefined || !notification.rename) return [];
-    const named =
-      this.backend.platform !== "win32" &&
-      path.basename(changed) === path.basename(location) &&
+  private losesItsDirectory(notification: PendingNotification): boolean {
+    const { changed, location, rename } = notification;
+    if (changed === undefined || !rename || this.backend.platform === "win32")
+      return false;
+    const watcher = this.directoryWatchers.get(this.pathKey(location));
+    const own = watcher && this.watchedDirectories.get(watcher)?.name;
+    const name = path.basename(changed);
+    return (
+      (name === path.basename(location) || name === own) &&
       !fs.existsSync(changed)
-        ? [location]
-        : [changed];
-    return named.filter((directory) => {
+    );
+  }
+
+  /**
+   * The watched directories a notification says may have been replaced: the
+   * entry a rename names, or the watched directory itself.
+   *
+   * @param lost Whether it tells the loss of that directory
+   *   (`losesItsDirectory`).
+   */
+  private directoriesNamed(
+    { changed, location, rename }: PendingNotification,
+    lost: boolean,
+  ): string[] {
+    if (changed === undefined || !rename) return [];
+    return [lost ? location : changed].filter((directory) => {
       const key = this.pathKey(directory);
       return (
         this.directories.has(key) ||
@@ -2821,8 +2838,9 @@ export class WatchTopology {
         // differs from the recorded one, and its watcher is renewed.
         const identity =
           lane === "compiler" ? directoryIdentity(location) : undefined;
+        const registration = watcherRegistrationPath(location);
         const watcher = this.openDirectoryWatch(
-          watcherRegistrationPath(location),
+          registration,
           recursive,
           (event, filename, gap) => {
             this.endedWatches.delete(endedWatchKey(lane, location));
@@ -2839,7 +2857,11 @@ export class WatchTopology {
           },
         );
         if (lane === "compiler")
-          this.watchedDirectories.set(watcher, { identity, location });
+          this.watchedDirectories.set(watcher, {
+            identity,
+            location,
+            name: path.basename(registration),
+          });
         created.push(key);
         return watcher;
       },
@@ -3254,7 +3276,8 @@ export class WatchTopology {
       WatchPaths.isDirectory(location)
     )
       this.syncDirectoryWatchers();
-    const replaced = this.directoriesNamed(notification);
+    const lost = this.losesItsDirectory(notification);
+    const replaced = this.directoriesNamed(notification, lost);
     this.forgetVanishedDirectories(replaced);
     this.renewReplacedDirectories(replaced);
     const pluginInput = changed ?? location;
@@ -3268,6 +3291,9 @@ export class WatchTopology {
       this.recoverLostNames(location);
       return;
     }
+    // macOS names nothing below a directory that goes, so the places in it are
+    // asked by the directory's own path (samchon/ttsc#2906).
+    if (lost) this.unresolvedImports.hear(location);
     // No member stands there, so the place alone decides the build.
     if (this.unresolvedImports.hear(changed)) {
       if (replaced.length === 0) batch.admission = admission ?? {};
