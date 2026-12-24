@@ -395,6 +395,7 @@ import (
   "os"
   "path/filepath"
   "runtime"
+  "runtime/debug"
   "runtime/metrics"
   "runtime/pprof"
   "sync/atomic"
@@ -433,6 +434,8 @@ func answerProbe(directory string) {
         err = pprof.Lookup("heap").WriteTo(profile, 0)
         profile.Close()
       }
+    case "release":
+      debug.FreeOSMemory()
     case "start":
       if profile, err = os.Create(own("cpu")); err == nil {
         err = pprof.StartCPUProfile(profile)
@@ -459,8 +462,8 @@ func probeStats() string {
     counts[index] = ProbeCounts[index].Load()
   }
   const mebi = 1 << 20
-  return fmt.Sprintf("{\\"heap\\": %.1f, \\"held\\": %.1f, \\"stacks\\": %.1f, \\"runtime\\": %.1f, \\"goal\\": %.1f, \\"allocated\\": %.1f, \\"collections\\": %d, \\"collecting\\": %.1f, \\"assisting\\": %.1f, \\"working\\": %.1f, \\"asks0\\": %d, \\"asks1\\": %d, \\"asks2\\": %d, \\"asks3\\": %d, \\"asks4\\": %d, \\"asks5\\": %d}",
-    float64(memory.HeapAlloc)/mebi, float64(memory.HeapSys-memory.HeapReleased)/mebi, float64(memory.StackSys)/mebi,
+  return fmt.Sprintf("{\\"heap\\": %.1f, \\"spans\\": %.1f, \\"held\\": %.1f, \\"stacks\\": %.1f, \\"runtime\\": %.1f, \\"goal\\": %.1f, \\"allocated\\": %.1f, \\"collections\\": %d, \\"collecting\\": %.1f, \\"assisting\\": %.1f, \\"working\\": %.1f, \\"asks0\\": %d, \\"asks1\\": %d, \\"asks2\\": %d, \\"asks3\\": %d, \\"asks4\\": %d, \\"asks5\\": %d}",
+    float64(memory.HeapAlloc)/mebi, float64(memory.HeapInuse)/mebi, float64(memory.HeapSys-memory.HeapReleased)/mebi, float64(memory.StackSys)/mebi,
     float64(memory.MSpanSys+memory.MCacheSys+memory.BuckHashSys+memory.GCSys+memory.OtherSys)/mebi, float64(memory.NextGC)/mebi,
     float64(memory.TotalAlloc)/mebi, memory.NumGC, 1000*spent[0].Value.Float64(), 1000*spent[1].Value.Float64(), 1000*spent[2].Value.Float64(),
     counts[0], counts[1], counts[2], counts[3], counts[4], counts[5])
@@ -479,25 +482,69 @@ func countProbe(origin int, err error) {
 }
 `;
 
-/** The same questions for the main thread of a Node process. */
+/** The same questions for every thread of a Node process. */
 const NODE_PROBE = `
 const fs = require("node:fs");
 const path = require("node:path");
-const { isMainThread } = require("node:worker_threads");
-if (isMainThread && process.env.TTSC_PROBE_DIR) {
-  const own = (name) => path.join(process.env.TTSC_PROBE_DIR, process.pid + "." + name);
-  setInterval(() => {
-    let question;
-    try {
-      question = fs.readFileSync(own("ask"), "utf8");
-      fs.unlinkSync(own("ask"));
-    } catch {
-      return;
+const v8 = require("node:v8");
+const { PerformanceObserver, constants } = require("node:perf_hooks");
+const { threadId } = require("node:worker_threads");
+if (process.env.TTSC_PROBE_DIR) {
+  const own = (name) => path.join(process.env.TTSC_PROBE_DIR, process.pid + "-" + threadId + "." + name);
+  const collections = { minor: 0, major: 0, collecting: 0 };
+  new PerformanceObserver((list) => {
+    for (const { detail, duration } of list.getEntries()) {
+      if (detail.kind === constants.NODE_PERFORMANCE_GC_MINOR) ++collections.minor;
+      else if (detail.kind === constants.NODE_PERFORMANCE_GC_MAJOR) ++collections.major;
+      collections.collecting += duration;
     }
-    if (question === "heap") global.gc();
-    const { arrayBuffers, external, heapTotal, heapUsed } = process.memoryUsage();
-    const answer = { arrayBuffers, external, heapTotal, heapUsed };
-    for (const name of Object.keys(answer)) answer[name] = Number((answer[name] / 1048576).toFixed(1));
+  }).observe({ entryTypes: ["gc"] });
+  let inspector;
+  const post = (method, parameters) => {
+    let answer;
+    inspector.post(method, parameters, (error, result) => {
+      if (error) throw new Error(JSON.stringify(error));
+      answer = result;
+    });
+    return answer;
+  };
+  const questions = {
+    stats: () => {},
+    collect: () => global.gc(),
+    start: () => {
+      inspector = new (require("node:inspector").Session)();
+      inspector.connect();
+      post("HeapProfiler.startSampling", {
+        samplingInterval: 16384,
+        includeObjectsCollectedByMajorGC: true,
+        includeObjectsCollectedByMinorGC: true,
+      });
+    },
+    stop: () => fs.writeFileSync(own("allocated"), JSON.stringify(post("HeapProfiler.stopSampling").profile)),
+    snapshot: () => void v8.writeHeapSnapshot(own("heapsnapshot")),
+  };
+  fs.writeFileSync(own("here"), path.basename(process.argv[1] ?? "?"));
+  process.once("exit", () => fs.rmSync(own("here"), { force: true }));
+  setInterval(() => {
+    if (!fs.existsSync(own("ask"))) return;
+    const question = fs.readFileSync(own("ask"), "utf8");
+    fs.unlinkSync(own("ask"));
+    questions[question]();
+    const heap = v8.getHeapStatistics();
+    const mebi = (value) => Number((value / 1048576).toFixed(1));
+    const answer = {
+      used: mebi(heap.used_heap_size),
+      committed: mebi(heap.total_physical_size),
+      malloced: mebi(heap.malloced_memory),
+      external: mebi(heap.external_memory),
+      ...Object.fromEntries(
+        v8.getHeapSpaceStatistics()
+          .filter((space) => space.physical_space_size > 1048576)
+          .map((space) => [space.space_name, mebi(space.physical_space_size)]),
+      ),
+      ...collections,
+    };
+    answer.collecting = Math.round(answer.collecting);
     fs.writeFileSync(own("part"), JSON.stringify(answer));
     fs.renameSync(own("part"), own("answer"));
   }, 50).unref();
@@ -556,12 +603,97 @@ fs.writeFileSync(nodeProbe, NODE_PROBE);
 
 type Answer = Record<string, number>;
 
-/** What a process answers, which it has a minute for. */
-async function ask(pid: number, question: string): Promise<Answer> {
+interface IAllocation {
+  callFrame: { functionName: string; url: string; lineNumber: number };
+  selfSize: number;
+  children: IAllocation[];
+}
+
+const largest = (sizes: Map<string, number>, count: number): string =>
+  [...sizes]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, count)
+    .map(
+      ([label, size]) =>
+        `${(size / 1048576).toFixed(2).padStart(9)} MiB  ${label.slice(0, 160)}`,
+    )
+    .join("\n");
+
+/** What a thread allocated, whether it was collected or not, by function. */
+function showAllocated(title: string, file: string, edits: number): void {
+  const self = new Map<string, number>();
+  const whole = new Map<string, number>();
+  const add = (to: Map<string, number>, label: string, size: number): void =>
+    void to.set(label, (to.get(label) ?? 0) + size / edits);
+  const visit = (node: IAllocation, above: ReadonlySet<string>): number => {
+    const { functionName, url, lineNumber } = node.callFrame;
+    const label = `${functionName || "(anonymous)"} ${url
+      .split(/[\\/]/)
+      .slice(-2)
+      .join("/")}:${lineNumber + 1}`;
+    const inside = new Set(above).add(label);
+    let size = node.selfSize;
+    for (const child of node.children) size += visit(child, inside);
+    add(self, label, node.selfSize);
+    if (!above.has(label)) add(whole, label, size);
+    return size;
+  };
+  const { head } = JSON.parse(fs.readFileSync(file, "utf8")) as {
+    head: IAllocation;
+  };
+  visit(head, new Set());
+  say(`=== allocated by one of ${edits} edits, ${title}`);
+  say(largest(self, 25));
+  say(`=== allocated by one of ${edits} edits, with callees, ${title}`);
+  say(largest(whole, 60));
+}
+
+/** What a thread keeps, by kind and constructor. */
+function showKept(title: string, file: string): void {
+  const { nodes, snapshot, strings } = JSON.parse(
+    fs.readFileSync(file, "utf8"),
+  ) as {
+    nodes: number[];
+    snapshot: {
+      meta: { node_fields: string[]; node_types: [string[], ...unknown[]] };
+    };
+    strings: string[];
+  };
+  const { node_fields: fields, node_types: types } = snapshot.meta;
+  const [type, name, size] = ["type", "name", "self_size"].map((field) =>
+    fields.indexOf(field),
+  ) as [number, number, number];
+  const sizes = new Map<string, number>();
+  for (let at = 0; at < nodes.length; at += fields.length) {
+    const kind = types[0][nodes[at + type]!]!;
+    const label = /string|code|number|array|hidden/.test(kind)
+      ? kind
+      : `${kind} ${strings[nodes[at + name]!]}`;
+    sizes.set(label, (sizes.get(label) ?? 0) + nodes[at + size]!);
+  }
+  say(`=== kept by ${title}`);
+  say(largest(sizes, 30));
+}
+
+/** Threads of a Node process that said they are there, by what they run. */
+const threads = (pid: number): Map<string, string> =>
+  new Map(
+    fs
+      .readdirSync(probes)
+      .filter((name) => name.startsWith(`${pid}-`) && name.endsWith(".here"))
+      .map((name) => [
+        name.slice(0, -".here".length),
+        fs.readFileSync(path.join(probes, name), "utf8"),
+      ]),
+  );
+
+/** What a process or a thread answers, which it has a minute for. */
+async function ask(pid: number | string, question: string): Promise<Answer> {
   const own = (name: string): string => path.join(probes, `${pid}.${name}`);
   fs.writeFileSync(own("question"), question);
   fs.renameSync(own("question"), own("ask"));
-  for (let wait = 0; wait < 6_000; ++wait) {
+  const limit = typeof pid === "string" ? 2_000 : 6_000;
+  for (let wait = 0; wait < limit; ++wait) {
     await sleep(10);
     if (!fs.existsSync(own("answer"))) continue;
     const answer = JSON.parse(fs.readFileSync(own("answer"), "utf8"));
@@ -571,6 +703,20 @@ async function ask(pid: number, question: string): Promise<Answer> {
     return answer;
   }
   throw new Error(`${pid} did not answer ${question}`);
+}
+
+/** What a thread answers, or nothing when it was stopped without a word. */
+async function askThread(
+  thread: string,
+  question: string,
+): Promise<Answer | undefined> {
+  try {
+    return await ask(thread, question);
+  } catch (error) {
+    fs.rmSync(path.join(probes, `${thread}.here`), { force: true });
+    say(`thread ${thread}: ${String(error)}`);
+    return undefined;
+  }
 }
 
 const words = (answer: Answer): string =>
@@ -599,26 +745,36 @@ async function rest(turns: number): Promise<void> {
         nodeProbe,
       ]);
       const launcher = session.child.pid!;
-      const show = async (when: string, question: string): Promise<Answer> => {
-        const go = host(session);
-        if (process.platform === "linux") {
-          const names = session.hosts();
-          for (const pid of tree(launcher))
+      const names = (): Map<number, string> =>
+        session.hosts().set(launcher, "launcher");
+      const sizes = (when: string): void => {
+        for (const pid of tree(launcher))
+          say(
+            `${turn} ${variant}, ${when}: ${names().get(pid) ?? "other"} ${resident(pid)}`,
+          );
+      };
+      const every = async (when: string, question: string): Promise<void> => {
+        for (const [thread, runs] of threads(launcher)) {
+          const answer = await askThread(thread, question);
+          if (answer !== undefined)
             say(
-              `${turn} ${variant}, ${when}: ${names.get(pid) ?? (pid === launcher ? "launcher" : "other")} ${resident(pid)}`,
+              `${turn} ${variant}, ${when}, ${question}: thread ${thread.split("-")[1]} ${runs}: ${words(answer)}`,
             );
         }
-        const answer = await ask(go, question);
-        say(`${turn} ${variant}, ${when}, ${question}: host ${words(answer)}`);
-        say(
-          `${turn} ${variant}, ${when}, ${question}: launcher ${words(await ask(launcher, question))}`,
-        );
-        if (question === "heap" && turn === 0)
-          fs.copyFileSync(
-            path.join(probes, `${go}.heap`),
-            profile(variant, when.replaceAll(" ", "-")),
-          );
+      };
+      const show = async (when: string): Promise<Answer> => {
+        sizes(when);
+        const answer = await ask(host(session), "stats");
+        say(`${turn} ${variant}, ${when}: host ${words(answer)}`);
+        await every(when, "stats");
         return answer;
+      };
+      const heap = async (moment: string): Promise<void> => {
+        await ask(host(session), "heap");
+        fs.copyFileSync(
+          path.join(probes, `${host(session)}.heap`),
+          profile(variant, moment),
+        );
       };
       const edits = async (from: number, to: number): Promise<void> => {
         for (let index = from; index < to; ++index)
@@ -630,11 +786,22 @@ async function rest(turns: number): Promise<void> {
       try {
         await session.first();
         await session.settle(5_000);
-        await show("after the first build", "stats");
+        await show("after the first build");
         await edits(0, 2);
-        const before = await show("before the edits", "heap");
+        // The first turn asks who allocates, which costs memory itself.
+        if (turn === 0) {
+          await heap("before-the-edits");
+          await every("before the edits", "start");
+        }
+        const before = await show("before the edits");
         await edits(2, 12);
-        const after = await show("after the edits", "stats");
+        const after = await show("after the edits");
+        if (turn === 0)
+          for (const [thread, runs] of threads(launcher)) {
+            const allocated = path.join(probes, `${thread}.allocated`);
+            if ((await askThread(thread, "stop")) !== undefined)
+              showAllocated(`${variant}, ${runs}`, allocated, 40);
+          }
         say(
           `${turn} ${variant}, one of 40 edits: ${words(
             Object.fromEntries(
@@ -653,8 +820,19 @@ async function rest(turns: number): Promise<void> {
           )}`,
         );
         await sleep(60_000);
-        await show("a minute later", "stats");
-        await show("at the end", "heap");
+        await show("a minute later");
+        // What stays once nothing collectable and no free page is held.
+        await every("collected", "collect");
+        await ask(host(session), "release");
+        await sleep(2_000);
+        await show("collected");
+        if (turn !== 0) continue;
+        await heap("at-the-end");
+        for (const [thread, runs] of threads(launcher)) {
+          const kept = path.join(probes, `${thread}.heapsnapshot`);
+          if ((await askThread(thread, "snapshot")) !== undefined)
+            showKept(`${variant}, ${runs}`, kept);
+        }
       } finally {
         await session.close();
       }

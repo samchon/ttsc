@@ -10,10 +10,10 @@ permissions:
   contents: read
 
 jobs:
-  # What is left of #2903 beside the repaired search for owners: collections
-  # during the edits, memory at rest, and how many entries the search finds.
-  # Earlier jobs: runs 51542611473 and 51546208827 (phases, profile, cpu,
-  # calls, files of the unrepaired state).
+  # What each thread of the launcher allocates and keeps in the automovie watch,
+  # and what the typia host holds beside its live heap (#2903).
+  # Earlier jobs: runs 51542611473 and 51546208827 (the unrepaired state) and
+  # 51554414463 (the repaired state, and the reader's tests without its repair).
   automovie:
     name: automovie ${{ matrix.mode }} (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -23,7 +23,6 @@ jobs:
       matrix:
         include:
           - { mode: rest 3, runner: ubuntu-latest }
-          - { mode: cpu, runner: windows-2025 }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -47,56 +46,3 @@ jobs:
       - run: pnpm run build --host
       - working-directory: benchmarks/performance
         run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/automovie.ts ${{ matrix.mode }}
-
-  # The tests of 06917b7ea fail without each part of the repair.
-  reader:
-    name: input reader without its repair
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      CGO_ENABLED: "0"
-      READER: packages/lint/linthost/project_input_reader.go
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.6.4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-          cache: pnpm
-      - uses: actions/setup-go@v7
-        id: go
-        with:
-          go-version-file: packages/ttsc/go.mod
-          cache: false
-      - uses: ./.github/actions/prepare-test-caches
-        with:
-          go-version: ${{ steps.go.outputs.go-version }}
-      - run: pnpm install --frozen-lockfile
-      - name: Run the tests on the repair and on each fault
-        run: |
-          cp "$READER" "$RUNNER_TEMP/repaired.go"
-          run() { go test -trimpath -count=1 -run '^TestProjectInputReader' ./packages/lint/linthost > "$RUNNER_TEMP/log" 2>&1; }
-          refuse() {
-            echo "=== $1"
-            if cmp -s "$READER" "$RUNNER_TEMP/repaired.go"; then echo "the fault changed nothing"; exit 1; fi
-            if run; then echo "the tests accept it"; exit 1; fi
-            cat "$RUNNER_TEMP/log"
-            # A file that does not compile proves nothing.
-            grep -q -- "--- FAIL" "$RUNNER_TEMP/log"
-            cp "$RUNNER_TEMP/repaired.go" "$READER"
-          }
-          echo "=== repaired"
-          run || { cat "$RUNNER_TEMP/log"; exit 1; }
-          cat "$RUNNER_TEMP/log"
-          git show 06917b7ea^:"$READER" > "$READER"
-          refuse "the path before the entry, as before the repair"
-          sed -i '/^  info, err = stat(name)$/d' "$READER"
-          refuse "the first answer recorded"
-          perl -0pi -e 's/ else \{\n      r\.Unavailable\(\)\n    \}\n    return info, err/\n    return info, err/g' "$READER"
-          refuse "another error keeps the proof"
-          perl -0pi -e 's/      r\.observe\(name, observedInput\{proof: transformInputObservation\{Stat: stringPointer\("missing"\)\}\}\)\n//g' "$READER"
-          refuse "a missing entry is not recorded"
