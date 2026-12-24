@@ -338,8 +338,8 @@ type residentFile struct {
 }
 
 // residentDisk is a case-sensitive disk of text files held in memory.
-// Directories exist while a file lies below them, and each write has a time of
-// its own. The compiler reads and writes from several goroutines.
+// Directories exist while a file or a link lies below them, and each write has a
+// time of its own. The compiler reads and writes from several goroutines.
 type residentDisk struct {
   mutex sync.RWMutex
   files map[string]residentFile
@@ -478,15 +478,26 @@ func (d *residentDisk) GetAccessibleEntries(directory tspath.RootedDirectoryPath
   var entries innervfs.Entries
   d.mutex.RLock()
   defer d.mutex.RUnlock()
+  list := func(directory string) {
+    if directory != "" && !slices.Contains(entries.Directories, directory) {
+      entries.Directories = append(entries.Directories, directory)
+    }
+  }
   for file := range d.files {
     below, inside := strings.CutPrefix(file, prefix)
     if !inside {
       continue
     }
-    if child, _, nested := strings.Cut(below, "/"); !nested {
+    if child, _, nested := strings.Cut(below, "/"); nested {
+      list(child)
+    } else {
       entries.Files = append(entries.Files, below)
-    } else if !slices.Contains(entries.Directories, child) {
-      entries.Directories = append(entries.Directories, child)
+    }
+  }
+  for link := range d.links {
+    if below, inside := strings.CutPrefix(link, prefix); inside {
+      child, _, _ := strings.Cut(below, "/")
+      list(child)
     }
   }
   slices.Sort(entries.Files)

@@ -345,9 +345,9 @@ type Program struct {
   compilationSnapshot *compilationSnapshotFS
   snapshotWrites      int
   inputObserver       *inputObservationFS
-  // configInputs is how many paths inputObserver was asked about before the
-  // compiler Program was built.
-  configInputs int
+  // configInputs are the answers inputObserver held before the compiler Program
+  // was built.
+  configInputs *inputObservationFS
   // replacedInputs holds the answers a reconstruction by AdvanceContent
   // withdrew, until the graph takes those of the files it does not replay.
   replacedInputs    *inputObservationFS
@@ -1064,7 +1064,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry 
   if options.StartContentMapper != nil {
     hosts.StartMappersWith(options.StartContentMapper)
   }
-  configInputs := len(inputObserver.observationOrder)
+  configInputs := inputObserver.answered()
   var sourceTransforms []sourceTransformSlot
   // Content mappers stay off this path. Their host replaces file text after
   // the snapshot read, and a retained Program releases those processes, so a

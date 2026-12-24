@@ -6,9 +6,6 @@ import (
   "path/filepath"
   "strings"
   "testing"
-
-  "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // TestUtilityBuildVerboseNamesEnvironmentInputs verifies a verbose utility
@@ -47,17 +44,14 @@ func TestUtilityBuildVerboseNamesEnvironmentInputs(t *testing.T) {
 
   build := func(plugin environmentReadingPlugin) (string, string) {
     t.Helper()
-    resetLinkedPluginRegistry()
-    t.Cleanup(resetLinkedPluginRegistry)
-    driver.RegisterPlugin(plugin)
     observations := filepath.Join(t.TempDir(), "observations.json")
-    code, out, errOut := runRegistered(utility.RunBuildWithIO,
+    code, out, errOut := runUtility(utilityRunBuild, []string{
       "--cwd", root,
       "--emit",
       "--verbose",
       "--emit-observations-json", observations,
       "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`,
-    )
+    }, plugin)
     if code != 0 || errOut != "" {
       t.Fatalf("RunBuild mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
     }

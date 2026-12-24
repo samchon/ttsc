@@ -183,7 +183,7 @@ func (s *residentCheckState) membershipAnswer(candidates []string) string {
     }
     if file := p.sourceFileByPath(candidate); file != nil {
       text, ok := p.readSource(file.FileName())
-      if !ok || text != shimast.SourceFileInputText(file) || p.missed.Has(file.PathKey(), p.sourceDisk()) {
+      if !ok || text != shimast.SourceFileInputText(file) || p.misses(string(file.FileName())) {
         return membershipMoved
       }
     }

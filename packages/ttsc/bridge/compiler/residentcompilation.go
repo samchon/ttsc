@@ -373,7 +373,7 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
     return false, false
   }
   text, ok := c.options.FS.ReadFile(file.FileName())
-  return true, ok && text == file.OriginalText() && !c.missed.Has(key, c.options.FS)
+  return true, ok && text == file.OriginalText() && !c.missed.Has(c.options.FS, key)
 }
 
 // UnresolvedLookups says where the compiler looks now for the imports the held
@@ -518,6 +518,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     text    string
   }
   var edited []edit
+  var members []tspath.PathKey
   for _, path := range change.Paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
     if !ok {
@@ -531,10 +532,10 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       }
       return nil, false
     }
-    // An update keeps the resolutions that missed the file, whatever its text.
-    if c.configures(file) || c.respelled(file, name) || c.missed.Has(key, c.options.FS) {
+    if c.configures(file) || c.respelled(file, name) {
       return nil, false
     }
+    members = append(members, key)
     text, ok := host.FS().ReadFile(file.FileName())
     if !ok {
       return nil, false
@@ -542,6 +543,10 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     if text != file.Text() {
       edited = append(edited, edit{file.ParseOptions(), text})
     }
+  }
+  // An update keeps the resolutions that missed a file, whatever its text.
+  if c.missed.Has(c.options.FS, members...) {
+    return nil, false
   }
   next = c.program
   for _, change := range edited {

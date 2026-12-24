@@ -3,6 +3,7 @@ package driver
 import (
   "crypto/sha256"
   "encoding/hex"
+  "maps"
   "path/filepath"
   "reflect"
   "slices"
@@ -388,11 +389,28 @@ func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
   }
 }
 
-// renew forgets every answer except those about the first kept paths, which the
-// config parse asked and a rebuilt Program does not ask again. It returns the
-// answers held until now. A Program built over the new disk state would
-// contradict them.
-func (fs *inputObservationFS) renew(kept int) *inputObservationFS {
+// answered returns a copy of the answers held now, which later ones do not join.
+func (fs *inputObservationFS) answered() *inputObservationFS {
+  fs.mu.Lock()
+  defer fs.mu.Unlock()
+  return &inputObservationFS{
+    FS:                   fs.FS,
+    caseSensitivity:      fs.caseSensitivity,
+    observations:         maps.Clone(fs.observations),
+    observationOrder:     slices.Clone(fs.observationOrder),
+    observationSpellings: maps.Clone(fs.observationSpellings),
+  }
+}
+
+// renew forgets every answer except kept, a copy of what the config parse was
+// answered, which a rebuilt Program does not ask again. It returns the answers
+// held until now. A Program built over the new disk state would contradict them.
+//
+// The former Program can have asked about a path of the config parse too, such
+// as whether a listed directory exists. That answer is forgotten as well, or a
+// directory that was gone for that Program would count as missed by every later
+// one (samchon/ttsc#2884).
+func (fs *inputObservationFS) renew(kept *inputObservationFS) *inputObservationFS {
   fs.mu.Lock()
   defer fs.mu.Unlock()
   replaced := &inputObservationFS{
@@ -403,8 +421,10 @@ func (fs *inputObservationFS) renew(kept int) *inputObservationFS {
     observationSpellings: fs.observationSpellings,
   }
   fs.observations, fs.observationOrder, fs.observationSpellings = map[string]observedInput{}, nil, map[string]string{}
-  for _, key := range replaced.observationOrder[:kept] {
-    fs.take(key, replaced)
+  if kept != nil {
+    for _, key := range kept.observationOrder {
+      fs.take(key, kept)
+    }
   }
   return replaced
 }

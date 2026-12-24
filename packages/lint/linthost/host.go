@@ -1013,17 +1013,32 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
   if !ok {
     return 0, 0, false
   }
+  missed := p.misses(changed...)
   for _, path := range changed {
     if p.sourceFileByPath(path) == nil {
       continue
     }
-    if p.applyChange(path) {
+    if p.applySource(path, missed) {
       updates++
     } else {
       loads++
+      // The new Program resolved every import over the disk as it is now.
+      missed = false
     }
   }
   return updates, loads, true
+}
+
+// misses reports whether a lookup of the resident Program that did not find one
+// of its sources paths finds it by now.
+func (p *program) misses(paths ...string) bool {
+  members := make([]shimtspath.PathKey, 0, len(paths))
+  for _, path := range paths {
+    if file := p.findSourceFile(path); file != nil {
+      members = append(members, file.PathKey())
+    }
+  }
+  return p.missed.Has(p.sourceDisk(), members...)
 }
 
 // rememberGeneration returns a function that puts the current generation back
@@ -1102,6 +1117,12 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 // imports were resolved, and is back, gets a new Program whatever its text is,
 // since an update would keep those imports (samchon/ttsc#2884).
 func (p *program) applyChange(absPath string) bool {
+  return p != nil && p.applySource(absPath, p.misses(absPath))
+}
+
+// applySource is applyChange for a caller that asked misses already, for this
+// change or for all it applies. With missed, the Program is built again.
+func (p *program) applySource(absPath string, missed bool) bool {
   if p == nil || p.tsProgram == nil {
     return false
   }
@@ -1112,7 +1133,6 @@ func (p *program) applyChange(absPath string) bool {
   // A save that left the text as parsed changes nothing; a new generation
   // would only re-parse the file and withdraw diagnostic reuse (#2011).
   key := shimcompiler.ProgramPathKey(p.tsProgram, name)
-  missed := p.missed.Has(key, p.sourceDisk())
   if file := p.findSourceFile(absPath); file != nil && !missed && p.readsAsParsed(file) {
     return true
   }

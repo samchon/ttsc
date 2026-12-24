@@ -3,6 +3,7 @@ package utility
 import (
   "encoding/json"
   "io"
+  "os"
   "strings"
   "sync"
   "sync/atomic"
@@ -26,25 +27,36 @@ import (
 //  2. Let the idle period pass with its input open, and read its answer.
 //  3. Require a release that began after the whole answer was written.
 //  4. Send two requests at once to a host whose answers outlast the idle period.
-//     Require no release during an answer and one after the last.
+//     Require no release during an answer and one after the last. End the input
+//     of a host right after its answer, and require none.
 //
-// @evidence contracts/testing.md#behavioral-verification RunCheckServe, RunBuildServe, RunTransformServe and RunServe answer over their own streams through the releaser they really schedule, whose release records how much the host had written.
-// @evidence contracts/testing.md#independent-expectations The answer read from the stream gives the byte count a release after it must have seen; it is not taken from the releaser.
-// @evidence contracts/testing.md#distinguishing-cases Each host owns its request loop, so each must schedule its own release: a host that schedules none, or only before it writes, never records a release at the answer's length, and one that does not announce a request releases during its answer. The residentmemory unit owns the idle period and the return of memory to the OS.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary files and in-process pipes, in synctest bubbles, so no period costs time. It replaces the hosts' releaser for its duration, so its cases do not run in parallel.
+// @evidence contracts/testing.md#behavioral-verification The request loops of check-serve, build-serve, transform-serve and serve answer over their own streams through the releaser they are given, whose release records how much the host had written.
+// @evidence contracts/testing.md#independent-expectations The answer read from the stream gives the byte count a release after it must have seen; it is not taken from the releaser. A release left behind at the end of the input runs when its period passes, and is counted.
+// @evidence contracts/testing.md#distinguishing-cases Each host owns its request loop, so each must schedule its own release: a host that schedules none, or only before it writes, never records a release at the answer's length, one that does not announce a request releases during its answer, and one that leaves its timer behind releases after it ended. The residentmemory unit owns the idle period and the return of memory to the OS.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary files and in-process pipes, in synctest bubbles, so no period costs time.
 func TestResidentHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
+  type host func(in io.Reader, out io.Writer, args []string, memory *residentmemory.Releaser) int
+  check := func(in io.Reader, out io.Writer, args []string, memory *residentmemory.Releaser) int {
+    return serveChecks("check-serve", in, out, os.Stderr, args, nil, memory)
+  }
+  build := func(in io.Reader, out io.Writer, args []string, memory *residentmemory.Releaser) int {
+    return serveChecks("build-serve", in, out, os.Stderr, args, nil, memory)
+  }
+  transform := func(in io.Reader, out io.Writer, _ []string, memory *residentmemory.Releaser) int {
+    return runTransformServe(in, out, io.Discard, nil, nil, nil, memory)
+  }
+  serve := func(in io.Reader, out io.Writer, args []string, memory *residentmemory.Releaser) int {
+    return serveSources(in, out, os.Stderr, args, nil, memory)
+  }
   for _, c := range []struct {
     host, main, answer string
     request            map[string]any
-    run                func(in io.Reader, out io.Writer, args []string) int
+    run                host
   }{
-    {host: "check-serve", main: "export const value: number = 'text';\n", request: map[string]any{}, answer: "2322", run: RunCheckServe},
-    {host: "build-serve", main: "export const value: number = 'text';\n", request: map[string]any{}, answer: "2322", run: RunBuildServe},
-    {
-      host: "transform-serve", main: "export const value = 1;\n", request: map[string]any{"nonce": "release", "args": []string{"--cwd"}}, answer: `"ttscTransformServe"`,
-      run: func(in io.Reader, out io.Writer, _ []string) int { return RunTransformServe(in, out, io.Discard, nil) },
-    },
-    {host: "serve", main: "export const value = 1;\n", request: map[string]any{"file": "src/main.ts"}, answer: `"found":true`, run: RunServe},
+    {host: "check-serve", main: "export const value: number = 'text';\n", request: map[string]any{}, answer: "2322", run: check},
+    {host: "build-serve", main: "export const value: number = 'text';\n", request: map[string]any{}, answer: "2322", run: build},
+    {host: "transform-serve", main: "export const value = 1;\n", request: map[string]any{"nonce": "release", "args": []string{"--cwd"}}, answer: `"ttscTransformServe"`, run: transform},
+    {host: "serve", main: "export const value = 1;\n", request: map[string]any{"file": "src/main.ts"}, answer: `"found":true`, run: serve},
   } {
     t.Run(c.host, func(t *testing.T) {
       root := writeCheckServeProject(t, c.main)
@@ -58,16 +70,12 @@ func TestResidentHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
       synctest.Test(t, func(t *testing.T) {
         output := &countedWriter{}
         var released atomic.Int64
-        original := newAnswerMemory
-        newAnswerMemory = func() *residentmemory.Releaser {
-          return residentmemory.New(func() { released.Store(output.written.Load()) }, time.Minute)
-        }
-        defer func() { newAnswerMemory = original }()
+        memory := residentmemory.New(func() { released.Store(output.written.Load()) }, time.Minute)
 
         // 1. One request.
         in, requests := io.Pipe()
         ended := make(chan int, 1)
-        go func() { ended <- c.run(in, output, []string{"--cwd", root}) }()
+        go func() { ended <- c.run(in, output, []string{"--cwd", root}, memory) }()
         if _, err := io.WriteString(requests, string(request)+"\n"); err != nil {
           t.Fatal(err)
         }
@@ -92,36 +100,33 @@ func TestResidentHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
     })
   }
 
-  // 4. A second request before the host idled. Only serve loads a Program here.
+  // 4. A second request before the host idled, and an input that ends before.
+  // Only serve loads a Program here.
   for _, c := range []struct {
     host, request string
-    run           func(in io.Reader, out io.Writer, args []string) int
+    run           host
   }{
-    {"check-serve", "{", RunCheckServe},
-    {"build-serve", "{", RunBuildServe},
-    {"transform-serve", `{"nonce":"busy"}`, func(in io.Reader, out io.Writer, _ []string) int { return RunTransformServe(in, out, io.Discard, nil) }},
-    {"serve", `{"file":"src/none.ts"}`, RunServe},
+    {"check-serve", "{", check},
+    {"build-serve", "{", build},
+    {"transform-serve", `{"nonce":"busy"}`, transform},
+    {"serve", `{"file":"src/none.ts"}`, serve},
   } {
     t.Run(c.host+"/busy", func(t *testing.T) {
       root := writeCheckServeProject(t, "export const value = 1;\n")
       synctest.Test(t, func(t *testing.T) {
         output := &slowWriter{delay: 2 * time.Minute}
         var during, after atomic.Int32
-        original := newAnswerMemory
-        newAnswerMemory = func() *residentmemory.Releaser {
-          return residentmemory.New(func() {
-            if output.writing.Load() {
-              during.Add(1)
-            } else {
-              after.Add(1)
-            }
-          }, time.Minute)
-        }
-        defer func() { newAnswerMemory = original }()
+        memory := residentmemory.New(func() {
+          if output.writing.Load() {
+            during.Add(1)
+          } else {
+            after.Add(1)
+          }
+        }, time.Minute)
 
         in, requests := io.Pipe()
         ended := make(chan int, 1)
-        go func() { ended <- c.run(in, output, []string{"--cwd", root}) }()
+        go func() { ended <- c.run(in, output, []string{"--cwd", root}, memory) }()
         for range 2 {
           if _, err := io.WriteString(requests, c.request+"\n"); err != nil {
             t.Fatal(err)
@@ -135,6 +140,21 @@ func TestResidentHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
         requests.Close()
         if status := <-ended; status != 0 {
           t.Errorf("the host ended with status %d", status)
+        }
+      })
+    })
+    t.Run(c.host+"/ended", func(t *testing.T) {
+      root := writeCheckServeProject(t, "export const value = 1;\n")
+      synctest.Test(t, func(t *testing.T) {
+        var releases atomic.Int32
+        memory := residentmemory.New(func() { releases.Add(1) }, time.Hour)
+        if status := c.run(strings.NewReader(c.request+"\n"), io.Discard, []string{"--cwd", root}, memory); status != 0 {
+          t.Errorf("the host ended with status %d", status)
+        }
+        time.Sleep(2 * time.Hour)
+        synctest.Wait()
+        if count := releases.Load(); count != 0 {
+          t.Errorf("the ended host released %d times", count)
         }
       })
     })

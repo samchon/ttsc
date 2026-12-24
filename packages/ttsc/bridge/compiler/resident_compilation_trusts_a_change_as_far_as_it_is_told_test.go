@@ -26,7 +26,8 @@ import (
 //     not, and bring it back: the member is told apart from what the Program read,
 //     whether its import found nothing or another file. A change that names it
 //     with its old text loads, answers as tsc does and settles the question
-//     (samchon/ttsc#2884).
+//     (samchon/ttsc#2884). A change of two files asks once for a package that
+//     nobody has.
 //  6. Compile while a listed file is gone, and bring it back: the Program lacks
 //     it, so the host does not answer for it until a change loads it.
 //  7. Import a manifest and the config: the host does not answer for them, since
@@ -161,8 +162,18 @@ func TestResidentCompilationTrustsAChangeAsFarAsItIsTold(t *testing.T) {
         t.Errorf("%s: a file that a lookup finds by now asked for no load", c.name)
       }
       expect("loaded again", c.member, true)
+      told.Paths = append(told.Paths, "/project/src/other.ts")
       if result := project.compile(c.name+", told again", told); result.Loaded {
         t.Errorf("%s: a found file asked for another load", c.name)
+      }
+      questions := 0
+      for _, asked := range project.disk.asked {
+        if asked == "list /project/node_modules/absent" {
+          questions++
+        }
+      }
+      if questions != 1 {
+        t.Errorf("%s: two changed files asked %d times for the package nobody has", c.name, questions)
       }
     }
   })

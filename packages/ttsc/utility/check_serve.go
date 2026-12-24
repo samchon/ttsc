@@ -156,23 +156,24 @@ type checkServeState struct {
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read through the compiler's filesystem, which decodes them as a load does; Program file names pass through as the compiler spells them.
 // @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits, and beside a failing load the dropped one the next load may borrow from; a successful load and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits, and beside a failing load the dropped one the next load may borrow from; a successful load and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); the end of the stream cancels one that waits and does not join one that runs, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
-  return serveChecks("check-serve", in, out, os.Stderr, args)
+  return serveChecks("check-serve", in, out, os.Stderr, args, nil, newAnswerMemory())
 }
 
-// newAnswerMemory makes the releaser each resident host keeps for its answers.
-// It is a variable so that a test can observe a host's releases.
-var newAnswerMemory = func() *residentmemory.Releaser {
+// newAnswerMemory makes the releaser a resident host keeps for its answers.
+func newAnswerMemory() *residentmemory.Releaser {
   return residentmemory.New(nil, residentmemory.IdlePeriod)
 }
 
-// serveChecks runs the request loop check-serve and build-serve share.
-func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []string) int {
+// serveChecks runs the request loop check-serve and build-serve share. linked is
+// hostOptions' linked, and memory releases the garbage of the answers.
+func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) int {
   base, ok := parseHostOptions(command, args, io.Discard, errOut)
   if !ok {
     return 2
   }
+  base.linked = linked
   if command == "build-serve" && base.noEmit {
     fmt.Fprintln(errOut, "ttsc utility build-serve: --noEmit needs check-serve")
     return 2
@@ -180,11 +181,11 @@ func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []str
   base.noEmit = command == "check-serve"
   state := &checkServeState{command: command, base: base}
   defer state.close()
-  // A running release is not joined on return: exit returns the memory
-  // anyway, and the launcher allows a host one second to exit after EOF. The
-  // loop calls BeforeRequest when a request arrives and AfterAnswer once its
-  // answer is written (#2017).
-  memory := newAnswerMemory()
+  // The loop calls BeforeRequest when a request arrives and AfterAnswer once its
+  // answer is written (#2017). A return cancels a release that waits for the
+  // host to idle. It does not join a running one: exit returns the memory
+  // anyway, and the launcher allows a host one second to exit after EOF.
+  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {
@@ -339,7 +340,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   // read leaves the resident generation untouched for the reload. The compiler's
   // filesystem decodes the text as a load does (samchon/ttsc#2221).
   disk := driver.DefaultFS()
-  edits := make([]driver.SessionEdit, 0, len(req.Changed))
+  members := make([]string, 0, len(req.Changed))
   suspect := !req.Complete
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
@@ -353,16 +354,20 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       continue
     }
     suspect = suspect || s.session.Program().PreambleReads(resolved)
-    if !s.session.Accepts(resolved) {
-      s.retire()
-      return false
-    }
-    content, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(resolved))
+    members = append(members, resolved)
+  }
+  if !s.session.Accepts(members...) {
+    s.retire()
+    return false
+  }
+  edits := make([]driver.SessionEdit, len(members))
+  for index, member := range members {
+    content, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(member))
     if !ok {
       s.retire()
       return false
     }
-    edits = append(edits, driver.SessionEdit{Path: resolved, Content: content})
+    edits[index] = driver.SessionEdit{Path: member, Content: content}
   }
   // An update in place keeps the preamble the Program was loaded with.
   if suspect && !s.session.Program().PreambleIsCurrent() {

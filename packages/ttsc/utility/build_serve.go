@@ -30,7 +30,7 @@ import (
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program with its libraries serves every compatible cycle of a watch session.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each emit generation closes with its request; check-serve's owner bounds the kept Program and releases idle memory.
 func RunBuildServe(in io.Reader, out io.Writer, args []string) int {
-  return serveChecks("build-serve", in, out, os.Stderr, args)
+  return serveChecks("build-serve", in, out, os.Stderr, args, nil, newAnswerMemory())
 }
 
 // emit writes prog's output as one build would and reports what the plugins of

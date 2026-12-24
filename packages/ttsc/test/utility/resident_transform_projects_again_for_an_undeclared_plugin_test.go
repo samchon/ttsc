@@ -23,12 +23,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The edit that starts the effect and the one that ends it each leave a kept tree wrong in another direction.
 // @evidence contracts/testing.md#execution-ownership External Go unit over one temporary project with its own plugins. It starts no process.
 func TestResidentTransformProjectsAgainForAnUndeclaredPlugin(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
   projected := 0
-  registerResidentPlugins(residentStripPlugin{asks: true, projected: &projected})
   root := residentTransformProject(t)
-  host := startResidentTransform(t, root, residentPluginManifest)
+  host := startResidentTransform(t, root, residentPluginManifest, residentHeaderPlugin{}, residentStripPlugin{asks: true, projected: &projected})
   for _, step := range []struct {
     name, text string
     stripped   bool

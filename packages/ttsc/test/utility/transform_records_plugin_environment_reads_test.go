@@ -7,7 +7,6 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // environmentModeName and environmentUnsetName are variables only these tests
@@ -77,14 +76,11 @@ func TestUtilityTransformRecordsPluginEnvironmentReads(t *testing.T) {
 
   transform := func(plugins ...environmentReadingPlugin) string {
     t.Helper()
-    resetLinkedPluginRegistry()
-    t.Cleanup(resetLinkedPluginRegistry)
-    entries := make([]string, len(plugins))
+    entries, linked := make([]string, len(plugins)), make([]any, len(plugins))
     for index, plugin := range plugins {
-      driver.RegisterPlugin(plugin)
-      entries[index] = `{"name":"env","stage":"transform","config":{}}`
+      entries[index], linked[index] = `{"name":"env","stage":"transform","config":{}}`, plugin
     }
-    code, out, errOut := runRegistered(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", "["+strings.Join(entries, ",")+"]")
+    code, out, errOut := runUtility(utilityRunTransform, []string{"--cwd", root, "--plugins-json", "[" + strings.Join(entries, ",") + "]"}, linked...)
     if code != 0 || errOut != "" {
       t.Fatalf("RunTransform mismatch: code=%d stdout=%q stderr=%q", code, out, errOut)
     }

@@ -3,6 +3,7 @@
 package compiler
 
 import (
+  "slices"
   "strings"
   "sync"
 
@@ -142,7 +143,9 @@ type MissedMembers struct {
   files       map[tspath.PathKey]tspath.RootedFilePath
   directories map[tspath.PathKey]tspath.RootedDirectoryPath
   // packages are the package directories that did not exist. Each can be a link
-  // whose target was gone.
+  // whose target was gone, and then only the files of the target are told of. A
+  // link or a node_modules directory that was gone itself is told of by its own
+  // path, which is no member, and a host loads for that anyway.
   packages []tspath.RootedDirectoryPath
 }
 
@@ -228,23 +231,30 @@ func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers
   return found
 }
 
-// Has reports whether a lookup that missed member finds it on disk by now, so
-// that only another load can say what member's importers mean. disk has to
-// answer without a cache of the load.
+// Has reports whether a lookup that missed one of members finds it on disk by
+// now, so that only another load can say what the importers of that member mean.
+// disk has to answer without a cache of the load. A host that applies several
+// changes asks once for all of them.
 //
 // @evidence contracts/common.md#principled-implementation The missed question itself is asked again, so a member that the disk still hides from it is not reported.
-// @evidence contracts/common.md#clear-and-simple-design The file, the directories above it and the packages are asked in turn.
+// @evidence contracts/common.md#clear-and-simple-design The files, the directories above them and the packages are asked in turn.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time and no equal text stands for the answer.
-// @evidence contracts/common.md#meaningful-documentation The prose states the result and what the disk must be.
+// @evidence contracts/common.md#meaningful-documentation The prose states the result, what the disk must be and who asks for several members.
 // @evidence contracts/portability.md#os-neutral-implementation The disk decides existence, case and links.
-// @evidence contracts/performance.md#efficient-algorithms Without a missed member, one map lookup and one existence question for each package directory that the load lacked.
+// @evidence contracts/performance.md#efficient-algorithms Without a missed member, one map lookup for each member and one existence question for each package directory that the load lacked, however many members are asked about.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is about the disk as it is now, so none is kept.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
-func (m MissedMembers) Has(member tspath.PathKey, disk innervfs.FS) bool {
-  if file, missed := m.files[member]; missed && disk.FileExists(file) {
-    return true
+func (m MissedMembers) Has(disk innervfs.FS, members ...tspath.PathKey) bool {
+  if len(members) == 0 {
+    return false
   }
-  if len(m.directories) != 0 {
+  for _, member := range members {
+    if file, missed := m.files[member]; missed && disk.FileExists(file) {
+      return true
+    }
+    if len(m.directories) == 0 {
+      continue
+    }
     for place := member.Parent(); ; place = place.Parent() {
       if directory, missed := m.directories[place]; missed && disk.DirectoryExists(directory) {
         return true
@@ -255,7 +265,7 @@ func (m MissedMembers) Has(member tspath.PathKey, disk innervfs.FS) bool {
     }
   }
   for _, directory := range m.packages {
-    if disk.DirectoryExists(directory) && disk.CaseSensitivity().PathKey(disk.Realpath(directory.AsPath())).ContainsPath(member) {
+    if disk.DirectoryExists(directory) && slices.ContainsFunc(members, disk.CaseSensitivity().PathKey(disk.Realpath(directory.AsPath())).ContainsPath) {
       return true
     }
   }

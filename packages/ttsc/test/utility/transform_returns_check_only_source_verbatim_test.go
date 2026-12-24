@@ -8,7 +8,6 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // TestTransformReturnsCheckOnlySourceVerbatim verifies that a transform whose
@@ -24,14 +23,11 @@ import (
 //  2. Transform once with and without the option. Only the option keeps the text.
 //  3. Require a manifest that also names a transform to be refused.
 //
-// @evidence contracts/testing.md#behavioral-verification The actual transform-serve loop and the one-shot command load real projects and run a registered check over each Program.
+// @evidence contracts/testing.md#behavioral-verification The actual transform-serve loop and the one-shot command load real projects and run a linked check over each Program.
 // @evidence contracts/testing.md#independent-expectations The expected text is the authored source, whose spacing and trailing comment a printer would change. The warning is the probe's own literal.
 // @evidence contracts/testing.md#distinguishing-cases The same source without the option comes back reprinted. An edited source proves that the resident host answers the new generation, and a second plugin entry is refused.
-// @evidence contracts/testing.md#execution-ownership A Go unit over one temporary project with a fixed linked registration and in-process pipes. Closing the requests ends the host and releases its Programs.
+// @evidence contracts/testing.md#execution-ownership A Go unit over one temporary project with a probe it passes and in-process pipes. Closing the requests ends the host and releases its Programs.
 func TestTransformReturnsCheckOnlySourceVerbatim(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  driver.RegisterPlugin(checkOnlySourceProbe{})
   t.Setenv("TTSC_LINKED_CHECK_DIAGNOSTICS", "transform")
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"target":"es2022","types":[]},"files":["index.ts"]}`)
@@ -54,7 +50,7 @@ func TestTransformReturnsCheckOnlySourceVerbatim(t *testing.T) {
   go func() {
     defer requests.Close()
     defer responses.Close()
-    done <- utility.RunTransformServe(requests, responses, &hostErrors, nil)
+    done <- runTransformServe(requests, responses, &hostErrors, checkOnlySourceProbe{})
   }()
   t.Cleanup(func() {
     send.Close()
@@ -95,11 +91,10 @@ func TestTransformReturnsCheckOnlySourceVerbatim(t *testing.T) {
     args []string
     kept bool
   }{{verbatim, true}, {args, false}} {
-    var stdout, stderr bytes.Buffer
-    status := utility.RunTransformWithIO(command.args, &stdout, &stderr)
+    status, stdout, stderr := runUtility(utilityRunTransform, command.args, checkOnlySourceProbe{})
     var answer envelope
-    if err := json.Unmarshal(stdout.Bytes(), &answer); err != nil || status != 0 {
-      t.Fatalf("one-shot status=%d stderr=%q decode=%v", status, &stderr, err)
+    if err := json.Unmarshal([]byte(stdout), &answer); err != nil || status != 0 {
+      t.Fatalf("one-shot status=%d stderr=%q decode=%v", status, stderr, err)
     }
     text, found := answer.TypeScript["index.ts"]
     if !found || (text == source) != command.kept {
@@ -107,12 +102,11 @@ func TestTransformReturnsCheckOnlySourceVerbatim(t *testing.T) {
     }
   }
 
-  var stderr bytes.Buffer
   mixed := append(append([]string{}, options...), "--source-only",
     "--plugins-json", `[{"name":"transform","stage":"transform"},{"name":"probe","stage":"check"}]`)
-  if status := utility.RunTransformWithIO(mixed, io.Discard, &stderr); status != 2 ||
-    !strings.Contains(stderr.String(), "source-only requires one check adapter") {
-    t.Fatalf("mixed manifest status=%d stderr=%q", status, &stderr)
+  if status, _, stderr := runUtility(utilityRunTransform, mixed); status != 2 ||
+    !strings.Contains(stderr, "source-only requires one check adapter") {
+    t.Fatalf("mixed manifest status=%d stderr=%q", status, stderr)
   }
 }
 
