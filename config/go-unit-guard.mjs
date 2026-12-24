@@ -470,6 +470,15 @@ export async function prepareGoUnitGuard() {
       path.join(sources, "link", "main.go"),
     ]),
   ]);
+  // Go says nothing about a replacement whose path it does not meet, and would
+  // hand over the plain package. A guarded one names functions of the guard.
+  for (const line of archives.trim().split(/\r?\n/)) {
+    const [name, archive] = line.slice("packagefile ".length).split("=");
+    if (!fs.readFileSync(archive).includes("os.unit"))
+      throw new Error(
+        `${GOVERSION} compiled ${name} without the guard of the unit tests. See how config/go-unit-guard.mjs names the files it replaces.`,
+      );
+  }
   fs.writeFileSync(guarded, archives.replaceAll("\r", ""));
   return [
     "-toolexec",
