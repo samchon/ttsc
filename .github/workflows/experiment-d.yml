@@ -10,6 +10,57 @@ permissions:
   contents: read
 
 jobs:
+  # Where the later edits of the automovie lane lose their time and memory
+  # (#2903), and what holds the open files on macOS.
+  automovie:
+    name: automovie ${{ matrix.mode }}${{ matrix.raised && ' raised' || '' }} (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: phases 3, runner: ubuntu-latest }
+          - { mode: profile, runner: ubuntu-latest }
+          - { mode: rest 3, runner: ubuntu-latest }
+          - { mode: files, runner: macos-15 }
+          - { mode: files, runner: macos-15, raised: true }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - uses: actions/setup-go@v7
+        id: go
+        with:
+          go-version-file: packages/ttsc/go.mod
+          cache: false
+      - uses: ./.github/actions/prepare-test-caches
+        with:
+          go-version: ${{ steps.go.outputs.go-version }}
+      - run: pnpm install --frozen-lockfile
+      # Before the build, so that a wrong probe costs none.
+      - run: pnpm --dir benchmarks/performance run check
+      - name: Install perf
+        if: matrix.mode == 'profile'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y linux-tools-common "linux-tools-$(uname -r)"
+          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
+          sudo perf record -e cpu-clock -F 99 -a -g -o /dev/null -- sleep 1
+      - run: pnpm run build --host
+      - name: Raise the limit of open files
+        if: matrix.raised
+        run: |
+          sudo sysctl kern.maxfiles=1048576 kern.maxfilesperproc=524288
+          node -p "process.report.getReport().userLimits.open_files"
+      - working-directory: benchmarks/performance
+        run: node --experimental-strip-types --import ../../config/register-typescript-loader.mjs src/experiment-d/automovie.ts ${{ matrix.mode }}
+
   # The two cases of the packed build, and the first one against the packer
   # before its repair.
   pack:
