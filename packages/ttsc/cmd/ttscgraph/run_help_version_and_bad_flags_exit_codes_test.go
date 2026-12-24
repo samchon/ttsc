@@ -13,8 +13,8 @@ import (
 // TestRunHelpVersionAndBadFlagsExitCodes verifies the top-level run dispatcher
 // returns the documented exit codes for the command surface: help and version
 // short-circuit to 0, an unknown command prints usage and returns 2, and dump or
-// serve flag failures return 2. Working-directory failures additionally require
-// the literal explanatory phrase; bad-flag output is not asserted.
+// serve flag failures return 2. A refused flag must be named, and a
+// working-directory failure must carry the literal explanatory phrase.
 //
 // These are the non-load paths a user hits with a typo or `--help`; each must
 // resolve to a code without building a Program. A getwd that fails stands in for
@@ -23,12 +23,12 @@ import (
 //
 //  1. run --help and run --version exit 0, printing the command name / version.
 //  2. run --bogus (unknown command) exits 2 and prints usage.
-//  3. run dump --nope and run serve --nope exit 2 (flag parse failure).
+//  3. run dump --nope and run serve --nope exit 2 and name the flag.
 //  4. With getwd forced to fail, run dump and run serve exit 2 and explain why.
 //
-// @evidence contracts/testing.md#behavioral-verification Calls the actual top-level dispatcher in-process. Help and version require status zero and their named text, unknown command requires status two and Usage:, dump/serve bad flags require status two only, and both failing cwd branches require status two plus could not resolve working directory. These are returned statuses, not OS exit transport assertions.
-// @evidence contracts/testing.md#independent-expectations The expected exit codes (0 for help and version, 2 for an unknown command, a bad dump or serve flag, and a failed working-directory lookup) and message fragments (ttscgraph, Usage:, could not resolve working directory) are literals from the documented command surface, written independently of run. The version check compares with the package's own version variable and the linked compiler's own version, so it proves those strings are printed, not that they are correct.
-// @evidence contracts/testing.md#distinguishing-cases run --help and run --version exit 0, printing the command name / version; run --bogus (unknown command) exits 2 and prints usage; run dump --nope and run serve --nope exit 2 (flag parse failure). 4. With getwd forced to fail, run dump and run serve exit 2 and explain why.
+// @evidence contracts/testing.md#behavioral-verification Calls the actual top-level dispatcher in-process. Help and version require status zero and their named text, unknown command requires status two and Usage:, dump/serve bad flags require status two and the refused flag on stderr, and both failing cwd branches require status two plus could not resolve working directory. These are returned statuses, not OS exit transport assertions.
+// @evidence contracts/testing.md#independent-expectations The expected exit codes (0 for help and version, 2 for an unknown command, a bad dump or serve flag, and a failed working-directory lookup) and message fragments (ttscgraph, Usage:, the authored flag name nope, could not resolve working directory) are literals from the documented command surface, written independently of run. The version check compares with the package's own version variable and the linked compiler's own version, so it proves those strings are printed, not that they are correct.
+// @evidence contracts/testing.md#distinguishing-cases run --help and run --version exit 0, printing the command name / version; run --bogus (unknown command) exits 2 and prints usage; run dump --nope and run serve --nope exit 2 and name the flag; With getwd forced to fail, run dump and run serve exit 2 and explain why.
 // @evidence contracts/testing.md#execution-ownership TestRunHelpVersionAndBadFlagsExitCodes is a Go source-unit entry. It calls the top-level run dispatcher in-process with streams and a getwd of its own; every case returns before a Program is loaded or a serve session starts, so nothing is installed, built or launched.
 func TestRunHelpVersionAndBadFlagsExitCodes(t *testing.T) {
   run := func(getwd func() (string, error), args ...string) (int, string, string) {
@@ -70,14 +70,15 @@ func TestRunHelpVersionAndBadFlagsExitCodes(t *testing.T) {
   failing := func() (string, error) { return "", errors.New("boom") }
   for _, subcommand := range []string{"dump", "serve"} {
     // An unknown flag is an invalid invocation: the command's flag.Parse
-    // fails -> 2.
-    if code, _, _ := run(os.Getwd, subcommand, "--nope"); code != 2 {
-      t.Fatalf("run %s --nope exit = %d, want 2", subcommand, code)
+    // fails -> 2 and names it.
+    code, _, diagnostics := run(os.Getwd, subcommand, "--nope")
+    if code != 2 || !strings.Contains(diagnostics, "nope") {
+      t.Fatalf("run %s --nope exit = %d, want 2 and the refused flag:\n%s", subcommand, code, diagnostics)
     }
 
     // A getwd failure (no --cwd given) is an invalid invocation -> 2,
     // explained. serve finds it before it touches stdin.
-    code, _, diagnostics := run(failing, subcommand)
+    code, _, diagnostics = run(failing, subcommand)
     if code != 2 {
       t.Fatalf("run %s with getwd failure exit = %d, want 2", subcommand, code)
     }

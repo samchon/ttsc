@@ -15,11 +15,11 @@ import (
 //
 // 1. Load a conditional export with browser, types and default branches and a JavaScript fallback.
 // 2. Create the inactive browser file, then the selected types declaration.
-// 3. Require no dump for the inactive branch and a reload for the selected types branch.
+// 3. Require no dump for the inactive branch and a reload with the declaration of the selected types branch.
 //
 // @evidence contracts/testing.md#behavioral-verification Creating the file behind an export condition the active nodenext lookup cannot select (browser) leaves a resident session unchanged with no dump, while creating the selected types declaration reloads it.
-// @evidence contracts/testing.md#independent-expectations The expected outcomes follow from package exports condition semantics for the nodenext/types lookup: the browser branch is inactive so creating dist/browser.js must be unchanged with no dump, and creating dist/types.d.ts, which precedes the default fallback, must be mode reload and changed. The reload step asserts the mode and change flag, not the new declaration's node.
-// @evidence contracts/testing.md#distinguishing-cases Load a conditional export with browser, types and default branches and a JavaScript fallback. Create the inactive browser file, then the selected types declaration. Require no dump for the inactive branch and a reload for the selected types branch.
+// @evidence contracts/testing.md#independent-expectations The expected outcomes follow from package exports condition semantics for the nodenext/types lookup: the browser branch is inactive so creating dist/browser.js must be unchanged with no dump, and creating dist/types.d.ts, which precedes the default fallback, must be mode reload, changed, and hold the called winner node of that file. A reload that kept the fallback lacks the node.
+// @evidence contracts/testing.md#distinguishing-cases Load a conditional export with browser, types and default branches and a JavaScript fallback. Create the inactive browser file, then the selected types declaration. Require no dump for the inactive branch and a reload with the declaration of the selected types branch.
 // @evidence contracts/testing.md#execution-ownership TestServeSessionKeepsInactiveConditionalExportUnchanged is a Go source-unit entry. snapshotGraphState calls the actual prepareDumpSnapshot state operation and completes its graph projection with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeSessionKeepsInactiveConditionalExportUnchanged(t *testing.T) {
   root := t.TempDir()
@@ -66,12 +66,12 @@ func TestServeSessionKeepsInactiveConditionalExportUnchanged(t *testing.T) {
     t.Fatalf("inactive browser condition = dump:%v mode:%q changed:%v", dump != nil, mode, changed)
   }
 
-  writeGraphFile(t, filepath.Join(root, "node_modules", "fixture-package", "dist", "types.d.ts"), "export declare function winner(): void;\nexport declare function typesWinner(): void;\n")
+  writeGraphFile(t, filepath.Join(root, "node_modules", "fixture-package", "dist", "types.d.ts"), "export declare function winner(): void;\n")
   dump, mode, changed, err = snapshotGraphState(session)
   if err != nil {
     t.Fatal(err)
   }
-  if dump == nil || mode != serveModeReload || !changed {
+  if dump == nil || mode != serveModeReload || !changed || !hasDumpNodeAt(*dump, "winner", "node_modules/fixture-package/dist/types.d.ts") {
     t.Fatalf("active types condition = dump:%v mode:%q changed:%v", dump != nil, mode, changed)
   }
 }
