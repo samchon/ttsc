@@ -22,8 +22,8 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  * 3. Change the environment, the folder and the exit code in one file, also after
  *    it returned, and read them in the next. Let a case leave a deed for after
  *    its report, while the next file runs and after the last one, or for a
- *    listener that the next file calls, and require its own name, file and stack
- *    on the report.
+ *    listener that the next file calls, and require its own name, file and
+ *    stack on the report.
  * 4. End the work by command, end the pipe as POSIX and as Windows do, and fail it
  *    in another way.
  *

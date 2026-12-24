@@ -4,11 +4,12 @@ import ts from "typescript";
  * Find the loops of a source that ask the clock how often to run.
  *
  * Such a loop waits for real time without a timer, so the unit guard cannot see
- * it. Every `while`, `do` and `for (;;)` loop counts that reads the clock in its
- * head or its body, also in a function written there. A loop over a collection
- * ends with the collection, so it counts only if something in it can leave it
- * early. A call reads the clock too if it names a function of the same source
- * that returns what the clock said.
+ * it. Every `while`, `do` and `for (;;)` loop counts that reads the clock in
+ * its head or its body, also in a function written there. A loop over a
+ * collection ends with the collection, so it counts only if something in it can
+ * leave it early and a condition in it depends on the clock. A call reads the
+ * clock too if it names a function of the same source that returns what the
+ * clock said.
  *
  * @param file Name that the places begin with.
  * @param text Its TypeScript or JavaScript.
@@ -30,7 +31,7 @@ export function findClockLoops(file: string, text: string): string[] {
     if (!ts.isIterationStatement(node, false) || !some(node, reads)) return;
     if (
       (ts.isForOfStatement(node) || ts.isForInStatement(node)) &&
-      !leaves(node.statement, true)
+      !(leaves(node.statement, true) && decides(node.statement, reads))
     )
       return;
     const start = node.getStart(source);
@@ -91,6 +92,46 @@ function leaves(node: ts.Node, breaks: boolean): boolean {
   const own =
     ts.isSwitchStatement(node) || ts.isIterationStatement(node, false);
   return some(node, (child) => leaves(child, breaks && !own));
+}
+
+/** Whether a condition asks the clock, or a variable set from it in here. */
+function decides(
+  statement: ts.Node,
+  reads: (node: ts.Node) => boolean,
+): boolean {
+  const times = new Set<string>();
+  const tells = (node: ts.Node): boolean =>
+    reads(node) ||
+    (ts.isIdentifier(node) && times.has(node.text)) ||
+    some(node, tells);
+  let found = false;
+  visit(statement, (node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer !== undefined &&
+      tells(node.initializer)
+    )
+      times.add(node.name.text);
+    else if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      ts.isIdentifier(node.left) &&
+      tells(node.right)
+    )
+      times.add(node.left.text);
+    const condition =
+      ts.isIfStatement(node) ||
+      ts.isSwitchStatement(node) ||
+      ts.isWhileStatement(node) ||
+      ts.isDoStatement(node)
+        ? node.expression
+        : ts.isConditionalExpression(node) || ts.isForStatement(node)
+          ? node.condition
+          : undefined;
+    found ||= condition !== undefined && tells(condition);
+  });
+  return found;
 }
 
 function isNamed(node: ts.Node, name: string): boolean {

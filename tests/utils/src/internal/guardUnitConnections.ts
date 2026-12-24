@@ -1,5 +1,3 @@
-import type dgram from "node:dgram";
-import type dns from "node:dns";
 import net from "node:net";
 
 /**
@@ -21,7 +19,11 @@ import net from "node:net";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The replacements hold no state and open nothing.
  */
 export function guardUnitConnections(
-  target: { dgram: typeof dgram; dns: typeof dns; net: typeof net },
+  target: {
+    dgram: typeof import("node:dgram");
+    dns: typeof import("node:dns");
+    net: typeof net;
+  },
   refuse: (deed: string) => never,
 ): void {
   const socket = target.net.Socket.prototype;

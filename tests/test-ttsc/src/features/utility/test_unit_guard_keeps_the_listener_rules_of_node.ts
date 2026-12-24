@@ -94,7 +94,8 @@ export async function test_unit_guard_keeps_the_listener_rules_of_node(): Promis
   target.removeEventListener("event", hear);
   target.removeEventListener("event", object);
   assert.deepEqual(send(), ["event"]);
-  target.removeEventListener("event", hear, true);
+  // Node reads the phase of a removal from an object only.
+  target.removeEventListener("event", hear, { capture: true });
   assert.deepEqual(send(), []);
 
   target.addEventListener("event", hear, { once: true });

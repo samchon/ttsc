@@ -179,9 +179,7 @@ export async function test_unit_guard_keeps_cases_off_the_network_and_the_checko
     ["rmSync", [at("door") + path.sep], root, at("door")],
     // POSIX leaves the folder behind the link; Windows never enters it.
     ...(posix
-      ? ([
-          ["rmSync", [`${at("deep")}/../file`], inside, at("file")],
-        ] as const)
+      ? ([["rmSync", [`${at("deep")}/../file`], inside, at("file")]] as const)
       : []),
   ] as readonly (readonly [string, readonly string[], string, string?])[])
     ledger.row(`${name} ${args}`, () =>
