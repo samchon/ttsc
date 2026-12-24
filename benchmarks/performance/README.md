@@ -55,11 +55,12 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 | `lint` | `ttsc check` with the lint rules of the evidence template, and `ttsc format` |
 | `watch` | `ttsc --watch --noEmit`, without a plugin and with `@ttsc/lint`: first report, edits, and the memory at the peaks and at rest |
 | `watch-rest` | The same without a plugin after five idle minutes: memory, next edit |
+| `automovie` | `ttsc --watch --noEmit` in `packages/human` of a clone of [samchon/automovie](https://github.com/samchon/automovie), with typia, `@ttsc/lint` and `@ttsc/evidence`: first report, edits of the entry file and of a shared type, a type error and its repair, and the memory |
 | `bundler` | A build and a watch session of Rollup, webpack and Rspack with `@ttsc/unplugin` |
 | `metro` | `withTtsc`, the cache key, and one transform worker |
 | `plugin-strip`, `plugin-lint` | The first build of a Go plugin, with no Go object to start from |
 
-- The project is a copy of `packages/ttsc/src`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
+- The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
 - The variants alternate in the order A B B A. The first turn is discarded.
 - Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time. Windows and macOS answer more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.

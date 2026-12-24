@@ -27,6 +27,7 @@ export namespace ITtscBenchmarkPerformanceRelease {
     | "lint"
     | "watch"
     | "watch-rest"
+    | "automovie"
     | "bundler"
     | "metro"
     | "plugin-strip"
@@ -35,8 +36,24 @@ export namespace ITtscBenchmarkPerformanceRelease {
   /** Installation under test: the published packages, or those of the checkout. */
   export type Variant = "release" | "candidate";
 
-  /** Project that a command compiles; the kinds differ only in their plugin. */
-  export type Kind = "plain" | "strip" | "lint";
+  /**
+   * Project that a command compiles. `automovie` is `packages/human` of a clone
+   * of samchon/automovie, with typia, `@ttsc/lint` and `@ttsc/evidence`. The
+   * others are one project and differ only in their plugin.
+   */
+  export type Kind = "plain" | "strip" | "lint" | "automovie";
+
+  /** One edit that a watch session has to report. */
+  export interface IChange {
+    /** Edited source file, relative to the project. */
+    file: string;
+
+    /** What the edit appends to the original text of the file. */
+    addition: string;
+
+    /** Whether the edit makes the file have the type error TS2322. */
+    error: boolean;
+  }
 
   /** Unit of a measure. Smaller is better for both. */
   export type Unit = "ms" | "MiB";

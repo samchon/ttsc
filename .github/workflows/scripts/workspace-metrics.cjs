@@ -81,4 +81,4 @@ function comparisonRows(values) {
     `| ${name} (${unit}) | ${spread(base, before)} | ${spread(current, after)} | ${change(base, current)} |`);
 }
 
-module.exports = { measurementCache, sampleTree, compareSamples, fmt, change, comparisonRows };
+module.exports = { measurementCache, sampleTree, compareSamples, comparisonRows };

@@ -26,6 +26,8 @@ export class TtscBenchmarkPerformanceRelease {
     ITtscBenchmarkPerformanceRelease.Lane,
     number
   > = {
+    // One turn has dozens of edits.
+    automovie: 5,
     bundler: 5,
     launch: 9,
     lint: 7,
@@ -78,7 +80,8 @@ export class TtscBenchmarkPerformanceRelease {
 
   private async execute(): Promise<void> {
     try {
-      this.installation.install();
+      if (this.lane === "automovie") this.installation.installAutomovie();
+      else this.installation.install();
       await this.measure();
       this.report.write({
         candidate: spawnSync("git", ["rev-parse", "HEAD"], {
@@ -110,6 +113,9 @@ export class TtscBenchmarkPerformanceRelease {
         return this.watch("lint");
       case "watch-rest":
         return this.rest();
+      case "automovie":
+        await this.installation.prepare("automovie");
+        return this.watch("automovie");
       case "bundler":
         await this.installation.prepare("strip");
         for (const name of TtscBenchmarkPerformanceReleaseHost.BUNDLERS)
@@ -278,22 +284,31 @@ export class TtscBenchmarkPerformanceRelease {
       memory?.follow(session.pid);
       try {
         const name: string = `watch, ${kind}`;
-        const first: number = await session.first();
+        // AutoMovie has findings of its own at the measured commit.
+        const first: number = await session.first(kind !== "automovie");
         await session.settle(500);
+        const round = (
+          index: number,
+        ): TtscBenchmarkPerformanceRelease.IEdit[] =>
+          TtscBenchmarkPerformanceRelease.round(kind, index);
         if (memory === undefined) {
           record(`${name}, launch to first report`, "ms", first);
-          for (let index: number = 0; index < 6; ++index) {
-            const took: number = await session.edit();
-            record(
-              index === 0 ? `${name}, first edit` : `${name}, later edit`,
-              "ms",
-              took,
-            );
-            await session.settle(150);
-          }
+          for (let index: number = 0; index < 6; ++index)
+            for (const edit of round(index)) {
+              record(
+                `${name}, ${edit.name}`,
+                "ms",
+                await session.edit(edit.change),
+              );
+              await session.settle(150);
+            }
           // Longer than a resident process waits before it gives memory back.
           await session.settle(3_000);
-          record(`${name}, edit after a pause`, "ms", await session.edit());
+          record(
+            `${name}, edit after a pause`,
+            "ms",
+            await session.edit(round(6)[0]!.change),
+          );
           await session.settle(0);
           return;
         }
@@ -301,10 +316,11 @@ export class TtscBenchmarkPerformanceRelease {
         await session.settle(4_500);
         record(`${name}, 5 s after the first build`, "MiB", await memory.now());
         memory.reset();
-        for (let index: number = 0; index < 6; ++index) {
-          await session.edit();
-          await session.settle(500);
-        }
+        for (let index: number = 0; index < 6; ++index)
+          for (const edit of round(index)) {
+            await session.edit(edit.change);
+            await session.settle(500);
+          }
         record(`${name}, peak of the edits`, "MiB", memory.peak);
         await session.settle(4_500);
         record(`${name}, 5 s after the edits`, "MiB", await memory.now());
@@ -315,6 +331,50 @@ export class TtscBenchmarkPerformanceRelease {
         await session.close();
       }
     });
+  }
+
+  /**
+   * The edits of one round of a watch session, in their order.
+   *
+   * @param index Number of the round, from 0.
+   */
+  private static round(
+    kind: ITtscBenchmarkPerformanceRelease.Kind,
+    index: number,
+  ): TtscBenchmarkPerformanceRelease.IEdit[] {
+    if (kind !== "automovie")
+      return [{ name: index === 0 ? "first edit" : "later edit" }];
+    const file: string = "src/index.ts";
+    return [
+      {
+        name: index === 0 ? "first edit" : "edit of the entry file",
+        change: {
+          file,
+          addition: `\nexport const probe${index} = "probe-${index}";\n`,
+          error: false,
+        },
+      },
+      {
+        name: "edit of a type that other files use",
+        change: {
+          file: "src/schema/IAutoMovieHumanIdentitySchema.ts",
+          addition: `\nexport type Probe${index} = ${index};\n`,
+          error: false,
+        },
+      },
+      {
+        name: "edit that adds a type error",
+        change: {
+          file,
+          addition: `\nexport const probe${index}: number = "probe";\n`,
+          error: true,
+        },
+      },
+      {
+        name: "edit that removes the type error",
+        change: { file, addition: "", error: false },
+      },
+    ];
   }
 
   /**
@@ -488,6 +548,15 @@ export namespace TtscBenchmarkPerformanceRelease {
     unit: ITtscBenchmarkPerformanceRelease.Unit,
     value: number | undefined,
   ) => void;
+
+  /** One edit of a watch session. */
+  export interface IEdit {
+    /** What the measure of the edit is called. */
+    name: string;
+
+    /** The edit; without one, the next numbered edit of the copied project. */
+    change?: ITtscBenchmarkPerformanceRelease.IChange;
+  }
 
   /** One start of the host process. */
   export interface IHostProps {

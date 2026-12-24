@@ -17,8 +17,8 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   private readonly exit: Promise<void>;
   private readonly builds: number[] = [];
   private readonly settled: Set<string> = new Set();
-  private readonly target: string;
-  private readonly original: string;
+  private readonly directory: string;
+  private readonly originals: Map<string, string> = new Map();
   private text: string = "";
   private ended: boolean = false;
   private edits: number = 0;
@@ -30,18 +30,13 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     variant: ITtscBenchmarkPerformanceRelease.Variant,
     kind: ITtscBenchmarkPerformanceRelease.Kind,
   ) {
-    const directory: string = installation.project(variant, kind);
-    this.target = path.join(
-      directory,
-      TtscBenchmarkPerformanceReleaseInstallation.EDITED,
-    );
-    this.original = fs.readFileSync(this.target, "utf8");
+    this.directory = installation.project(variant, kind);
     this.started = performance.now();
     this.child = fork(
       installation.file(variant, "ttsc", "lib/launcher/ttsc.js"),
       ["--watch", "--preserveWatchOutput", "--noEmit", "-p", "tsconfig.json"],
       {
-        cwd: directory,
+        cwd: this.directory,
         env: installation.environment(variant),
         // The harness runs through a loader that no user of ttsc has.
         execArgv: [],
@@ -68,27 +63,65 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     });
   }
 
-  /** Time from the start of the process to its first report, in milliseconds. */
-  public async first(): Promise<number> {
+  /**
+   * Time from the start of the process to its first report, in milliseconds.
+   *
+   * @param clean Whether the project must have no finding.
+   */
+  public async first(clean: boolean = true): Promise<number> {
     await this.until("first build", () => this.builds.length > 0);
-    if (this.text.includes("error TS") || this.text.includes("build failed"))
+    if (
+      clean &&
+      (this.text.includes("error TS") || this.text.includes("build failed"))
+    )
       throw new Error(
         `the first watch build failed\n${this.text.slice(-3000)}`,
       );
     return this.builds[0]! - this.started;
   }
 
-  /** Time from an edit of one source to its report, in milliseconds. */
-  public async edit(): Promise<number> {
+  /**
+   * Time from an edit of one source to its report, in milliseconds.
+   *
+   * @param change The edit; without one, the next numbered edit of the copied
+   *   project.
+   */
+  public async edit(
+    change: ITtscBenchmarkPerformanceRelease.IChange = {
+      file: TtscBenchmarkPerformanceReleaseInstallation.EDITED,
+      addition: TtscBenchmarkPerformanceReleaseInstallation.addition(
+        ++this.edits,
+      ),
+      error: false,
+    },
+  ): Promise<number> {
+    const target: string = path.join(this.directory, change.file);
+    const original: string =
+      this.originals.get(target) ?? fs.readFileSync(target, "utf8");
+    this.originals.set(target, original);
     const count: number = this.builds.length;
+    const said: number = this.text.length;
     const from: number = performance.now();
-    fs.writeFileSync(
-      this.target,
-      this.original +
-        TtscBenchmarkPerformanceReleaseInstallation.addition(++this.edits),
-    );
+    fs.writeFileSync(target, original + change.addition);
     await this.until("report of an edit", () => this.builds.length > count);
-    return this.builds[count]! - from;
+    const took: number = this.builds[count]! - from;
+    // A write can be heard before it is complete, and then has two reports.
+    await this.settle(0);
+    if (
+      this.text
+        .slice(said)
+        .split("\n")
+        .some(
+          (line) =>
+            line.includes(path.basename(change.file)) &&
+            line.includes("TS2322"),
+        ) !== change.error
+    )
+      throw new Error(
+        `${change.file} was reported ${change.error ? "without" : "with"} ` +
+          `a type error\n${this.text.slice(said).slice(-3000)}`,
+      );
+    return took;
   }
 
   /** Waits until the session has nothing left to do, then `pause` milliseconds. */
@@ -99,17 +132,18 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     await sleep(pause);
   }
 
-  /** Ends the session and restores the edited source. */
+  /** Ends the session and restores the edited sources. */
   public async close(): Promise<void> {
     if (!this.ended) this.child.send({ id: "stop", type: "ttsc.watch.stop" });
     await Promise.race([this.exit, sleep(20_000, undefined, { ref: false })]);
     if (!this.ended) this.child.kill("SIGKILL");
     await this.exit;
-    fs.writeFileSync(this.target, this.original);
+    for (const [target, original] of this.originals)
+      fs.writeFileSync(target, original);
   }
 
   private async until(what: string, holds: () => boolean): Promise<void> {
-    const deadline: number = performance.now() + 120_000;
+    const deadline: number = performance.now() + 600_000;
     while (!holds()) {
       if (this.ended || performance.now() > deadline)
         throw new Error(`no ${what}\n${this.text.slice(-3000)}`);

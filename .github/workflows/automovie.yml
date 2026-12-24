@@ -1,7 +1,8 @@
 name: automovie
 
 # A scoped `ttsc --noEmit --watch` session over automovie, asserted against
-# watch regressions.
+# watch regressions. The `automovie` lane of benchmark.yml compares its speed and
+# memory with the last release.
 on:
   pull_request:
   workflow_dispatch:
@@ -10,10 +11,6 @@ on:
         description: AutoMovie commit without a direct typia dependency for a single lint-only watch
         type: string
         required: false
-      compare:
-        description: Compare two ordinary watches per revision on the same runner
-        type: boolean
-        default: false
       profile:
         description: Replay a lint-only fixture with Go CPU and live heap profiles from the standalone lint host
         type: boolean
@@ -38,18 +35,15 @@ jobs:
     env:
       AUTOMOVIE_FIXTURE: ${{ inputs.lint_only_fixture || 'db8bca053c840840fd15e6354cd0fc0e4eec9593' }}
       AUTOMOVIE_LINT_ONLY: ${{ inputs.lint_only_fixture != '' }}
-      AUTOMOVIE_RELEASE: 0.40.0
     steps:
       - name: Validate the lint-only fixture
         if: inputs.lint_only_fixture || inputs.profile
-        env:
-          COMPARE: ${{ inputs.compare }}
         run: |
           if ($env:AUTOMOVIE_LINT_ONLY -ne 'true') {
             throw 'Profiling requires a lint-only fixture. The shared typia host does not implement the lint profiling protocol.'
           }
-          if ($env:AUTOMOVIE_FIXTURE -notmatch '^[0-9a-f]{40}$' -or $env:COMPARE -eq 'true') {
-            throw 'Use a full AutoMovie commit SHA and disable release comparison for a lint-only watch.'
+          if ($env:AUTOMOVIE_FIXTURE -notmatch '^[0-9a-f]{40}$') {
+            throw 'Use a full AutoMovie commit SHA for a lint-only watch.'
           }
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -69,12 +63,6 @@ jobs:
           # The commit the asserted counts were measured on.
           ref: ${{ env.AUTOMOVIE_FIXTURE }}
           path: experimental/automovie
-      - uses: actions/checkout@v7
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
-        with:
-          repository: samchon/automovie
-          ref: ${{ env.AUTOMOVIE_FIXTURE }}
-          path: experimental/automovie-release
       - name: Locate Go caches
         id: go-cache
         run: |
@@ -112,23 +100,9 @@ jobs:
         if: "!inputs.lint_only_fixture"
       - run: pnpm install --no-frozen-lockfile
         working-directory: experimental/automovie
-      - name: Pin the released toolchain
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
-        run: node .github/workflows/scripts/automovie-watch.cjs --pin experimental/automovie-release $env:AUTOMOVIE_RELEASE
-      - name: Install the released toolchain
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
-        run: pnpm install --no-frozen-lockfile
-        working-directory: experimental/automovie-release
       - name: Run the watch experiment
         id: measure-watch
-        env:
-          AUTOMOVIE_COMPARE: ${{ github.event_name == 'workflow_dispatch' && inputs.compare }}
-        run: |
-          if ($env:AUTOMOVIE_COMPARE -eq 'true') {
-            node .github/workflows/scripts/automovie-watch.cjs --compare experimental/automovie-release experimental/automovie experimental/automovie-watch-logs $env:AUTOMOVIE_RELEASE
-          } else {
-            node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs
-          }
+        run: node .github/workflows/scripts/automovie-watch.cjs experimental/automovie experimental/automovie-watch-logs
       - name: Build the measurement fixtures
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.isolate }}
         run: pnpm --filter @ttsc/strip --filter @ttsc/metro -r --workspace-concurrency=1 build
