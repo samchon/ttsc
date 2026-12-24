@@ -1408,7 +1408,9 @@ export class WatchTopology {
             inputs = last.inputs;
           } else {
             inputs = root.map((file) => path.resolve(file));
-            if (arraysEqual(root, inputs)) spellings = inputs;
+            // Equal ones keep the report's own texts, which the thread that
+            // passed them on holds anyway, instead of a second one per member.
+            if (arraysEqual(root, inputs)) inputs = spellings = root.slice();
             else if (
               root.every((file) =>
                 path.sep === "/"
