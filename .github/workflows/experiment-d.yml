@@ -10,6 +10,60 @@ permissions:
   contents: read
 
 jobs:
+  # The two cases of the packed build, and the first one against the packer
+  # before its repair.
+  pack:
+    name: pack (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, macos-15, windows-2025]
+    env:
+      BUILT: test_built_entries_start_from_one_packed_file
+      PATCHED: test_a_patched_package_runs_its_separate_files
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10.6.4
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Formatter
+        if: runner.os == 'Linux'
+        run: pnpm exec prettier --check packages/ttsc/build/pack.cjs "tests/test-ttsc/src/features/build/$env:BUILT.ts" "tests/test-ttsc/src/features/build/$env:PATCHED.ts"
+      - name: Build
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter ttsc exec node build/pack.cjs
+          exit $LASTEXITCODE
+      - name: Repaired
+        if: ${{ !cancelled() }}
+        run: |
+          pnpm --filter @ttsc/test-ttsc start "--include=$env:BUILT"
+          $built = $LASTEXITCODE
+          pnpm --filter @ttsc/test-ttsc start "--include=$env:PATCHED"
+          exit ($built -bor $LASTEXITCODE)
+      - name: Before the repair
+        if: ${{ !cancelled() }}
+        run: |
+          git fetch --depth=1 origin 909204b18bf789d289754acfd27d04c6ca42bbd6
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git checkout FETCH_HEAD -- packages/ttsc/build/pack.cjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm --filter @ttsc/test-ttsc start "--include=$env:BUILT"
+          if ($LASTEXITCODE -eq 0) { throw "the case passes without the repair" }
+          exit 0
+
   # Earlier jobs: run 51531141631 (peaks, control, inside, all, heap, profile),
   # run 51532344092 (strip, strip-control) and run 51536550006 (sign, entries).
   probe:
