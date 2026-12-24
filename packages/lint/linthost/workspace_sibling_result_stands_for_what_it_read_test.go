@@ -3,6 +3,7 @@
 package linthost
 
 import (
+  "path/filepath"
   "slices"
   "testing"
 
@@ -12,8 +13,8 @@ import (
 )
 
 // TestWorkspaceSiblingResultStandsForWhatItRead verifies that a package's whole
-// result is taken over only while the files, the engine, the import targets and
-// the run it came from still answer for it.
+// result is taken over only while the files, their physical paths, the engine,
+// the import targets and the run it came from still answer for it.
 //
 //  1. Finish a run of one package.
 //  2. Ask for its result with one part changed, in the run or in the question.
@@ -21,7 +22,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The state that keeps the result decides whether it stands for the next request.
 // @evidence contracts/testing.md#independent-expectations Each row states whether a rule of the package could answer differently.
-// @evidence contracts/testing.md#distinguishing-cases A moved import target counts only for a rule that reads targets, and an affected file only for a rule that reads types and only within the package.
+// @evidence contracts/testing.md#distinguishing-cases A moved import target counts only for a rule that reads targets, and an affected file only for a rule that reads types and only within the package. A moved link counts only on the path of a file or of the directory the config's patterns are relative to.
 // @evidence contracts/testing.md#execution-ownership Parsed files and engine flags in process, without a Program.
 func TestWorkspaceSiblingResultStandsForWhatItRead(t *testing.T) {
   parse := func(name string) *shimast.SourceFile {
@@ -33,6 +34,10 @@ func TestWorkspaceSiblingResultStandsForWhatItRead(t *testing.T) {
     return affectedFileSet{files: map[*shimast.SourceFile]struct{}{file: {}}}
   }
   failure := []*Finding{{Rule: "test/fails", engineFailure: true}}
+  moved := func(directory string) *pathLinks {
+    return &pathLinks{Directories: map[string]string{filepath.FromSlash(directory): filepath.FromSlash("/moved")}}
+  }
+  patterned := &Engine{config: &ConfigStore{entries: []ConfigEntry{{BaseDir: "/api", Files: []string{"src/**"}}}}}
 
   for _, row := range []struct {
     name      string
@@ -43,6 +48,7 @@ func TestWorkspaceSiblingResultStandsForWhatItRead(t *testing.T) {
     files     []*shimast.SourceFile
     affected  affectedFileSet
     targets   uint64
+    links     *pathLinks
     stands    bool
   }{
     {name: "nothing moved", engine: &Engine{}, targets: 1, stands: true},
@@ -57,6 +63,10 @@ func TestWorkspaceSiblingResultStandsForWhatItRead(t *testing.T) {
     {name: "a type moved, read", engine: &Engine{hasTypeScopedRules: true}, affected: affects(second), targets: 1},
     {name: "a type moved elsewhere", engine: &Engine{hasTypeScopedRules: true}, affected: affects(elsewhere), targets: 1, stands: true},
     {name: "another engine", engine: &Engine{}, asked: &Engine{}, targets: 1},
+    {name: "a directory of its files moved", engine: &Engine{}, targets: 1, links: moved("/api/src")},
+    {name: "a directory moved elsewhere", engine: &Engine{}, targets: 1, links: moved("/web/src"), stands: true},
+    {name: "the directory of its patterns moved", engine: patterned, targets: 1, links: moved(absoluteMatchBase("/api"))},
+    {name: "another pattern directory moved", engine: patterned, targets: 1, links: moved(absoluteMatchBase("/web")), stands: true},
     {name: "a rule without a cache scope", engine: &Engine{hasUncacheableRules: true}, targets: 1},
     {name: "a read nothing watches", engine: &Engine{hasObservedRules: true}, unwatched: true, targets: 1},
     {name: "a rule that failed", engine: &Engine{}, findings: failure, targets: 1},
@@ -79,7 +89,7 @@ func TestWorkspaceSiblingResultStandsForWhatItRead(t *testing.T) {
       if current == nil {
         current = files
       }
-      if got := state.canReuseWholeSibling(asked, current, row.affected, row.targets, nil); got != row.stands {
+      if got := state.canReuseWholeSibling(asked, current, row.affected, row.targets, row.links, nil); got != row.stands {
         t.Fatalf("the result stands = %t, want %t", got, row.stands)
       }
     })

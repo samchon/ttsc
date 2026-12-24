@@ -776,7 +776,8 @@ func (p *program) consumerAffected(engine *Engine) affectedFileSet {
 // packageLint describes engine's file rules over files anchored at
 // currentDirectory with the supplied project results, optional per-file cache,
 // and incremental affected-file set. The consumer and in-process sibling
-// workspace packages use it on the same single Program.
+// workspace packages use it on the same single Program. The cache first drops
+// what it knows of files whose physical path moved.
 func (p *program) packageLint(
   engine *Engine,
   files []*shimast.SourceFile,
@@ -807,6 +808,9 @@ func (p *program) packageLint(
   var compiler ruleCompilerOptions
   if p.tsProgram != nil {
     compiler.options = p.tsProgram.Options()
+  }
+  if fileCache != nil {
+    fileCache.follow(engine, p.linksFor(engine, files))
   }
   return &packageLint{
     engine:           engine,
@@ -1290,7 +1294,7 @@ type workspaceSourcePartition struct {
 // before the partition asks for them one by one.
 func (p *program) prepareWorkspacePaths() {
   index := p.physicalIndex()
-  if index.prepared && index.preparedGeneration == index.generation {
+  if index.ready() {
     return
   }
   var files []string
@@ -1702,6 +1706,10 @@ func (p *program) projectEvaluation(identity publicrule.ProjectIdentity, files [
   if p.tsProgram != nil {
     evaluation.physical = p.physicalSource
     evaluation.modules = p.resolvedModule
+    evaluation.links = func(engine *Engine) *pathLinks {
+      p.prepareWorkspacePaths()
+      return p.linksFor(engine, files)
+    }
   }
   return evaluation
 }

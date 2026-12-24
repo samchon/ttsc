@@ -25,7 +25,9 @@ type siblingLintState struct {
   cachedValid    bool
   // cachedTargets is the import target index's version the result stands for.
   cachedTargets uint64
-  wholeHits     atomic.Int64
+  // cachedLinks are the links the result stands under.
+  cachedLinks *pathLinks
+  wholeHits   atomic.Int64
 }
 
 func (s *siblingLintState) clear() {
@@ -51,6 +53,7 @@ func (s *siblingLintState) clearWholeCache() {
   s.cachedFiles = nil
   s.cachedFindings = nil
   s.cachedUnknown = nil
+  s.cachedLinks = nil
   s.cachedValid = false
 }
 

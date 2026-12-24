@@ -36,6 +36,7 @@ func (s *siblingLintState) canReuseWholeSibling(
   files []*shimast.SourceFile,
   affected affectedFileSet,
   targets uint64,
+  links *pathLinks,
   projects func() bool,
 ) bool {
   if s == nil || !s.cachedValid || s.cachedEngine != engine {
@@ -51,6 +52,10 @@ func (s *siblingLintState) canReuseWholeSibling(
     return false
   }
   if engine.hasTypeScopedRules && affected.intersects(files) {
+    return false
+  }
+  if moved := links.movedSince(s.cachedLinks, engine.config); moved != nil &&
+    slices.ContainsFunc(files, func(file *shimast.SourceFile) bool { return moved(string(file.FileName())) }) {
     return false
   }
   return !engine.hasActiveProjectRules || projects()
@@ -121,6 +126,8 @@ type siblingLint struct {
 
   rules      RuleResolver
   generation uint64
+  // links are the ones this cycle's result stands under. Only a state needs them.
+  links *pathLinks
 
   // run is nil when the package's previous result was reused.
   run      *packageRun
@@ -312,11 +319,15 @@ func (l *siblingLint) prepare(prog *program, consulted *consultedWorkspaceInputs
 
   // Whole-sibling O(1) fast path when the sibling is completely unaffected.
   standing := func() bool { return engine.standingProjectResults(evaluation) }
-  if l.state != nil && l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), standing) {
-    l.state.wholeHits.Add(1)
-    l.findings = l.state.cachedFindings
-    l.unknown = l.state.cachedUnknown
-    return false, nil
+  if l.state != nil {
+    l.links = prog.linksFor(engine, l.files)
+    if l.state.canReuseWholeSibling(engine, l.files, affected, prog.importTargetVersion(), l.links, standing) {
+      l.state.wholeHits.Add(1)
+      l.state.cachedLinks = l.links
+      l.findings = l.state.cachedFindings
+      l.unknown = l.state.cachedUnknown
+      return false, nil
+    }
   }
 
   l.run = &packageRun{
@@ -355,6 +366,7 @@ func (l *siblingLint) finish(targets uint64) {
   l.state.cachedUnknown = slices.Clone(l.unknown)
   l.state.cachedValid = true
   l.state.cachedTargets = targets
+  l.state.cachedLinks = l.links
 }
 
 // missingCompiledContributor reports whether an active unknown rule in engine

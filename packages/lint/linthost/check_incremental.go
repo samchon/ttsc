@@ -20,7 +20,9 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver/globalinputs"
 )
 
-const lintIncrementalStateFormat = 2
+// lintIncrementalStateFormat 3 names the links of the findings. The state of an
+// older format cannot tell a source behind a link from any other.
+const lintIncrementalStateFormat = 3
 
 // persistedLintState holds the findings of one check. The files a later check
 // must lint again are those that moved since its build information, so the
@@ -30,6 +32,9 @@ type persistedLintState struct {
   ConfigHash string                       `json:"configHash"`
   BuildInfo  string                       `json:"buildInfo"`
   Files      map[string]persistedFileLint `json:"files"`
+  // Links are the ones the findings were made under. A project without links
+  // stores none.
+  Links *pathLinks `json:"links,omitempty"`
 }
 
 type persistedFileLint struct {
@@ -172,7 +177,9 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   }
 
   // Pre-populate the file cache for unchanged source files. An edited file keeps
-  // the digest of its old details for the comparison below.
+  // the digest of its old details for the comparison below. The cache drops the
+  // entries of moved sources itself once the cycle knows where the files are.
+  prog.fileCache.links = persisted.Links
   changedOrNew := map[*shimast.SourceFile]struct{}{}
   edited := map[*shimast.SourceFile]string{}
   for _, sf := range prog.tsProgram.SourceFiles() {
@@ -390,6 +397,7 @@ func (s *incrementalCheckSession) finish() {
     ConfigHash: s.configHash,
     BuildInfo:  s.buildInfo,
     Files:      make(map[string]persistedFileLint, len(s.fileVersions)),
+    Links:      s.prog.fileCache.links,
   }
   for _, sf := range sources {
     entry, ok := s.prog.fileCache.lookup(sf)

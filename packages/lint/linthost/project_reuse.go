@@ -25,6 +25,9 @@ type projectEvaluation struct {
   results *projectResults
   // physical resolves a file of the Program; nil leaves it to the rules.
   physical func(fileName string) string
+  // links returns the links the engine's ignore patterns are matched under; nil
+  // knows of none.
+  links func(engine *Engine) *pathLinks
   // modules answers ProjectContext.ResolvedModule.
   modules func(importer string, specifier string) (string, bool)
   memo    *cycleMemo
@@ -48,7 +51,11 @@ type standingResult struct {
 func (e *projectEvaluation) sources(engine *Engine) ([]*shimast.SourceFile, map[string]string) {
   if !e.selected {
     e.selected = true
-    e.projectSources = engine.projectSources(e.files, e.memo)
+    var links *pathLinks
+    if e.links != nil {
+      links = e.links(engine)
+    }
+    e.projectSources = engine.projectSources(e.files, e.memo, links)
     if e.physical != nil {
       e.linked = linkedSources(e.projectSources, e.physical)
     }

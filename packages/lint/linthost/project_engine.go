@@ -266,8 +266,11 @@ func (e *Engine) evaluateProjectCycle(evaluation *projectEvaluation) *projectCyc
 type projectSourceSelection struct {
   files   []*shimast.SourceFile
   sources []*shimast.SourceFile
-  // ignored answers per file name; a name keeps its answer while the Engine lives.
+  // ignored answers per file name; a name keeps its answer while the Engine
+  // lives and the physical path of the file stands.
   ignored map[string]bool
+  // links are the ones the answers were given under.
+  links *pathLinks
   // matched counts the names matched against the ignore patterns.
   matched int
 }
@@ -275,10 +278,13 @@ type projectSourceSelection struct {
 // projectSources applies only project-wide ignores to the source set exposed
 // to project rules. File-scoped ignores merely refine their containing entry,
 // so no other entry is matched. The selection stands for an unchanged file
-// list, and a new list matches only names the previous one did not hold.
-func (e *Engine) projectSources(files []*shimast.SourceFile, memo *cycleMemo) []*shimast.SourceFile {
+// list under the same links. Otherwise only names that the previous one did not
+// hold, or whose physical path moved, are matched.
+func (e *Engine) projectSources(files []*shimast.SourceFile, memo *cycleMemo, links *pathLinks) []*shimast.SourceFile {
   selection := &e.projectSelection
-  if selection.ignored != nil && slices.Equal(selection.files, files) {
+  moved := links.movedSince(selection.links, e.config)
+  if selection.ignored != nil && moved == nil && slices.Equal(selection.files, files) {
+    selection.links = links
     return selection.sources
   }
   ignored := make(map[string]bool, len(files))
@@ -289,7 +295,7 @@ func (e *Engine) projectSources(files []*shimast.SourceFile, memo *cycleMemo) []
     }
     name := string(file.FileName())
     skip, known := selection.ignored[name]
-    if !known {
+    if !known || moved != nil && moved(name) {
       selection.matched++
       skip = globallyIgnored(e.config, name, memo)
     }
@@ -299,6 +305,7 @@ func (e *Engine) projectSources(files []*shimast.SourceFile, memo *cycleMemo) []
     }
   }
   selection.files, selection.sources, selection.ignored = slices.Clone(files), sources, ignored
+  selection.links = links
   return sources
 }
 

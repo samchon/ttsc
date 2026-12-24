@@ -3928,11 +3928,14 @@ func (c *configMatchContext) resolveBase(baseDir string) string {
       }
     }
   }
-  base := baseDir
-  if abs, err := filepath.Abs(base); err == nil {
-    base = abs
+  base := absoluteMatchBase(baseDir)
+  resolved := ""
+  if c != nil && c.memo != nil && c.memo.freshPhysicalPaths != nil {
+    resolved = c.memo.freshPhysicalPaths.bases[base]
   }
-  resolved := realProjectPath(base)
+  if resolved == "" {
+    resolved = realProjectPath(base)
+  }
   if c != nil {
     c.lastBaseDir = baseDir
     c.lastBaseReal = resolved
