@@ -8,7 +8,8 @@ import type { FilesystemWatch } from "./FilesystemWatch";
  * `change` for an entry whose content moved, `rename` for every other event,
  * and a `null` name with a gap flag when anything below may have changed.
  *
- * This is the backend of every platform but macOS, and the one a caller chooses to observe the watch set through `fs.watch`.
+ * This is the backend of every platform but macOS, and the one a caller chooses
+ * to observe the watch set through `fs.watch`.
  *
  * @param location The directory, spelled as the filesystem names it.
  * @param recursive Whether entries below subdirectories are heard.
