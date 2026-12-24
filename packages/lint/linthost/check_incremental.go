@@ -28,10 +28,12 @@ const lintIncrementalStateFormat = 3
 // must lint again are those that moved since its build information, so the
 // state names that information by digest and serves no other.
 type persistedLintState struct {
-  Format     int                          `json:"format"`
-  ConfigHash string                       `json:"configHash"`
-  BuildInfo  string                       `json:"buildInfo"`
-  Files      map[string]persistedFileLint `json:"files"`
+  Format     int    `json:"format"`
+  ConfigHash string `json:"configHash"`
+  BuildInfo  string `json:"buildInfo"`
+  // Files is keyed by the file name as the Program spells it. A path key can
+  // fold the letter case, which rules and config patterns read.
+  Files map[string]persistedFileLint `json:"files"`
   // Links are the ones the findings were made under. A project without links
   // stores none.
   Links *pathLinks `json:"links,omitempty"`
@@ -187,7 +189,7 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
       continue
     }
     key := sf.PathKey()
-    saved, ok := persisted.Files[string(key)]
+    saved, ok := persisted.Files[string(sf.FileName())]
     if !ok || saved.FileVersion != session.fileVersions[key] {
       changedOrNew[sf] = struct{}{}
       if ok {
@@ -449,7 +451,7 @@ func (s *incrementalCheckSession) finish() {
         }
       }
     }
-    state.Files[string(key)] = saved
+    state.Files[string(sf.FileName())] = saved
   }
   if encoded, err := json.Marshal(state); err == nil && !bytes.Equal(encoded, s.storedState) {
     _ = atomicWriteIncrementalFile(filepath.Join(s.dir, "lint-state.json"), encoded)
