@@ -11,7 +11,8 @@ permissions:
 
 jobs:
   # What a start saves when the pack holds the module that each request names,
-  # and that the tests refuse a pack without it (#2896).
+  # what a first start saves when no read only finds the end of a file, and that
+  # the tests refuse a pack without either (#2896).
   starts:
     name: starts (${{ matrix.runner }})
     runs-on: ${{ matrix.runner }}
@@ -34,7 +35,7 @@ jobs:
       - name: Print what the formatter would change
         if: runner.os == 'Linux'
         run: |
-          pnpm exec prettier --write tests/test-ttsc/src/features/build/test_packed_modules_find_each_other_without_joining_paths.ts
+          pnpm exec prettier --write tests/test-ttsc/src/features/build/test_packed_modules_find_each_other_without_joining_paths.ts tests/test-ttsc/src/features/build/test_a_patched_package_runs_its_separate_files.ts
           git --no-pager diff --exit-code
       - run: pnpm --filter ttsc run build
         if: ${{ !cancelled() }}
@@ -49,17 +50,21 @@ jobs:
           refuse() {
             echo "=== $1"
             if cmp -s "$packer" "$RUNNER_TEMP/pack.cjs"; then echo "the fault changed nothing"; exit 1; fi
-            if pnpm --filter @ttsc/test-ttsc start --include=test_packed_modules_find_each_other > "$RUNNER_TEMP/log" 2>&1; then echo "the test accepts it"; exit 1; fi
+            if pnpm --filter @ttsc/test-ttsc start "--include=$2" > "$RUNNER_TEMP/log" 2>&1; then echo "the test accepts it"; exit 1; fi
             grep -E "AssertionError|Error:|^[+-] " "$RUNNER_TEMP/log"
             cp "$RUNNER_TEMP/pack.cjs" "$packer"
           }
           git show "$BEFORE:$packer" > "$packer"
           sed -i 's/^module\.exports = { ENTRIES, afterStart, contents, pack };$/module.exports = { ENTRIES, afterStart, contents, load, pack };/' "$packer"
-          refuse "every path joined, as before the repair"
+          refuse "every path joined, as before the repair" test_packed_modules_find_each_other
           sed -i 's/^        requests\.add(token\.value);$/        void 0;/' "$packer"
-          refuse "no prepared request"
+          refuse "no prepared request" test_packed_modules_find_each_other
           sed -i 's/^    const place = \[key, `${key}\.js`, `${key}\/index\.js`\]$/    const place = [key, `${key}\/index.js`, `${key}.js`]/' "$packer"
-          refuse "a folder before the file of its name"
+          refuse "a folder before the file of its name" test_packed_modules_find_each_other
+          sed -i 's/for (let rest = size; rest > 0; ) {/for (let rest = size; ; ) {/' "$packer"
+          refuse "a read that only finds the end, as before the repair" test_a_patched_package_runs_its_separate_files
+          sed -i 's/^        rest -= count;$/        rest = 0;/' "$packer"
+          refuse "only the first buffer of a long file" test_a_patched_package_runs_its_separate_files
       - name: Measure a start
         if: ${{ !cancelled() }}
         run: node benchmarks/performance/src/experiment-d/starts.mjs ${{ env.BEFORE }} 60

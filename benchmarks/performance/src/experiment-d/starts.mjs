@@ -93,13 +93,23 @@ for (let turn = -3; turn < turns; ++turn)
   for (const variant of turn % 2 === 0
     ? ["before", "after"]
     : ["after", "before"]) {
+    // Without its record, a start reads the separate file of each module.
+    fs.rmSync(path.join(root, variant, "node_modules/.cache"), {
+      force: true,
+      recursive: true,
+    });
+    const { wall: first } = start(variant, []);
     // The probe takes time of its own, so the time comes from another start.
     const { wall } = start(variant, []);
     const held = JSON.parse(
       /^HELD (.*)$/m.exec(start(variant, ["--require", probe]).text)[1],
     );
     if (turn < 0) continue;
-    for (const [name, value] of Object.entries({ "wall ms": wall, ...held }))
+    for (const [name, value] of Object.entries({
+      "first start ms": first,
+      "later start ms": wall,
+      ...held,
+    }))
       (values[variant][name] ??= []).push(value);
   }
 
