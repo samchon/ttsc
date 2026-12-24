@@ -41,8 +41,9 @@ type physicalPaths struct {
 }
 
 // physicalPathWork counts the filesystem work of a physicalPaths. A resolved
-// directory is listed too, so listings counts only those of the kept ones.
-type physicalPathWork struct{ directories, listings, files, components, bases int }
+// directory is listed too, so listings counts only those of the kept ones. names
+// counts the reported names that are no sources.
+type physicalPathWork struct{ directories, listings, files, components, bases, names int }
 
 type physicalDirectory struct {
   // generation last confirmed physical.
@@ -92,11 +93,13 @@ func (p *physicalPaths) advanceUnlisted() {
 // its own text. One that answers itself can belong to a loop, and a file without
 // an answer can be in the way of any link.
 //
-// It returns the dropped answers of the named files and of the links, and
-// whether every named file had one.
-func (p *physicalPaths) forget(files ...string) (before map[string]string, known bool) {
+// It returns the dropped answers of the named files and of the links.
+func (p *physicalPaths) forget(files ...string) map[string]string {
+  if len(files) == 0 {
+    return nil
+  }
   p.settled = false
-  before, known = make(map[string]string, len(files)), true
+  before, known := make(map[string]string, len(files)), true
   targets, names := make(map[string]struct{}, len(files)), map[string][]string{}
   for _, file := range files {
     if answer, ok := p.known(file); ok {
@@ -105,9 +108,11 @@ func (p *physicalPaths) forget(files ...string) (before map[string]string, known
     } else {
       known = false
     }
-    if directory := p.directories[filepath.Dir(file)]; directory != nil {
-      names[directory.physical] = append(names[directory.physical], filepath.Base(file))
+    physical := filepath.Dir(file)
+    if directory := p.directories[physical]; directory != nil {
+      physical = directory.physical
     }
+    names[physical] = append(names[physical], filepath.Base(file))
   }
   for file, answer := range p.files {
     if _, through := targets[strings.ToLower(answer)]; known && !through && answer != file {
@@ -125,18 +130,20 @@ func (p *physicalPaths) forget(files ...string) (before map[string]string, known
       }
     }
   }
-  return before, known
+  return before
 }
 
 // follow admits a report of what changed since the last use. Each named path
-// loses its own answer. A name other than a source file, and one that is or holds
-// a known directory, can move every path below it, so the next use confirms the
-// directories again and lists those the name covers. An incomplete report can
-// hide a known file that became a link. So can a source of an unknown directory,
-// which may be another path of a known one. The next use then lists them all.
+// loses its own answer. A name that is or holds a known directory can move every
+// path below it, so the next use confirms the directories again and lists those
+// the name covers. Any other name that is no source confirms them too, unless it
+// is a regular file, such as an edited config or document. An incomplete report
+// can hide a known file that became a link. So can a source of an unknown
+// directory, which may be another path of a known one. The next use then lists
+// them all.
 //
-// It reports whether an answer can have moved. Where only the named files and
-// the links through them can have, it resolves those again to tell.
+// It reports whether the answer of a source can have moved. Where only the named
+// files and the links through them can have, it resolves those again to tell.
 func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
   confirm, list := false, !complete
   names := make([]string, 0, len(changed))
@@ -147,18 +154,35 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
       list = true
       continue
     }
-    names = append(names, path)
     covered[path] = true
-    if !isLintSourceFileName(path) {
-      confirm = true
-    } else if p.directories[filepath.Dir(path)] == nil {
-      list = true
+    directory := p.directories[filepath.Dir(path)]
+    if isLintSourceFileName(path) {
+      _, known := p.known(path)
+      moved = moved || !known
+      list = list || directory == nil
+      names = append(names, path)
+      continue
+    }
+    p.work.names++
+    info, err := os.Lstat(path)
+    if err == nil && info.Mode().IsRegular() {
+      // One that was no link before either has moved nothing.
+      if directory == nil || !directory.plain[filepath.Base(path)] {
+        names = append(names, path)
+      }
+      continue
+    }
+    confirm = true
+    names = append(names, path)
+    if directory == nil && err == nil && !info.IsDir() {
+      // The directory can be another path of a known one, which lists the name.
+      names = append(names, filepath.Join(realProjectPath(filepath.Dir(path)), filepath.Base(path)))
     }
   }
-  if len(names) == 0 && !list {
+  if len(covered) == 0 && !list {
     return false
   }
-  before, known := p.forget(names...)
+  before := p.forget(names...)
   if list {
     p.advanceUnlisted()
     return true
@@ -167,8 +191,8 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
     p.advance()
     return true
   }
-  if !known {
-    return true
+  if moved || len(before) == 0 {
+    return moved
   }
   p.answer(slices.Collect(maps.Keys(before)), physicalPathWorkers())
   for file, answer := range before {

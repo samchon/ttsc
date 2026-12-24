@@ -20,12 +20,13 @@ import (
 //  2. Replace each level above the files by a link, move the link, and put a
 //     directory back.
 //  3. Rename a file and a directory in letter case alone.
-//  4. Replace a file by a link, unreported and then reported by another path of
+//  4. Report an edited note, and require one question about its name alone.
+//  5. Replace a file by a link, unreported and then reported by another path of
 //     its directory, which the Program does not know at first and then does.
 //
 // @evidence contracts/testing.md#behavioral-verification The state's own index answers the files of a temporary tree after each change.
 // @evidence contracts/testing.md#independent-expectations The fixture chooses each physical path. The counts follow from its two directories, of which an unchanged one is listed and a moved one resolved.
-// @evidence contracts/testing.md#distinguishing-cases A link that appears, moves and vanishes at every level, a replaced directory, a changed letter case, a missing file, and a file that became a link.
+// @evidence contracts/testing.md#distinguishing-cases A link that appears, moves and vanishes at every level, a replaced directory, a changed letter case, an edited note, a missing file, and a file that became a link.
 // @evidence contracts/testing.md#execution-ownership In-process filesystem calls; the cases that need a file link are left out where the system does not permit one.
 func TestPhysicalPathsConfirmWhatNobodyReported(t *testing.T) {
   runBesideOthers(t)
@@ -132,11 +133,20 @@ func TestPhysicalPathsConfirmWhatNobodyReported(t *testing.T) {
   unknown("a directory in another letter case", physical, directories, 2-directories)
   must(os.Rename(upperLeaf, leaf))
   unknown("the directory as it was", itself, directories, 2-directories)
-  notes := []string{filepath.Join(root, "notes.md")}
   physical, directories = renamed(outer, upperOuter)
-  check("a reported name after a directory in another letter case", true, notes, physical, directories, 0)
+  check("a reported directory in another letter case", true, []string{upperOuter}, physical, directories, 0)
   must(os.Rename(upperOuter, outer))
-  check("the reported directory as it was", true, notes, itself, directories, 0)
+  // The old name covers the files, so their directory is listed again.
+  check("the reported directory as it was", true, []string{outer}, itself, directories, 1-directories)
+
+  notes := filepath.Join(root, "notes.md")
+  writeFile(t, notes, "An edited note.\n")
+  work := state.physicalPaths.work
+  check("an edited note", true, []string{notes}, itself, 0, 0)
+  work.names++
+  if got := state.physicalPaths.work; got != work {
+    t.Fatalf("an edited note took the path questions %+v, want %+v", got, work)
+  }
 
   must(os.Remove(file))
   if err := os.Symlink(other, file); err != nil {
