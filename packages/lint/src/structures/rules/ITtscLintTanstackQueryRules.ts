@@ -20,8 +20,9 @@ import type { TtscLintRuleSetting } from "../TtscLintRuleSetting";
  */
 export interface ITtscLintTanstackQueryRules {
   /**
-   * Require direct `queryKey` arrays to include the free lexical names
-   * collected from direct `queryFn` function literals. Parameters, local
+   * Require the `queryKey` array of every object with a `queryFn` to include
+   * the free lexical names of that function. The function may be a method or a
+   * branch of a condition, and the key a constant. Parameters, local
    * declarations, imports, known stable names, and property-access names are
    * excluded.
    *

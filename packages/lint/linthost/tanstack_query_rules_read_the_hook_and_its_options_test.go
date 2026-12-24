@@ -55,6 +55,13 @@ func TestTanstackQueryRulesReadTheHookAndItsOptions(t *testing.T) {
     {"no-unstable-deps", named + "import R, { useMemo as m } from 'react'; const a = useA(); const b = useB(); function useA() { return useQuery(c); } const useB = () => useMutation(c); m(d, [a]); R.useEffect(d, [b]);", []string{"a", "b"}},
     {"no-unstable-deps", named + "const a = useA(); const b = getB(); const c = useC(); function useA() { return useQuery(d).data; } const getB = () => useQuery(d); function useC() { if (d) { return useQuery(d); } } useEffect(e, [a, b, c]);", nil},
 
+    // A name of one component says nothing about the same name in another.
+    {"no-unstable-deps", named + "function A() { const result = useQuery(b); useEffect(c, [result]); } function D() { const result = run(e); useEffect(c, [(result)]); }", []string{"result"}},
+    {"no-rest-destructuring", named + "function a(useQuery) { const { ...b } = useQuery(c); }", nil},
+
+    {"exhaustive-deps", named + "function C(id) { useQuery({ queryKey: ['a'] as const, queryFn: () => f(id) }); useQuery({ queryKey: [], queryFn() { return f((id)); } }); client.prefetchQuery({ queryKey: [], queryFn: a ? () => f(id) : skipToken }); many({ queries: [{ queryKey: [id], queryFn: () => f(id) }, { queryKey: [], queryFn: () => f(id) }] }); }", []string{"id", "id", "id", "id"}},
+    {"exhaustive-deps", named + "function C(id) { const key = ['a', id] as const; client.fetchQuery({ queryKey: key, queryFn: () => f(id) }); useQuery({ queryKey: [id], queryFn: id ? () => f(id) : skipToken }); run({ key: [], queryFn: () => f(id) }); }", nil},
+
     {"infinite-query-property-order", named + "useInfiniteQuery({ getPreviousPageParam: a, getNextPageParam: b, queryFn: c }); infiniteQueryOptions({ getNextPageParam() {}, queryFn: c }); useSuspenseInfiniteQuery({ getPreviousPageParam: d, queryFn() {} });", []string{"getPreviousPageParam: a", "getNextPageParam: b", "getNextPageParam() {}", "getPreviousPageParam: d"}},
     {"infinite-query-property-order", named + "useInfiniteQuery({ queryFn: a, getPreviousPageParam: b, getNextPageParam: c }); useInfiniteQuery({ getNextPageParam: c }); useQuery({ getNextPageParam: a, queryFn: b }); useInfiniteQuery(a); useInfiniteQuery();", nil},
     {"mutation-property-order", named + "useMutation({ onError: a, onSettled: b, onMutate: c });", []string{"onError: a", "onSettled: b"}},

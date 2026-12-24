@@ -4,7 +4,7 @@ TanStack Query rules from `@tanstack/eslint-plugin-query`.
 
 They guard the ergonomic and correctness contracts of TanStack Query (`useQuery`, `useMutation`, query-options factories) inside React TypeScript sources.
 
-A hook or `QueryClient` counts when it is imported from a package named `@tanstack/*-query`. Unlike upstream, one imported under another name or read from a namespace counts too, because it is the same function.
+A hook or `QueryClient` counts when it is imported from a package named `@tanstack/*-query`. Unlike upstream, one imported under another name or read from a namespace counts too, because it is the same function. A parameter or variable that has the name of an import is not that import.
 
 Source: [`@tanstack/eslint-plugin-query`](https://github.com/TanStack/query/tree/main/packages/eslint-plugin-query) (MIT).
 
@@ -30,6 +30,8 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 ### `tanstack-query/exhaustive-deps`
 
 Require TanStack Query `queryKey` arrays to include every variable read by the `queryFn` body, mirroring React Hooks dependency tracking. Globals, imports and other names of the module need no entry.
+
+The rule reads every object that has both a `queryKey` and a `queryFn`, wherever it stands: in a hook, a `queries` list, a variable or a method of a query client. The `queryFn` may be a method, or a condition with `skipToken`. The key may be a constant or an array behind `as const`.
 
 Example:
 
