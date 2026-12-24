@@ -617,7 +617,7 @@ function plant(name) {
       "os.ProbeCount",
     );
   }
-  for (const directory of copies(name, "@ttsc/lint"))
+  for (const directory of copies(name, "@ttsc/lint")) {
     plantCount(
       path.join(directory, "linthost/project_input_reader.go"),
       "func (r *projectInputReader) readDirectory(",
@@ -625,6 +625,19 @@ function plant(name) {
       "os.ProbeCount",
       false,
     );
+    // On Windows it asks past the functions of os.
+    const component = path.join(
+      directory,
+      `linthost/leads_elsewhere_${process.platform === "win32" ? "windows" : "other"}.go`,
+    );
+    if (fs.existsSync(component))
+      plantCount(
+        component,
+        "func leadsElsewhere(",
+        "leadsElsewhere",
+        "os.ProbeCount",
+      );
+  }
 }
 
 async function ask(pid, question) {

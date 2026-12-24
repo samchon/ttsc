@@ -2,9 +2,9 @@ name: experiment-2
 
 # Temporary, not for merging. It runs only when a push changes this file.
 #
-# Between de05ee625 and f4e5bc7fd every edit of an AutoMovie watch became 0.3 s
-# slower on Windows. The jobs name the commit, show what the host does for an
-# edit, and compare the head with both.
+# The host of an AutoMovie watch reports no changes to lint, which then resolved
+# every directory again in each edit. The jobs compare the head, which confirms
+# them, with the commit before it, by time and by calls.
 on:
   push:
     branches: [perf/campaign-handover]
@@ -26,22 +26,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: edits, runner: windows-2025, run: "edits 18 de05ee625 f4e5bc7fd head" }
-          - { name: edits, runner: ubuntu-latest, run: "edits 15 de05ee625 f4e5bc7fd head" }
-          - { name: calls, runner: windows-2025, run: "calls 0 de05ee625 f4e5bc7fd head" }
-          - { name: calls, runner: ubuntu-latest, run: "calls 0 de05ee625 f4e5bc7fd head" }
-          # Commits of the range in their order, each against its start.
-          # The parent of the resident diagnostics, df94b7a85.
-          - { name: d943e8566, runner: windows-2025, run: "edits 9 de05ee625 d943e8566" }
-          # The parent of the import resolution, 740d3c3d8.
-          - { name: 0357b3bae, runner: windows-2025, run: "edits 9 de05ee625 0357b3bae" }
-          - { name: 87f8d1d39, runner: windows-2025, run: "edits 9 de05ee625 87f8d1d39" }
-          - { name: 9d88674ef, runner: windows-2025, run: "edits 9 de05ee625 9d88674ef" }
-          - { name: c2c683a6d, runner: windows-2025, run: "edits 9 de05ee625 c2c683a6d" }
-          # The parent of the recorded rule inputs, and that commit.
-          - { name: 3c659fda7, runner: windows-2025, run: "edits 9 de05ee625 3c659fda7" }
-          - { name: 890c641f2, runner: windows-2025, run: "edits 9 de05ee625 890c641f2" }
-          - { name: 9c0a4a234, runner: windows-2025, run: "edits 9 de05ee625 9c0a4a234" }
+          - { name: edits, runner: windows-2025, run: "edits 18 f277f7f05 head" }
+          - { name: edits, runner: ubuntu-latest, run: "edits 15 f277f7f05 head" }
+          - { name: calls, runner: windows-2025, run: "calls 0 f277f7f05 head" }
+          - { name: calls, runner: ubuntu-latest, run: "calls 0 f277f7f05 head" }
     steps:
       - uses: actions/checkout@v7
         with:
