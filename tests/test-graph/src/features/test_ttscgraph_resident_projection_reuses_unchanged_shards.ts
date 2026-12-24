@@ -27,17 +27,18 @@ import type { CompleteTransaction } from "./internal/sessionTransactions";
  *    and compare it after each step with a cold store that received only the
  *    result. Edit one project many times without a question, and compare every
  *    generation afterwards, the newest first.
- * 3. Advance a generation of 200 other shards by one shard, with rows and
- *    components that fail when anything reads or copies them. The store hands
- *    on the other records themselves. Count the comparisons that place one row
- *    among 1024: none before a read (samchon/ttsc#2694). Leave the manifest and
- *    a universe the store holds out of each delta, and count how often the
- *    projection serializes that universe (samchon/ttsc#2667).
+ * 3. Advance a generation of 200 other shards by one shard, where the shards,
+ *    rows, components and indexes that the store and the model hold fail when
+ *    anything reads or copies them. The store hands on the other records
+ *    themselves. Count the comparisons that place one row among 1024: none
+ *    before a read (samchon/ttsc#2694). Leave the manifest and a universe the
+ *    store holds out of each delta, and count how often the projection
+ *    serializes that universe (samchon/ttsc#2667).
  * 4. Project a large declaration population without expanding its relations into
  *    function arguments.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual applyProjection/fromResident retain unrelated node, structural edge and ordered symbol/name/citation/relation bucket identity while changed and shortened buckets update. Public apply returns detached mutable nested records, and a one-shard delta advances the model, its indexes and the projection without reading a row or component of another shard. A dump is assembled without writing out one of its four lists.
- * @evidence contracts/testing.md#independent-expectations Literal old/new signatures, relations and counts define changes; a cold store that sorts and synthesizes the resulting shards at once defines complete projection equivalence. Identity assertions and supplied rows that refuse to be read expose unnecessary work without wall-clock thresholds. Every refusing list is read once on purpose, so a list that never reached the product fails. What the store itself hashes of a kept shard is not observed.
+ * @evidence contracts/testing.md#independent-expectations Literal old/new signatures, relations and counts define changes; a cold store that sorts and synthesizes the resulting shards at once defines complete projection equivalence. Identity assertions and supplied rows that refuse to be read expose unnecessary work without wall-clock thresholds. Every refusing list is read once on purpose, so a list that never reached the product fails. The held state is replaced by private name, so a renamed member fails the case instead of passing unseen.
  * @evidence contracts/testing.md#distinguishing-cases Many unrelated shards, incoming cross-edge change, changed shared-name bucket, empty delta, nested freeze, caller mutation, old-snapshot retention, a file whose facts come from two shards, an emptied and refilled source, a removed source whose file an artifact still names, a file that only re-exports and sorts before a declaring one, a delta of another base, a new row equal to a kept one, a universe-only change, generations read only after later edits, 200 unrelated shards that no edit may read, and a large structural/relation/name-index population with exact independent membership assertions.
  * @evidence contracts/testing.md#execution-ownership The matching source-unit export calls actual shard validation and model projection with explicitly authored protocol inputs in-process; no worker, compiler, native host, install or build runs. Computed fixture hashes qualify inputs but do not independently prove digest encoding.
  */
@@ -436,14 +437,20 @@ function answersAlike(
  * Replace one shard among 200 others, whose facts refuse to be read.
  *
  * The delta names every fact that moved. The model gets a dump without readable
- * rows, and the projection it advances has rows and components that may be
- * looked up by key but neither visited nor copied. The dump that the store
- * hands on is built from such rows as well.
+ * rows, and the projection, indexes and rows it advances may be looked up by
+ * key but neither visited nor copied. The store advances from shards, indexes
+ * and rows that refuse in the same way (samchon/ttsc#2892).
  */
 function leavesOtherShardsUnread(): void {
   const others = Array.from({ length: 200 }, (_, index) =>
     shard("src/other" + String(index).padStart(4, "0") + ".ts", "Other"),
   );
+  for (const other of others.slice(1))
+    other.edges.push({
+      from: other.nodes[0]!.id,
+      to: others[0]!.nodes[0]!.id,
+      kind: "calls",
+    });
   const target = shard("src/other0100a.ts", "Target");
   target.edges.push({
     from: target.nodes[0]!.id,
@@ -456,6 +463,8 @@ function leavesOtherShardsUnread(): void {
   const state = model["projection"]!;
 
   const refuse = (): never => assert.fail("an edit read an unrelated fact");
+  const unreadShard = <T extends object>(held: T): T =>
+    new Proxy(held, { get: refuse, ownKeys: refuse });
   const unreadRows = <T extends object>(rows: readonly T[]): readonly T[] =>
     new Proxy(rows, {
       get: (held, key) =>
@@ -463,39 +472,41 @@ function leavesOtherShardsUnread(): void {
           ? refuse()
           : Reflect.get(held, key),
     });
-  const components = new Map(
-    [...others, target].map(
-      ({ key }) => [key, state.components.get(key)!] as const,
-    ),
-  );
-  const unreadComponents: ReadonlyMap<
-    string,
-    NonNullable<ReturnType<typeof state.components.get>>
-  > = {
-    size: components.size,
-    get: (key) => components.get(key),
-    has: (key) => components.has(key),
-    entries: refuse,
-    keys: refuse,
-    values: refuse,
-    forEach: refuse,
-    [Symbol.iterator]: refuse,
+  // A copy that answers for one key and refuses to be visited or copied.
+  const unreadKeys = <T extends object>(held: T): T => {
+    const copy = Reflect.construct(held.constructor, [held]);
+    for (const key of [
+      "entries",
+      "forEach",
+      "keys",
+      "values",
+      Symbol.iterator,
+    ] as const)
+      Object.defineProperty(copy, key, { value: refuse });
+    return copy;
   };
+  // A cold model writes each of its maps into one layer.
+  const unreadIndex = <V extends {}>(index: TtscGraphLayeredMap<string, V>) =>
+    TtscGraphLayeredMap.of(
+      unreadKeys(index["layers"][0] as ReadonlyMap<string, V>),
+    );
+  const sorted = <T extends object>(rows: TtscGraphRows<T>) =>
+    TtscGraphRows.of(unreadRows(rows.all), rows["compare"]);
   const unread: TtscGraphProjection.State = {
     ...state,
-    components: TtscGraphLayeredMap.of(unreadComponents),
-    nodes: TtscGraphRows.of(
-      unreadRows(state.nodes.all),
-      TtscGraphProjection.compareNodes,
-    ),
-    edges: TtscGraphRows.of(
-      unreadRows(state.edges.all),
-      TtscGraphProjection.compareEdges,
-    ),
+    components: unreadIndex(state.components),
+    nodes: sorted(state.nodes),
+    edges: sorted(state.edges),
   };
 
   const unreadModel: TtscGraphMemory = Object.create(model, {
     projection: { value: unread },
+    byId: { value: unreadIndex(model["byId"]) },
+    outEdges: { value: unreadIndex(model["outEdges"]) },
+    inEdges: { value: unreadIndex(model["inEdges"]) },
+    byNameIndex: { value: unreadIndex(model["byNameIndex"]) },
+    bySymbolIndex: { value: unreadIndex(model["bySymbolIndex"]) },
+    byDocTagTarget: { value: unreadIndex(model["byDocTagTarget"]) },
   });
 
   const changed = structuredClone(target);
@@ -534,6 +545,41 @@ function leavesOtherShardsUnread(): void {
     () => lazy.provenance.sources,
   ])
     assert.throws(read, /read an unrelated fact/);
+
+  // What the store itself holds of the other shards refuses in the same way.
+  const shards = unreadKeys(
+    new Map(
+      [...store["shards"]].map(([key, held]) => [
+        key,
+        key === target.key
+          ? held
+          : { digest: held.digest, shard: unreadShard(held.shard) },
+      ]),
+    ),
+  );
+  const { sources, diagnostics, nodes, edges } = store["rows"];
+  const unreadStore: TtscGraphShardStore = Object.create(store, {
+    shards: { value: shards },
+    sources: { value: unreadKeys(store["sources"]) },
+    owners: { value: unreadKeys(store["owners"]) },
+    references: { value: unreadKeys(store["references"]) },
+    rows: {
+      value: {
+        sources: sorted(sources),
+        diagnostics: sorted(diagnostics),
+        nodes: sorted(nodes),
+        edges: sorted(edges),
+      },
+      writable: true,
+    },
+  });
+  unreadStore.applyProjection(delta, () => undefined);
+  assert.deepEqual(shards.get(target.key)!.shard, changed);
+  assert.throws(
+    () => shards.get(others[0]!.key)!.shard.nodes,
+    /read an unrelated fact/,
+  );
+  assert.throws(() => unreadStore["dump"]!.nodes, /read an unrelated fact/);
 
   const { next, advanced } = store.applyProjection(delta, (dump, changes) => {
     const seen: typeof dump = Object.create(dump, {

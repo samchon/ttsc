@@ -15,7 +15,7 @@ import fs from "node:fs";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The digest covers every byte, and a failed read throws instead of giving a digest of a part.
  * @evidence contracts/common.md#meaningful-documentation The prose names the measured reason to read in parts.
  * @evidence contracts/portability.md#os-neutral-implementation Node opens and reads the native path on every platform.
- * @evidence contracts/performance.md#efficient-algorithms One sequential pass hashes the bytes. Hashing the 27 MB compiler in parts measured no slower than hashing it from one buffer.
+ * @evidence contracts/performance.md#efficient-algorithms One sequential pass hashes the bytes, with one read for each 64 KiB.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The function keeps no digest; its callers decide from metadata whether an earlier one still holds.
  * @evidence contracts/performance.md#bound-retention-and-release-resources One 64 KiB buffer and one descriptor live for the call, and the descriptor is closed after a failed read too.
  */

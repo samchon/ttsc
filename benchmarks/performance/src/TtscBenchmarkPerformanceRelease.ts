@@ -339,15 +339,21 @@ export class TtscBenchmarkPerformanceRelease {
       );
     const line: string | undefined = /^RESULT (.*)$/m.exec(run.stdout)?.[1];
     if (line === undefined) throw new Error(`no result\n${run.stdout}`);
-    const { times } = JSON.parse(
+    const { times, used } = JSON.parse(
       line,
     ) as ITtscBenchmarkPerformanceRelease.IHostResult;
     for (const [key, values] of Object.entries(times))
       for (const value of values)
         record(props.name(props.labels[key] ?? key), "ms", value);
     record(props.name("peak"), "MiB", run.peak);
-    if (run.idle !== undefined)
-      record(props.name("5 s after the last edit"), "MiB", run.idle);
+    if (used !== undefined) {
+      record(props.name("used by JavaScript after the edits"), "MiB", used);
+      record(
+        props.name("native processes 5 s after the last edit"),
+        "MiB",
+        run.native,
+      );
+    }
   }
 
   private async bundler(bundler: string): Promise<void> {

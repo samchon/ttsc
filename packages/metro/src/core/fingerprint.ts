@@ -2476,21 +2476,22 @@ function readKeyBaseline(
       return undefined;
     }
     const document = value as Record<string, unknown>;
+    // `inputs` of null and a list that is none throw here, and the catch
+    // refuses them as it refuses a file that is no JSON.
     if (
       document.version !== SNAPSHOT_VERSION ||
       !isEnvironmentDigests(document.environment) ||
       document.runId !== runId ||
       typeof document.inputs !== "object" ||
-      document.inputs === null ||
       Array.isArray(document.inputs) ||
-      Object.values(document.inputs).some(
+      Object.values(document.inputs as object).some(
         (entry) => !isWatchInputKeyBaseline(entry),
       ) ||
-      !Array.isArray(document.projects) ||
-      document.projects.some((entry) => typeof entry !== "string") ||
+      (document.projects as unknown[]).some(
+        (entry) => typeof entry !== "string",
+      ) ||
       !isStrictlySortedStrings(document.projects as string[]) ||
-      !Array.isArray(document.staticInputs) ||
-      document.staticInputs.some(
+      (document.staticInputs as unknown[]).some(
         (entry) =>
           typeof entry !== "string" ||
           !Object.prototype.hasOwnProperty.call(document.inputs, entry),

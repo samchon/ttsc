@@ -465,10 +465,12 @@ export namespace ResidentTransformServeHosts {
     | undefined;
 
   /**
-   * The longest Unix socket path admitted, below the 104 bytes macOS allows
-   * (Linux allows 108) with room for the terminator.
+   * The longest Unix socket path in bytes: `sun_path` holds 108 on Linux and 104
+   * on macOS and the BSDs, the terminator included. A lower limit would send
+   * paths that fit to a directory of their own, which costs an opening about 2
+   * ms (samchon/ttsc#2899).
    */
-  const SOCKET_PATH_LIMIT = 100;
+  const SOCKET_PATH_LIMIT = process.platform === "linux" ? 107 : 103;
 
   function clearOwner(): void {
     if (owner === undefined) return;

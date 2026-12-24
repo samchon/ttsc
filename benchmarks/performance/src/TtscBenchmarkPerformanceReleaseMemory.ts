@@ -15,7 +15,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   private running: boolean = true;
   private failure: unknown;
   private taken: number = 0;
-  private current: number = 0;
+  private current: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
+    [];
   private largest: number = 0;
   private loop: Promise<void> = Promise.resolve();
 
@@ -56,15 +57,21 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     return this.largest === 0 ? undefined : this.largest;
   }
 
-  /** Returns the sum of a table that was read after this call, in MiB. */
-  public async now(): Promise<number> {
+  /**
+   * Returns the sum of a table that was read after this call, in MiB.
+   *
+   * @param except Identifiers of the processes that do not count.
+   */
+  public async now(except: readonly number[] = []): Promise<number> {
     // The table being read now may have begun before the call.
     const wanted: number = this.taken + 2;
     while (this.taken < wanted) {
       if (this.failure !== undefined) throw this.failure;
       await sleep(5);
     }
-    return this.current;
+    return TtscBenchmarkPerformanceReleaseMemory.sum(
+      this.current.filter((entry) => !except.includes(entry.pid)),
+    );
   }
 
   /** Forgets the peak, so that the next one belongs to what follows. */
@@ -86,16 +93,19 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       const table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
         await this.source.read();
       if (!this.running) return;
-      this.current = this.sum(table);
-      this.largest = Math.max(this.largest, this.current);
+      this.current = this.followed(table);
+      this.largest = Math.max(
+        this.largest,
+        TtscBenchmarkPerformanceReleaseMemory.sum(this.current),
+      );
       ++this.taken;
       await sleep(this.source.pause);
     }
   }
 
-  private sum(
+  private followed(
     table: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
-  ): number {
+  ): TtscBenchmarkPerformanceReleaseMemory.IProcess[] {
     const alive: Set<number> = new Set(table.map((entry) => entry.pid));
     for (const pid of this.members)
       if (pid !== this.root && !alive.has(pid)) this.members.delete(pid);
@@ -107,9 +117,13 @@ export class TtscBenchmarkPerformanceReleaseMemory {
           grown = true;
         }
     }
-    return table
-      .filter((entry) => this.members.has(entry.pid))
-      .reduce((total, entry) => total + entry.resident, 0);
+    return table.filter((entry) => this.members.has(entry.pid));
+  }
+
+  private static sum(
+    processes: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
+  ): number {
+    return processes.reduce((total, entry) => total + entry.resident, 0);
   }
 
   private static open(): TtscBenchmarkPerformanceReleaseMemory.ISource {

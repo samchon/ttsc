@@ -4,6 +4,9 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import v8 from "node:v8";
+import vm from "node:vm";
+import type { Worker } from "node:worker_threads";
 
 import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchmarkPerformanceRelease.ts";
 
@@ -14,8 +17,9 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
  * loader, which would otherwise run inside the measured process and its
  * workers. So it declares no namespace and imports only types and packages.
  *
- * It works in the current directory, says `IDLE` when it has nothing left to
- * do, and ends with a line `RESULT` that holds its times.
+ * It works in the current directory, says `IDLE` with the ids of its Node
+ * processes when it has nothing left to do, and ends with a line `RESULT` that
+ * holds its times and the memory its JavaScript still uses.
  */
 export class TtscBenchmarkPerformanceReleaseHost {
   /** Bundlers that the comparison builds with. */
@@ -38,15 +42,14 @@ export class TtscBenchmarkPerformanceReleaseHost {
       packages!,
       bundler ?? "",
     );
-    const times: Record<string, number[]> =
+    const result: ITtscBenchmarkPerformanceRelease.IHostResult =
       role === "build"
-        ? await host.build()
+        ? { times: await host.build() }
         : role === "watch"
           ? await host.watch()
           : role === "metro"
             ? await host.metro()
             : await host.worker();
-    const result: ITtscBenchmarkPerformanceRelease.IHostResult = { times };
     process.stdout.write(`RESULT ${JSON.stringify(result)}\n`, () =>
       process.exit(0),
     );
@@ -56,6 +59,9 @@ export class TtscBenchmarkPerformanceReleaseHost {
   private readonly tools: NodeJS.Require;
   private readonly packages: string;
   private readonly bundler: string;
+
+  /** Threads that run, each with a heap of its own. */
+  private readonly threads: Set<Worker> = new Set();
 
   private constructor(
     edited: string,
@@ -67,6 +73,10 @@ export class TtscBenchmarkPerformanceReleaseHost {
     this.tools = tools;
     this.packages = packages;
     this.bundler = bundler;
+    process.on("worker", (thread) => {
+      this.threads.add(thread);
+      thread.once("exit", () => this.threads.delete(thread));
+    });
   }
 
   private get output(): string {
@@ -97,7 +107,7 @@ export class TtscBenchmarkPerformanceReleaseHost {
     return { build: [took] };
   }
 
-  private async watch(): Promise<Record<string, number[]>> {
+  private async watch(): Promise<ITtscBenchmarkPerformanceRelease.IHostResult> {
     const original: string = fs.readFileSync(this.edited, "utf8");
     let problem: string = "";
     let waiting: { marker: string; resolve: (at: number) => void } | undefined;
@@ -161,8 +171,10 @@ export class TtscBenchmarkPerformanceReleaseHost {
         edits.push((await next) - from);
         await sleep(3_000);
       }
-      await this.rest();
-      return { start: [start], edit: edits };
+      return {
+        times: { start: [start], edit: edits },
+        used: await this.rest(),
+      };
     } finally {
       fs.writeFileSync(this.edited, original);
       await close();
@@ -170,7 +182,7 @@ export class TtscBenchmarkPerformanceReleaseHost {
   }
 
   /** What Metro's main process does; its worker is a process of its own. */
-  private async metro(): Promise<Record<string, number[]>> {
+  private async metro(): Promise<ITtscBenchmarkPerformanceRelease.IHostResult> {
     const projectRoot: string = process.cwd();
     const upstream: string = path.join(
       path.dirname(this.tools.resolve("./package.json")),
@@ -198,9 +210,13 @@ export class TtscBenchmarkPerformanceReleaseHost {
       { stdio: ["ignore", "pipe", "inherit"] },
     );
     let text: string = "";
+    let idle: boolean = false;
     worker.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
       text += chunk;
-      if (chunk.includes("IDLE\n")) process.stdout.write("IDLE\n");
+      if (!idle && /^IDLE .*\n/m.test(text)) {
+        idle = true;
+        process.stdout.write(`IDLE ${process.pid} ${worker.pid}\n`);
+      }
     });
     const status: number | null = await new Promise((resolve) =>
       worker.once("close", resolve),
@@ -212,13 +228,16 @@ export class TtscBenchmarkPerformanceReleaseHost {
       line,
     ) as ITtscBenchmarkPerformanceRelease.IHostResult;
     return {
-      config: [configured - started],
-      key: [keyed - configured],
-      ...answer.times,
+      times: {
+        config: [configured - started],
+        key: [keyed - configured],
+        ...answer.times,
+      },
+      used: answer.used! + (await this.used()),
     };
   }
 
-  private async worker(): Promise<Record<string, number[]>> {
+  private async worker(): Promise<ITtscBenchmarkPerformanceRelease.IHostResult> {
     const transformer = this.tools(process.env.TTSC_BENCH_TRANSFORMER!);
     const deliver = (filename: string): Promise<any> =>
       transformer.transform({
@@ -260,18 +279,50 @@ export class TtscBenchmarkPerformanceReleaseHost {
         )
           throw new Error("the edit was not transformed");
       }
-      await this.rest();
-      return { first: [first], all: [every], again: [again], edit: edits };
+      return {
+        times: { first: [first], all: [every], again: [again], edit: edits },
+        used: await this.rest(),
+      };
     } finally {
       fs.writeFileSync(edited, original);
     }
   }
 
-  /** Lets idle work end, and leaves the harness time to read the memory. */
-  private async rest(): Promise<void> {
+  /**
+   * Lets idle work end, leaves the harness time to read the native processes,
+   * and returns what this process {@link used}.
+   */
+  private async rest(): Promise<number> {
     await sleep(5_000);
-    process.stdout.write("IDLE\n");
+    process.stdout.write(`IDLE ${process.pid}\n`);
     await sleep(1_500);
+    return this.used();
+  }
+
+  /**
+   * Memory that the JavaScript of this process still uses, in MiB: the heaps of
+   * all threads and the buffers they hold, after a collection.
+   *
+   * The resident memory of the process also holds what no collection has taken
+   * yet, and what V8 has not given back to the system. One run differs from the
+   * next by hundreds of MiB in that (samchon/ttsc#2900).
+   */
+  private async used(): Promise<number> {
+    v8.setFlagsFromString("--expose-gc");
+    const collect: () => void = vm.runInNewContext("gc");
+    // What a finalizer of the first collection releases goes with the second.
+    collect();
+    await sleep(0);
+    collect();
+    const { external, heapUsed } = process.memoryUsage();
+    let total: number = heapUsed + external;
+    for (const thread of this.threads) {
+      // Only a snapshot makes another thread collect.
+      for await (const _ of await thread.getHeapSnapshot());
+      const heap = await thread.getHeapStatistics();
+      total += heap.used_heap_size + heap.external_memory;
+    }
+    return total / 1_048_576;
   }
 
   /** What an edit appends, from the environment the harness gives. */

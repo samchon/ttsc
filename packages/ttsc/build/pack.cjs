@@ -119,8 +119,28 @@ function pack(root, entries, companions) {
     JSON.stringify(digests, null, 1),
     "Date.now",
     "process.env.TTSC_CACHE_DIR",
-    "setImmediate",
+    `(${afterStart.toString()})`,
   );
+}
+
+/**
+ * Run `task` once the event loop turns, or when the process exits before that:
+ * a program may call `process.exit` while its modules still load. It is written
+ * into `lib/contents.js` as text, so it uses only its arguments and globals.
+ */
+function afterStart(
+  task,
+  host = process,
+  turn = setImmediate,
+  cancel = clearImmediate,
+) {
+  const run = () => {
+    cancel(turning);
+    host.removeListener("exit", run);
+    task();
+  };
+  const turning = turn(run);
+  host.once("exit", run);
 }
 
 /**
@@ -322,10 +342,11 @@ function load(native, owner, digest) {
  * Where nothing can be written, each process reads the files it asks about.
  *
  * The first start reads the modules it runs and no others, into one buffer, and
- * keeps their contents once its event loop turns, which is what `later` waits
- * for. A launcher starts the compiler before that, so reading the rest would
- * delay the compiler, and a buffer for each file would stay beside its memory
- * (samchon/ttsc#2898).
+ * keeps their contents once its event loop turns or it exits, which is what
+ * `later` waits for (`afterStart`). A launcher starts the compiler before that,
+ * so reading the rest would delay the compiler, and a buffer for each file would
+ * stay beside its memory (samchon/ttsc#2898). A launcher and its program start
+ * together and read different modules, so each adds to what the other kept.
  *
  * Another version installed under a running process changes the separate files
  * too. That is no edit of the code that runs, so the process keeps its packed
@@ -403,9 +424,8 @@ function contents(native, owner, digests, now, configured, later) {
         }
       }
       directory(identities);
-      fs.writeFileSync(staged, JSON.stringify({ root, files: kept }), {
-        flag: "wx",
-      });
+      const files = { ...keptFiles(), ...kept };
+      fs.writeFileSync(staged, JSON.stringify({ root, files }), { flag: "wx" });
       fs.renameSync(staged, record);
     } catch {
       // The next process reads the files again.
@@ -506,7 +526,7 @@ function contents(native, owner, digests, now, configured, later) {
   };
 }
 
-module.exports = { ENTRIES, contents, pack };
+module.exports = { ENTRIES, afterStart, contents, pack };
 
 if (require.main === module)
   pack(path.resolve(__dirname, ".."), ENTRIES, COMPANIONS);

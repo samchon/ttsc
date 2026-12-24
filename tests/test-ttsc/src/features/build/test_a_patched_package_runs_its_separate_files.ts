@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -25,10 +26,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
  * 3. Count what the check reads: the files it is asked about, into one buffer, and
- *    kept only once the process has nothing else to do (samchon/ttsc#2898).
- *    Then the others, then none, then the changed one. Ask while the files are
- *    fresh, without a change time or a cache, below a linked cache and with a
- *    broken record: nothing is kept or trusted, and every answer holds.
+ *    kept only once the process has nothing else to do, or ends
+ *    (samchon/ttsc#2898). Then the others, then none, then the changed one. Let
+ *    two processes read at once: the record holds what both read. Ask while the
+ *    files are fresh, without a change time or a cache, below a linked cache and
+ *    with a broken record: nothing is kept or trusted, and every answer holds.
  * 4. Add files beside an edited one: the label follows the text of each that code
  *    can load.
  *
@@ -201,6 +203,41 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   assert.deepEqual(later.read(), []);
   assert.equal(later.stats(), all.length);
 
+  // A launcher and its program start together, and each keeps what it read.
+  fs.rmSync(cache, { recursive: true });
+  const together = ["lib/first.js", "lib/last.js"].map((key) => {
+    const process = ask(root, settled);
+    assert.equal(process.edited(key), false);
+    return process;
+  });
+  for (const process of together) process.idle();
+  const joined = ask(root, settled);
+  assert.equal(joined.label(), undefined);
+  assert.deepEqual(joined.read(), ["lib/inner.js", "lib/launcher/entry.js"]);
+
+  // The event loop turns, or the process ends before it does.
+  for (const end of ["turn", "exit"] as const) {
+    const host = new EventEmitter();
+    const turns = new Set<() => void>();
+    let runs = 0;
+    afterStart(
+      () => void ++runs,
+      host,
+      (run) => {
+        turns.add(run);
+        return run;
+      },
+      (run) => void turns.delete(run),
+    );
+    assert.equal(runs, 0, end);
+    if (end === "exit") host.emit("exit", 0);
+    else for (const run of turns) run();
+    assert.equal(runs, 1, end);
+    assert.equal(turns.size, 0, end);
+    host.emit("exit", 0);
+    assert.equal(runs, 1, end);
+  }
+
   // The change time tells an edit that restores both length and time.
   const file = path.join(root, "lib", "inner.js");
   const { mtime } = fs.statSync(file);
@@ -267,11 +304,17 @@ export function test_a_patched_package_runs_its_separate_files(): void {
 }
 
 const load = createRequire(import.meta.url);
-const { contents, pack } = load(
+const { afterStart, contents, pack } = load(
   fileURLToPath(
     new URL("../../../../../packages/ttsc/build/pack.cjs", import.meta.url),
   ),
 ) as {
+  afterStart(
+    task: () => void,
+    host: EventEmitter,
+    turn: (run: () => void) => () => void,
+    cancel: (run: () => void) => void,
+  ): void;
   contents(
     native: (name: string) => unknown,
     owner: { filename: string },

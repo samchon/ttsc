@@ -1006,6 +1006,29 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
       name: "static input without a witness",
       refused: true,
     },
+    // A key that names no static input leaves both empty. A list holds no path
+    // either, so only its shape tells it from such a key.
+    {
+      change: { inputs: [], staticInputs: [] },
+      name: "inputs that are a list",
+      refused: true,
+    },
+    {
+      change: { inputs: 7, staticInputs: [] },
+      name: "inputs that are a number",
+      refused: true,
+    },
+    { change: { inputs: null }, name: "inputs of null", refused: true },
+    {
+      change: { projects: { length: 0 } },
+      name: "projects that are no list",
+      refused: true,
+    },
+    {
+      change: { staticInputs: "" },
+      name: "static inputs that are no list",
+      refused: true,
+    },
   ]) {
     fs.writeFileSync(
       corruptBaselinePath,
@@ -1027,10 +1050,17 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
       project: fingerprint.resolveProjectView({ projectRoot: corruptRoot }),
     });
     const [written] = listWorkerSnapshots(corruptRoot);
-    const { files, tainted } = JSON.parse(fs.readFileSync(written!, "utf8"));
+    const { files, projects, tainted } = JSON.parse(
+      fs.readFileSync(written!, "utf8"),
+    );
     assert.deepEqual(
-      { files, tainted },
-      { files: refused ? [corruptInput] : [], tainted: refused },
+      { files, projects, tainted },
+      {
+        files: refused ? [corruptInput] : [],
+        // A baseline that is refused proves no walk of the project.
+        projects: refused ? [path.join(corruptRoot, "tsconfig.json")] : [],
+        tainted: refused,
+      },
       name,
     );
     fs.rmSync(written!);

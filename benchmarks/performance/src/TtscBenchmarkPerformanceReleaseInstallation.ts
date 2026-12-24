@@ -264,10 +264,17 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     memory?.follow(child.pid!);
     let stdout: string = "";
     let stderr: string = "";
-    let idle: Promise<number> | undefined;
+    let rest:
+      | Promise<Pick<ITtscBenchmarkPerformanceRelease.IRun, "native" | "peak">>
+      | undefined;
     child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
-      if (memory !== undefined && /^IDLE$/m.test(stdout)) idle ??= memory.now();
+      const idle: string | undefined = /^IDLE (.*)\n/m.exec(stdout)?.[1];
+      // What the process measures after that belongs to no peak.
+      if (memory !== undefined && idle !== undefined)
+        rest ??= memory
+          .now(idle.split(" ").map(Number))
+          .then((native) => ({ native, peak: memory.peak }));
     });
     child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;
@@ -284,7 +291,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     );
     const wall: number = performance.now() - started;
     clearTimeout(limit);
-    const kept: number | undefined = await idle;
+    const rested = await rest;
     const peak: number | undefined = await memory?.stop();
     if (status !== 0)
       throw new Error(
@@ -295,7 +302,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       wall,
       peak,
       stdout,
-      ...(kept === undefined ? {} : { idle: kept }),
+      ...rested,
     };
   }
 

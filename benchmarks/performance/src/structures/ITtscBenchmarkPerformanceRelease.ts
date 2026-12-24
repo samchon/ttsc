@@ -75,23 +75,30 @@ export namespace ITtscBenchmarkPerformanceRelease {
     /**
      * Largest resident memory of the process and its descendants, in MiB. It is
      * undefined for a command that ran without observation, or that ended
-     * before its memory was read.
+     * before its memory was read. It ends when the command says it is idle.
      */
     peak: number | undefined;
 
     /**
-     * Resident memory of the same processes when the command said it was idle,
-     * in MiB. It is undefined for a command that never says so.
+     * Resident memory of those processes that are not Node's, when the command
+     * said it was idle, in MiB. It is undefined for a command that never says
+     * so.
      */
-    idle?: number;
+    native?: number;
 
     /** Standard output. */
     stdout: string;
   }
 
-  /** Times and marks that a bundler or Metro child process reports. */
+  /** What a bundler or Metro child process reports. */
   export interface IHostResult {
     /** Durations by measure, in milliseconds. */
     times: Record<string, number[]>;
+
+    /**
+     * Memory that the JavaScript still uses at the end, after a collection, in
+     * MiB. A role that ends with its work leaves it out.
+     */
+    used?: number;
   }
 }

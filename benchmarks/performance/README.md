@@ -62,6 +62,7 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
 - The variants alternate in the order A B B A. The first turn is discarded.
 - Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time. Windows and macOS answer more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
+- A bundler or Metro that has nothing to do is measured in two parts. Its JavaScript counts by what the heaps and buffers of all threads still hold after a forced collection, because the resident memory of an idle Node process depends on when it last collected. In one version that moved from 698 to 1242 MiB. The native processes count by their resident memory.
 - A measure is `worse` or `better` when the middle halves of both sample lists lie apart.
 
 ## The matrix
