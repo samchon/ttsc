@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
@@ -121,7 +122,14 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       ]
         .map((spec) => this.shell.quote(spec.replaceAll("\\", "/")))
         .join(" ");
-      this.shell.shell(`npm install --no-audit --no-fund ${specs}`, directory);
+      // No package here needs an install script. npm 11 takes the one of
+      // fsevents from the registry, which names a build that its tarball cannot
+      // do, and then removes the package without a word.
+      this.shell.shell(
+        `npm install --ignore-scripts --no-audit --no-fund ${specs}`,
+        directory,
+      );
+      this.requireStreams(variant);
       this.createState(variant);
       for (const kind of TtscBenchmarkPerformanceReleaseInstallation.COPIES)
         this.writeProject(variant, kind);
@@ -189,6 +197,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         `npx --yes ${this.shell.quote(String(packageManager))} --dir ${variant} install --no-frozen-lockfile`,
         this.root,
       );
+      this.requireStreams(variant);
       this.createState(variant);
     }
   }
@@ -416,6 +425,20 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         return file;
       },
     );
+  }
+
+  /**
+   * Loads the event streams that `ttsc --watch` uses on macOS from where the
+   * installed ttsc loads them. Without them ttsc falls back to one `fs.watch`
+   * for each file, and a lane would measure that instead.
+   */
+  private requireStreams(
+    variant: ITtscBenchmarkPerformanceRelease.Variant,
+  ): void {
+    if (process.platform === "darwin")
+      createRequire(
+        fs.realpathSync(this.file(variant, "ttsc", "package.json")),
+      )("fsevents");
   }
 
   private state(variant: ITtscBenchmarkPerformanceRelease.Variant): string {
