@@ -58,6 +58,14 @@ jobs:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build --host
+      # The published 0.41.2 opens more files here than macOS lets one process
+      # have. Node takes the whole limit by itself, so the kernel's is raised.
+      - name: Raise the limit of open files
+        if: runner.os == 'macOS' && matrix.lane == 'automovie'
+        run: |
+          sysctl kern.maxfiles kern.maxfilesperproc
+          sudo sysctl kern.maxfiles=1048576 kern.maxfilesperproc=524288
+          node -p "process.report.getReport().userLimits.open_files"
       - run: pnpm --dir benchmarks/performance run release ${{ matrix.lane }}
       - uses: actions/upload-artifact@v7
         with:
