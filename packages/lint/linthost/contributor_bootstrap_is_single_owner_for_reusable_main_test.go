@@ -189,8 +189,19 @@ var bootstrapWitness = &bootstrapCountingFileRule{name: "test/bootstrap-witness"
 
 func init() { publicrule.Register(bootstrapWitness) }
 
-// TestMain installs the contributors that the package's tests registered,
-// before a test binds an engine to them, and closes the channels of a launcher.
+// TestMain verifies the behavioral witnesses of a whole run after it prepared
+// the process that the package's tests share.
+//
+//  1. Install the contributors that the tests registered, before a test binds an
+//     engine to them.
+//  2. Close the channels of a launcher, so no test reads them by accident.
+//  3. Run the tests. After a successful run without a filter, require every
+//     recorded witness.
+//
+// @evidence contracts/testing.md#behavioral-verification The exit code of the binary is the one of the tests, and a missing witness of a successful whole run turns it into a failure that names the rule.
+// @evidence contracts/testing.md#independent-expectations The witnesses that must exist follow from the registered public rules, not from the ones the run recorded.
+// @evidence contracts/testing.md#distinguishing-cases A failed or filtered run asks for no witness, because it cannot have recorded all of them. TestContributorBootstrapIsSingleOwnerForReusableMain holds the cases of the bootstrap itself.
+// @evidence contracts/testing.md#execution-ownership Go calls this function once before the first test of the binary. It starts no program, and the two environment variables belong to this process.
 func TestMain(m *testing.M) {
   registerContributorsOnce()
   // No test inherits a launcher's channels, so only one that sets them runs
