@@ -21,7 +21,8 @@ export namespace ResidentCheckProcessProtocol {
    * The first command names the host to start, so an owner can be opened before
    * its host is known. An owner retired without one ends without a receipt,
    * since it owned no child. Request lines were serialized by the caller before
-   * admission.
+   * admission. `project` keys the file list the client keeps of the reply, and
+   * `release` tells that this reply ends the list.
    *
    * @evidence contracts/common.md#principled-implementation A discriminant separates the host's start, serialized request admission and terminal retirement; numeric identifiers correlate independent callers.
    * @evidence contracts/common.md#clear-and-simple-design Three command variants express the only supported parent operations without duplicating native shutdown state.
@@ -34,7 +35,13 @@ export namespace ResidentCheckProcessProtocol {
    */
   export type Command =
     | { kind: "start"; options: ResidentCheckProcessOptions }
-    | { kind: "request"; id: number; line: string }
+    | {
+        kind: "request";
+        id: number;
+        line: string;
+        project: string;
+        release: boolean;
+      }
     | { kind: "retire" };
 
   /**

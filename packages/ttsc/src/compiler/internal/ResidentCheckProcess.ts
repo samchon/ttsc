@@ -32,9 +32,11 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  *
  * The client keeps the last file list the host sent for each project and tells
  * the host so. A host whose Program still has those files then answers with one
- * field, and the caller gets the kept array itself (samchon/ttsc#2771). Replies
- * arrive in request order, so the kept list is always the one the host means. A
- * released project and a retired host leave no list.
+ * field, and the caller gets the kept array itself (samchon/ttsc#2771). The
+ * owner answers so for a host that names every file each time
+ * (samchon/ttsc#2903). Replies arrive in request order, so the kept list is
+ * always the one the host or the owner means. A released project and a retired
+ * host leave no list.
  *
  * @evidence contracts/common.md#principled-implementation The independent loop owns every observation needed for retirement, and only its actual child-close receipt permits replacement, keeping parent event-loop blocking outside shutdown timing.
  * @evidence contracts/common.md#clear-and-simple-design The client owns caller serialization and settlement; its worker owns the native transport and shutdown state machine.
@@ -188,7 +190,7 @@ export class ResidentCheckProcess {
       const id = ++this.ordinal;
       const release = payload.release === true;
       this.pending.set(id, { project, release, resolve, reject });
-      this.post({ kind: "request", id, line });
+      this.post({ kind: "request", id, line, project, release });
     });
   }
 

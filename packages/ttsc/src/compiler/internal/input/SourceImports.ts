@@ -19,7 +19,7 @@ import { readJsonFile } from "../project/readJsonFile";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose states what the answers decide and what a false match costs.
  * @evidence contracts/portability.md#os-neutral-implementation Relative specifiers are resolved by the native path functions; another spelling of a member only asks once more.
- * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members, and one lookup per import.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members, and a fixed number of lookups per import.
  * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps an index for as long as its members, and it reads each manifest once.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is kept here.
  */
@@ -34,7 +34,7 @@ export namespace SourceImports {
    * @evidence contracts/portability.md#os-neutral-implementation Native path functions resolve a relative specifier from the source's directory.
    * @evidence contracts/performance.md#efficient-algorithms One reading and one pass per pattern.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy and refers to no part of it.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy, which refers neither to the text nor to the folders a path was joined of.
    */
   export function read(file: string): Imports {
     let text: string;
@@ -52,9 +52,11 @@ export namespace SourceImports {
     }
     const directory = path.dirname(file);
     const located = (specifier: string): string =>
-      /^\.{1,2}(?:\/|$)/.test(specifier)
-        ? path.resolve(directory, specifier)
-        : detachText(specifier);
+      detachText(
+        /^\.{1,2}(?:\/|$)/.test(specifier)
+          ? path.resolve(directory, specifier)
+          : specifier,
+      );
     const bindings = new Set<string>();
     const effects = new Set<string>();
     for (const [, keyword, call, , specifier] of text.matchAll(IMPORT))
@@ -64,10 +66,10 @@ export namespace SourceImports {
     const references = new Set<string>();
     for (const [, kind, , name] of text.matchAll(REFERENCE))
       references.add(
-        kind === "path" ? path.resolve(directory, name!) : detachText(name!),
+        detachText(kind === "path" ? path.resolve(directory, name!) : name!),
       );
     for (const [, name] of text.matchAll(JSX_SOURCE))
-      references.add(`${detachText(name!)}/jsx-runtime`);
+      references.add(detachText(`${name!}/jsx-runtime`));
     return {
       bindings: [...bindings],
       effects: [...effects],
@@ -85,22 +87,22 @@ export namespace SourceImports {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only members count, never what else lies on disk.
    * @evidence contracts/common.md#meaningful-documentation The summary names the function that takes the index.
    * @evidence contracts/portability.md#os-neutral-implementation The compiler's slashes become native ones before a path is split.
-   * @evidence contracts/performance.md#efficient-algorithms One visit per member.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per member, whose path is divided only below a `node_modules` folder.
    * @evidence contracts/performance.md#reuse-equivalent-work The index holds for as long as the members stay.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the index.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the index, which holds the members' own texts instead of others made of them.
    */
   export function index(files: Iterable<string>): Answers {
     const packages = new Map<string, Set<string>>();
-    const stems = new Set<string>();
+    const members = new Set<string>();
     for (const member of files) {
-      const file = path.normalize(member);
-      const stem = stemOf(file);
-      stems.add(stem);
-      if (path.basename(stem) === "index") stems.add(path.dirname(stem));
+      const normalized = path.normalize(member);
+      const file = normalized === member ? member : normalized;
+      members.add(file);
+      if (!file.includes(`${path.sep}node_modules${path.sep}`)) continue;
       const parts = file.split(path.sep);
       const at = parts.lastIndexOf("node_modules");
       const name = parts[at + 1];
-      if (at === -1 || name === undefined) continue;
+      if (name === undefined) continue;
       const entry = parts[at + 2];
       const scoped = name.startsWith("@");
       if (scoped && entry === undefined) continue;
@@ -115,7 +117,7 @@ export namespace SourceImports {
       if (folders === undefined) packages.set(imported, (folders = new Set()));
       folders.add(parts.slice(0, at + (scoped ? 3 : 2)).join(path.sep));
     }
-    return { entries: new Map(), packages, stems };
+    return { entries: new Map(), members, packages };
   }
 
   /**
@@ -128,13 +130,13 @@ export namespace SourceImports {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What the manifest does not plainly name stays unanswered.
    * @evidence contracts/common.md#meaningful-documentation The parameter states both forms.
    * @evidence contracts/portability.md#os-neutral-implementation Entries are resolved against native folders.
-   * @evidence contracts/performance.md#efficient-algorithms One lookup for a path, and one manifest per folder of a package.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup per ending a member can have, the usual ones first, and one manifest per folder of a package.
    * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per index.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Answers live in the caller's index.
    */
   export function answered(answers: Answers, specifier: string): boolean {
     if (path.isAbsolute(specifier))
-      return answers.stems.has(stemOf(path.normalize(specifier)));
+      return stands(answers, stemOf(path.normalize(specifier)));
     return isBuiltin(specifier) || entryStands(answers, specifier);
   }
 }
@@ -157,10 +159,10 @@ type Imports = {
 type Answers = {
   /** Whether the entry each package import names is a member, once asked. */
   entries: Map<string, boolean>;
+  /** The members' native paths. */
+  members: ReadonlySet<string>;
   /** The folders of each package with a member, by the name it is imported by. */
   packages: ReadonlyMap<string, ReadonlySet<string>>;
-  /** The members' paths without extension, and the directories of an index. */
-  stems: ReadonlySet<string>;
 };
 
 // A comment ends at its first `*/` and white space is read by one quantifier at
@@ -184,9 +186,7 @@ function entryStands(answers: Answers, specifier: string): boolean {
     answer = [...(answers.packages.get(name!) ?? [])].some((folder) =>
       entriesOf(folder, `.${subpath ?? ""}`).some((entry) => {
         const location = path.resolve(folder, entry);
-        return (
-          answers.stems.has(location) || answers.stems.has(stemOf(location))
-        );
+        return stands(answers, location) || stands(answers, stemOf(location));
       }),
     );
     answers.entries.set(specifier, answer);
@@ -226,6 +226,31 @@ function stringsIn(value: unknown): string[] {
     ? Object.values(value).flatMap(stringsIn)
     : [];
 }
+
+/** Whether a member has this path without its ending, or is this folder's index. */
+function stands(answers: Answers, stem: string): boolean {
+  const index = `${stem}${stem.endsWith(path.sep) ? "" : path.sep}index`;
+  return ENDINGS.some(
+    (ending) =>
+      answers.members.has(stem + ending) || answers.members.has(index + ending),
+  );
+}
+
+/** What `stemOf` takes from a member's path, the usual endings first. */
+const ENDINGS = [
+  ".ts",
+  ".d.ts",
+  ".tsx",
+  ".d.mts",
+  ".d.cts",
+  ".mts",
+  ".cts",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".json",
+];
 
 function stemOf(location: string): string {
   return location.replace(/(?:\.d)?\.(?:[cm]?[jt]sx?|json)$/i, "");

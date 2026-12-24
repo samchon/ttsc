@@ -18,9 +18,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Write one large text for each form of name that is kept.
  * 2. Read all of them, keep the names and collect garbage: the heap grew by less
  *    than half of one text.
+ * 3. Read a source with many relative imports: each located name takes less than
+ *    twice its characters, since a path the runtime joined refers to every
+ *    folder it was joined of (samchon/ttsc#2903).
  *
  * @evidence contracts/testing.md#behavioral-verification The production readers take real files, and the heap of the engine is measured while their answers are held.
- * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and the limit follows from the size of one text.
+ * @evidence contracts/testing.md#independent-expectations The names are written out by hand, and the limits follow from the size of one text and from the length of one path.
  * @evidence contracts/testing.md#distinguishing-cases A binding, an import for effects, a relative one, both references, a JSX runtime and installed names of three lengths each have a text of their own, so any one that stays exceeds the limit.
  * @evidence contracts/testing.md#execution-ownership In-process over one test-owned folder; nothing else runs between the two measurements, and nothing is started.
  */
@@ -92,6 +95,25 @@ export function test_names_read_from_a_text_do_not_keep_the_text(): void {
     ],
   );
   assert.deepEqual(ask(), INSTALLED);
+
+  // 3.
+  const folder = path.join(root, "a-folder-of-its-own/".repeat(5));
+  const located = Array.from({ length: COUNT }, (_, index) => `at-${index}`);
+  fs.mkdirSync(folder, { recursive: true });
+  const importer = path.join(folder, "importer.ts");
+  fs.writeFileSync(
+    importer,
+    located.map((name) => `import "./${name}";\n`).join(""),
+  );
+  const length = path.join(folder, `at-${COUNT}`).length;
+  const start = used();
+  const { effects } = SourceImports.read(importer);
+  const each = (used() - start) / COUNT;
+  assert.ok(each < length * 2, `${each} bytes for ${length} characters`);
+  assert.deepEqual(
+    effects,
+    located.map((name) => path.join(folder, name)),
+  );
 }
 
 /** What installed declarations import: a short, a middle and a long name. */
@@ -103,3 +125,6 @@ const INSTALLED = [
 
 /** Length of one text. */
 const SIZE = 1 << 20;
+
+/** Relative imports of one source, enough to outweigh what else the heap holds. */
+const COUNT = 5_000;

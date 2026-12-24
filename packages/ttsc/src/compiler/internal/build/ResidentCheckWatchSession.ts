@@ -34,7 +34,6 @@ import { WatchInputPublication } from "./WatchInputPublication";
 import { WorkspaceCheckReports } from "./WorkspaceCheckReports";
 import { appendBuildOutput } from "./appendBuildOutput";
 import { bufferResidentCheckEntryRequests } from "./bufferResidentCheckEntryRequests";
-import { joinWorkspaceInput } from "./joinWorkspaceInput";
 import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { planResidentCheckEntries } from "./planResidentCheckEntries";
 import { publishConsultedWorkspaceInputs } from "./publishConsultedWorkspaceInputs";
@@ -269,7 +268,7 @@ export class ResidentCheckWatchSession {
   ): Promise<TtscBuildResult> {
     // The checks and the emit's transform plan each publish what they
     // consulted; the cycle watches all of it.
-    let consulted: Record<string, string> | undefined;
+    const consulted: Readonly<Record<string, string>>[] = [];
     const reported = options.onWorkspaceInputs;
     const publish = options.onWatchInputs;
     options = {
@@ -323,9 +322,7 @@ export class ResidentCheckWatchSession {
             },
           }),
       onWorkspaceInputs: (inputs) => {
-        consulted ??= {};
-        for (const [file, observed] of Object.entries(inputs))
-          joinWorkspaceInput(consulted, file, observed);
+        consulted.push(inputs);
         reported?.(inputs);
       },
     };
@@ -1062,7 +1059,7 @@ export class ResidentCheckWatchSession {
   /** Watch what workspace ownership consulted this cycle beside the rules'. */
   private async publishWorkspaceInputs(
     options: RunBuildOptions,
-    consulted: Readonly<Record<string, string>> | undefined,
+    consulted: readonly Readonly<Record<string, string>>[],
   ): Promise<void> {
     const publishProjectInputs = options.onProjectInputs;
     const projectInputs = this.projectInputs;
