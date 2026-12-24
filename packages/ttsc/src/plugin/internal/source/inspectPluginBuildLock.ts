@@ -25,6 +25,10 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * that its holder ended (`LockRecord.lost`). A legacy holder shows no signs and
  * is abandoned only once its process is proven gone here.
  *
+ * A holder that releases normally closes its file, and may end, once its
+ * generation has moved. The end of a holder therefore counts only while its
+ * generation still stands after that end was seen.
+ *
  * An owner record whose generation is missing or mismatched remains active and
  * inconclusive: another generation's absent PID cannot authorize this one.
  * Unusable owner metadata also remains inconclusive regardless of age. Ordinary
@@ -41,7 +45,7 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * @param look Reads the generation id of a directory.
  * @param identify Reads this process's identity for its observer record, once
  *   the record's directory stands and before the record is written.
- * @evidence contracts/common.md#principled-implementation An observer is registered under a captured generation before owner classification; generation rechecks prevent a replacement from inheriting the captured fence, whose reserved retirement destination survives the builder's death.
+ * @evidence contracts/common.md#principled-implementation An observer is registered under a captured generation before owner classification; generation rechecks prevent a replacement from inheriting the captured fence and a normal release from passing for an ended holder, and the fence's reserved retirement destination survives the builder's death.
  * @evidence contracts/common.md#clear-and-simple-design Protocol selection, generation observation and legacy fence capture have separate helpers; the public result distinguishes absence from active and abandoned ownership.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A replaced generation causes re-observation or a released handoff; ambiguous process errors are not interpreted as death, and no record's age ends a holder that can be probed.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe observer registration, token retention, both abandonment proofs and inconclusive owner metadata before the tags; private comments explain generation races and legacy record compatibility.
@@ -137,7 +141,7 @@ function inspectV3PluginBuildLock(
   // Registration, owner and output went through a mutable current pathname. A
   // replacement must not inherit an earlier generation's liveness decision, and
   // a claim that landed in it is collected when this process exits.
-  if (LockRecord.generation(generationDir) !== generation) {
+  if (look(generationDir) !== generation) {
     return { state: "released" };
   }
   /** Hand out the fence unless a native guard still protects the key. */
@@ -179,7 +183,12 @@ function inspectV3PluginBuildLock(
       ],
       now,
     });
-    if (ended !== undefined) return abandon(label, `${label} ${ended}`);
+    if (ended !== undefined) {
+      // The holder may have released since the look above. Its generation leaves
+      // before its file is closed (`LockHolder.drop`), so this look decides.
+      if (look(generationDir) !== generation) return { state: "released" };
+      return abandon(label, `${label} ${ended}`);
+    }
     return {
       state: "active",
       owner: label,

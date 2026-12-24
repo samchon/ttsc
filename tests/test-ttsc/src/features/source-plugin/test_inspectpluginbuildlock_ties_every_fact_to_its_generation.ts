@@ -23,26 +23,35 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Release the lock during a look, once with a successor: the look reports it
  *    released. An id that is unreadable for a moment is read again, and a place
  *    that cannot be asked is not free.
- * 4. Look at a holder of another process table without signs of life: a fresh
+ * 4. Right after the generation was confirmed, let the holder release the lock and
+ *    end, or close its file and not remove it yet: the lock is released. The
+ *    same end without a release leaves it abandoned.
+ * 5. Look at a holder of another process table without signs of life: a fresh
  *    build output keeps it, an old one does not. Look twice at a lock of the
  *    oldest protocol: both looks return one fence. A malformed fence refuses,
  *    and no candidate is left.
  *
  * @evidence contracts/testing.md#behavioral-verification The shipped inspector runs over real leases and lock directories; its answers and the directories it leaves are compared.
  * @evidence contracts/testing.md#independent-expectations The records, the five written bytes and the malformed fence are authored; a directory's own modification time tells whether an entry was made in it.
- * @evidence contracts/testing.md#distinguishing-cases The record of another generation names a process that ended, which would free the lock if it were believed. Every refused output has the accepted one as its twin.
+ * @evidence contracts/testing.md#distinguishing-cases The record of another generation names a process that ended, which would free the lock if it were believed. Every refused output has the accepted one as its twin, and every release before the verdict has the same end without one.
  * @evidence contracts/testing.md#execution-ownership The case owns its directory, releases its leases and starts nothing.
  */
 export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation(): void {
   const root = TestProject.physicalPath(
     TestProject.tmpdir("ttsc-lock-generation-"),
   );
-  const held = (name: string, body: (lock: string) => void): void => {
+  const held = (
+    name: string,
+    body: (
+      lock: string,
+      lease: NonNullable<ReturnType<typeof acquirePluginBuildLock>>,
+    ) => void,
+  ): void => {
     const lock = path.join(root, `${name}.lock`);
     const lease = acquirePluginBuildLock(lock);
     assert.ok(lease);
     try {
-      body(lock);
+      body(lock, lease);
     } finally {
       releasePluginBuildLock(lock, lease);
     }
@@ -179,7 +188,33 @@ export function test_inspectpluginbuildlock_ties_every_fact_to_its_generation():
     );
   }
 
-  // 4. A holder of another process table that shows no signs of life. The
+  // 4. The second look confirms the generation, and the holder is judged after
+  // it. Where the system frees a holder's file with its process, a free file
+  // tells of an end as an absent process does.
+  for (const [end, change] of [
+    ["ended", { pid: ABSENT_PID }],
+    ...(LockHolder.RECORD.held === true ? [["closed", {}] as const] : []),
+  ] as const)
+    for (const releases of [true, false])
+      held(`${end}-${releases}`, (lock, lease) => {
+        rewrite(lock, change);
+        let looks = 0;
+        const state = looking(lock, (directory) => {
+          const generation = LockRecord.generation(directory);
+          if (++looks !== 2) return generation;
+          if (releases) assert.equal(releasePluginBuildLock(lock, lease), true);
+          else LockHolder.drop(`${lock}.v3`, lease.generation);
+          if (end === "closed")
+            fs.writeFileSync(
+              path.join(`${lock}.v3`, `holder-${lease.generation}`),
+              "signs\n",
+            );
+          return generation;
+        });
+        assert.equal(state, releases ? "released" : "abandoned", end);
+      });
+
+  // 5. A holder of another process table that shows no signs of life. The
   // output of its build is a trace of it.
   const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
   for (const fresh of [true, false])

@@ -383,10 +383,15 @@ jobs:
           }
           watch=packages/ttsc/src/launcher/internal/watch
           echo "=== REPAIRED"
-          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology,missing_package_arrives || failed=1
+          pnpm run test:units --include=unresolved,an_import_ended_at,waits_at_the_same,the_same_places,imports_lost,watch_topology,missing_package_arrives,inspectpluginbuildlock,build_locks_deny,waitforpluginbinary,a_waiting_build,sourcenativeretirement || failed=1
 
           git checkout 4957ffb8a -- $watch/UnresolvedImportWatch.ts $watch/WatchTopology.ts
           expect_failure watch_topology_builds_once_when_a_missing_package_arrives
+
+          # Only the look after the verdict goes. The case acts in the look before
+          # it, which the former file did not let a test see.
+          node -e 'const fs = require("node:fs"); const file = "packages/ttsc/src/plugin/internal/source/inspectPluginBuildLock.ts"; const text = fs.readFileSync(file, "utf8"); const parts = text.split(/if \(look\(generationDir\) !== generation\) return [^;]*;/); if (parts.length !== 2) throw new Error("not found once"); fs.writeFileSync(file, parts.join(""));'
+          expect_failure inspectpluginbuildlock_ties_every_fact_to_its_generation
           exit $failed
       - name: The formatter's patch
         if: ${{ !cancelled() && runner.os == 'Linux' && steps.install.outcome == 'success' }}
