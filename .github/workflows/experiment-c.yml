@@ -729,8 +729,11 @@ jobs:
           Test-One REPAIRED TestServeRestsTheIdleCompilation $serve
           git checkout b9a7d608a^ -- "$lsp/lsp_document_lines.go" "$lsp/lsp_edit_builds_only_its_lines_test.go" "$lsp/lsp_proxy.go" "$lsp/lsp_saved_document.go"
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          git checkout d4c3ddaff^ -- "$serve/run.go"
-          if ($LASTEXITCODE -ne 0) { exit 1 }
+          # Later commits changed the rest of this file, so only the repair goes.
+          $repaired = Get-Content -Raw "$serve/run.go"
+          $unrepaired = $repaired.Replace("  defer memory.BeforeRequest()`n", '')
+          if ($unrepaired -eq $repaired) { 'The repair of d4c3ddaff is not there'; exit 1 }
+          $unrepaired | Set-Content -NoNewline "$serve/run.go"
           git status --short
           Test-One UNREPAIRED TestLSPEditToTheTextOfTheFileIsAnswered $lsp
           Test-One UNREPAIRED TestServeRestsTheIdleCompilation $serve
