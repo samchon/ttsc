@@ -100,12 +100,19 @@ export class FseventsStreams {
   /**
    * Open one directory watch, joining an ancestor stream where one exists.
    *
+   * A watch of the disk's root for its own entries opens none and stays silent.
+   * Its stream would carry every change on the disk and take over all others: a
+   * plugin named through a link such as `/var` moved its whole project onto one,
+   * where `fs.watch` tells nobody what a flood of events drops
+   * (samchon/ttsc#2962). macOS seals the volume those entries stand on, so none
+   * of them moves while a watch runs.
+   *
    * @param location The physical directory to watch.
    * @param recursive Whether to receive events below immediate children.
    * @param listener Receives the event and its relative name, or `null` with a
    *   gap flag when every affected input needs a content recheck.
    * @returns A watcher whose close is idempotent.
-   * @evidence contracts/common.md#principled-implementation A watch joins a covering ancestor stream; promotion transfers existing subscriptions before retiring displaced streams and schedules one gap recheck.
+   * @evidence contracts/common.md#principled-implementation A watch joins a covering ancestor stream; promotion transfers existing subscriptions before retiring displaced streams and schedules one gap recheck. The disk's root holds entries that cannot move, so a watch of them alone displaces nothing.
    * @evidence contracts/common.md#clear-and-simple-design Stream selection is separate from subscription state; returned close/on callbacks operate on one captured watch.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Transfer gaps are reported explicitly rather than hidden by repeated registration or assumptions about stopped native callbacks.
    * @evidence contracts/common.md#meaningful-documentation Native parameters explain physical roots, recursion, absent names and idempotent returned ownership following the documentation skill.
@@ -120,7 +127,10 @@ export class FseventsStreams {
     listener: Watch["listener"],
   ): DirectoryWatcher {
     const directory = path.resolve(location);
-    const stream = this.streamFor(directory);
+    const stream =
+      !recursive && path.dirname(directory) === directory
+        ? silentStream(directory)
+        : this.streamFor(directory);
     const watch: Watch = {
       active: true,
       directory,
@@ -291,6 +301,17 @@ const RENAMED = 0x100 | 0x200 | 0x800;
 const CREATED = 0x100;
 const MOVED = 0x200 | 0x800;
 const DIRECTORY = 0x20000;
+
+/** What serves a watch that has nothing to hear: no native stream behind it. */
+function silentStream(root: string): Stream {
+  return {
+    active: false,
+    openedAt: 0,
+    root,
+    stop: () => undefined,
+    watches: new Map(),
+  };
+}
 
 function addWatch(stream: Stream, watch: Watch): void {
   let watches = stream.watches.get(watch.directory);
