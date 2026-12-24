@@ -513,7 +513,8 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
     }
     if relChoice := reactJSXAttrChoice(rel); relChoice != nil {
       whenTrue, whenFalse := protects(stringLiteralText(relChoice.whenTrue)), protects(stringLiteralText(relChoice.whenFalse))
-      if choice != nil && nodeText(ctx.File, choice.condition) == nodeText(ctx.File, relChoice.condition) {
+      if choice != nil && (sameReferenceExpression(choice.condition, relChoice.condition) ||
+        nodeText(ctx.File, choice.condition) == nodeText(ctx.File, relChoice.condition)) {
         // Both attributes take the same arm, so the one without a new page needs
         // no protection. One render gives equal conditions one answer, calls too.
         whenTrue = whenTrue || !isBlank(stringLiteralText(choice.whenTrue))
