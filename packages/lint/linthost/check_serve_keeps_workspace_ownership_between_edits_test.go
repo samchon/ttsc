@@ -26,10 +26,12 @@ import (
 //  3. Create and delete each kind of manifest, move a package link, and send a
 //     request that does not name every change.
 //  4. Repeat the body edit and one ownership change through the linked route.
+//  5. Report an ownership change to a linked check whose rules do not load, and
+//     require it in the next one.
 //
 // @evidence contracts/testing.md#behavioral-verification Real check cycles of both routes lint a package's source under its own configuration or the consumer's, depending on the files on disk.
 // @evidence contracts/testing.md#independent-expectations pnpm's package rules and the fixture decide the owner of the imported source; probe counts follow from the directories a request adds.
-// @evidence contracts/testing.md#distinguishing-cases Body edits, known and new directories, every manifest name, a nested workspace, a config, workspace patterns, a package link and an uncertified request separate reuse from each invalidation.
+// @evidence contracts/testing.md#distinguishing-cases Body edits, known and new directories, every manifest name, a nested workspace, a config, workspace patterns, a package link, an uncertified request and a report to a check that fails separate reuse from each invalidation.
 // @evidence contracts/testing.md#execution-ownership In-process requests over a temporary workspace with a supplied package list.
 func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
   runBesideOthers(t)
@@ -195,4 +197,22 @@ func TestCheckServeKeepsWorkspaceOwnershipBetweenEdits(t *testing.T) {
   writeFile(t, manifest, "packages: [app, 'packages/*']\n")
   changed, complete = nil, false
   borrowed("a linked check after lost events", 0)
+
+  // A second config beside the first fails the rules, and the report that also
+  // named the package's config does not come again.
+  second, packageConfig := filepath.Join(app, "lint.config.js"), filepath.Join(web, "tsconfig.json")
+  writeFile(t, second, "module.exports = {};\n")
+  if err := os.Remove(packageConfig); err != nil {
+    t.Fatal(err)
+  }
+  if _, err := linked.CheckLoadedProgram(state.program.tsProgram, state.program.parsed, nil, osvfs.FS(), args, LoadedProgramHistory{
+    Changes: func() ([]string, bool) { return []string{second, packageConfig}, true },
+  }); err == nil {
+    t.Fatal("two lint configs in one directory loaded")
+  }
+  if err := os.Remove(second); err != nil {
+    t.Fatal(err)
+  }
+  changed, complete = []string{second}, true
+  borrowed("a linked check after the rules load again", 3)
 }

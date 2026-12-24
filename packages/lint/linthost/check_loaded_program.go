@@ -292,6 +292,15 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
   if err != nil {
     return LoadedProgramCheck{}, err
   }
+  // The owner reports each change once, so the state follows it before anything
+  // below can fail.
+  var changed []string
+  complete := false
+  if history.Changes != nil {
+    changed, complete = history.Changes()
+  }
+  s.followChanges(complete, changed)
+  physicalPaths := s.followPhysicalPaths(complete, changed)
   registerContributorsOnce()
   engine, err := s.acquireEngine(opts)
   if err != nil {
@@ -308,15 +317,9 @@ func (s *LoadedProgramCheckState) CheckLoadedProgram(native *shimcompiler.Progra
     borrowedChecker: true,
     identity:        normalizeProjectIdentity(opts.projectIdentity, opts.cwd, opts.tsconfig),
     inputReader:     newProjectInputReader(newInputObservationFS(fs)),
+    physicalPaths:   physicalPaths,
   }
   prog.recordRuleConfigInputs(engine.config)
-  var changed []string
-  complete := false
-  if history.Changes != nil {
-    changed, complete = history.Changes()
-  }
-  s.followChanges(complete, changed)
-  prog.physicalPaths = s.followPhysicalPaths(complete, changed)
   s.prepareLintCycle(prog, engine, history.Declarations)
   defer s.finishLintCycle(prog)
   findings, err := collectScopedLint(prog, engine, opts.workspaceProjects, prog.inputReader)
