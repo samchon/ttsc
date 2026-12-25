@@ -67,7 +67,10 @@ export namespace PluginBuildEnvironmentReadings {
   export type Scope = Pick<NodeJS.Process, "cwd" | "env">;
 
   const readings = new Map<string, Reading>();
-  const pending = new Map<string, Promise<string>>();
+  const pending = new Map<
+    string,
+    { reading: Promise<Reading>; results: Map<Scope, Promise<string>> }
+  >();
   let worker: Worker | undefined;
   let queue: Promise<void> = Promise.resolve();
 
@@ -211,8 +214,8 @@ export namespace PluginBuildEnvironmentReadings {
 
   /**
    * Prepare native authority off the host thread, sharing equivalent concurrent
-   * requests. A changed environment or witness during transfer refuses the
-   * reading; the caller's admission/recovery policy owns a fresh attempt.
+   * requests. A changed environment refuses that caller's result. A moved
+   * witness invalidates the shared reading. The caller owns a fresh attempt.
    * Worker errors/exits retire and reject; a native-reader error returned in a
    * normal message rejects the request while retaining that live worker. Later
    * requests can create a worker after retirement. Refresh bypasses a cached
@@ -231,7 +234,7 @@ export namespace PluginBuildEnvironmentReadings {
    * @param clock Mints the clock references of a reading that names no project,
    *   for the directory it is given.
    * @evidence contracts/common.md#principled-implementation Worker results publish only under their exact current variable identity and still-current native pre-read witness; changed or unwitnessable transfer windows reject instead of publishing authority or retrying indefinitely.
-   * @evidence contracts/common.md#clear-and-simple-design Qualified hits return immediately; equivalent misses share one pending promise and exclusive queued worker request.
+   * @evidence contracts/common.md#clear-and-simple-design Equivalent misses share one worker reading. Each mutable scope owns one qualification of that reading.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Go/environment/SDK preparation occurs in the worker rather than blocking the async host or fabricating a digest from compiler output.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains equivalent sharing, freshness refusal and failed-worker recovery.
    * @evidence contracts/portability.md#os-neutral-implementation Explicit complete environment snapshots and native worker paths preserve host identity and avoid shell commands.
@@ -252,13 +255,23 @@ export namespace PluginBuildEnvironmentReadings {
     if (known !== undefined) return known;
     const env = SidecarEnvironment.merge(scope.env);
     const identity = key(directory, env);
-    const existing = pending.get(identity);
+    let work = pending.get(identity);
+    if (work === undefined) {
+      if (projectRoot !== undefined)
+        projectRoot = anchorDirectory(projectRoot, scope);
+      const request = observe(directory, env, projectRoot, start);
+      const reading = request.then((value) => {
+        promote(value.witness, directory, projectRoot, env, scope, clock);
+        return value;
+      });
+      work = { reading, results: new Map() };
+      pending.set(identity, work);
+    }
+    // Equal initial variables do not imply that two callers still have
+    // equal variables when the worker answers (#3095).
+    const existing = work.results.get(scope);
     if (existing !== undefined) return existing;
-    if (projectRoot !== undefined)
-      projectRoot = anchorDirectory(projectRoot, scope);
-    const request = (async () => {
-      const reading = await observe(directory, env, projectRoot, start);
-      promote(reading.witness, directory, projectRoot, env, scope, clock);
+    const result = work.reading.then((reading) => {
       if (
         identity !== key(directory, scope.env) ||
         !PluginBuildEnvironmentWitness.holds(reading.witness)
@@ -268,12 +281,12 @@ export namespace PluginBuildEnvironmentReadings {
         );
       readings.set(identity, reading);
       return reading.environment;
-    })();
-    pending.set(identity, request);
+    });
+    work.results.set(scope, result);
     try {
-      return await request;
+      return await result;
     } finally {
-      if (pending.get(identity) === request) pending.delete(identity);
+      if (pending.get(identity) === work) pending.delete(identity);
     }
   }
 
