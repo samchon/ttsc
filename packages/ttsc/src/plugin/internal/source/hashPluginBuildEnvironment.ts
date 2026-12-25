@@ -11,6 +11,7 @@ import { GoToolResolution } from "./GoToolResolution";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOperations";
+import { createGoToolMemo } from "./createGoToolMemo";
 import { packagedGoRootIdentity } from "./packagedGoRootIdentity";
 import { readPosixDirectoryEntries } from "./readPosixDirectoryEntries";
 import { resolveGoCompiler } from "./resolveGoCompiler";
@@ -61,7 +62,7 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * @evidence contracts/portability.md#os-neutral-implementation Node path/stat/process APIs resolve native tool identities; platform-specific executable suffixes and environment lookup are isolated in GoToolResolution, and Go supplies its own effective build settings.
  * @evidence contracts/performance.md#efficient-algorithms A packaged SDK uses two small files and a fixed set of path observations. A mutable SDK walk resolves the root and link targets, inherits physical paths for ordinary descendants, sorts and observes its topology, and reads selected bytes when the aggregate misses. Compiler byte observations retry movement up to three times. Go environment queries and external command resolution add process, path and byte costs.
  * @evidence contracts/performance.md#reuse-equivalent-work Both the launcher memo and executable records require modification and change stamps older than a same-device reference. Mutable SDK aggregates use their complete topology and content witness and reuse physical paths within each walk. Cross-process reuse requires matching separable signatures. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Compiler, Go-environment-path and SDK maps retain historical distinct tool/context/root keys without eviction; persisted records belong to the single-file collector. SDK population/topology and full individual file reads contribute transient bytes; synchronous probes delegate process/capture lifetime to their owner and do not certify arbitrary descendants are gone. No independent entry/record/file/output byte ceiling is imposed here.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains the latest compiler and SDK observations for up to 64 paths each. The single-file collector owns persisted records. SDK topology and individual file reads contribute transient bytes. The process owner manages command capture. The entry limit does not bound individual file or output sizes.
  */
 export function hashPluginBuildEnvironment(
   hash: { update(data: string): unknown },
@@ -187,7 +188,7 @@ const EXTERNAL_GO_BUILD_ENV_KEYS: readonly string[] = [
 // This memo shares only the launcher's bytes across environments and working
 // directories. Go reports the selected toolchain's GOVERSION with GOROOT in
 // the same probe so a module edit cannot inherit the previous version.
-const goCompilerIdentityCache = new Map<string, string>();
+const goCompilerIdentityCache = createGoToolMemo<GoIdentity>();
 
 function resolveGoCompilerIdentity(
   goBinary: string,
@@ -213,22 +214,23 @@ function resolveGoCompilerIdentity(
     const observed: PluginBuildEnvironmentWitness.Record = new Map();
     PluginBuildEnvironmentWitness.add(observed, resolved);
     const before = executableObservation(resolved, identities);
-    const memoKey = before?.separable
-      ? resolved + "\0" + before.signature
-      : null;
-    const cached =
-      memoKey === null ? undefined : goCompilerIdentityCache.get(memoKey);
-    if (cached !== undefined) {
+    const cached = before?.separable
+      ? goCompilerIdentityCache.get(resolved)
+      : undefined;
+    if (cached !== undefined && cached.signature === before?.signature) {
       PluginBuildEnvironmentWitness.join(witness, observed);
-      return cached;
+      return cached.identity;
     }
     identity = fs.existsSync(resolved)
       ? `sha256:${hashExecutable(resolved, identities, observed, before)}`
       : "missing";
     if (PluginBuildEnvironmentWitness.hasChanged(observed)) continue;
     PluginBuildEnvironmentWitness.join(witness, observed);
-    if (memoKey !== null && PluginBuildEnvironmentWitness.holds(observed))
-      goCompilerIdentityCache.set(memoKey, identity);
+    if (before?.separable && PluginBuildEnvironmentWitness.holds(observed))
+      goCompilerIdentityCache.set(resolved, {
+        signature: before.signature,
+        identity,
+      });
     return identity;
   }
   PluginBuildEnvironmentWitness.refuse(witness, resolved);
@@ -578,7 +580,7 @@ interface GoRootIdentitySnapshot {
   separable: boolean;
 }
 
-interface GoRootIdentityCacheEntry {
+interface GoIdentity {
   identity: string;
   signature: string;
 }
@@ -594,7 +596,7 @@ interface GoRootIdentityCacheEntry {
 // whole SDK (3,723 files, 135 MB for the bundled toolchain). The record store
 // below is what carries the identity across processes; never drop it in favor
 // of this memo alone.
-const goRootIdentityCache = new Map<string, GoRootIdentityCacheEntry>();
+const goRootIdentityCache = createGoToolMemo<GoIdentity>();
 
 function resolveGoRootCacheIdentity(
   goRoot: string,

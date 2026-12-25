@@ -9,6 +9,7 @@ import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import type { PluginContentIdentities } from "./PluginContentIdentities";
 import { PluginLoadAnswers } from "./PluginLoadAnswers";
 import { WitnessedLoadAnswers } from "./WitnessedLoadAnswers";
+import { createGoToolMemo } from "./createGoToolMemo";
 import { goToolVariables } from "./goToolVariables";
 import { goToolchainCandidates } from "./goToolchainCandidates";
 import { spawnGoTool } from "./spawnGoTool";
@@ -32,7 +33,7 @@ export namespace GoEnvironmentReading {
    * The file each tool last named for these user configuration directories,
    * which lets a reading witness that file before `go env` reads it.
    */
-  const goEnvironmentFiles = new Map<string, string | null>();
+  const goEnvironmentFiles = createGoToolMemo<string | null>();
 
   let recoveryObserver:
     | ((witness: PluginBuildEnvironmentWitness.Record) => void)
@@ -121,14 +122,11 @@ export namespace GoEnvironmentReading {
     if (external.size !== 0) recoveryObserver(external);
   }
 
-  const localVersions = new Map<
-    string,
-    {
-      identity: string;
-      value: string;
-      witness: PluginBuildEnvironmentWitness.Record;
-    }
-  >();
+  const localVersions = createGoToolMemo<{
+    identity: string;
+    value: string;
+    witness: PluginBuildEnvironmentWitness.Record;
+  }>();
 
   /**
    * Answer family that carries the same location hint across processes, so a
@@ -258,7 +256,7 @@ export namespace GoEnvironmentReading {
    * @evidence contracts/portability.md#os-neutral-implementation Go reports its actual environment-file location; native path metadata and the existing Go process owner supply observation and execution semantics.
    * @evidence contracts/performance.md#efficient-algorithms File hints use the location variables. Only a local version check hashes the effective environment. At most three settings queries process their full output. A POSIX root containing the replacement character can add one plain byte confirmation to each settings query. A cold same-root answer can also query the launcher's local version once. File discovery uses metadata without an SDK walk.
    * @evidence contracts/performance.md#reuse-equivalent-work Each call queries current Go settings. File-location hints are shared in process and through the record store. A same-root launcher version is reused in process only for the same executable, environment and working directory while their metadata evidence holds.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The module retains one file-location hint per tool and distinct set of default location inputs and one current version proof per launcher path without eviction. The answer store collects persisted hints. Command capture belongs to spawnGoTool and the caller owns the settings witness.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The module retains up to 64 recent file-location hints and 64 version proofs, one proof per launcher path. The answer store collects persisted hints. Command capture belongs to spawnGoTool and the caller owns the settings witness.
    */
   export function read(
     goBinary: string,
