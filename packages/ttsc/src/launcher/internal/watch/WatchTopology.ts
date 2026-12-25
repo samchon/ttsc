@@ -86,6 +86,7 @@ import { unresolvedImportPlaces } from "./unresolvedImportPlaces";
 import { watchDirectory } from "./watchDirectory";
 import { watchFilesystem } from "./watchFilesystem";
 import { watchMembershipReadCovers } from "./watchMembershipReadCovers";
+import { watchMembershipReadStart } from "./watchMembershipReadStart";
 
 /**
  * Keeps the launcher watch set aligned with the compiler's current program.
@@ -242,6 +243,9 @@ export class WatchTopology {
    * change of plugin inputs reuses it (samchon/ttsc#1741).
    */
   private compilerListings = new Map<string, CompilerListing>();
+  private compilerMembershipReadSince = watchMembershipReadStart(
+    this.compilerListings,
+  );
   /** The last resolved topology, with the selection and membership behind it. */
   private resolved: ResolvedWatchTopology | undefined;
 
@@ -1512,6 +1516,7 @@ export class WatchTopology {
     this.resolved = next;
     this.rekeyTopology = false;
     this.compilerListings = listings;
+    this.compilerMembershipReadSince = watchMembershipReadStart(listings);
     // Every project was just listed or answered by a report read after the
     // registration, so no re-resolution waits any longer, unless the root
     // project still waits for its first report.
@@ -3455,27 +3460,6 @@ export class WatchTopology {
   }
 
   /**
-   * When the earliest compiler read behind the current membership started, or
-   * undefined when some project's membership has no read of a known start
-   * behind it (#2018).
-   *
-   * @param skipPending Leave out a root project whose first membership waits
-   *   for a report, which answers it anyway.
-   */
-  private compilerMembershipReadSince(
-    skipPending: boolean = false,
-  ): number | undefined {
-    let since: number | undefined;
-    for (const listing of this.compilerListings.values()) {
-      if (skipPending && listing.pending === true) continue;
-      if (listing.since === undefined) return undefined;
-      since =
-        since === undefined ? listing.since : Math.min(since, listing.since);
-    }
-    return since;
-  }
-
-  /**
    * Decide one merged directory notification of the compiler lane. One that
    * renews no watcher and reports nothing leaves the batch's observations
    * standing for the next, as a rejected project input does (#2308).
@@ -3553,7 +3537,7 @@ export class WatchTopology {
       outputFiles: this.outputFiles,
       outputs: this.outputs.values(),
       platform: this.backend.platform,
-      readSince: this.compilerMembershipReadSince(),
+      readSince: this.compilerMembershipReadSince,
       trackedFiles: this.files,
       trackedIndex: this.trackedFilesIndex(),
     });

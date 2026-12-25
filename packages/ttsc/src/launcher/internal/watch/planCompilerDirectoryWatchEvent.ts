@@ -101,9 +101,10 @@ export function planCompilerDirectoryWatchEvent(input: {
   platform: NodeJS.Platform;
   /**
    * When the earliest compiler listing behind the current membership started,
-   * in epoch milliseconds; absent, content events fall to the name rules.
+   * in epoch milliseconds. A query defers this work until an untracked
+   * content event needs the bound. Without it the name rules apply.
    */
-  readSince?: number;
+  readSince?: number | (() => number | undefined);
   trackedFiles: ReadonlyMap<string, string>;
   /** Optional caller-owned index of `trackedFiles` for O(1) untracked rejection. */
   trackedIndex?: CompilerTrackedFilesIndex.Index;
@@ -353,9 +354,13 @@ function listedAsItIs(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
   location: string,
 ): boolean {
-  if (input.readSince === undefined || input.contentChangedAt === undefined)
-    return false;
-  return changedBeforeRead(input.contentChangedAt(location), input.readSince);
+  if (input.contentChangedAt === undefined) return false;
+  const { readSince } = input;
+  const since = typeof readSince === "function" ? readSince() : readSince;
+  return (
+    since !== undefined &&
+    changedBeforeRead(input.contentChangedAt(location), since)
+  );
 }
 
 /**
