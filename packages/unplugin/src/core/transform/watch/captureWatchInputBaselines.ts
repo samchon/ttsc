@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   compilerInputTextHash,
   listCompilerEntries,
@@ -13,9 +14,10 @@ import { compilerInputRealpathObservation } from "../inputs/compilerInputRealpat
 import { compilerStatKind } from "../inputs/compilerStatKind";
 import { pluginSourceState } from "../inputs/pluginSourceState";
 import { hashText } from "../utils/hashText";
-import { stableStringify } from "../utils/stableStringify";
 import { MISSING_INPUT_STATE } from "../validation/MISSING_INPUT_STATE";
 import type { TtscWatchInputBaseline } from "./TtscWatchInputBaseline";
+
+const directoryHash = hashText("ttsc:host-input:directory\0");
 
 /**
  * Capture a batch through two independently fresh native observation phases. A
@@ -33,13 +35,13 @@ import type { TtscWatchInputBaseline } from "./TtscWatchInputBaseline";
  * native observations decline that path; equality still cannot exclude ABA.
  *
  * @evidence contracts/common.md#principled-implementation Each returned input has equal before/after facts from independent identity contexts and actual reads. Sharing directory resolution within a phase never supplies the second phase or a later batch; failed captures remain undefined independently of siblings.
- * @evidence contracts/common.md#clear-and-simple-design Two phase maps surround one per-path fact collector, sharing the existing decoder, native predicates and optional tree/listing owners.
+ * @evidence contracts/common.md#clear-and-simple-design Both phases call the same collector. The second compares each result with its first observation, including a failed capture in either phase.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No lifetime or historical identity memo enters this API. Both phases run for every selected spelling and compare complete facts, including identity and realpath; equality does not invent atomicity or exclude unobserved changes.
  * @evidence contracts/common.md#meaningful-documentation Native prose defines phase ownership, shared byte provenance, rejection and the remaining temporal limitation.
  * @evidence contracts/portability.md#os-neutral-implementation The coherent supplied filesystem provides native case, path, read, kind and listing capabilities. Each phase re-establishes aliases and case policy; no platform label supplies authority, and raw host bytes remain distinct from compiler-decoded text.
- * @evidence contracts/performance.md#efficient-algorithms Two passes visit N unique spellings and read each path at most once per phase, sharing directory/case resolution within that phase. Native ancestor/path work, total bytes B, optional listing/tree populations and digest serialization remain costs; two maps retain O(N) baseline facts rather than historical generations.
+ * @evidence contracts/performance.md#efficient-algorithms Two passes visit N unique spellings and read each path at most once per phase. One map retains the first observations and compares each second result directly, without sorted JSON copies. Native ancestor work, hashing, listings and trees still scale with the inputs observed.
  * @evidence contracts/performance.md#reuse-equivalent-work Phase-local identity contexts reuse the same native namespace observation for related paths, and one actual byte observation supplies its two codecs. A new context and new reads are mandatory in the second phase and every later invocation.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned baselines are caller-owned; both identity contexts and phase maps are synchronous call-local values with no timer, watcher or retained cache.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns the returned map. Each phase releases its identity context after the pass.
  */
 export function captureWatchInputBaselines(
   files: Iterable<string>,
@@ -54,32 +56,22 @@ export function captureWatchInputBaselines(
     projectRoot?: string;
   } = {},
 ): Map<string, TtscWatchInputBaseline | undefined> {
-  const selected = [...new Set(files)];
-  const observe = (): Map<string, TtscWatchInputBaseline | undefined> => {
+  const selected = new Set(files);
+  const observations = new Map<string, TtscWatchInputBaseline | undefined>();
+  for (const first of [true, false]) {
     const identities = createHostPathIdentityContext(filesystem);
-    return new Map(
-      selected.map((file) => {
-        try {
-          return [
-            file,
-            capture(file, filesystem, identities, options),
-          ] as const;
-        } catch {
-          return [file, undefined] as const;
-        }
-      }),
-    );
-  };
-  const before = observe();
-  const after = observe();
-  for (const file of selected) {
-    if (
-      before.get(file) === undefined ||
-      stableStringify(before.get(file)) !== stableStringify(after.get(file))
-    )
-      after.set(file, undefined);
+    for (const file of selected) {
+      try {
+        const current = capture(file, filesystem, identities, options);
+        if (first) observations.set(file, current);
+        else if (!isDeepStrictEqual(observations.get(file), current))
+          observations.set(file, undefined);
+      } catch {
+        observations.set(file, undefined);
+      }
+    }
   }
-  return after;
+  return observations;
 }
 
 /**
@@ -152,7 +144,6 @@ function capture(
     stat === "directory" || bytes === undefined
       ? null
       : compilerInputTextHash(bytes);
-  const directoryHash = hashText("ttsc:host-input:directory\0");
   const hostHash =
     bytes === undefined
       ? compilerStatKind(file, filesystem) === "directory"
