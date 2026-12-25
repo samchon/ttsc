@@ -1,6 +1,27 @@
 package compiler
 
-import "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
+import (
+  "context"
+
+  "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
+)
+
+// FirstComparison prepares the initial snapshot outside the allocation
+// measurement. Every invocation compares the same untouched inputs.
+//
+// @evidence contracts/testing.md#behavioral-verification The closure runs the resident comparison over an upstream snapshot.
+// @evidence contracts/testing.md#independent-expectations A first generation must check every file with no extra output requests.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The caller selects the project sizes.
+// @evidence contracts/testing.md#execution-ownership Only the calling test holds the snapshot.
+func FirstComparison(program *Program) func() bool {
+  ctx := context.Background()
+  var initial ResidentDiagnostics
+  initial.begin(ctx, program)
+  return func() bool {
+    state := initial
+    return state.settleChanges(ctx) && state.Settled() && state.CheckedWholeProgram() && len(state.reached) == 0
+  }
+}
 
 // HeldFileInfo lets a case inspect the same record after the state advances
 // to a new generation and releases the previous wrapper.
