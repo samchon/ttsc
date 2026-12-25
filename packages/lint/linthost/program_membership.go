@@ -2,6 +2,7 @@ package linthost
 
 import (
   "crypto/sha256"
+  "maps"
   "os"
   "path/filepath"
   "slices"
@@ -74,6 +75,7 @@ func (fs *programLookups) GetAccessibleEntries(path shimtspath.RootedDirectoryPa
   fs.entries.Store(path, vfs.Entries{
     Directories: slices.Clone(entries.Directories),
     Files:       slices.Clone(entries.Files),
+    Symlinks:    maps.Clone(entries.Symlinks),
   })
   return entries
 }
@@ -120,7 +122,10 @@ func (fs *programLookups) moved(current vfs.FS, concerns func(path string) bool)
     return !ok || sha256.Sum256([]byte(text)) != before
   }) || lookupMoved(&fs.entries, concerns, func(path shimtspath.RootedDirectoryPath, before vfs.Entries) bool {
     now := current.GetAccessibleEntries(path)
-    return !slices.Equal(before.Files, now.Files) || !slices.Equal(before.Directories, now.Directories)
+    // A missing link set makes the compiler resolve child paths that a
+    // known empty set lets it derive from the parent (#3160).
+    return !slices.Equal(before.Files, now.Files) || !slices.Equal(before.Directories, now.Directories) ||
+      (before.Symlinks == nil) != (now.Symlinks == nil) || !maps.Equal(before.Symlinks, now.Symlinks)
   }) || lookupMoved(&fs.realpaths, concerns, func(path, before shimtspath.RootedPath) bool {
     return current.Realpath(path) != before
   })
