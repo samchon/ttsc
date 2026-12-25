@@ -203,6 +203,7 @@ func TestOverlayMappings(t *testing.T) {
 // 1. Lay out one admitted body and check both preparation and lookup.
 // 2. Remove the marker and then supply an oversized one.
 // 3. Replace the marker with a link to an otherwise valid receipt where supported.
+// 4. Link the bodies directory to the original files inside the same pack.
 //
 // @evidence contracts/testing.md#behavioral-verification Both admission and lookup read the temporary pack directly.
 // @evidence contracts/testing.md#independent-expectations The marker bytes follow the publisher format. A missing marker means a miss and a damaged marker means an error.
@@ -252,5 +253,61 @@ func TestArtifactStoreMarker(t *testing.T) {
   }
   if err := os.Symlink(".complete.copy", marker); err == nil {
     check("link", false, true)
+    if err := os.Remove(marker); err != nil {
+      t.Fatal(err)
+    }
+  }
+  if err := os.Rename(marker+".copy", marker); err != nil {
+    t.Fatal(err)
+  }
+  dir := filepath.Join(folder, "bodies")
+  if err := os.Rename(dir, dir+".copy"); err != nil {
+    t.Skipf("cannot move the pinned directory: %v", err)
+  }
+  check("absent directory", false, false)
+  if err := os.Symlink("bodies.copy", dir); err == nil {
+    check("linked directory", false, true)
+  }
+}
+
+// TestUnpublishedPins verifies that a rejected index creates no reader obligation.
+//
+//  1. Publish one four-byte output.
+//  2. Block a second index with a nonempty directory and try two new outputs.
+//  3. Fail with the original output too, then read the first answer again.
+//
+// @evidence contracts/testing.md#behavioral-verification The real rename fails after the store has validated the output. Accounting reports all open pins.
+// @evidence contracts/testing.md#independent-expectations Only the four bytes of the first publication were ever returned.
+// @evidence contracts/testing.md#distinguishing-cases A new pin has to be released while a previously served one must survive the same failure.
+// @evidence contracts/testing.md#execution-ownership A temporary directory owns the index and bodies. There is no subprocess.
+func TestUnpublishedPins(t *testing.T) {
+  store, err := openArtifactStore(t.TempDir(), nil)
+  if err != nil {
+    t.Fatal(err)
+  }
+  defer store.close()
+  good, blocked := strings.Repeat("a", 64), strings.Repeat("b", 64)
+  put := func(action, body string) (string, error) {
+    sum := sha256.Sum256([]byte(body))
+    return store.put(action, hex.EncodeToString(sum[:]), int64(len(body)), strings.NewReader(body))
+  }
+  path, err := put(good, "kept")
+  if err != nil {
+    t.Fatal(err)
+  }
+  index := filepath.Join(store.path, "overlay", "actions", blocked)
+  if err := os.MkdirAll(filepath.Join(index, "child"), 0700); err != nil {
+    t.Fatal(err)
+  }
+  for _, body := range []string{"new", "another", "kept"} {
+    if _, err := put(blocked, body); err == nil {
+      t.Fatal("unreplaceable index succeeded")
+    }
+    if usage, err := accountArtifactStore(store); err != nil || usage.PinnedBytes != 4 {
+      t.Errorf("pinned bytes after refusing %s = %d, want 4, err=%v", body, usage.PinnedBytes, err)
+    }
+  }
+  if _, location, hit, err := store.get(good); err != nil || !hit || location != path {
+    t.Fatalf("published answer: %q %v %v", location, hit, err)
   }
 }
