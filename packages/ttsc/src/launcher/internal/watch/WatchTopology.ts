@@ -46,6 +46,7 @@ import { WatchFileSnapshot } from "./WatchFileSnapshot";
 import { WatchIdle } from "./WatchIdle";
 import type { WatchInputChange } from "./WatchInputChange";
 import { WatchLinkIndex } from "./WatchLinkIndex";
+import { WatchListingOwners } from "./WatchListingOwners";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import { WatchPaths } from "./WatchPaths";
 import { closeWatchers } from "./closeWatchers";
@@ -243,6 +244,7 @@ export class WatchTopology {
    * change of plugin inputs reuses it (samchon/ttsc#1741).
    */
   private compilerListings = new Map<string, CompilerListing>();
+  private readonly listingOwners = new WatchListingOwners();
   private compilerMembershipReadSince = watchMembershipReadStart(
     this.compilerListings,
   );
@@ -1364,8 +1366,8 @@ export class WatchTopology {
     this.readings = readings;
     const listings = new Map<string, CompilerListing>();
     // The host can report slash paths where --listFilesOnly and native
-    // notifications use backslashes. Compare the same spelling for topology
-    // reuse and listing ownership without folding case (#2118).
+    // notifications use backslashes. Keep the spelling for topology reuse.
+    // Ownership follows the registered key of that spelling (#3186).
     let reported =
       programFiles === undefined || programFiles.length === 0
         ? undefined
@@ -1495,8 +1497,6 @@ export class WatchTopology {
         listings.set(project.path, {
           inputs,
           spellings,
-          inputKeys:
-            !rekeyed && inputs === last?.inputs ? last.inputKeys : undefined,
           question,
           selection,
           ...(since === undefined ? {} : { since }),
@@ -1516,12 +1516,12 @@ export class WatchTopology {
     this.resolved = next;
     this.rekeyTopology = false;
     this.compilerListings = listings;
+    this.listingOwners.publish(listings, next.members.keys, rekeyed);
     this.compilerMembershipReadSince = watchMembershipReadStart(listings);
     // Every project was just listed or answered by a report read after the
     // registration, so no re-resolution waits any longer, unless the root
     // project still waits for its first report.
     const first = listings.values().next().value;
-    if (first !== undefined && listings.size === 1) first.inputKeys = undefined;
     const rootPending = first?.pending === true;
     if (!rootPending) {
       this.heardWhilePending = false;
@@ -4436,28 +4436,11 @@ export class WatchTopology {
     if (isPackageManifest(location)) this.silentImports.manifestChanged();
     // A path no listing names, such as a config, can move every project. For
     // one project both outcomes are identical, so skip the index (#3113).
-    let owned = false;
-    if (this.compilerListings.size > 1) {
-      // A watch can stand for multiple spellings. Its key must invalidate
-      // every owner even when one spelling matches the event exactly (#3186).
-      const keys = this.resolved!.members.keys;
-      const changed = keys.get(location) ?? this.pathKey(location);
-      for (const listing of this.compilerListings.values()) {
-        if (listing.inputKeys === undefined) {
-          const owners = new Set<string>();
-          for (const input of listing.inputs)
-            owners.add(keys.get(input) ?? this.pathKey(input));
-          listing.inputKeys = owners;
-        }
-        if (!listing.inputKeys.has(changed)) continue;
-        listing.stale = true;
-        owned = true;
-      }
-    }
-    if (!owned) {
-      for (const listing of this.compilerListings.values())
-        listing.stale = true;
-    }
+    this.listingOwners.invalidate(
+      this.compilerListings.size > 1
+        ? (this.resolved!.members.keys.get(location) ?? this.pathKey(location))
+        : undefined,
+    );
     if (this.classifyCompilerInput(location) === "compiler") {
       if (fs.existsSync(location)) {
         if (this.projectInputMatches.size !== 0) {
@@ -6546,8 +6529,6 @@ type CompilerListing = {
   inputs: string[];
   /** Fully rooted compiler spellings before native separator normalization. */
   spellings?: readonly string[];
-  /** Registered member keys, valid until the inputs or case policy change. */
-  inputKeys?: Set<string>;
   question: string;
   /** The parsed config the listing was asked under. */
   selection: string;
