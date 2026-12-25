@@ -58,6 +58,7 @@ import { declaresHostInputReads } from "./declaresHostInputReads";
 import { descriptorRecordEnvironment } from "./descriptorRecordEnvironment";
 import { hashHostInputPaths } from "./hashHostInputPaths";
 import { pluginLabel } from "./pluginLabel";
+import { pluginSourceDeclarations } from "./pluginSourceDeclarations";
 import { readProjectHostInputSnapshot } from "./readProjectHostInputSnapshot";
 import { realpathHostInputPaths } from "./realpathHostInputPaths";
 import { rejectJsTransformFunctions } from "./rejectJsTransformFunctions";
@@ -722,11 +723,11 @@ export namespace loadProjectPlugins {
       candidates.length === 0
         ? undefined
         : SourcePluginWorkspace.compilerSourceDeclaration(effectiveEnv);
-    const declarations = [...sourceAliases.keys()];
-    if (compilerDeclaration !== undefined)
-      declarations.push(compilerDeclaration);
-    const unobserved = declarations.filter(
-      (file) => !projectHostInputs.includes(file),
+    const { unobserved, watch: sourceWatchInputs } = pluginSourceDeclarations(
+      sourceAliases,
+      compilerDeclaration,
+      projectHostInputs,
+      projectHostInputRealpaths,
     );
     if (unobserved.length !== 0) {
       projectHostInputs.push(...unobserved);
@@ -742,22 +743,6 @@ export namespace loadProjectPlugins {
     }
     for (const [lexical, physical] of sourceAliases)
       projectHostInputRealpaths[lexical] = physical;
-    const sourceWatchInputs = (
-      directories: readonly string[],
-    ): readonly string[] => {
-      if (declarations.length === 0) return directories;
-      const physical = new Set(
-        declarations.map((file) => projectHostInputRealpaths[file]),
-      );
-      // Read the compiler tree once through the declaration. The address of
-      // the declaration also lets the watch owner see a link replacement.
-      return [
-        ...new Set([
-          ...directories.filter((directory) => !physical.has(directory)),
-          ...declarations,
-        ]),
-      ].sort();
-    };
     // The overlay modules every selection and build of this load uses, found
     // once: each lookup walks the compiler line's shim tree. A compiler source
     // the project declares is one of them.
@@ -837,7 +822,7 @@ export namespace loadProjectPlugins {
       // A worker owns the watch baseline now. Complete this handoff before Go
       // metadata or source proof consumes the roots, preserving #1728 (#1758).
       yield options.onWatchInputs(
-        sourceWatchInputs([...interests].sort()),
+        sourceWatchInputs(interests),
         sourceIdentities,
       );
       const initialSize = interests.size;
@@ -858,7 +843,7 @@ export namespace loadProjectPlugins {
       }
       if (interests.size !== initialSize)
         yield options.onWatchInputs(
-          sourceWatchInputs([...interests].sort()),
+          sourceWatchInputs(interests),
           sourceIdentities,
         );
     }
