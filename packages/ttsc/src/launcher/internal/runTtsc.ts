@@ -1,7 +1,6 @@
 import type os from "node:os";
 import path from "node:path";
 
-import { TtscCompiler } from "../../TtscCompiler";
 import { runBuild } from "../../compiler/internal/build/runBuild";
 import { isOutsideRelativePath } from "../../compiler/internal/isOutsideRelativePath";
 import { CompilerProjectSelection } from "../../compiler/internal/project/CompilerProjectSelection";
@@ -12,7 +11,6 @@ import { getBoolean } from "../../flags/getBoolean";
 import { getString } from "../../flags/getString";
 import { parseFlags } from "../../flags/parseFlags";
 import { resolveFlagSpec } from "../../flags/resolveFlagSpec";
-import { cleanCompilerCaches } from "../../internal/cleanCompilerCaches";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../internal/pathIdentity/isFilesystemPathIdentityWithin";
 import { unpluginState } from "../../internal/unpluginState";
@@ -28,7 +26,6 @@ import { prepareTtscBuildMode } from "./prepareTtscBuildMode";
 import { relativeToCwd } from "./relativeToCwd";
 import { resolveCacheDir } from "./resolveCacheDir";
 import { resolveSingleFileOutput } from "./resolveSingleFileOutput";
-import { runWatch } from "./watch/runWatch";
 
 /**
  * CLI entry point for `ttsc`. Dispatches argv to the appropriate lane (build,
@@ -145,10 +142,12 @@ function runCompatibleBuild(
     normalizeTtscBuildOptions(parseTtscBuildArgs(argv)),
     mode,
   );
-  if (options.watch)
-    return runWatch(options, checkOnly, (request) =>
+  if (options.watch) {
+    const watch: typeof import("./watch/runWatch") = require("./watch/runWatch");
+    return watch.runWatch(options, checkOnly, (request) =>
       runSingleFile(request, output, runSingleFileEmit.async),
     );
+  }
   if (options.files.length !== 0) return runSingleFile(options, output);
   const result = runBuild({
     ...options,
@@ -162,7 +161,10 @@ function runCompatibleBuild(
 function runPrepare(argv: readonly string[], output: ICommandHost): number {
   const options = parseProjectArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
-  const compiler = new TtscCompiler({
+  // The public compiler imports the plugin builder. A plain project build
+  // defers that chain until it discovers a native host (samchon/ttsc#3101).
+  const api: typeof import("../../TtscCompiler") = require("../../TtscCompiler");
+  const compiler = new api.TtscCompiler({
     cacheDir: options.cacheDir,
     cwd,
     env: output.environment,
@@ -192,7 +194,8 @@ function runClean(argv: readonly string[], output: ICommandHost): number {
   const options = parseProjectArgs(argv);
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const projectRoot = resolveCleanProjectRoot(cwd, options.tsconfig);
-  const { kept, removed } = cleanCompilerCaches({
+  const cleanup: typeof import("../../internal/cleanCompilerCaches") = require("../../internal/cleanCompilerCaches");
+  const { kept, removed } = cleanup.cleanCompilerCaches({
     projectRoot,
     cacheDir: options.cacheDir
       ? path.resolve(cwd, options.cacheDir)
