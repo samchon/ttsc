@@ -1064,6 +1064,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_membership_read_start_is_shared_by_one_publication,watch_membership_read_covers_all_events,watch_topology_keeps_newer_equal_membership_reports,watch_topology_lets_a_following_report_answer_the_listing_after_registration,compiler_directory_watch_event_planning_is_backend_complete,compiler_tracked_files_index_matches_unindexed_event_planning 2>&1 | tee "$RUNNER_TEMP/read_start_after.log"
+      - name: Reproduce repeated project walks for shared members
+        id: project_owners_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchListingOwners.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=5baac3557146000990651be04e984df5e7ee2c7b --worktree -- "$file"
+          log="$RUNNER_TEMP/project_owners_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_listing_owners_visit_only_projects_sharing_an_edit >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a known edit must not walk all projects' "$log"
+      - name: Verify direct owner lookups across listing publications
+        id: project_owners_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_listing_owners_visit_only_projects_sharing_an_edit,watch_topology_invalidates_every_case_equivalent_owner,watch_topology_invalidates_one_project_without_copying_members,watch_topology_keeps_an_unmoved_membership_after_a_build 2>&1 | tee "$RUNNER_TEMP/project_owners_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2718,6 +2738,8 @@ jobs:
           report snapshot_bounds_after '${{ steps.snapshot_bounds_after.outcome }}' snapshot_bounds_after.log
           report read_start_before '${{ steps.read_start_before.outcome }}' read_start_before.log
           report read_start_after '${{ steps.read_start_after.outcome }}' read_start_after.log
+          report project_owners_before '${{ steps.project_owners_before.outcome }}' project_owners_before.log
+          report project_owners_after '${{ steps.project_owners_after.outcome }}' project_owners_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
