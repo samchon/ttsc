@@ -2209,6 +2209,7 @@ export class WatchTopology {
     // not move, because a republication can carry a new alias for identities
     // that already matched, and anchoring the spelling that was retired would
     // leave the live one unwatched.
+    const previous = this.declaredProjectInputs;
     this.declaredProjectInputs =
       inputs.declared === undefined
         ? inputs
@@ -2221,16 +2222,17 @@ export class WatchTopology {
         this.projectInputIdentities(),
       )
     ) {
+      // An alias can leave without moving a normalized input or opening a
+      // watcher. No handoff scan will retire its claim in that case (#3203).
+      // Keep the fingerprints from before any event still awaiting delivery.
+      if (!projectInputPathsEqual(previous, this.declaredProjectInputs))
+        this.reconcileProjectInputDeclarations(true);
       this.syncProjectInputWatchers();
       return;
     }
     this.projectInputs = next;
     this.projectInputRejectedWatchRoots.clear();
-    this.pruneProjectInputWatchRoots([
-      next,
-      inputs,
-      { ...(inputs.declared ?? inputs), root: inputs.root },
-    ]);
+    this.reconcileProjectInputDeclarations(false);
     // Directory owners recorded before the scan below can only select a
     // declaration once too often.
     this.declaredInputIndex();
@@ -5145,32 +5147,36 @@ export class WatchTopology {
       return;
     this.projectInputs = next;
     this.resetProjectInputDeclarations();
-    this.pruneProjectInputWatchRoots([next, this.declaredProjectInputs]);
+    this.reconcileProjectInputDeclarations(false);
   }
 
-  /** Drop retained owner choices for declarations no longer published. */
-  private pruneProjectInputWatchRoots(
-    snapshots: readonly ITtscProjectInputSnapshot[],
-  ): void {
-    const declarations = new Set(
-      snapshots.flatMap((snapshot) => [
-        ...snapshot.files.map((file) =>
-          projectInputDeclarationKey("file", file),
-        ),
-        ...snapshot.globs.map((glob) =>
-          projectInputDeclarationKey("glob", glob),
-        ),
-        ...(snapshot.reloadFiles ?? []).map((file) =>
-          projectInputDeclarationKey("reload", file),
-        ),
-        ...(snapshot.reloadDirectories ?? []).map((directory) =>
-          projectInputDeclarationKey("reload-directory", directory),
-        ),
-      ]),
-    );
+  /**
+   * Keep root choices for current declarations. A full scan rebuilds match
+   * ownership itself. When only spellings changed, a new alias can share the
+   * last observation of its physical name without sampling the file again.
+   */
+  private reconcileProjectInputDeclarations(reuseMatches: boolean): void {
+    const declarations = new Set<string>();
+    for (const kind of ["file", "glob", "reload", "reload-directory"] as const)
+      for (const location of this.projectInputDeclarations(kind)) {
+        const id = projectInputDeclarationKey(kind, location);
+        declarations.add(id);
+        if (
+          !reuseMatches ||
+          kind === "glob" ||
+          this.projectInputMatchKeys.has(id)
+        )
+          continue;
+        const physical = this.projectInputIdentities().resolve(location).path;
+        const owner = projectInputDeclarationKey(kind, physical);
+        this.holdProjectInputMatch(id, this.projectInputMatchKeys.get(owner));
+      }
     for (const key of this.projectInputWatchRoots.keys()) {
       if (!declarations.has(key)) this.projectInputWatchRoots.delete(key);
     }
+    if (reuseMatches)
+      for (const id of this.projectInputMatchKeys.keys())
+        if (!declarations.has(id)) this.holdProjectInputMatch(id, undefined);
   }
 
   /** Report only newly uncovered project-input roots as an observation loss. */
@@ -7441,12 +7447,21 @@ function projectInputSnapshotsEqual(
     // is only safe today because both operands come from the same normalizer.
     identities.resolve(left.root || ".").key ===
       identities.resolve(right.root || ".").key &&
+    projectInputPathsEqual(left, right) &&
+    JSON.stringify(left.reloadDirectoryEntries) ===
+      JSON.stringify(right.reloadDirectoryEntries)
+  );
+}
+
+function projectInputPathsEqual(
+  left: ITtscProjectInputSnapshot,
+  right: ITtscProjectInputSnapshot,
+): boolean {
+  return (
     arraysEqual(left.files, right.files) &&
     arraysEqual(left.globs, right.globs) &&
     arraysEqual(left.reloadDirectories ?? [], right.reloadDirectories ?? []) &&
-    arraysEqual(left.reloadFiles ?? [], right.reloadFiles ?? []) &&
-    JSON.stringify(left.reloadDirectoryEntries) ===
-      JSON.stringify(right.reloadDirectoryEntries)
+    arraysEqual(left.reloadFiles ?? [], right.reloadFiles ?? [])
   );
 }
 
