@@ -175,6 +175,20 @@ jobs:
           fi
           cat "$log"
           grep -F 'invalid output layout survived its index checksum' "$log"
+      - name: Reproduce index reuse after an owner rewrite
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=ebe2d1ec91cea3724c550ddd741cc1ddf21897d7 --worktree -- "$file"
+          log="$RUNNER_TEMP/owner-before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_documents_restore_by_copy_or_extraction >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'rewritten owner' "$log"
       - name: Verify bundle admission, delivery and rollback
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_
