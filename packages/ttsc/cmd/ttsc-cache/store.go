@@ -246,31 +246,42 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
     staged = nil
   }
   value := mapping{OutputID: outputID, Size: size}
+  previous := store.pins[destination].file
   location, err := store.pinBody("overlay", value, staged)
   if err != nil {
     return "", err
   }
+  if err := store.publishMapping(actionID, value); err != nil {
+    // A previous answer still needs its pin. A failed publication owns
+    // only the file it just opened, never the shared immutable body.
+    if pin := store.pins[destination]; pin.file != previous {
+      delete(store.pins, destination)
+      err = errors.Join(err, pin.file.Close())
+    }
+    return "", err
+  }
+  return location, nil
+}
+
+func (store *artifactStore) publishMapping(actionID string, value mapping) error {
   data, err := json.Marshal(value)
   if err != nil {
-    return "", err
+    return err
   }
   indexStage := filepath.ToSlash(filepath.Join("overlay", "staging", randomName()))
   indexFile, err := store.root.OpenFile(indexStage, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
   if err != nil {
-    return "", err
+    return err
   }
   defer store.root.Remove(indexStage)
   _, writeErr := indexFile.Write(data)
   syncErr = indexFile.Sync()
   closeErr = indexFile.Close()
   if writeErr != nil || syncErr != nil || closeErr != nil {
-    return "", errors.Join(writeErr, syncErr, closeErr)
+    return errors.Join(writeErr, syncErr, closeErr)
   }
   index := filepath.ToSlash(filepath.Join("overlay", "actions", actionID))
-  if err := store.root.Rename(indexStage, index); err != nil {
-    return "", err
-  }
-  return location, nil
+  return store.root.Rename(indexStage, index)
 }
 
 // bodyInfo checks the directory entry before either reader opens a body.
