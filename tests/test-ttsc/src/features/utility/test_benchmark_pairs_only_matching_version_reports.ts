@@ -8,6 +8,7 @@ import type { ITtscBenchmarkPerformanceRelease as Comparison } from "../../../..
  *
  * 1. Reverse the timing and memory rows in the PR report.
  * 2. Omit a peak and change each identity or unit separately.
+ * 3. Pair different processors and write spans with the original timings.
  *
  * @evidence contracts/testing.md#behavioral-verification The production join feeds the same verdict and table used by the workflow.
  * @evidence contracts/testing.md#independent-expectations Disjoint values place the PR above the baseline for time and below it for memory.
@@ -20,6 +21,7 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
     lane: "watch",
     platform: "linux-x64",
     processors: 4,
+    cpuModels: { release: "CPU A" },
     release: "0.41.2",
     candidate: "abcdef123",
     editPeaks: [
@@ -40,6 +42,7 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
   const after: Comparison = {
     ...before,
     variant: "candidate",
+    cpuModels: { candidate: "CPU B" },
     editPeaks: [
       {
         kind: "plain",
@@ -82,4 +85,29 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
   assert.throws(() =>
     Report.join(before, { ...after, measures: [{ ...edit, unit: "MiB" }] }),
   );
+
+  // Totals 100, 110, 120 and waits 90, 10, 90 have medians 110 and 90.
+  // The median write span is 30, not their difference of 20.
+  const total: Comparison.IMeasure = {
+    name: "burst",
+    unit: "ms",
+    samples: { release: [100, 110, 120], candidate: [] },
+    writeSpans: { release: [10, 100, 30] },
+  };
+  const slower: Comparison.IMeasure = {
+    name: "burst",
+    unit: "ms",
+    samples: { release: [], candidate: [150, 160, 170] },
+    writeSpans: { candidate: [5, 6, 7] },
+  };
+  const pair = () =>
+    Report.join(
+      { ...before, measures: [total] },
+      { ...after, measures: [slower] },
+    );
+  const text = Report.render(pair());
+  assert.match(text, /release CPU A.*candidate CPU B/);
+  assert.match(text, /110\.0 .*writes 30\.0 ms.*160\.0 .*writes 6\.0 ms.*worse/);
+  slower.writeSpans = { candidate: [5, 6] };
+  assert.throws(pair, /Inconsistent write spans/);
 }
