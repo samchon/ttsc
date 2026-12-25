@@ -796,7 +796,7 @@ jobs:
           fi
           cat "$log"
           for unit in "${cases[@]}"; do
-            grep -F "test_$unit: FAILED" "$log"
+            grep -F "  - test_$unit (" "$log"
           done
       - name: Verify watch sessions with supplied hosts
         id: sessions_after

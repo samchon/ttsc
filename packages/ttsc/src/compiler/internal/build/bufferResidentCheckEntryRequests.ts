@@ -31,12 +31,9 @@ export function bufferResidentCheckEntryRequests(
 ): void {
   for (const check of checks) {
     if (check.key === undefined) continue;
-    const previous = pending.get(check.entryIndex);
     pending.set(
       check.entryIndex,
-      previous === undefined
-        ? { ...request }
-        : mergeResidentCheckRequests(previous, request),
+      mergeResidentCheckRequests(pending.get(check.entryIndex), request),
     );
   }
 }
@@ -45,23 +42,33 @@ export function bufferResidentCheckEntryRequests(
 const LIMIT = 1024;
 
 function mergeResidentCheckRequests(
-  previous: ResidentCheckRequest,
+  previous: ResidentCheckRequest | undefined,
   current: ResidentCheckRequest,
 ): ResidentCheckRequest {
+  // Share a lone normalized list. Both delivery paths must still emit the
+  // same fields in the same order, including when a Program is invalidated.
   const merge = (
     left: readonly string[] | undefined,
     right: readonly string[] | undefined,
-  ): string[] => [...new Set([...(left ?? []), ...(right ?? [])])].sort();
-  const changed = merge(previous.changed, current.changed);
-  const external = merge(previous.external, current.external);
-  if (changed.length + external.length > LIMIT) return { invalidate: true };
+  ): readonly string[] => {
+    if (!left?.length) return right ?? [];
+    if (!right?.length) return left;
+    const paths = new Set(left);
+    for (const path of right) paths.add(path);
+    return [...paths].sort();
+  };
+  const changed = merge(previous?.changed, current.changed);
+  const external = merge(previous?.external, current.external);
+  if (previous !== undefined && changed.length + external.length > LIMIT)
+    return { invalidate: true };
   return {
     ...(changed.length === 0 ? {} : { changed }),
     ...(external.length === 0 ? {} : { external }),
-    ...(previous.invalidate === true || current.invalidate === true
+    ...(previous?.invalidate === true || current.invalidate === true
       ? { invalidate: true }
       : {}),
-    ...(previous.complete === true && current.complete === true
+    ...((previous === undefined || previous.complete === true) &&
+    current.complete === true
       ? { complete: true as const }
       : {}),
   };
