@@ -83,7 +83,7 @@ export namespace ProjectRootFiles {
    * @param env The compiler's environment.
    * @param store The record store of the run, if it has one.
    * @returns The observation; incomplete when the compiler could not answer.
-   * @evidence contracts/common.md#principled-implementation One `--showConfig` of the config itself, or its stored answer under equal inputs; only string file entries become paths.
+   * @evidence contracts/common.md#principled-implementation A compiler or stored list is accepted as a whole. Every entry must be a nonempty path without a NUL character. An empty list is complete.
    * @evidence contracts/common.md#clear-and-simple-design Selection, lookup, invocation and decoding in one synchronous step.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed invocation or malformed output yields an incomplete observation, which is never stored.
    * @evidence contracts/common.md#meaningful-documentation Parameters and result are stated, and the warning says what a stored answer rests on.
@@ -110,10 +110,7 @@ export namespace ProjectRootFiles {
           : premises(config, tsgo.binary, store);
       if (inputs !== undefined) {
         const stored = PluginLoadAnswers.read(store, ROOT_FILES, inputs);
-        if (
-          Array.isArray(stored) &&
-          stored.every((file): file is string => typeof file === "string")
-        )
+        if (isFileList(stored))
           return { files: new Set(stored), takenAt, complete: true };
       }
       const result = spawnNative(tsgo.binary, ["-p", config, "--showConfig"], {
@@ -125,10 +122,9 @@ export namespace ProjectRootFiles {
         const shown = JSON.parse(outputText(result.stdout)) as {
           files?: unknown;
         };
-        if (Array.isArray(shown.files)) {
+        if (isFileList(shown.files)) {
           for (const file of shown.files)
-            if (typeof file === "string")
-              files.add(path.resolve(directory, file));
+            files.add(path.resolve(directory, file));
           complete = true;
           if (
             inputs !== undefined &&
@@ -145,8 +141,19 @@ export namespace ProjectRootFiles {
     return { files, takenAt, complete };
   }
 
-  /** Answer family of the stored root lists. */
-  const ROOT_FILES = "project-root-files";
+  /** Older records could omit malformed rows and still look complete. */
+  const ROOT_FILES = "project-root-files-v2";
+
+  /** A partial list cannot decide ownership. */
+  function isFileList(value: unknown): value is string[] {
+    return (
+      Array.isArray(value) &&
+      value.every(
+        (file) =>
+          typeof file === "string" && file.length > 0 && !file.includes("\0"),
+      )
+    );
+  }
 
   /**
    * Directories one stored answer may rest on. A wider project, or links that

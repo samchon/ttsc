@@ -39,11 +39,11 @@ import { selectReferencedProject } from "./selectReferencedProject";
  * identity lookup is unavailable.
  *
  * Graph observations are shared only within this lookup, unless the caller
- * hands in `expansions`, which keeps each config's expanded roots for as long
- * as the caller keeps the map. Later requests can otherwise see changed
- * configs, inherited options, directory membership or compiler inputs; a config
- * pathname alone cannot establish that the expansion is still valid. A file
- * created after a kept expansion was taken is still expanded for afresh. With
+ * hands in `expansions`. Only complete lists answer another lookup. A failed
+ * refresh supersedes the old list and the next lookup asks again.
+ *
+ * A config path cannot prove that inherited options, directory membership or
+ * compiler inputs still match. A new file can trigger a fresh expansion. With
  * `records`, an expansion is answered from the store under every input the
  * compiler reads for it, so a later process asks no compiler either. The
  * callback observes direct config reads, not every inherited config or compiler
@@ -142,7 +142,8 @@ export function resolveOwningProjectConfig(props: {
    * root observations.
    */
   function contains(config: string): boolean {
-    const roots = props.expansions?.get(config) ?? expand(config);
+    const kept = props.expansions?.get(config);
+    const roots = kept?.complete ? kept : expand(config);
     if (listed(roots)) return true;
     // Recent ctime permits one retry after a miss; it can reflect a metadata
     // change rather than creation and is not an atomic freshness proof. A kept
