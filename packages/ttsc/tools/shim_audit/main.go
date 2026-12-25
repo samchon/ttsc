@@ -217,23 +217,27 @@ func newLinknameRe(prefix string) *regexp.Regexp {
     `([A-Za-z0-9_/]+)\.(?:\(\*?[A-Za-z0-9_]+\)\.)?([A-Za-z0-9_]+)`)
 }
 
-// scanShimReachable parses every .go file under each shim dir and records the
-// upstream symbols it references.
-func scanShimReachable(shimRoot string) (reachable, error) {
-  r := reachable{}
+// shimSurface separates the symbols mentioned in bridge source from functions
+// a caller can actually name. A private call does not publish its callee.
+type shimSurface struct {
+  reachable
+  functions reachable
+}
+
+// scanShimReachable collects references and exports in one parse per file.
+func scanShimReachable(shimRoot string) (shimSurface, error) {
+  r := shimSurface{reachable: reachable{}, functions: reachable{}}
   fset := token.NewFileSet()
-  scanDir := func(dir string) error {
-    paths, _ := filepath.Glob(filepath.Join(shimRoot, dir, "*.go"))
+  scanDir := func(dir, owner string) error {
+    paths, err := filepath.Glob(filepath.Join(shimRoot, dir, "*.go"))
+    if err != nil {
+      return err
+    }
     for _, p := range paths {
-      src, err := os.ReadFile(p)
-      if err != nil {
-        return err
+      if strings.HasSuffix(p, "_test.go") {
+        continue
       }
-      // linkname directives live in comments, so scan raw text too.
-      for _, m := range linknameRe.FindAllStringSubmatch(string(src), -1) {
-        r.add(m[1], m[2])
-      }
-      f, err := parser.ParseFile(fset, p, src, parser.SkipObjectResolution)
+      f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution|parser.ParseComments)
       if err != nil {
         return fmt.Errorf("%s: %w", p, err)
       }
@@ -251,6 +255,7 @@ func scanShimReachable(shimRoot string) (reachable, error) {
         }
         alias[name] = suffix
       }
+      r.collectFunctions(f, owner, alias)
       ast.Inspect(f, func(n ast.Node) bool {
         sel, ok := n.(*ast.SelectorExpr)
         if !ok {
@@ -268,17 +273,70 @@ func scanShimReachable(shimRoot string) (reachable, error) {
     }
     return nil
   }
-  for dir := range shimDirs {
-    if err := scanDir(dir); err != nil {
-      return nil, err
+  for dir, owner := range shimDirs {
+    if err := scanDir(dir, owner); err != nil {
+      return shimSurface{}, err
     }
   }
-  for dir := range linknameShimDirs {
-    if err := scanDir(dir); err != nil {
-      return nil, err
+  for dir, owner := range linknameShimDirs {
+    if err := scanDir(dir, owner); err != nil {
+      return shimSurface{}, err
     }
   }
   return r, nil
+}
+
+// collectFunctions records package functions under their public names, direct
+// function aliases and the actual targets of exported linked declarations.
+// A method or a selector in a function body supplies no package-level export
+// (samchon/ttsc#3079).
+func (s shimSurface) collectFunctions(file *ast.File, owner string, imports map[string]string) {
+  linked := map[string]bool{}
+  for _, decl := range file.Decls {
+    switch d := decl.(type) {
+    case *ast.FuncDecl:
+      if d.Recv == nil && d.Name.IsExported() {
+        if d.Body == nil {
+          linked[d.Name.Name] = true
+        } else {
+          s.functions.add(owner, d.Name.Name)
+        }
+      }
+    case *ast.GenDecl:
+      if d.Tok != token.VAR {
+        continue
+      }
+      for _, spec := range d.Specs {
+        values := spec.(*ast.ValueSpec)
+        for i, name := range values.Names {
+          if !name.IsExported() || i >= len(values.Values) {
+            continue
+          }
+          sel, ok := ast.Unparen(values.Values[i]).(*ast.SelectorExpr)
+          if !ok {
+            continue
+          }
+          if id, ok := sel.X.(*ast.Ident); ok && imports[id.Name] != "" {
+            s.functions.add(imports[id.Name], sel.Sel.Name)
+          }
+        }
+      }
+    }
+  }
+  for _, group := range file.Comments {
+    for _, comment := range group.List {
+      if !strings.HasPrefix(comment.Text, "//go:linkname") {
+        continue
+      }
+      if match := linknameRe.FindStringSubmatch(comment.Text); match != nil {
+        s.add(match[1], match[2])
+        fields := strings.Fields(comment.Text)
+        if linked[fields[1]] && !strings.Contains(fields[2], ".(") {
+          s.functions.add(match[1], match[2])
+        }
+      }
+    }
+  }
 }
 
 // scanShimEnumExports records constants that an owning shim actually publishes.
@@ -963,7 +1021,7 @@ func main() {
     os.Exit(1)
   }
   findings, pool := analyze(r, inner, enumExports, familyExports)
-  addExposedMethodFlow(r, inner, &producerSurface)
+  addExposedMethodFlow(r.reachable, inner, &producerSurface)
   producerSurface = canonicalizeProducerSurface(producerSurface, typeGraph)
 
   switch {
@@ -1284,7 +1342,8 @@ func collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike 
 
 // analyze runs the upstream closure checks plus the unexported demand-pool scan and
 // returns the deduped findings and pool.
-func analyze(r reachable, inner map[string]*packages.Package, enumExports, familyExports reachable) (findings, unexportedPool []finding) {
+func analyze(surface shimSurface, inner map[string]*packages.Package, enumExports, familyExports reachable) (findings, unexportedPool []finding) {
+  r := surface.reachable
   for suffix, pkg := range inner {
     scope := pkg.Types.Scope()
     for name := range familyExports[suffix] {
@@ -1402,7 +1461,7 @@ func analyze(r reachable, inner map[string]*packages.Package, enumExports, famil
       if sig.Recv() != nil || sig.TypeParams() != nil {
         continue
       }
-      if r.has(suffix, name) {
+      if r.has(suffix, name) && surface.functions.has(suffix, name) {
         continue
       }
       // ESCAPE: an exported type in this func's signature that isn't aliased —
