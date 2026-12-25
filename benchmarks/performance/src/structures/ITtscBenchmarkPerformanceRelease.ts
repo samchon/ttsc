@@ -1,5 +1,8 @@
 /** One comparison of the published ttsc with the checkout, as it is reported. */
 export interface ITtscBenchmarkPerformanceRelease {
+  /** Version measured by one matrix job. Absent for a paired comparison. */
+  variant?: ITtscBenchmarkPerformanceRelease.Variant;
+
   /** Lane whose measures the comparison holds. */
   lane: ITtscBenchmarkPerformanceRelease.Lane;
 
@@ -9,7 +12,7 @@ export interface ITtscBenchmarkPerformanceRelease {
   /** Number of logical processors of the machine. */
   processors: number;
 
-  /** Installed ttsc version of the published variant. */
+  /** Published version for the comparison, verified by the release job. */
   release: string;
 
   /** Commit of the measured checkout. */

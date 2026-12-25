@@ -42,7 +42,7 @@ The first run packs the local `ttsc` workspace into tarballs, clones each fixtur
 
 ## Comparison with the last release
 
-`release` measures the published `ttsc` and the checkout in turns on one machine, by time and by memory. Every pull request runs only the `launch` lane in one Linux x64 job in `.github/workflows/benchmark.yml`. The job summary shows the table and the artifact holds the samples. A regression triggers a warning. The other lanes below remain available by name.
+`release` measures time and memory. Every pull request runs two Linux x64 jobs in `.github/workflows/benchmark.yml`. One installs npm `0.41.2` and the other packs the PR head. Both run `watch` and `launch` on the same revision of the fixture. Each uploads its own samples. A job that sees both artifacts prints the comparison and warns on regressions. Different runners can affect the result even when their processor counts match.
 
 ```bash
 pnpm run build --host                                      # what the checkout variant packs
@@ -63,7 +63,7 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 - On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit.
 - On macOS, both variants must load the optional `fsevents` package, and the run stops without it. `ttsc --watch` would otherwise fall back to `fs.watch`, which hears an edit earlier and costs other memory. The installation runs no install script, because npm drops the package over one that its tarball does not have.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
-- The variants alternate in the order A B B A. The first turn is discarded.
+- With no variant argument, both versions run on one machine in the order A B B A. The matrix passes `release` or `candidate` to measure just that version. Both modes discard the first timing turn.
 - Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time: as many as for the time in `launch` and `lint`, one in `plugin-strip` and `plugin-lint`, and three in the other lanes. Two equal variants with three samples each lie fully apart in one comparison of ten, so repeat such a row before you explain it. Windows answers more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
 - On macOS, the memory is the physical footprint instead. There the resident memory counts pages that a process has already returned: a resting compiler host had 206 to 220 MiB of it and a footprint of 137 to 144. The run compiles a small reader for it with `cc`, which the command line tools of Xcode bring.
 - A bundler or Metro that has nothing to do is measured in two parts. Its JavaScript counts by what the heaps and buffers of all threads still hold after a forced collection, because the resident memory of an idle Node process depends on when it last collected. In one version that moved from 698 to 1242 MiB. The native processes count by their resident memory.

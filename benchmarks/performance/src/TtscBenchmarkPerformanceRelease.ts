@@ -46,28 +46,41 @@ export class TtscBenchmarkPerformanceRelease {
    */
   private static readonly MEMORY_TURNS: number = 3;
 
-  private readonly installation: TtscBenchmarkPerformanceReleaseInstallation =
-    new TtscBenchmarkPerformanceReleaseInstallation();
+  private readonly installation: TtscBenchmarkPerformanceReleaseInstallation;
   private readonly report: TtscBenchmarkPerformanceReleaseReport =
     new TtscBenchmarkPerformanceReleaseReport();
 
   private constructor(
     private readonly lane: ITtscBenchmarkPerformanceRelease.Lane,
     private readonly turns: number,
-  ) {}
+    private readonly variant?: ITtscBenchmarkPerformanceRelease.Variant,
+  ) {
+    this.installation = new TtscBenchmarkPerformanceReleaseInstallation(variant);
+  }
 
-  /** Runs the lane that the only argument names. */
+  /** Run both versions, a single matrix entry, or join completed samples. */
   public static async main(arguments_: readonly string[]): Promise<void> {
-    const lane: string | undefined =
-      TtscBenchmarkPerformanceOption.parse(arguments_).positional[0];
+    const { positional } = TtscBenchmarkPerformanceOption.parse(arguments_);
+    const [lane, variant] = positional;
+    if (lane === "compare")
+      return TtscBenchmarkPerformanceReleaseReport.compare();
     if (lane === undefined || !this.isLane(lane))
       throw new Error(`name one lane: ${Object.keys(this.TURNS).join(", ")}`);
+    if (variant !== undefined) {
+      if (
+        (variant !== "release" && variant !== "candidate") ||
+        (lane !== "watch" && lane !== "launch") ||
+        !process.env.TTSC_BENCH_RELEASE
+      )
+        throw new Error("Expected launch/watch, release/candidate and a pin");
+    }
     const comparison = new TtscBenchmarkPerformanceRelease(
       lane,
       TtscBenchmarkPerformanceOption.number(
         "TTSC_BENCH_RUNS",
         this.TURNS[lane],
       ),
+      variant,
     );
     await comparison.execute();
   }
@@ -82,8 +95,18 @@ export class TtscBenchmarkPerformanceRelease {
     try {
       if (this.lane === "automovie") this.installation.installAutomovie();
       else this.installation.install();
+      const release =
+        this.variant === "candidate"
+          ? process.env.TTSC_BENCH_RELEASE!
+          : this.installation.version("release");
+      if (
+        this.variant === "release" &&
+        release !== process.env.TTSC_BENCH_RELEASE
+      )
+        throw new Error(`Unexpected installed ttsc version ${release}`);
       await this.measure();
       this.report.write({
+        variant: this.variant,
         candidate: spawnSync("git", ["rev-parse", "HEAD"], {
           cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
           encoding: "utf8",
@@ -91,7 +114,7 @@ export class TtscBenchmarkPerformanceRelease {
         lane: this.lane,
         platform: `${process.platform}-${process.arch}`,
         processors: os.availableParallelism(),
-        release: this.installation.version("release"),
+        release,
       });
     } finally {
       this.installation.dispose();
@@ -147,13 +170,9 @@ export class TtscBenchmarkPerformanceRelease {
       const first: number = observed ? 0 : -1;
       const count: number = observed ? memoryTurns : this.turns;
       for (let turn: number = first; turn < count; ++turn) {
-        const variants =
-          turn % 2 === 0
-            ? TtscBenchmarkPerformanceReleaseInstallation.VARIANTS
-            : [
-                ...TtscBenchmarkPerformanceReleaseInstallation.VARIANTS,
-              ].reverse();
-        for (const variant of variants) {
+        const variants = this.installation.variants;
+        const order = turn % 2 === 0 ? variants : [...variants].reverse();
+        for (const variant of order) {
           const said: string[] = [];
           await task(
             variant,

@@ -47,7 +47,75 @@ export class TtscBenchmarkPerformanceReleaseReport {
       ),
       `${JSON.stringify(report, null, 2)}\n`,
     );
-    const text: string = TtscBenchmarkPerformanceReleaseReport.render(report);
+    if (report.variant === undefined)
+      TtscBenchmarkPerformanceReleaseReport.publish(report);
+  }
+
+  /** Compare the two artifacts published in this workflow run. */
+  public static compare(): void {
+    for (const lane of ["watch", "launch"] as const) {
+      const read = (
+        variant: ITtscBenchmarkPerformanceRelease.Variant,
+      ): ITtscBenchmarkPerformanceRelease => {
+        const file = path.join(
+          TtscBenchmarkConstant.WORK_ROOT,
+          "results",
+          `benchmark-${variant}`,
+          `release-${lane}-linux-x64.json`,
+        );
+        return JSON.parse(fs.readFileSync(file, "utf8"));
+      };
+      this.publish(this.join(read("release"), read("candidate")), true);
+    }
+  }
+
+  /** Pair measurements by name, independently of their recording order. */
+  public static join(
+    before: ITtscBenchmarkPerformanceRelease,
+    after: ITtscBenchmarkPerformanceRelease,
+  ): ITtscBenchmarkPerformanceRelease {
+    if (
+      before.variant !== "release" ||
+      after.variant !== "candidate" ||
+      !before.candidate ||
+      before.candidate !== after.candidate ||
+      before.release !== after.release ||
+      before.lane !== after.lane ||
+      before.platform !== after.platform ||
+      before.processors !== after.processors
+    )
+      throw new Error("Incompatible benchmark reports");
+    type Row = ITtscBenchmarkPerformanceRelease.IMeasure;
+    const rows = new Map<string, Row>();
+    for (const { variant, measures } of [before, after]) {
+      if (variant === undefined) throw new Error("Missing benchmark variant");
+      for (const { name, unit, samples } of measures) {
+        const row: Row = rows.get(name) ?? {
+          name,
+          unit,
+          samples: { release: [], candidate: [] },
+        };
+        if (
+          unit !== row.unit ||
+          row.samples[variant].length ||
+          !samples[variant].length
+        )
+          throw new Error(`Inconsistent samples for ${name}`);
+        row.samples[variant] = samples[variant];
+        rows.set(name, row);
+      }
+    }
+    return { ...before, variant: undefined, measures: [...rows.values()] };
+  }
+
+  /** Send the completed comparison to the console and the job summary. */
+  private static publish(
+    report: ITtscBenchmarkPerformanceRelease,
+    separate: boolean = false,
+  ): void {
+    const text =
+      (separate ? "Versions ran on separate Linux runners.\n\n" : "") +
+      this.render(report);
     process.stdout.write(text);
     if (process.env.GITHUB_STEP_SUMMARY !== undefined)
       fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);

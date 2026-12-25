@@ -23,9 +23,8 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
  * instead, whose own packages are its dependencies.
  */
 export class TtscBenchmarkPerformanceReleaseInstallation {
-  /** Both variants, the published one first. */
-  public static readonly VARIANTS: readonly ITtscBenchmarkPerformanceRelease.Variant[] =
-    ["release", "candidate"];
+  /** Versions installed and measured by this process, published first. */
+  public readonly variants: readonly ITtscBenchmarkPerformanceRelease.Variant[];
 
   /** Source file that an edit changes, relative to a project. */
   public static readonly EDITED: string =
@@ -77,8 +76,9 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   private readonly shell: TtscBenchmarkPerformanceProcess =
     new TtscBenchmarkPerformanceProcess({ tsconfigFiles: "", verbose: true });
 
-  /** Creates the empty temporary root. */
-  public constructor() {
+  /** Creates a private root for one matrix entry or the paired comparison. */
+  public constructor(variant?: ITtscBenchmarkPerformanceRelease.Variant) {
+    this.variants = variant === undefined ? ["release", "candidate"] : [variant];
     this.root = fs.realpathSync.native(
       fs.mkdtempSync(
         path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), "ttsc-release-"),
@@ -86,13 +86,9 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     );
   }
 
-  /** Packs the built checkout and installs both variants with their projects. */
+  /** Only the candidate needs a built checkout and local tarballs. */
   public install(): void {
     const repository: string = TtscBenchmarkConstant.REPOSITORY_ROOT;
-    const tarballs: string[] = this.pack(
-      path.join(this.root, "packed"),
-      TtscBenchmarkPerformanceReleaseInstallation.PACKAGES,
-    );
     const published: string[] =
       TtscBenchmarkPerformanceReleaseInstallation.PACKAGES.map(
         (name) =>
@@ -107,7 +103,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
           "package.json",
         ),
       )}`;
-    for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS) {
+    for (const variant of this.variants) {
       const directory: string = path.join(this.root, variant);
       fs.mkdirSync(directory);
       fs.writeFileSync(
@@ -115,7 +111,12 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         JSON.stringify({ name: variant, private: true, version: "0.0.0" }),
       );
       const specs: string = [
-        ...(variant === "release" ? published : tarballs),
+        ...(variant === "release"
+          ? published
+          : this.pack(
+              path.join(this.root, "packed"),
+              TtscBenchmarkPerformanceReleaseInstallation.PACKAGES,
+            )),
         installed("typescript"),
         installed("@types/node"),
         ...TtscBenchmarkPerformanceReleaseInstallation.DEPENDENCIES,
@@ -163,7 +164,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
         { quiet: true },
       )
       .stdout.trim();
-    for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS) {
+    for (const variant of this.variants) {
       const directory: string = path.join(this.root, variant);
       fs.mkdirSync(directory);
       for (const command of [
@@ -256,7 +257,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   public async prepare(
     kind: ITtscBenchmarkPerformanceRelease.Kind,
   ): Promise<void> {
-    for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS)
+    for (const variant of this.variants)
       await this.run(variant, kind, [
         this.file(variant, "ttsc", "lib/launcher/ttsc.js"),
         "prepare",
