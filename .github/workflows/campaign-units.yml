@@ -738,6 +738,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=benchmark_pairs_only,benchmark_watch_bursts 2>&1 | tee "$RUNNER_TEMP/benchmark_units.log"
+      - name: Reproduce the missed project input refresh in a mixed batch
+        id: mixed_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/shouldRefreshProjectInputTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=61b573160781a6146895cdff9e9d2848d51bfb99 --worktree -- "$file"
+          log="$RUNNER_TEMP/mixed_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=should_refresh_project_input_topology >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a named edit hid an unnamed event' "$log"
+      - name: Verify discovery and reuse across consecutive watch batches
+        id: mixed_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=should_refresh_project_input_topology,resident_check_watch_change_forwards_program_invalidation 2>&1 | tee "$RUNNER_TEMP/mixed_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -818,6 +838,8 @@ jobs:
           report ancestor_before '${{ steps.ancestor_before.outcome }}' ancestor_before.log
           report ancestor_after '${{ steps.ancestor_after.outcome }}' ancestor_after.log
           report benchmark_units '${{ steps.benchmark_units.outcome }}' benchmark_units.log
+          report mixed_before '${{ steps.mixed_before.outcome }}' mixed_before.log
+          report mixed_after '${{ steps.mixed_after.outcome }}' mixed_after.log
       - name: Verify formatting
         if: always()
         shell: bash
