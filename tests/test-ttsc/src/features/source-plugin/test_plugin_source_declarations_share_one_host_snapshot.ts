@@ -31,7 +31,12 @@ export function test_plugin_source_declarations_share_one_host_snapshot(): void 
       return Reflect.get(record, key, receiver);
     },
   });
-  const empty = pluginSourceDeclarations(new Map(), undefined, inputs, observed);
+  const empty = pluginSourceDeclarations(
+    new Map(),
+    undefined,
+    inputs,
+    observed,
+  );
   const roots = ["one", "two"];
   assert.equal(empty.watch(roots), roots);
   assert.deepEqual(empty.watch(new Set(["two", "one"])), roots);

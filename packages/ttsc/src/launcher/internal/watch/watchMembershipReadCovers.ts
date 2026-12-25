@@ -1,6 +1,5 @@
 /**
  * Whether a membership read started strictly after every event in a batch.
- * Events and reads can share a clock tick and the clock can move backwards.
  *
  * @param since Earliest read among all projects, if each start is known.
  * @param events The directory events whose membership is in question.

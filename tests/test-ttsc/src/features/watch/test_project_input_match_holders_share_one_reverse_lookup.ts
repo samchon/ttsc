@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { projectInputMatchHolders } from "../../../../../packages/ttsc/src/launcher/internal/watch/projectInputMatchHolders";
 
 /**
- * Verifies a project input rescan resolves holders without walking the
- * selected declarations again for each affected path (#3176).
+ * Verifies affected paths share one declaration lookup per rescan (#3176).
  *
  * 1. Remove a batch of inputs together and retain one unselected alias.
  * 2. Swap two directory targets and introduce another alias for one of them.

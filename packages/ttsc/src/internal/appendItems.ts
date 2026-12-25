@@ -1,6 +1,5 @@
 /**
- * Append a collection in iteration order, preserving duplicates and the
- * target's existing prefix.
+ * Append items in iteration order, keeping duplicates and the existing prefix.
  *
  * @param target The array being built.
  * @param items The original items to append.

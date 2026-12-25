@@ -1,6 +1,5 @@
 /**
- * Reconcile the lexical plugin and compiler declarations of one load with
- * the project host inputs already observed.
+ * Match plugin and compiler declarations to the host inputs of one load.
  *
  * @param aliases Source declarations and their physical directories.
  * @param compiler The optional compiler declaration.

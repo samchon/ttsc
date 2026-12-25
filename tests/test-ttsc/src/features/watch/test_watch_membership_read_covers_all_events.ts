@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import { watchMembershipReadCovers } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchMembershipReadCovers";
 
 /**
- * Verifies a superseding report answers even a large queued batch only
- * when it read after every event (#3178).
+ * Verifies a report must cover every event, even in a large batch (#3178).
  *
  * 1. Check unknown, equal and strictly later read times out of order.
  * 2. Place a same-tick event last in a batch larger than a JS argument list.

@@ -12,13 +12,11 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a later report can supersede a background listing even when
- * the compiler reports exactly the previous members (#3177).
+ * Verifies equal membership reports can supersede older listings (#3177).
  *
  * 1. A transient file starts a listing. Remove it before the listing ends.
  * 2. Publish the same membership again from a newer or older read.
- * 3. Finish the obsolete listing with a stale file or error. Only an older
- *    read needs another listing. Neither result reaches the caller.
+ * 3. Discard the stale file or error. Retry only after an older read.
  *
  * @evidence contracts/testing.md#behavioral-verification The public refresh receives a second report while a recorded rename is awaiting a background listing.
  * @evidence contracts/testing.md#independent-expectations The only permanent source is main.ts. A read after the event answers it. An earlier read leaves the membership question open.

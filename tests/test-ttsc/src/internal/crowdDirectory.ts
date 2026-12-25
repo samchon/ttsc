@@ -4,9 +4,9 @@ import path from "node:path";
 import { WatchFileSnapshot } from "../../../../packages/ttsc/src/launcher/internal/watch/WatchFileSnapshot";
 
 /**
- * Make a private directory view for one watcher. Synthetic siblings borrow
- * the real entry's kind and times. The bounded walks never read their bytes.
- * Creating thousands of physical files would dominate the Windows units.
+ * Give one watcher synthetic siblings with the real entry's kind and times.
+ * The bounded walks never read their bytes. This avoids creating thousands
+ * of physical files on Windows.
  */
 export function crowdDirectory() {
   const crowds = new Map<string, { file: string; names: Set<string> }>();
