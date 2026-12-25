@@ -267,6 +267,25 @@ jobs:
         id: discovery_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_readings_ask_only_for_what_moved,go_environment_reading_proves_the_toolchain
+      - name: Reproduce erasure of an independent launcher observation
+        id: hint_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/GoEnvironmentReading.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=920b6b34d93f12ac4d97f8c8e71729be947a8c47 --worktree -- "$file"
+          log="$RUNNER_TEMP/go_environment_keeps_independent_evidence.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=go_environment_keeps_independent_evidence >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'hint erased launcher evidence' "$log"
+      - name: Verify go_environment_keeps_independent_evidence
+        id: hint_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_keeps_independent_evidence
       - name: Verify formatting
         id: formatting
         if: always()
@@ -298,4 +317,6 @@ jobs:
           echo 'variables_after = ${{ steps.variables_after.outcome }}'
           echo 'discovery_before = ${{ steps.discovery_before.outcome }}'
           echo 'discovery_after = ${{ steps.discovery_after.outcome }}'
+          echo 'hint_before = ${{ steps.hint_before.outcome }}'
+          echo 'hint_after = ${{ steps.hint_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
