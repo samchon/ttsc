@@ -737,13 +737,16 @@ export namespace SourcePluginWorkspace {
     // Only an executable the store can prove from metadata may key the record:
     // streaming both executables on a device without a reference would cost
     // more than the parse it replaces.
+    const samePath = goBinary === dispatchedPath;
     if (
       !provableFromMetadata(goBinary, identities) ||
-      !provableFromMetadata(dispatchedPath, identities)
+      (!samePath && !provableFromMetadata(dispatchedPath, identities))
     )
       return undefined;
     const launcher = runtimeExecutableIdentity(goBinary, identities);
-    const dispatched = runtimeExecutableIdentity(dispatchedPath, identities);
+    const dispatched = samePath
+      ? launcher
+      : runtimeExecutableIdentity(dispatchedPath, identities);
     if (launcher === undefined || dispatched === undefined) return undefined;
     let goEnvFile: string | null;
     if (goEnv === "off") goEnvFile = "off";
