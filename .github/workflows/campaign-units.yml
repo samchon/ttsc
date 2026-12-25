@@ -472,14 +472,14 @@ jobs:
           cat "$log"
           grep -F 'disconnected topology retained its watches' "$log"
       - name: Reproduce root reports for a worker without subscribers
-        id: roots_before
+        id: worker_roots_before
         if: always()
         shell: bash
         run: |
           file=packages/ttsc/src/launcher/internal/watch/openWatchTopology.ts
           trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
           git restore --source=73a38f32c8782e7aa3aa648063ad099440891afe --worktree -- "$file"
-          log="$RUNNER_TEMP/roots_before.log"
+          log="$RUNNER_TEMP/worker_roots_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_worker_carries_everything_until_it_ends >"$log" 2>&1; then
             cat "$log"
             exit 1
@@ -1894,7 +1894,7 @@ jobs:
           report evicted_before '${{ steps.evicted_before.outcome }}' evicted_before.log
           report verified_after '${{ steps.verified_after.outcome }}' verified_after.log
           report disconnected_before '${{ steps.disconnected_before.outcome }}' disconnected_before.log
-          report roots_before '${{ steps.roots_before.outcome }}' roots_before.log
+          report worker_roots_before '${{ steps.worker_roots_before.outcome }}' worker_roots_before.log
           report rewrite_idle_before '${{ steps.rewrite_idle_before.outcome }}' rewrite_idle_before.log
           report rewrite_idle_after '${{ steps.rewrite_idle_after.outcome }}' rewrite_idle_after.log
           report debug_before '${{ steps.debug_before.outcome }}' debug_before.log
