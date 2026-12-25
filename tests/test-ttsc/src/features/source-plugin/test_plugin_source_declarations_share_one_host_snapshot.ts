@@ -50,7 +50,13 @@ export function test_plugin_source_declarations_share_one_host_snapshot(): void 
   const interests = new Set(["physical", "existing", "lib"]);
   assert.deepEqual(first.watch(interests), ["a", "b", "lib", "present"]);
   interests.add("extra");
-  assert.deepEqual(first.watch(interests), ["a", "b", "extra", "lib", "present"]);
+  assert.deepEqual(first.watch(interests), [
+    "a",
+    "b",
+    "extra",
+    "lib",
+    "present",
+  ]);
   assert.deepEqual(first.watch(["physical"]), ["a", "b", "present"]);
   assert.equal(targets, 3);
 

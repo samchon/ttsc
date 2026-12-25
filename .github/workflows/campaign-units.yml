@@ -889,6 +889,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=append_items_preserves_wide_collections,typescript_sync_api_reports_large_diagnostic_groups,member_link_watch_hears_what_its_packages_depend_on,cli_emits_workspace_sources_with_their_project_chain 2>&1 | tee "$RUNNER_TEMP/wide_after.log"
+      - name: Reproduce a duplicate compiler declaration alongside source aliases
+        id: declarations_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/load/pluginSourceDeclarations.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=9b951f4efd2d0a0a4f3e1ce77fd368ed289046d1 --worktree -- "$file"
+          log="$RUNNER_TEMP/declarations_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=plugin_source_declarations_share_one_host_snapshot >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'duplicate compiler alias' "$log"
+      - name: Verify project host input and target reuse across watch handoffs
+        id: declarations_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=plugin_source_declarations_share_one_host_snapshot 2>&1 | tee "$RUNNER_TEMP/declarations_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2526,6 +2546,8 @@ jobs:
           report wide_before '${{ steps.wide_before.outcome }}' wide_before.log
           report diagnostic_width_before '${{ steps.diagnostic_width_before.outcome }}' diagnostic_width_before.log
           report wide_after '${{ steps.wide_after.outcome }}' wide_after.log
+          report declarations_before '${{ steps.declarations_before.outcome }}' declarations_before.log
+          report declarations_after '${{ steps.declarations_after.outcome }}' declarations_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log

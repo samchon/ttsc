@@ -10,6 +10,7 @@ import { E2ETrace } from "../../../internal/E2ETrace";
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
 import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { TtsxNodeOptions } from "../../../internal/TtsxNodeOptions";
+import { appendItems } from "../../../internal/appendItems";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { javascriptRuntimeCapabilities } from "../../../internal/javascriptRuntimeCapabilities";
 import { resolveNodeBinary } from "../../../internal/resolveNodeBinary";
@@ -730,7 +731,7 @@ export namespace loadProjectPlugins {
       projectHostInputRealpaths,
     );
     if (unobserved.length !== 0) {
-      projectHostInputs.push(...unobserved);
+      appendItems(projectHostInputs, unobserved);
       const phase = HostInputObservationPhase.create();
       Object.assign(
         projectHostInputHashes,

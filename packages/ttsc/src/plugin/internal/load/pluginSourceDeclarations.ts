@@ -13,8 +13,8 @@
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Membership comes from the input paths even when the snapshot could not prove their contents.
  * @evidence contracts/common.md#meaningful-documentation The contract identifies the owner and timing of the target observations.
  * @evidence contracts/portability.md#os-neutral-implementation The loader supplies resolved spelling and physical identity. No case policy is assumed.
- * @evidence contracts/performance.md#efficient-algorithms Watch roots are deduplicated before publication.
- * @evidence contracts/performance.md#reuse-equivalent-work Every handoff uses the declaration list of this load.
+ * @evidence contracts/performance.md#efficient-algorithms Multiple declarations index the host inputs once. Each handoff sorts the final distinct roots once.
+ * @evidence contracts/performance.md#reuse-equivalent-work Every handoff uses the same physical targets, first observed after the missing paths have been recorded.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The load owns the lookup and all observed paths.
  */
 export function pluginSourceDeclarations(
@@ -27,19 +27,29 @@ export function pluginSourceDeclarations(
   watch(directories: readonly string[] | ReadonlySet<string>): readonly string[];
 } {
   const declarations = [...aliases.keys()];
-  if (compiler !== undefined) declarations.push(compiler);
+  if (compiler !== undefined && !aliases.has(compiler))
+    declarations.push(compiler);
+  const known = declarations.length > 1 ? new Set(inputs) : undefined;
+  const unobserved = declarations.filter(
+    (file) => !(known?.has(file) ?? inputs.includes(file)),
+  );
+  let physical: Set<string> | undefined;
   return {
-    unobserved: declarations.filter((file) => !inputs.includes(file)),
+    unobserved,
     watch(directories) {
-      const roots = "size" in directories ? [...directories].sort() : directories;
-      if (declarations.length === 0) return roots;
-      const physical = new Set(declarations.map((file) => realpaths[file]));
-      return [
-        ...new Set([
-          ...roots.filter((directory) => !physical.has(directory)),
-          ...declarations,
-        ]),
-      ].sort();
+      if (declarations.length === 0)
+        return "size" in directories ? [...directories].sort() : directories;
+      if (physical === undefined) {
+        physical = new Set();
+        for (const file of declarations) {
+          const target = realpaths[file];
+          if (typeof target === "string") physical.add(target);
+        }
+      }
+      const roots = new Set(declarations);
+      for (const directory of directories)
+        if (!physical.has(directory)) roots.add(directory);
+      return [...roots].sort();
     },
   };
 }
