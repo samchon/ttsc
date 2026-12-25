@@ -116,7 +116,6 @@ export namespace ResidentTransformChannel {
     port1.on("message", (call: ResidentTransformServeHosts.ICall) => {
       generation = undefined;
       const { lease, ...certificate } = reuse ?? {};
-      if (lease !== undefined) ResidentTransformServeHosts.lease(call, lease);
       void ResidentTransformServeHosts.run(
         reuse === undefined
           ? call
@@ -127,6 +126,8 @@ export namespace ResidentTransformChannel {
               wholeGraph: true,
             },
         start,
+        undefined,
+        lease,
       )
         .catch(() => undefined)
         .then((answer) => {

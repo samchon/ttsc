@@ -97,5 +97,71 @@ export function test_resident_transform_identity_separates_process_and_project_i
         same,
       ),
     );
+  ledger.row("only the winning Windows spelling reaches the process", () => {
+    const first = on("win32", { mode: "a", MODE: "b" });
+    assert.notEqual(first.key, on("win32", { MODE: "a", mode: "b" }).key);
+    assert.equal(first.key, on("win32", { MODE: "b" }).key);
+    assert.equal(first.env.MODE, "b");
+    assert.equal(Object.hasOwn(first.env, "mode"), false);
+  });
+  for (const platform of ["win32", "linux", "darwin"] as const)
+    ledger.row(`${platform} separates the requested channels`, () => {
+      const env = {
+        ttsc_batch: "batch",
+        ttsc_compilation_snapshot: "snapshot",
+        ttsc_transform_pool: "pool",
+      };
+      const before = { ...env };
+      const result = on(platform, env);
+      assert.deepEqual(env, before);
+      if (platform === "win32") {
+        assert.equal(result.environment.TTSC_COMPILATION_SNAPSHOT, "snapshot");
+        assert.equal(result.key, on(platform, {}).key);
+      } else {
+        assert.equal(result.environment.TTSC_COMPILATION_SNAPSHOT, null);
+        assert.deepEqual(result.env, before);
+      }
+    });
+  ledger.row("inherit from a case-sensitive copy of the Windows parent", () => {
+    let scans = 0;
+    const parent = new Proxy(
+      { Path: "parent", temp: "scratch", Unrelated: "out" },
+      {
+        ownKeys(target) {
+          ++scans;
+          return Reflect.ownKeys(target);
+        },
+      },
+    );
+    const inherit = (env: NodeJS.ProcessEnv) =>
+      ResidentTransformServeHosts.prepare(
+        { args: [], binary, cwd: process.cwd(), env },
+        "win32",
+        parent,
+      )!;
+    const inherited = inherit({});
+    assert.equal(inherited.env.PATH, "parent");
+    assert.equal(inherited.environment.TEMP, "scratch");
+    assert.equal(inherited.env.UNRELATED, undefined);
+    assert.equal(scans, 1);
+    const supplied = inherit({ path: "", TEMP: "" });
+    assert.equal(supplied.env.PATH, "");
+    assert.equal(supplied.environment.TEMP, "");
+    scans = 0;
+    inherit({
+      HOMEDRIVE: "",
+      HOMEPATH: "",
+      LOGONSERVER: "",
+      PATH: "",
+      SYSTEMDRIVE: "",
+      SYSTEMROOT: "",
+      TEMP: "",
+      USERDOMAIN: "",
+      USERNAME: "",
+      USERPROFILE: "",
+      WINDIR: "",
+    });
+    assert.equal(scans, 0, "a complete call never enumerates the parent");
+  });
   ledger.throwIfFailed("the letter case of a variable's name");
 }
