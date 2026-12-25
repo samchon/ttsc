@@ -42,7 +42,7 @@ import type {
  * @evidence contracts/portability.md#os-neutral-implementation Facts are carried as JSON without reading their paths.
  * @evidence contracts/performance.md#efficient-algorithms Each write encodes its facts once. Only new and cold facts need an immutable snapshot. A read resolves one position per fact and copies its module's environment.
  * @evidence contracts/performance.md#reuse-equivalent-work A fact is stored once per store and process unless its pack was removed or released. It is shared by reference between the results that name it, and writes within one second share the proof of a pack.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The process keeps the packs that the last 4,096 results used, with their facts and proofs. Clearing the store releases them all.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The process keeps the packs that the last 4,096 results used, with their facts and proofs. A clear releases this index and invalidates sibling indexes until their next use.
  */
 export class TransformFactStore {
   private readonly locations = new Map<string, IFactLocation>();
@@ -71,7 +71,7 @@ export class TransformFactStore {
 
   /** Wrappers sharing these packs must also share the boundary set by clear. */
   public get epoch(): number {
-    return this.generation;
+    return epochs.get(this.store) ?? 0;
   }
 
   /**
@@ -88,6 +88,7 @@ export class TransformFactStore {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The class states what stays in memory.
    */
   public async write(evidence: TransformEvidence): Promise<StoredEvidence> {
+    this.synchronize();
     const generation = this.generation;
     const environment = { ...evidence.environment };
     const wholeEnvironment = evidence.wholeEnvironment ?? null;
@@ -99,7 +100,7 @@ export class TransformFactStore {
         ),
       ),
     );
-    if (generation === this.generation) {
+    if (generation === this.epoch) {
       for (const digest of digests.values()) this.use(digest);
       this.release();
       await Promise.all(
@@ -132,6 +133,7 @@ export class TransformFactStore {
    */
   public async read(stored: unknown): Promise<TransformEvidence | undefined> {
     if (!isStoredEvidence(stored)) return undefined;
+    this.synchronize();
     const references = Object.entries(stored.facts);
     for (const reference of references) {
       const [digest, indexes] = reference;
@@ -182,10 +184,18 @@ export class TransformFactStore {
    * @evidenceExclude contracts/portability.md#os-neutral-implementation No path or process is involved.
    * @evidence contracts/performance.md#efficient-algorithms Two maps are emptied.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Nothing remains to reuse.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Releases both indexes and the queue. Pending operations keep their own facts until they settle.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Releases both indexes and the queue. Siblings discard their state on next use. The weak epoch map retains no store.
    */
   public clear(): void {
-    ++this.generation;
+    epochs.set(this.store, this.epoch + 1);
+    this.synchronize();
+  }
+
+  /** A sibling wrapper may have cleared the backing store since our last use. */
+  private synchronize(): void {
+    const epoch = this.epoch;
+    if (epoch === this.generation) return;
+    this.generation = epoch;
     this.open = undefined;
     this.writing = Promise.resolve();
     this.locations.clear();
@@ -242,7 +252,7 @@ export class TransformFactStore {
     const generation = this.generation;
     if ((await this.load(digest)) !== undefined) return;
     const facts = await pack.facts;
-    if (generation !== this.generation) return;
+    if (generation !== this.epoch) return;
     await this.store.set(Buffer.from(digest, "hex"), {
       [TRANSFORM_FACTS_KEY]: facts,
     });
@@ -269,7 +279,7 @@ export class TransformFactStore {
     const generation = this.generation;
     const written = this.writing.then(async () => {
       const digest = packDigest(texts);
-      if (generation !== this.generation) return digest;
+      if (generation !== this.epoch) return digest;
       this.open = undefined;
       Object.freeze(facts);
       try {
@@ -277,12 +287,12 @@ export class TransformFactStore {
           [TRANSFORM_FACTS_KEY]: facts,
         });
       } catch (error) {
-        if (generation === this.generation)
+        if (generation === this.epoch)
           for (const text of texts) this.locations.delete(text);
         throw error;
       }
       pack.proof = { at: this.now(), held: Promise.resolve() };
-      if (generation !== this.generation) return digest;
+      if (generation !== this.epoch) return digest;
       pack.used = this.results;
       // An equal pack that a read is loading holds an older place. If this
       // result is refused for another pack, nothing else moves it from there,
@@ -353,6 +363,10 @@ export class TransformFactStore {
     }
   }
 }
+
+// Independent wrappers must check cold packs for themselves. Only a clear
+// belongs to the underlying store, across every wrapper of it (#3029).
+const epochs = new WeakMap<MetroCacheStore, number>();
 
 /** Field of a stored pack that holds its facts. */
 const TRANSFORM_FACTS_KEY = "unstable_ttscMetroFacts";
