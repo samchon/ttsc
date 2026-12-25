@@ -53,6 +53,16 @@ func CheckPendingOutputs(t *testing.T, program *Program) {
   }
 }
 
+// RetainedCheckedPaths reports storage held before a paths query.
+//
+// @evidenceExclude contracts/testing.md#behavioral-verification This helper reads a slice capacity.
+// @evidenceExclude contracts/testing.md#independent-expectations The test selects the expected lifetime.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The caller selects full and partial queries.
+// @evidence contracts/testing.md#execution-ownership The state belongs to the current Go unit.
+func RetainedCheckedPaths(state *ResidentDiagnostics) int {
+  return cap(state.checkedPaths)
+}
+
 // FirstComparison prepares the initial snapshot outside the allocation
 // measurement. Each invocation settles the same inputs, optionally collecting
 // and checking the ordered paths of all files to check.

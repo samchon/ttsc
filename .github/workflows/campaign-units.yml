@@ -1920,12 +1920,13 @@ jobs:
           trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
           git restore --source=3de1737738b0aae1da06b8374b505ca7c8fdb091 --worktree -- "$file"
           log="$RUNNER_TEMP/checked_paths_before.log"
-          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationKeepsInitialOutputs$' . >"$log" 2>&1; then
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(KeepsInitialOutputs|DefersFullPathLists)$' . >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
           cat "$log"
           grep -F 'checked path allocations grew from' "$log"
+          grep -F 'path slots before the first query' "$log"
       - name: Reproduce stale nested diagnostic locations
         id: locations_before
         if: always()
