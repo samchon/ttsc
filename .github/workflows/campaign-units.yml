@@ -173,11 +173,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'one: lib/one.d.ts linked/one.d.ts' "$log"
+      - name: Reproduce eager runtime proof ordering on a hinted change
+        id: input_priority_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeInputProof.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=cc9bd3141ff94a044711942097397acd9e1ac229 --worktree -- "$file"
+          log="$RUNNER_TEMP/input_priority_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeinputproof_stops_before_unrelated >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'eager observation reads' "$log"
       - name: Verify library proofs and compiler input observations
         id: library_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_,runtimeinputproof_replays_every_compiler_observation 2>&1 | tee "$RUNNER_TEMP/library_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_,runtimeinputproof_,runtimebuildcache_replays_only_changed_source_bytes 2>&1 | tee "$RUNNER_TEMP/library_after.log"
       - name: Reproduce invalid bundle ranges with intact index checksums
         id: ranges_before
         if: always()
@@ -2088,6 +2103,7 @@ jobs:
           report metro_after '${{ steps.metro_after.outcome }}' metro_after.log
           report library_before '${{ steps.library_before.outcome }}' library-before.log
           report library_after '${{ steps.library_after.outcome }}' library_after.log
+          report input_priority_before '${{ steps.input_priority_before.outcome }}' input_priority_before.log
           report index_reuse_before '${{ steps.index_reuse_before.outcome }}' index_reuse_before.log
           report parents_before '${{ steps.parents_before.outcome }}' parents_before.log
           report ranges_before '${{ steps.ranges_before.outcome }}' ranges-before.log
