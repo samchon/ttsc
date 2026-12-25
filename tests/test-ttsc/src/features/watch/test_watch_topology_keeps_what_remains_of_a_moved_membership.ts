@@ -30,6 +30,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    command names gone from the members: it is still heard.
  * 4. Emit declarations alone: no JSON member is copied, so a file where its copy
  *    would lie is data.
+ * 5. Two distinct sources emit one case-equivalent output. Remove either
+ *    source, add it back, then remove both. Only the final departure releases
+ *    the output to project inputs (#3187).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology applies reports and decides recorded notifications over real files.
  * @evidence contracts/testing.md#independent-expectations Which source the authored project emits to which file fixes what is an output after each report.
@@ -107,7 +110,6 @@ export async function test_watch_topology_keeps_what_remains_of_a_moved_membersh
     copying.topology.close();
   }
 
-  // 4.
   const positional = open(
     { compilerOptions: { noEmit: true }, include: ["src"] },
     undefined,
@@ -126,7 +128,7 @@ export async function test_watch_topology_keeps_what_remains_of_a_moved_membersh
     positional.topology.close();
   }
 
-  // 5.
+  // 4.
   const declaring = open({
     compilerOptions: {
       declaration: true,
@@ -147,6 +149,36 @@ export async function test_watch_topology_keeps_what_remains_of_a_moved_membersh
     assert.ok((await edited(beside)).includes("project"));
   } finally {
     declaring.topology.close();
+  }
+
+  // 5.
+  for (const reverse of [false, true]) {
+    const folded = open({ include: ["src"] }, () => () => false);
+    try {
+      const { at, edited, report, topology, write } = folded;
+      const upper = write("src/Left.ts");
+      const lower = write("src/left.tsx");
+      const other = write("src/other.ts");
+      const output = write(reverse ? "src/Left.js" : "src/left.js");
+      const first = reverse ? lower : upper;
+      const last = reverse ? upper : lower;
+      await report([first, last, other]);
+      topology.setProjectInputs({ files: [output], globs: [], root: at("") });
+      await topology.whenIdle();
+      await report([last, other]);
+      assert.deepEqual(
+        await edited(output),
+        [],
+        "the remaining producer still owns the folded output",
+      );
+      await report([last, first, other]);
+      await report([first, other]);
+      assert.deepEqual(await edited(output), []);
+      await report([other]);
+      assert.deepEqual(await edited(output), ["project"]);
+    } finally {
+      folded.topology.close();
+    }
   }
 }
 
