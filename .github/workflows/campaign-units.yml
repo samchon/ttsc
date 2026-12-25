@@ -1608,9 +1608,10 @@ jobs:
         if: always()
         shell: bash
         run: |
-          file=packages/lint/linthost/program_membership.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
-          git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "$file"
+          # The historical membership check calls the host's misses method.
+          files=(packages/lint/linthost/program_membership.go packages/lint/linthost/host.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/lint_membership_before.log"
           if go test -count=1 -v -run '^Test(MembershipSharesPackageProbes|UnrelatedProgramLookupsShareComparisons)$' ./packages/lint/linthost >"$log" 2>&1; then
             cat "$log"
