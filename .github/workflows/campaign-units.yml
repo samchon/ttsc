@@ -324,6 +324,25 @@ jobs:
         id: rows_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=witnessed_load_answers_shares_observations
+      - name: Reproduce duplicate SDK checks at workspace publication
+        id: publish_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/GoWorkspaceEnvironment.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=d5591de951fcc0b89f5ef0f7d777b79685f30f5c --worktree -- "$file"
+          log="$RUNNER_TEMP/go_workspace_environment_validates_once.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=go_workspace_environment_validates_once >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'workspace publication observation counts' "$log"
+      - name: Verify go_workspace_environment_validates_once
+        id: publish_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_workspace_environment_validates_once
       - name: Verify formatting
         id: formatting
         if: always()
@@ -361,4 +380,6 @@ jobs:
           echo 'displaced_after = ${{ steps.displaced_after.outcome }}'
           echo 'rows_before = ${{ steps.rows_before.outcome }}'
           echo 'rows_after = ${{ steps.rows_after.outcome }}'
+          echo 'publish_before = ${{ steps.publish_before.outcome }}'
+          echo 'publish_after = ${{ steps.publish_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
