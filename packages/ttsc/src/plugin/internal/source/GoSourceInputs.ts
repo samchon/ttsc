@@ -1,6 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { GO_TOOL_SCRATCH_VARIABLES } from "./GO_TOOL_SCRATCH_VARIABLES";
+
 /**
  * What of a Go source plugin, and of its toolchain, the build and the cache key
  * both see.
@@ -26,6 +29,45 @@ import path from "node:path";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Policy collections have fixed population and do not own external resources.
  */
 export namespace GoSourceInputs {
+  const SCRATCH: ReadonlySet<string> = new Set(GO_TOOL_SCRATCH_VARIABLES);
+
+  /**
+   * Go and cgo settings that reach the command, in stable name order. The
+   * launcher replaces scratch variables even when the caller set GOTMPDIR.
+   * Workspace toolchain selection also depends on executable lookup.
+   *
+   * @param env Environment before the launcher supplies its private scratch.
+   * @param scope Include lookup paths when identifying a toolchain.
+   * @returns Defined settings under the names the command observes.
+   * @evidence contracts/common.md#principled-implementation spawnGoTool replaces every scratch value. The remaining Go families reach both recorded commands, and workspace selection also uses executable lookup.
+   * @evidence contracts/common.md#clear-and-simple-design Manifest, package and toolchain identities share one ordered projection.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The launcher owns the scratch list. No flag or caller value gets a special case.
+   * @evidence contracts/common.md#meaningful-documentation The two scopes name why lookup paths enter the result.
+   * @evidence contracts/portability.md#os-neutral-implementation SidecarEnvironment resolves Windows aliases, including Path. POSIX names retain their case.
+   * @evidence contracts/performance.md#efficient-algorithms Scan once after any Windows alias resolution and sort only selected names.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller supplies the current environment for its identity.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned entries belong to the caller and no environment is retained.
+   */
+  export function commandVariables(
+    env: NodeJS.ProcessEnv,
+    scope: "command" | "toolchain",
+  ): [string, string][] {
+    const windows = process.platform === "win32";
+    const effective = windows ? SidecarEnvironment.merge(env) : env;
+    const entries: [string, string][] = [];
+    for (const [name, value] of Object.entries(effective)) {
+      if (value === undefined || SCRATCH.has(name)) continue;
+      if (
+        name.startsWith("GO") ||
+        name.startsWith("CGO_") ||
+        (scope === "toolchain" &&
+          (name === "PATH" || (windows && name === "PATHEXT")))
+      )
+        entries.push([name, value]);
+    }
+    return entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  }
+
   /**
    * Artifact flags shared by native compilation and its environment identity.
    *

@@ -765,12 +765,10 @@ export namespace SourcePluginWorkspace {
       dispatched,
       goEnv,
       goEnvFile,
-      Object.entries(GoSourceInputs.goBuildEnv(goBinary, undefined, env))
-        .filter(
-          (entry): entry is [string, string] =>
-            entry[1] !== undefined && /^(GO|CGO_)/i.test(entry[0]),
-        )
-        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)),
+      GoSourceInputs.commandVariables(
+        GoSourceInputs.goBuildEnv(goBinary, undefined, env),
+        "command",
+      ),
     ];
   }
 

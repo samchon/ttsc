@@ -869,16 +869,10 @@ function selectionIdentity(
         mode: opts.proposal === true ? "proposal" : "actual",
         module: directory(moduleRoot),
         environment,
-        variables: Object.entries(
+        variables: GoSourceInputs.commandVariables(
           GoSourceInputs.goBuildEnv(goBinary, undefined, env),
-        )
-          .filter(
-            (entry): entry is [string, string] =>
-              entry[1] !== undefined && /^(GO|CGO_)/i.test(entry[0]),
-          )
-          .sort(([left], [right]) =>
-            left < right ? -1 : left > right ? 1 : 0,
-          ),
+          "command",
+        ),
         manifests: manifestDigests(hostModule),
         overlays: (readings.overlays ?? selectionOverlayDirs(env)).map(
           directory,
