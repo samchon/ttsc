@@ -20,7 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * against the map's own directory.
  *
  * 1. Assert text without a trailer is returned unchanged. Assert a missing-sibling
- *    external trailer is stripped entirely. Assert an already-inline `data:`
+ *    map is queried once and a later map can replace the stripped trailer.
+ *    Assert an already-inline `data:`
  *    map is rewritten to one trailer with an absolute source, in either
  *    encoding and for whichever source it serves.
  * 2. Assert a two-source map uses the sibling fallback directory, then move the
@@ -50,16 +51,26 @@ export const test_ttsx_inline_source_map_handles_absent_inline_and_multi_source_
 
     // External trailer whose sibling map is missing → comment stripped.
     const dangling = "exports.x = 1;\n//# sourceMappingURL=missing.js.map";
-    const stripped = inlineServedSourceMap(
-      dangling,
-      path.join(dir, "missing.js"),
-      sourceFile,
-    );
-    assert.equal(
-      stripped,
-      "exports.x = 1;",
-      "a dangling external trailer must be stripped so no data:null is cached",
-    );
+    const emit = path.join(dir, "missing.js");
+    const sibling = emit + ".map";
+    for (const name of ["missing.js.map", "./missing.js.map", "other.map"]) {
+      const source = dangling.replace("missing.js.map", name);
+      const reads: string[] = [];
+      let available = false;
+      const serve = () =>
+        inlineServedSourceMap(source, emit, sourceFile, (file) => {
+          reads.push(file);
+          return available && file === sibling ? '{"sources":["a.ts"]}' : null;
+        });
+      const expected =
+        name === "other.map" ? [path.join(dir, name), sibling] : [sibling];
+      assert.equal(serve(), "exports.x = 1;");
+      assert.deepEqual(reads, expected, "one read per missing map path");
+      reads.length = 0;
+      available = true;
+      assert.match(serve(), /sourceMappingURL=data:application\/json/);
+      assert.deepEqual(reads, expected, "observe a newly available map");
+    }
 
     // Already-inline data URI → absolutized, single trailer.
     const inlineMap = Buffer.from(
