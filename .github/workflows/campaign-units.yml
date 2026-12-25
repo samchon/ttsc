@@ -877,6 +877,24 @@ jobs:
           fi
           cat "$log"
           grep -F 'concurrent declaration emits =' "$log"
+      - name: Verify the missing core work group and the repaired export
+        id: work_group
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/core/shim.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "$file"
+          log="$RUNNER_TEMP/work_group_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/core test -count=1 -run '^TestWorkGroupJoinsQueuedFunctions$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'undefined: core.WorkGroup' "$log"
+          grep -F 'undefined: core.NewWorkGroup' "$log"
+          git restore --source=HEAD --worktree -- "$file"
+          GOWORK=off go -C packages/ttsc/bridge/core test -count=1 -v -run '^TestWorkGroupJoinsQueuedFunctions$' . 2>&1 | tee "$RUNNER_TEMP/work_group_after.log"
       - name: Check resident compilation through bursts and repairs
         id: copies_after
         if: always()
@@ -1117,6 +1135,7 @@ jobs:
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report signatures_before '${{ steps.signatures_before.outcome }}' signatures_before.log
+          report work_group '${{ steps.work_group.outcome }}' work_group_before.log work_group_after.log
           report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
           report imports_before '${{ steps.imports_before.outcome }}' imports_before.log
           report imports_after '${{ steps.imports_after.outcome }}' imports_after.log
