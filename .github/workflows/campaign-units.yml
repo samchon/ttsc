@@ -446,6 +446,25 @@ jobs:
         id: tuple_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_requires_exact_output_ranges
+      - name: Reproduce a pre-build creation echo after a membership report
+        id: creation_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/launcher/internal/watch/{WatchTopology,EditedOutsideProgram}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=53e33b7ceca7dbe6bfd611a23d29cd15cabd7c1b --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/watch_topology_distinguishes_creation_from_a_later_edit.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_distinguishes_creation_from_a_later_edit >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'creation timing linux before' "$log"
+      - name: Verify watch_topology_distinguishes_creation_from_a_later_edit
+        id: creation_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_distinguishes_creation_from_a_later_edit,watch_topology_lists_no_program_for_content_events_outside_it,watch_topology_asks_the_resident_host_before_listing_the_program,watch_topology_reports_a_same_size_rewrite_within_the_timestamp_granularity
       - name: Verify formatting
         id: formatting
         if: always()
@@ -530,4 +549,6 @@ jobs:
           echo 'map_after = ${{ steps.map_after.outcome }}'
           echo 'tuple_before = ${{ steps.tuple_before.outcome }}'
           echo 'tuple_after = ${{ steps.tuple_after.outcome }}'
+          echo 'creation_before = ${{ steps.creation_before.outcome }}'
+          echo 'creation_after = ${{ steps.creation_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
