@@ -127,6 +127,20 @@ jobs:
           fi
           cat "$log"
           grep -F 'producer mutation' "$log"
+      - name: Reproduce stale writes between independent wrappers
+        if: always()
+        shell: bash
+        run: |
+          file=packages/metro/src/core/TransformFactStore.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=57bdfa05327eb934197d2a39d5d1d52868c6f0b2 --worktree -- "$file"
+          log="$RUNNER_TEMP/clear-before.log"
+          if pnpm --filter @ttsc/test-metro start --include=evidence_cache_clear_stops_pending_publications >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'independent clear' "$log"
       - name: Verify Metro cache units
         if: always()
         run: pnpm --filter @ttsc/test-metro start --include=fact_pack,evidence_cache
