@@ -877,6 +877,23 @@ jobs:
           fi
           cat "$log"
           grep -F 'concurrent declaration emits =' "$log"
+      - name: Reproduce hidden function gaps and verify public exports
+        id: function_exports
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/tools/shim_audit/main.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "$file"
+          log="$RUNNER_TEMP/function_exports_before.log"
+          if go test -count=1 -v -run '^TestFunctionCoverageRequiresPublicExports$' ./packages/ttsc/tools/shim_audit >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'public function gaps = []' "$log"
+          git restore --source=HEAD --worktree -- "$file"
+          go test -count=1 -v -run '^Test(FunctionCoverageRequiresPublicExports|CheckShimDirCoverageRejectsUnregisteredShims|LinknameRe|EnumGeneration.*)$' ./packages/ttsc/tools/shim_audit 2>&1 | tee "$RUNNER_TEMP/function_exports_after.log"
       - name: Verify the missing core work group and the repaired export
         id: work_group
         if: always()
@@ -1136,6 +1153,7 @@ jobs:
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report signatures_before '${{ steps.signatures_before.outcome }}' signatures_before.log
           report work_group '${{ steps.work_group.outcome }}' work_group_before.log work_group_after.log
+          report function_exports '${{ steps.function_exports.outcome }}' function_exports_before.log function_exports_after.log
           report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
           report imports_before '${{ steps.imports_before.outcome }}' imports_before.log
           report imports_after '${{ steps.imports_after.outcome }}' imports_after.log
