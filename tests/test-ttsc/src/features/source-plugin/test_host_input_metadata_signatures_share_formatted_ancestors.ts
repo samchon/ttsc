@@ -49,7 +49,10 @@ export function test_host_input_metadata_signatures_share_formatted_ancestors():
   const directory = open("directory");
   const names = Array.from({ length: 128 }, (_, i) => `missing${i}.json`);
   for (const name of names)
-    assert.equal(directory.witness(path.join(root, name)), `${name}:1:2:3:1:2:3`);
+    assert.equal(
+      directory.witness(path.join(root, name)),
+      `${name}:1:2:3:1:2:3`,
+    );
   assert.equal(sizes, 0);
   assert.equal(identities, 1, "reformatted directory witness");
   const all = "1:2:3:4:5:6";

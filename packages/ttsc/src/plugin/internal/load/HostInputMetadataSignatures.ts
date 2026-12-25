@@ -127,12 +127,17 @@ export namespace HostInputMetadataSignatures {
     statSync: fs.statSync,
   };
 
+  type Directory = {
+    readonly kind: "directory";
+    readonly link: string | undefined;
+    readonly target: fs.BigIntStats;
+    signature?: string;
+    witness?: string;
+  };
+
   type PathInspection =
-    | {
-        readonly kind: "present";
-        readonly link: fs.BigIntStats;
-        readonly target: fs.BigIntStats;
-      }
+    | Directory
+    | { readonly kind: "file"; readonly suffix: string }
     | { readonly kind: "missing" }
     | { readonly kind: "invalid" };
 
@@ -145,23 +150,19 @@ export namespace HostInputMetadataSignatures {
    * @evidence contracts/common.md#meaningful-documentation States factory scope and default node:fs operations.
    * @evidence contracts/portability.md#os-neutral-implementation Uses native path operations and bigint lstat/stat across platforms.
    * @evidence contracts/performance.md#efficient-algorithms Deduplicates repeated ancestor lstatSync calls across missing candidates and duplicate inputs within one batch in linear time over distinct visited paths.
-   * @evidence contracts/performance.md#reuse-equivalent-work Shares inspections strictly within one synchronous observation point; bracketing callers create separate batches before and after reads.
+   * @evidence contracts/performance.md#reuse-equivalent-work Siblings reuse the same formatted ancestor within one observation. Directory witnesses stay distinct from strict signatures.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The inspection map belongs exclusively to the returned Batch and holds no file descriptors or cross-call state.
    */
   export function createBatch(
     operations: Partial<FilesystemOperations> = {},
   ): Batch {
-    const ops: FilesystemOperations =
-      operations.lstatSync === undefined && operations.statSync === undefined
-        ? DEFAULT_FS
-        : {
-            lstatSync: operations.lstatSync ?? DEFAULT_FS.lstatSync,
-            statSync: operations.statSync ?? DEFAULT_FS.statSync,
-          };
+    const ops = filesystem(operations);
     const cache = new Map<string, PathInspection>();
     return {
-      signature: (file) => observeSignature(ops, cache, file, everyMember),
-      witness: (file) => observeSignature(ops, cache, file, identity),
+      signature: (file) =>
+        observeSignature(ops, cache, path.resolve(file), "signature"),
+      witness: (file) =>
+        observeSignature(ops, cache, path.resolve(file), "witness"),
     };
   }
 
@@ -182,15 +183,27 @@ export namespace HostInputMetadataSignatures {
     files: readonly string[],
     operations: Partial<FilesystemOperations> = {},
   ): Record<string, string> | undefined {
-    const batch = createBatch(operations);
+    const ops = filesystem(operations);
+    const cache = new Map<string, PathInspection>();
     const output: Record<string, string> = {};
     for (const file of files) {
       const requested = path.resolve(file);
-      const signature = batch.signature(requested);
+      const signature = observeSignature(ops, cache, requested, "signature");
       if (signature === undefined) return undefined;
       output[requested] = signature;
     }
     return output;
+  }
+
+  function filesystem(
+    operations: Partial<FilesystemOperations>,
+  ): FilesystemOperations {
+    const { lstatSync, statSync } = operations;
+    if (lstatSync === undefined && statSync === undefined) return DEFAULT_FS;
+    return {
+      lstatSync: lstatSync ?? DEFAULT_FS.lstatSync,
+      statSync: statSync ?? DEFAULT_FS.statSync,
+    };
   }
 
   function inspectPath(
@@ -215,7 +228,15 @@ export namespace HostInputMetadataSignatures {
           return inspection;
         }
       }
-      inspection = { kind: "present", link, target: reached };
+      const source = link === reached ? undefined : everyMember(link);
+      if (reached.isDirectory())
+        inspection = { kind: "directory", link: source, target: reached };
+      else {
+        // Files have the same representation in both modes. Drop the stat
+        // records as soon as the string is available.
+        const value = everyMember(reached);
+        inspection = { kind: "file", suffix: `${source ?? value}:${value}` };
+      }
     } catch (error) {
       inspection = isMissingPathError(error)
         ? { kind: "missing" }
@@ -237,22 +258,37 @@ export namespace HostInputMetadataSignatures {
     ].join(":");
   }
 
+  /** The link and target suffix is shared by every missing sibling (#3185). */
+  function directorySuffix(
+    entry: Directory,
+    mode: "signature" | "witness",
+  ): string {
+    const known = entry[mode];
+    if (known !== undefined) return known;
+    const target =
+      mode === "witness" ? identity(entry.target) : everyMember(entry.target);
+    const value = `${entry.link ?? target}:${target}`;
+    entry[mode] = value;
+    return value;
+  }
+
   function observeSignature(
     ops: FilesystemOperations,
     cache: Map<string, PathInspection>,
-    file: string,
-    format: (stats: fs.BigIntStats) => string,
+    requested: string,
+    mode: "signature" | "witness",
   ): string | undefined {
-    const requested = path.resolve(file);
     let current = requested;
     for (;;) {
       const inspection = inspectPath(ops, cache, current);
-      if (inspection.kind === "present") {
-        return [
-          path.relative(current, requested),
-          format(inspection.link),
-          format(inspection.target),
-        ].join(":");
+      if (inspection.kind === "file" || inspection.kind === "directory") {
+        const tail =
+          current === requested ? "" : path.relative(current, requested);
+        const suffix =
+          inspection.kind === "file"
+            ? inspection.suffix
+            : directorySuffix(inspection, mode);
+        return `${tail}:${suffix}`;
       }
       if (inspection.kind === "invalid") return undefined;
       const parent = path.dirname(current);

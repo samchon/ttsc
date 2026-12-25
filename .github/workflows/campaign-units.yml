@@ -949,6 +949,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=parsed_texts_preserves_final_link_policy,parsed_texts_respects_refused_reads,plugin_load_reports_only_inputs_it_proved 2>&1 | tee "$RUNNER_TEMP/text_policy_after.log"
+      - name: Reproduce repeated formatting for each missing sibling
+        id: metadata_suffix_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/load/HostInputMetadataSignatures.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=63a39049de0443d970af50d9f42b4ecd0cc2764e --worktree -- "$file"
+          log="$RUNNER_TEMP/metadata_suffix_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=host_input_metadata_signatures_share_formatted_ancestors >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'reformatted directory witness' "$log"
+      - name: Verify formatted ancestor reuse, witness scope and read counts
+        id: metadata_suffix_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=host_input_metadata_signatures_share_formatted_ancestors,host_input_metadata_signatures_deduplicate_ancestors_within_batch,host_input_warm_descriptor_load_syscall_budget 2>&1 | tee "$RUNNER_TEMP/metadata_suffix_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2592,6 +2612,8 @@ jobs:
           report refused_text_after '${{ steps.refused_text_after.outcome }}' refused_text_after.log
           report text_policy_before '${{ steps.text_policy_before.outcome }}' text_policy_before.log
           report text_policy_after '${{ steps.text_policy_after.outcome }}' text_policy_after.log
+          report metadata_suffix_before '${{ steps.metadata_suffix_before.outcome }}' metadata_suffix_before.log
+          report metadata_suffix_after '${{ steps.metadata_suffix_after.outcome }}' metadata_suffix_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
