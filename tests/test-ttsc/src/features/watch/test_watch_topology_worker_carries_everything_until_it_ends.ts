@@ -329,6 +329,7 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   // 4. Only a subscriber pays to collect the roots. A failed registration
   // must still reach a client that never requested root reports (#3119).
   const quiet = new FakePort();
+  let quietCloses = 0;
   openWatchTopology(
     asked.worker.options,
     quiet as unknown as MessagePort,
@@ -339,7 +340,11 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
         "worker subscribed to roots without a listener",
       );
       callbacks.onProjectInputWatchUnavailable!(["/missing"]);
-      return { close: (): void => undefined } as WatchTopology;
+      return {
+        close: () => {
+          ++quietCloses;
+        },
+      } as WatchTopology;
     },
   );
   assert.deepEqual(quiet.posted, [
@@ -348,6 +353,8 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   quiet.emit("message", { id: 1, method: "close" });
   await turn();
   assert.equal(quiet.closed, 1);
+  quiet.emit("close");
+  assert.equal(quietCloses, 1);
 
   // The far end counts what can move the membership.
   const port = new FakePort();
@@ -389,6 +396,29 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     assert.ok(since !== undefined, `revision ${revision} is the current one`);
     return since;
   };
+  // A peer that cannot send close can still disconnect while an idle
+  // request waits. Its sibling keeps answering (#3124).
+  const lost = new FakePort();
+  const pending = Promise.withResolvers<void>();
+  let retired = 0;
+  openWatchTopology(
+    asked.worker.options,
+    lost as unknown as MessagePort,
+    () =>
+      ({
+        close: () => {
+          ++retired;
+          pending.resolve();
+        },
+        whenIdle: () => pending.promise,
+      }) as WatchTopology,
+  );
+  lost.emit("message", { id: 1, method: "whenIdle" });
+  lost.emit("close");
+  assert.equal(retired, 1, "disconnected topology retained its watches");
+  await turn();
+  assert.deepEqual(lost.posted, []);
+  assert.equal(topologyCloses, 0);
   let last = await readSince(0);
   for (const [revision, move] of [
     [1, () => tell.onInputChange({ kind: "config" })],

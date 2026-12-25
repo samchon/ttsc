@@ -401,6 +401,21 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=workspace_project_watch_answers_for_every_part_it_joins 2>&1 | tee "$RUNNER_TEMP/verified_after.log"
+      - name: Reproduce a disconnected topology retaining its watches
+        id: disconnected_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/serveWatchTopologyWorker.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=73a38f32c8782e7aa3aa648063ad099440891afe --worktree -- "$file"
+          log="$RUNNER_TEMP/disconnected_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_worker_carries_everything_until_it_ends >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'disconnected topology retained its watches' "$log"
       - name: Reproduce root reports for a worker without subscribers
         id: roots_before
         if: always()
@@ -1819,6 +1834,7 @@ jobs:
           report verified_before '${{ steps.verified_before.outcome }}' verified_before.log
           report plugin_workspace_before '${{ steps.plugin_workspace_before.outcome }}' plugin_workspace_before.log
           report verified_after '${{ steps.verified_after.outcome }}' verified_after.log
+          report disconnected_before '${{ steps.disconnected_before.outcome }}' disconnected_before.log
           report roots_before '${{ steps.roots_before.outcome }}' roots_before.log
           report rewrite_idle_before '${{ steps.rewrite_idle_before.outcome }}' rewrite_idle_before.log
           report rewrite_idle_after '${{ steps.rewrite_idle_after.outcome }}' rewrite_idle_after.log
