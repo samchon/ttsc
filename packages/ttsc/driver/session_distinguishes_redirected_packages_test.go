@@ -21,7 +21,10 @@ import (
 // @evidence contracts/testing.md#execution-ownership A temporary project supplies the disk that AdvanceContent reads and the unit closes its Session.
 func TestSessionDistinguishesRedirectedPackages(t *testing.T) {
   t.Parallel()
-  root := t.TempDir()
+  root, err := filepath.EvalSymlinks(t.TempDir())
+  if err != nil {
+    t.Fatal(err)
+  }
   write := residentFixtureWriter(t, root)
   write("tsconfig.json", `{"compilerOptions":{"strict":true,"noEmit":true,"module":"esnext","moduleResolution":"bundler","types":[],"lib":["es5"],"skipDefaultLibCheck":true},"include":["src"]}`)
   const declaration = "export declare const value: number;\n"

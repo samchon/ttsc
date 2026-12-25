@@ -181,7 +181,12 @@ func (s *residentCheckState) membershipAnswer(candidates []string) string {
     if !filepath.IsAbs(candidate) {
       return membershipUnknown
     }
-    if file := p.sourceFileByPath(candidate); file != nil {
+    file, redirected := p.indexedSource(candidate)
+    if redirected {
+      // The other installation's text says nothing about this candidate.
+      return membershipUnknown
+    }
+    if file != nil {
       text, ok := p.readSource(file.FileName())
       if !ok || text != shimast.SourceFileInputText(file) || p.misses(string(file.FileName())) {
         return membershipMoved

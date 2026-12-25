@@ -295,7 +295,8 @@ func parsedFrom(file *ast.SourceFile, text string) bool {
 // whether that file was parsed from content, the file's text without the source
 // preamble, while no lookup that missed it finds it by now. A host asks it with
 // what the disk holds now, which neither an applied edit nor a file read long
-// ago has to equal (samchon/ttsc#2881, samchon/ttsc#2884).
+// ago has to equal (samchon/ttsc#2881, samchon/ttsc#2884). A redirected
+// package path is indexed but cannot prove its text from another installation.
 //
 // @evidence contracts/common.md#principled-implementation The parsed text itself is compared, after the preamble that every read of the Program adds is added to content, and MissedMembers asks the failed lookups again.
 // @evidence contracts/common.md#clear-and-simple-design One lookup, one comparison and one question to the missed lookups; the caller reads the file.
@@ -306,9 +307,12 @@ func parsedFrom(file *ast.SourceFile, text string) bool {
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The question coordinates no shared computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question acquires and retains nothing.
 func (s *Session) Holds(absPath, content string) (member, same bool) {
-  file := s.sourceFile(absPath)
+  file, redirected := s.indexedSource(absPath)
   if file == nil {
     return false, false
+  }
+  if redirected {
+    return true, false
   }
   return true, parsedFrom(file, ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble)) && !s.misses(absPath)
 }
@@ -438,9 +442,10 @@ func (s *Session) Contains(absPath string) bool {
 // loads a Program for such an edit (samchon/ttsc#2220). It keeps the imports as
 // well, so a member that was gone when they were resolved is refused once it is
 // back, also with the text the Program holds (samchon/ttsc#2884). A host asks
-// once for all files of a request.
+// once for all files of a request. A package redirect requires resolution
+// again because the indexed tree belongs to another installation (#3077).
 //
-// @evidence contracts/common.md#principled-implementation The refused files are the members the module resolver reads as manifests, those the project's configs, their extends chains and their references were parsed from, and those a failed lookup finds by now.
+// @evidence contracts/common.md#principled-implementation Only a tree indexed by its own compiler path can take an edit. Manifests, project configs, their bases and references, and members a failed lookup now finds require another resolution.
 // @evidence contracts/common.md#clear-and-simple-design One predicate serves every host that applies edits.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
@@ -450,7 +455,7 @@ func (s *Session) Contains(absPath string) bool {
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
 func (s *Session) Accepts(absPaths ...string) bool {
   for _, path := range absPaths {
-    if file := s.sourceFile(path); file == nil || s.configures(file) {
+    if file, redirected := s.indexedSource(path); file == nil || redirected || s.configures(file) {
       return false
     }
   }
@@ -490,10 +495,21 @@ func (s *Session) configures(file *ast.SourceFile) bool {
 
 // sourceFile looks absPath up in the current generation without hooks.
 func (s *Session) sourceFile(absPath string) *ast.SourceFile {
+  file, _ := s.indexedSource(absPath)
+  return file
+}
+
+// indexedSource keeps redirected entries visible to Contains so an external
+// input cannot bypass resolution. It reports whether the tree belongs to a
+// different compiler path, even when both declarations have identical text.
+func (s *Session) indexedSource(absPath string) (file *ast.SourceFile, redirected bool) {
   if s.prog == nil || s.prog.TSProgram == nil || absPath == "" {
-    return nil
+    return nil, false
   }
-  return s.prog.TSProgram.GetSourceFile(shimtspath.ToRootedFilePath(absPath, s.prog.TSProgram.GetCurrentDirectory()))
+  program := s.prog.TSProgram
+  key := shimcompiler.ProgramPathKey(program, shimtspath.ToRootedFilePath(absPath, program.GetCurrentDirectory()))
+  file = program.GetSourceFileByPath(key)
+  return file, file != nil && file.PathKey() != key
 }
 
 // Program returns the resident driver facade, reflecting every Apply so far.

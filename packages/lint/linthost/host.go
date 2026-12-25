@@ -933,14 +933,24 @@ func (p *program) resolvePhysicalPath(absolute string) string {
 // sourceFileByPath looks up an absolute path in the Program's source index.
 // The compiler owns separator normalization and the filesystem case policy.
 func (p *program) sourceFileByPath(absPath string) *shimast.SourceFile {
+  file, _ := p.indexedSource(absPath)
+  return file
+}
+
+// indexedSource reports whether the compiler indexed this path with the tree
+// of a different package installation. Check before normalizing notifications
+// to the tree's name or treating an input as external (samchon/ttsc#3077).
+func (p *program) indexedSource(absPath string) (file *shimast.SourceFile, redirected bool) {
   if p == nil || p.tsProgram == nil {
-    return nil
+    return nil, false
   }
   name, ok := shimtspath.TryRootedFilePathFromAbsolute(absPath)
   if !ok {
-    return nil
+    return nil, false
   }
-  return p.tsProgram.GetSourceFileByPath(shimcompiler.ProgramPathKey(p.tsProgram, name))
+  key := shimcompiler.ProgramPathKey(p.tsProgram, name)
+  file = p.tsProgram.GetSourceFileByPath(key)
+  return file, file != nil && file.PathKey() != key
 }
 
 // changedSourcePaths resolves and deduplicates source notifications before any
@@ -951,7 +961,10 @@ func (p *program) changedSourcePaths(paths []string, external map[string]struct{
   changed := make([]string, 0, len(paths))
   seen := make(map[string]struct{}, len(paths))
   for _, path := range paths {
-    file := p.sourceFileByPath(path)
+    file, redirected := p.indexedSource(path)
+    if redirected {
+      return nil, false
+    }
     if file == nil {
       if p.decidesResolution(path) {
         return nil, false

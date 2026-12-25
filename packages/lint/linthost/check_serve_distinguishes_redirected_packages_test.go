@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The unit owns the temporary package files and the in-process check state.
 func TestCheckServeDistinguishesRedirectedPackages(t *testing.T) {
   runBesideOthers(t)
-  root := seedLintProject(t, "import './a/use'; import './b/use';\n")
+  root := realProjectPath(seedLintProject(t, "import './a/use'; import './b/use';\n"))
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"strict":true,"module":"esnext","moduleResolution":"bundler","types":[],"skipDefaultLibCheck":true},"files":["src/main.ts"]}`)
   seedLintRules(t, root, map[string]string{"no-var": "error"})
   const declaration = "export declare const value: number;\n"
@@ -63,7 +63,9 @@ func TestCheckServeDistinguishesRedirectedPackages(t *testing.T) {
     t.Fatal(err)
   }
   deleted := state.run(opts, state.apply(serveCheckRequest{Changed: []string{redirect}, External: []string{redirect}}))
-  if deleted.Telemetry.Reused || deleted.Telemetry.ProgramLoads != 2 || !strings.Contains(deleted.Stderr, "TS2307") {
+  diagnostics := state.program.programDiagnostics()
+  if deleted.Telemetry.Reused || deleted.Telemetry.ProgramLoads != 2 || deleted.Status != 2 ||
+    len(diagnostics) != 1 || diagnostics[0].Code() != 2307 {
     t.Errorf("lint redirect deletion: %+v %s", deleted.Telemetry, deleted.Stderr)
   }
   writeFile(t, redirect, declaration)
