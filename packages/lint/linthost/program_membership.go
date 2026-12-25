@@ -144,7 +144,8 @@ func lookupMoved[Path ~string, Answer any](answers *sync.Map, concerns func(stri
 }
 
 func isJSONDocument(path string) bool {
-  return strings.HasSuffix(strings.ToLower(path), ".json")
+  const suffix = ".json"
+  return len(path) >= len(suffix) && strings.EqualFold(path[len(path)-len(suffix):], suffix)
 }
 
 // membershipAnswer decides whether loading the Program again could hold other
