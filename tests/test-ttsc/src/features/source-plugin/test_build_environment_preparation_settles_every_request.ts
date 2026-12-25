@@ -28,6 +28,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *    executable, for a scope that is not the working directory of the process:
  *    assert that the clock probe goes into the scope's installation. Fail a
  *    refresh, then let a synchronous refresh overtake an older worker request.
+ *    Keep a large batch current across changes to other callers' variables.
  *
  * @evidence contracts/testing.md#behavioral-verification The production queue, sharing and publication run with an authored worker and synchronous Go answers.
  * @evidence contracts/testing.md#independent-expectations Worker answers are literals. The distinct synchronous result must survive a late reply. Counts follow from the requests and worker exits.
@@ -285,7 +286,6 @@ export async function test_build_environment_preparation_settles_every_request()
   );
   answer(active, "obsolete");
   const [late] = await older;
-  active.emit("exit", 0);
   assert.deepEqual(
     [during, duringBatch, after, late.status, cached(dir, caller)],
     [undefined, undefined, undefined, "rejected", current],
@@ -295,6 +295,36 @@ export async function test_build_environment_preparation_settles_every_request()
     { status: "rejected", reason: failure },
     { status: "rejected", reason: failure },
   ]);
+
+  // A single environment can cover more than 64 directories (#3105).
+  const load = async (name: string, owner: typeof scope, value: string) => {
+    const result = prepare(name, false, undefined, owner);
+    await turn();
+    answer(active, value);
+    assert.equal(await result, value);
+  };
+  const batchNames = Array.from({ length: 65 }, (_, i) => `plugin-${i}`);
+  for (const name of batchNames) await load(name, scope, name);
+  const variant = (i: number) => ({
+    ...scope,
+    env: { GOFLAGS: `-tags=variant${i}` },
+  });
+  for (let i = 0; i < 64; i++) {
+    await load("changing", variant(i), String(i));
+    assert.equal(cached("plugin-0", scope), "plugin-0");
+  }
+  assert.deepEqual([...cachedAll(batchNames, scope).values()], batchNames);
+  assert.equal(cached("changing", variant(63)), "63");
+  assert.equal(
+    cached("changing", variant(0)),
+    undefined,
+    "retained a retired environment",
+  );
+  await load("changing", variant(0), "fresh");
+  assert.equal(cached("changing", variant(0)), "fresh");
+  fs.writeFileSync(tool, "replaced after retirement");
+  assert.equal(cached("changing", variant(0)), undefined);
+  active.emit("exit", 0);
 }
 
 /** The side of a worker its owner sees. */
