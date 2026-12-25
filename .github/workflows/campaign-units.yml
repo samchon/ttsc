@@ -622,6 +622,29 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=native_source_selection,native_source_packages_frames 2>&1 | tee "$RUNNER_TEMP/stream_after.log"
+      - name: Reproduce repeated contributor scans and lookups after a miss
+        id: contributors_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/plugin/internal/source/{NativeSourcePackages,buildSourcePlugin}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=b9cb57ee0c19e6c7ab2bea3d648b967e7d34cc31 --worktree -- "${files[@]}"
+          for unit in native_source_selection_reuses_recorded_answers buildsourceplugin_publishes_only; do
+            log="$RUNNER_TEMP/contributors_$unit.log"
+            if pnpm --filter @ttsc/test-ttsc start --include="$unit" >"$log" 2>&1; then
+              cat "$log"
+              exit 1
+            fi
+            cat "$log"
+          done
+          grep -F 'repeated selection entry scan' "$RUNNER_TEMP/contributors_native_source_selection_reuses_recorded_answers.log"
+          grep -F 'selection lookup continued after a miss' "$RUNNER_TEMP/contributors_buildsourceplugin_publishes_only.log"
+      - name: Verify linear contributor matching and batched fallback
+        id: contributors_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=native_source_selection,buildsourceplugin_publishes_only 2>&1 | tee "$RUNNER_TEMP/contributors_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -691,6 +714,8 @@ jobs:
           report checksum_after '${{ steps.checksum_after.outcome }}' checksum_after.log
           report stream_before '${{ steps.stream_before.outcome }}' stream_before.log
           report stream_after '${{ steps.stream_after.outcome }}' stream_after.log
+          report contributors_before '${{ steps.contributors_before.outcome }}' contributors_native_source_selection_reuses_recorded_answers.log contributors_buildsourceplugin_publishes_only.log
+          report contributors_after '${{ steps.contributors_after.outcome }}' contributors_after.log
       - name: Verify formatting
         if: always()
         shell: bash

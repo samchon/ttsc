@@ -23,12 +23,12 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Select once, then again: the second answer needs no Go. Move each input of
  *    the selection, one at a time.
- * 2. Vary scratch and lookup paths, then share observations across selections.
+ * 2. Count contributor reads, vary paths and share observations.
  * 3. Select a directory Go refuses, and select in proposal mode.
  * 4. Move an input between its identity and Go's answer, then move it back. Then
  *    damage the record.
  *
- * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call, as separate launches have; the case counts the Go commands each call starts.
+ * @evidence contracts/testing.md#behavioral-verification NativeSourcePackages.ownPackages, inspect and propose run with a fresh record store per call. The case counts Go commands and reads of the supplied contributor entries.
  * @evidence contracts/testing.md#independent-expectations Whether `go list` runs is a literal per row, from what a selection reads: the module, its contributors and overlays, the declared compiler source, Go's variables and its settings file.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged inputs against one edit per input, an unrelated variable against the toolchain lookup path, actual against proposal mode, a valid against an erroneous selection, an input that stood still against one that moved during the answer, and a whole against a damaged record.
  * @evidence contracts/testing.md#execution-ownership A unit that starts no process: `AuthoredGoTool` lists the copied files. `test_go_commands_are_sent_exactly_and_their_failures_named` owns the request and every other answer.
@@ -132,6 +132,39 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
     discarded.map(() => false),
     "discarded variables triggered another package selection",
   );
+
+  // A contributor already has a position in the identity of this request.
+  let entryReads = 0;
+  const linked = Array.from({ length: 12 }, (_, index) => ({
+    name: `rule${index}`,
+    source: contributor,
+    get entry() {
+      ++entryReads;
+      return `./contrib/rule${index}`;
+    },
+  }));
+  const selectContributors = () =>
+    listed((identities) =>
+      NativeSourcePackages.inspect({
+        source: module,
+        pluginName: "batch",
+        env: base,
+        identities,
+        packages: [{ entry: "./cmd/tool" }, ...linked],
+        readings: { overlays: [] },
+      }),
+    );
+  const cold = selectContributors();
+  assert.equal(cold.listed, true);
+  assert.deepEqual(
+    cold.value.map((item) => item.Name),
+    ["main", ...linked.map(() => "rule")],
+  );
+  // The identity, the copy target and the list request each need the name.
+  assert.ok(entryReads <= 3 * linked.length, "repeated selection entry scan");
+  entryReads = 0;
+  assert.equal(selectContributors().listed, false);
+  assert.equal(entryReads, linked.length);
 
   // Each input is one row: unchanged it needs no Go, moved it does.
   const ledger = new TestFailureLedger();
