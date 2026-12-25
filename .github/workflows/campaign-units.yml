@@ -582,6 +582,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=generated_go_workspace,go_commands_are_sent_exactly,go_mod_reader 2>&1 | tee "$RUNNER_TEMP/plan_after.log"
+      - name: Reproduce a changed answer under an intact plugin input key
+        id: checksum_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/PluginLoadAnswers.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=b9cb57ee0c19e6c7ab2bea3d648b967e7d34cc31 --worktree -- "$file"
+          log="$RUNNER_TEMP/checksum_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=plugin_load_answers_hold_only >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'damaged plugin answer was reused' "$log"
+      - name: Check plugin answer integrity and reuse after repair
+        id: checksum_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=plugin_load_answers_,witnessed_load_answers_,native_source_selection,go_mod_reader 2>&1 | tee "$RUNNER_TEMP/checksum_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -647,6 +667,8 @@ jobs:
           report permissions_after '${{ steps.permissions_after.outcome }}' permissions_after.log
           report plan_before '${{ steps.plan_before.outcome }}' plan_before.log
           report plan_after '${{ steps.plan_after.outcome }}' plan_after.log
+          report checksum_before '${{ steps.checksum_before.outcome }}' checksum_before.log
+          report checksum_after '${{ steps.checksum_after.outcome }}' checksum_after.log
       - name: Verify formatting
         if: always()
         shell: bash
