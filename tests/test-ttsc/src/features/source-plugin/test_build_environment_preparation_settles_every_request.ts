@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Ask for one directory by two spellings, again, and afresh.
  * 2. Let a queue of requests meet a failed reading, a failed worker, one that
  *    ends, one that takes no message and one that cannot start.
- * 3. Change a variable and a witnessed file between a question and its answer. End
- *    the worker between two requests.
+ * 3. Change a variable in either caller of a shared request and move a
+ *    witnessed file. End the worker between two requests.
  * 4. Prove two directories by one check of the file they share. Answer with an
  *    executable, for a scope that is not the working directory of the process:
  *    assert that the clock probe goes into the scope's installation.
@@ -48,12 +48,13 @@ export async function test_build_environment_preparation_settles_every_request()
     directory: string,
     refresh?: boolean,
     projectRoot?: string,
+    caller = scope,
   ): Promise<string> =>
     PluginBuildEnvironmentReadings.prepare(
       directory,
       refresh,
       projectRoot,
-      scope,
+      caller,
       () => {
         starts();
         workers.push(new AuthoredWorker());
@@ -161,6 +162,32 @@ export async function test_build_environment_preparation_settles_every_request()
     await turn();
     answer(last, name);
     assert.equal(await again, name, "a refused request can be repeated");
+  }
+
+  // Two equal snapshots can come from independently mutable callers (#3095).
+  for (const moved of [1, 0] as const) {
+    const name = `shared-${moved}`;
+    const callers = [0, 1].map(() => ({ ...scope, env: { ...env } }));
+    const previous = last.questions.length;
+    const replies = Promise.allSettled(
+      callers.map((caller) => prepare(name, true, undefined, caller)),
+    );
+    await turn();
+    assert.equal(last.questions.length, previous + 1);
+    callers[moved]!.env.GOFLAGS = "-tags=changed";
+    answer(last, name);
+    const results = await replies;
+    const changed = results[moved]!;
+    assert.equal(changed.status, "rejected", "changed caller accepted");
+    assert.match(String(changed.reason), /could not be qualified/);
+    assert.deepEqual(results[1 - moved], { status: "fulfilled", value: name });
+    assert.equal(cached(name, callers[moved]), undefined);
+    assert.equal(cached(name, callers[1 - moved]), name);
+    const next = prepare(name, false, undefined, callers[moved]);
+    await turn();
+    assert.equal(last.questions.length, previous + 2);
+    answer(last, "changed");
+    assert.equal(await next, "changed");
   }
 
   // Nobody waits for an idle worker that ends.

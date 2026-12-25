@@ -270,6 +270,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'unneeded Go location or version queries' "$log"
+      - name: Reproduce a shared reading accepted by a changed caller
+        id: callers_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentReadings.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=6b7dcf71c3bb9bc0391450f9f3ecb46ff06f7bdc --worktree -- "$file"
+          log="$RUNNER_TEMP/callers_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=build_environment_preparation_settles_every_request >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'changed caller accepted' "$log"
+      - name: Verify shared readings across distinct environment owners
+        id: callers_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=build_environment_preparation_settles_every_request 2>&1 | tee "$RUNNER_TEMP/callers_after.log"
       - name: Reproduce reads outside the verified plugin copy
         id: replacements_before
         if: always()
@@ -1305,6 +1325,8 @@ jobs:
           report variables_before '${{ steps.variables_before.outcome }}' go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log
           report variables_after '${{ steps.variables_after.outcome }}' variables_after.log
           report discovery_before '${{ steps.discovery_before.outcome }}' go_environment_readings_ask_only_for_what_moved.log
+          report callers_before '${{ steps.callers_before.outcome }}' callers_before.log
+          report callers_after '${{ steps.callers_after.outcome }}' callers_after.log
           report replacements_before '${{ steps.replacements_before.outcome }}' replacements_before.log
           report tool_roots_before '${{ steps.tool_roots_before.outcome }}' tool_roots_before.log
           report discovery_after '${{ steps.discovery_after.outcome }}' discovery_after.log
