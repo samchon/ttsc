@@ -3,6 +3,7 @@ package strip
 import (
   "context"
   "fmt"
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -47,11 +48,18 @@ func (plugin) ApplyProgram(prog *driver.Program, ctx driver.PluginContext) error
   // depends on is that file's own text plus strip.config.*, which was reported
   // above as a host input (samchon/ttsc#1263).
   ctx.ReportDependenciesComplete()
-  for _, file := range prog.SourceFiles() {
-    if prog.Checker != nil {
-      rewriter.check = func() { prog.Checker.GetDiagnostics(context.Background(), file) }
-    }
-    rewriter.apply(file)
+  if len(rewriter.calls) == 0 && !rewriter.stripDebugger {
+    return nil
+  }
+  // Traversal is synchronous. Reset the same one-shot check for each file.
+  var current *shimast.SourceFile
+  var check func()
+  if prog.Checker != nil {
+    check = func() { prog.Checker.GetDiagnostics(context.Background(), current) }
+  }
+  for _, current = range prog.SourceFiles() {
+    rewriter.check = check
+    rewriter.apply(current)
   }
   return nil
 }
@@ -175,6 +183,12 @@ func (s *stripRewriter) apply(file *shimast.SourceFile) {
 // not processed once through its statement list and again through ForEachChild.
 func filterStatements(list *shimast.NodeList, strip *stripRewriter) {
   if list == nil || len(list.Nodes) == 0 {
+    return
+  }
+  if strip.check == nil {
+    list.Nodes = slices.DeleteFunc(list.Nodes, func(stmt *shimast.Node) bool {
+      return shouldStripStatement(stmt, strip)
+    })
     return
   }
   // A later removal can still need the checker to see the original list.
