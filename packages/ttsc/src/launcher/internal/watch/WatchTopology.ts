@@ -85,6 +85,7 @@ import { syncWatchers } from "./syncWatchers";
 import { unresolvedImportPlaces } from "./unresolvedImportPlaces";
 import { watchDirectory } from "./watchDirectory";
 import { watchFilesystem } from "./watchFilesystem";
+import { watchMembershipReadCovers } from "./watchMembershipReadCovers";
 
 /**
  * Keeps the launcher watch set aligned with the compiler's current program.
@@ -4200,7 +4201,6 @@ export class WatchTopology {
   private async listInBackground(
     batch: readonly (DirectoryRefresh & { at: number })[],
   ): Promise<void> {
-    const arrived = Math.max(...batch.map(({ at }) => at));
     for (;;) {
       const before = this.compilerListings;
       const listings = new Map<string, BackgroundListing>();
@@ -4239,8 +4239,8 @@ export class WatchTopology {
         }
         return;
       }
-      const since = this.compilerMembershipReadSince();
-      if (since !== undefined && since > arrived) return;
+      if (watchMembershipReadCovers(this.compilerMembershipReadSince(), batch))
+        return;
     }
   }
 
