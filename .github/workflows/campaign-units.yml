@@ -350,6 +350,13 @@ jobs:
           fi
           cat "$log"
           grep -F 'earlier candidate for command' "$log"
+          git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "$file"
+          if pnpm --filter @ttsc/test-ttsc start --include=c_command_witness_follows_search_order >"$RUNNER_TEMP/c_mode.log" 2>&1; then
+            cat "$RUNNER_TEMP/c_mode.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/c_mode.log" | tee -a "$log"
+          grep -F 'non-executable shadow for command' "$RUNNER_TEMP/c_mode.log"
           git restore --source=HEAD --worktree -- "$file"
           pnpm --filter @ttsc/test-ttsc start --include=c_command_witness_follows_search_order,hashpluginbuildenvironment_hashes_every_program_a_c_command_names,plugin_build_environment_reuses_record 2>&1 | tee -a "$log"
       - name: Reproduce stale inherited Go lookup and verify the search rules
