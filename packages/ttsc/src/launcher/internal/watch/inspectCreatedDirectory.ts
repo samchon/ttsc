@@ -35,6 +35,8 @@ export function inspectCreatedDirectory(
   extensions: ReadonlySet<string>,
   /** Suffixes the configured content mappers admit, in lower case. */
   mapped: readonly string[] = [],
+  /** Entries observed by this watch, including their native kinds. */
+  readEntries?: (directory: string) => fs.Dirent[],
 ): { directories: string[]; holds: boolean } {
   const directories: string[] = [];
   const pending = [directory];
@@ -46,7 +48,9 @@ export function inspectCreatedDirectory(
   ) {
     let listed: fs.Dirent[];
     try {
-      listed = fs.readdirSync(current, { withFileTypes: true });
+      listed =
+        readEntries?.(current) ??
+        fs.readdirSync(current, { withFileTypes: true });
     } catch (error) {
       // A directory that vanished meanwhile holds nothing.
       if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;

@@ -516,6 +516,7 @@ export class WatchTopology {
 
   /** The links the Program's members were found through. */
   private readonly memberLinks: MemberLinkWatch;
+  private readonly inspectDirectory: typeof inspectCreatedDirectory;
 
   /**
    * A report whose members' links wait to be followed
@@ -544,8 +545,8 @@ export class WatchTopology {
    *   topology does not mutate.
    * @param observeCaseSensitivity Create one decision's directory case-policy
    *   observations; the default asks the native filesystem.
-   * @param snapshots Reads of tracked files and directory entries during
-   *   recovery. The default asks the native filesystem.
+   * @param snapshots Reads of tracked files and compiler directory entries
+   *   during registration, arrival and recovery. Defaults to native reads.
    * @param getCompilerInputsInBackground The listing a directory event needs
    *   when `onMembershipCandidates` cannot answer it; the default runs the
    *   native compiler on a thread of its own.
@@ -574,6 +575,12 @@ export class WatchTopology {
     private readonly scheduleMetadataPoll: ScheduleMetadataPoll = pollMetadataLater,
   ) {
     this.beginLexicalTransaction();
+    const read = snapshots.readEntries;
+    this.inspectDirectory =
+      read === undefined
+        ? inspectCreatedDirectory
+        : (directory, extensions, mapped) =>
+            inspectCreatedDirectory(directory, extensions, mapped, read);
     this.memberLinks = new MemberLinkWatch({
       hears: () => this.heardBy(this.directoryWatchers),
       // Decided as an event of the package's own directory, which it may be.
@@ -684,7 +691,7 @@ export class WatchTopology {
         };
       },
       inspect: (directory) =>
-        inspectCreatedDirectory(
+        this.inspectDirectory(
           directory,
           this.trackedFilesIndex().extensions,
           this.resolved?.mapped,
@@ -3332,7 +3339,7 @@ export class WatchTopology {
       this.syncDirectoryWatchers();
       observed = [];
       for (const directory of added) {
-        const current = inspectCreatedDirectory(
+        const current = this.inspectDirectory(
           directory,
           extensions,
           this.resolved?.mapped,
@@ -3415,7 +3422,8 @@ export class WatchTopology {
       heardBefore === undefined ? undefined : this.heardBy(heardBefore);
     const ownWrites = this.ownWriteDirectories();
     return registeredDirectoriesMayHoldInputs({
-      changedAt: compilerEntryChangedAt,
+      changedAt: this.snapshots.entryChangedAt ?? compilerEntryChangedAt,
+      readEntries: this.snapshots.readEntries,
       directories: directories.values(),
       recursive: this.backend.platform === "win32",
       // Outputs and ttsc's own build cache hold nothing the compiler reads,
@@ -3536,7 +3544,7 @@ export class WatchTopology {
       event: notification.rename ? "rename" : "change",
       exists: fs.existsSync,
       isFile: (file) => this.snapshots.stat(file)?.isFile() === true,
-      inspectDirectory: inspectCreatedDirectory,
+      inspectDirectory: this.inspectDirectory,
       mapped: this.resolved?.mapped ?? [],
       isDirectory: WatchPaths.isDirectory,
       location,
@@ -4051,11 +4059,7 @@ export class WatchTopology {
     let asked = true;
     for (const location of arrived) {
       const { complete, files } = WatchPaths.isDirectory(location)
-        ? readCreatedDirectory(
-            location,
-            this.trackedFilesIndex().extensions,
-            this.resolved?.mapped,
-          )
+        ? this.readArrival(location)
         : { complete: true, files: [location] };
       if (!complete || files.length === 0) asked = false;
       for (const file of files) {
@@ -4067,6 +4071,16 @@ export class WatchTopology {
       }
     }
     return asked;
+  }
+
+  /** Read an arrival and its registration window through the same observer. */
+  private readArrival(directory: string): CreatedDirectory {
+    return readCreatedDirectory(
+      directory,
+      this.trackedFilesIndex().extensions,
+      this.resolved?.mapped,
+      this.snapshots.readEntries,
+    );
   }
 
   /** What a batch of directory events asks about Program membership. */
@@ -4097,11 +4111,7 @@ export class WatchTopology {
       if (stats?.isDirectory()) {
         // An empty replacement still removed the file at this path (#3112).
         if (tracked !== undefined) ask(tracked, stats);
-        const arrival = readCreatedDirectory(
-          changed,
-          this.trackedFilesIndex().extensions,
-          this.resolved?.mapped,
-        );
+        const arrival = this.readArrival(changed);
         question.arrivals.push(arrival);
         question.named &&= arrival.complete;
         for (const file of arrival.files)
@@ -4144,11 +4154,7 @@ export class WatchTopology {
   private observeArrivals(arrivals: readonly CreatedDirectory[]): void {
     if (!this.watchArrivals(arrivals)) return;
     for (const arrival of arrivals) {
-      const now = readCreatedDirectory(
-        arrival.root,
-        this.trackedFilesIndex().extensions,
-        this.resolved?.mapped,
-      );
+      const now = this.readArrival(arrival.root);
       const known = new Set(arrival.files);
       if (
         now.directories.length !== arrival.directories.length ||
@@ -6024,13 +6030,7 @@ export class WatchTopology {
         !this.isCompilerOutputDirectory(changed) &&
         !this.isProjectInputDirectory(changed, identities)
       )
-        this.watchArrivals([
-          readCreatedDirectory(
-            changed,
-            this.trackedFilesIndex().extensions,
-            this.resolved?.mapped,
-          ),
-        ]);
+        this.watchArrivals([this.readArrival(changed)]);
     }
     let refreshFailure: { error: unknown } | undefined;
     let reportedReloads: Set<string> | undefined;
@@ -6492,6 +6492,9 @@ type WatchTopologySnapshots = Pick<
   typeof WatchFileSnapshot,
   "read" | "readAsync" | "stat" | "statAsync"
 > & {
+  /** Compiler directory observations at registration and on arrival. */
+  readEntries?: (directory: string) => fs.Dirent[];
+  entryChangedAt?: (file: string) => number | undefined;
   /** Inspect entries themselves, including links whose targets may be gone. */
   entries?: {
     lstat(file: string, options: { bigint: true }): Promise<fs.BigIntStats>;

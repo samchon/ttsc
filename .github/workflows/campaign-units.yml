@@ -834,6 +834,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_keeps_newer_equal_membership_reports,watch_membership_read_covers_all_events,watch_topology_settles_each_directory_event_with_its_host 2>&1 | tee "$RUNNER_TEMP/overtaken_after.log"
+      - name: Reproduce a registration walk ignoring its own directory view
+        id: view_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/registeredDirectoriesMayHoldInputs.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=7c4aaaecc6a9550dc7ba1b4799c980a0b19d5fb5 --worktree -- "$file"
+          log="$RUNNER_TEMP/view_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=registered_directories_may_hold_inputs_walks_what_its_backend_hears >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a walk that cannot see every readable file' "$log"
+      - name: Verify isolated watch registration views over one tree
+        id: view_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=registered_directories_may_hold_inputs_walks_what_its_backend_hears,watch_topology_inspects_the_registration_window_as_its_watch_hears 2>&1 | tee "$RUNNER_TEMP/view_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2466,6 +2486,8 @@ jobs:
           report overtaken_before '${{ steps.overtaken_before.outcome }}' overtaken_before.log
           report coverage_before '${{ steps.coverage_before.outcome }}' coverage_before.log
           report overtaken_after '${{ steps.overtaken_after.outcome }}' overtaken_after.log
+          report view_before '${{ steps.view_before.outcome }}' view_before.log
+          report view_after '${{ steps.view_after.outcome }}' view_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
