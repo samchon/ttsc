@@ -62,7 +62,7 @@ export namespace RuntimeBuildInputs {
    * @evidence contracts/common.md#clear-and-simple-design Identity names the request, record conservatively merges original descriptor observations into the fresh generation, and admission with the replay checks its complete proof. Missing or conflicting declarations stay unavailable.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Native transforms without complete emit observations and arbitrary external-code or profiling modes decline reuse rather than inventing input completeness. Custom compiler overrides need matching installed package identity, including inherited dependency hints; the original build remains the fallback.
    * @evidence contracts/common.md#meaningful-documentation Native prose states current producer support and private-runtime scope, including why fresh transformation remains necessary.
-   * @evidence contracts/portability.md#os-neutral-implementation Source and package observations use native paths and bracketed byte reads, and the trace taken before a compile uses the original compiler working directory and argv without shell composition.
+   * @evidence contracts/portability.md#os-neutral-implementation Tracing uses the original working directory and argv. File observations bracket native reads. SidecarEnvironment.merge folds Windows names before the exact runtime prefix check, preserving distinct POSIX names (#3002).
    * @evidence contracts/performance.md#efficient-algorithms An identity costs executable proofs and one observation per declared host input. A replay costs one metadata request per recorded path with one physical resolution per directory; a file whose proof moved adds its own byte hashing. Only a build marked for it, or one with a language of its own, traces in a compiler run apart from its emit.
    * @evidence contracts/performance.md#reuse-equivalent-work Equal identities retain compiler arguments, versions, resolved native plugins and the environment variables their processes read (runtimeBuildEnvironment), never the whole environment unless a host left its reads undeclared. Descriptor reads are validated currently and recorded with the fresh result for later admission, so discovery-cache temperature changes no execution key; the replay, graph and host witnesses separately gate reuse.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The resolved context and closures belong to one build; each content session closes with its replay or record, with no resident process or historical map retained.
@@ -290,7 +290,7 @@ export namespace RuntimeBuildInputs {
                 Object.entries(keyed)
                   .filter(
                     ([key, value]) =>
-                      value !== undefined && !/^TTSX_RUNTIME_/i.test(key),
+                      value !== undefined && !key.startsWith("TTSX_RUNTIME_"),
                   )
                   .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
               ),
