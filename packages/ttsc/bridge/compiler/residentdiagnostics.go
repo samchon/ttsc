@@ -977,10 +977,16 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
     snapshot.dropExtensionSuggestions(s.wrapper.GetProgram())
     s.suggestions = false
   }
-  for _, file := range s.wrapper.GetProgram().GetSourceFiles() {
-    if _, stored := snapshot.semanticDiagnostics.Load(file.PathKey()); !stored {
+  files := s.wrapper.GetProgram().GetSourceFiles()
+  // Only a full comparison knows the path count in advance (#3166).
+  if s.whole && s.checkedPaths == nil && len(files) != 0 {
+    s.checkedPaths = make([]tspath.PathKey, 0, len(files))
+  }
+  for _, file := range files {
+    path := file.PathKey()
+    if _, stored := snapshot.semanticDiagnostics.Load(path); !stored {
       s.checked++
-      s.checkedPaths = append(s.checkedPaths, file.PathKey())
+      s.checkedPaths = append(s.checkedPaths, path)
     }
   }
 }
