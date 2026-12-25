@@ -28,7 +28,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    as any edit does, and is read as it is then, since the report waits for no
  *    reading.
  * 2. Report an edit that adds no import: nothing is asked again. One that adds a
- *    silent import asks once, and so does each that moves the set of them.
+ *    silent import asks once. Changing its importer asks again (#3072).
  * 3. Install the declarations: their event starts one build.
  * 4. Report the declarations as a member: the import is answered and the places
  *    are given up.
@@ -139,6 +139,7 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
       asked: () => asked,
       main,
       members,
+      own,
       recorder,
       report: async (): Promise<WatchInputChange[]> => {
         topology.refresh(true, members, undefined, Date.now() + 5_000);
@@ -315,6 +316,27 @@ export async function test_watch_topology_asks_for_imports_no_diagnostic_names()
   }
 
   // 2.
+  const effect = 'import "untyped";\n';
+  const origins = open("origins", {}, "nested/main.ts", effect);
+  try {
+    assert.deepEqual(await origins.report(), []);
+    assert.equal(origins.asked(), 1);
+    const update = async (file: string, value: string): Promise<void> => {
+      write(file, value);
+      deliverWatchEvent(origins.recorder.watchers, file, "change");
+      assert.equal((await origins.settled()).length, 1);
+      assert.deepEqual(await origins.report(), []);
+    };
+    await update(origins.own, effect);
+    assert.equal(origins.asked(), 2, "a second importer needs its own lookup");
+    await update(origins.main, "export {};\n");
+    assert.equal(origins.asked(), 3, "the first importer left");
+    await update(origins.own, `${effect}export const n = 1;\n`);
+    assert.equal(origins.asked(), 3, "a body edit keeps the same lookup");
+  } finally {
+    origins.topology.close();
+  }
+
   const watch = open(
     "edits",
     { strict: false },

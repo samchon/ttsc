@@ -932,6 +932,21 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_import_answers_follow_manifest_changes,silent_import_scan_names_only 2>&1 | tee "$RUNNER_TEMP/answers_after.log"
+      - name: Reproduce an unresolved import moving between sources
+        id: importers_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/launcher/internal/watch/{SilentImportScan,WatchTopology}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=0bec26df4be595ea3e663c1487d55df6bfd332be --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/importers_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_asks_for_imports_no_diagnostic_names >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a second importer needs its own lookup' "$log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -1029,6 +1044,7 @@ jobs:
           report exports_after '${{ steps.exports_after.outcome }}' exports_after.log
           report answers_before '${{ steps.answers_before.outcome }}' answers_before.log
           report answers_after '${{ steps.answers_after.outcome }}' answers_after.log
+          report importers_before '${{ steps.importers_before.outcome }}' importers_before.log
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
       - name: Verify formatting
