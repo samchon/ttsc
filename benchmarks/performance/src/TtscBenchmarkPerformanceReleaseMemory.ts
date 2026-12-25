@@ -6,6 +6,8 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
+import type { ITtscBenchmarkPerformanceRelease as Report } from "./structures/ITtscBenchmarkPerformanceRelease.ts";
+
 /**
  * Follows the resident memory of one process and everything it starts.
  *
@@ -23,8 +25,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   private taken: number = 0;
   private current: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
     [];
-  private largest: number = 0;
+  private largest: Report.IPeak | undefined;
   private loop: Promise<void> = Promise.resolve();
+
+  /** Current edit group, empty when no group has been named. */
+  public phase = "";
 
   private constructor(
     private readonly source: TtscBenchmarkPerformanceReleaseMemory.ISource,
@@ -59,7 +64,25 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    * table had the process.
    */
   public get peak(): number | undefined {
-    return this.largest === 0 ? undefined : this.largest;
+    return this.largest?.total;
+  }
+
+  /** Breakdown at the first observation of the maximum since reset. */
+  public get breakdown(): Report.IPeak | undefined {
+    return this.largest;
+  }
+
+  /** Keep both readings from the first table with the largest sum. */
+  public static maximum(
+    previous: Report.IPeak | undefined,
+    root: number,
+    members: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
+    phase: string,
+  ): Report.IPeak | undefined {
+    const total = this.sum(members);
+    if (total <= (previous?.total ?? 0)) return previous;
+    const launcher = members.find((row) => row.pid === root)?.resident ?? 0;
+    return { phase, total, launcher, descendants: total - launcher };
   }
 
   /**
@@ -81,7 +104,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
   /** Forgets the peak, so that the next one belongs to what follows. */
   public reset(): void {
-    this.largest = 0;
+    this.largest = undefined;
+    this.phase = "";
   }
 
   /** Stops following and returns the {@link peak}. */
@@ -103,9 +127,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         this.members,
         table,
       );
-      this.largest = Math.max(
+      this.largest = TtscBenchmarkPerformanceReleaseMemory.maximum(
         this.largest,
-        TtscBenchmarkPerformanceReleaseMemory.sum(this.current),
+        this.root,
+        this.current,
+        this.phase,
       );
       ++this.taken;
       await sleep(this.source.pause);

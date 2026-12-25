@@ -16,9 +16,9 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
 /**
  * Compares the published ttsc with the checkout across the product.
  *
- * Both run in turns on one machine, in the order A B B A, so that a drift of
- * the machine meets both alike. Reading the memory takes processor time, so a
- * time and a memory never come from the same run.
+ * A paired run alternates versions on one machine. The two CI jobs each run
+ * one version. Reading memory takes processor time, so timing and memory
+ * samples always come from separate runs.
  */
 export class TtscBenchmarkPerformanceRelease {
   /** Measured turns of each variant, unless `TTSC_BENCH_RUNS` says otherwise. */
@@ -49,6 +49,8 @@ export class TtscBenchmarkPerformanceRelease {
   private readonly installation: TtscBenchmarkPerformanceReleaseInstallation;
   private readonly report: TtscBenchmarkPerformanceReleaseReport =
     new TtscBenchmarkPerformanceReleaseReport();
+  /** Peak process splits in watch measurement order, initially empty. */
+  private readonly editPeaks: ITtscBenchmarkPerformanceRelease.IEditPeak[] = [];
 
   private constructor(
     private readonly lane: ITtscBenchmarkPerformanceRelease.Lane,
@@ -109,6 +111,7 @@ export class TtscBenchmarkPerformanceRelease {
       await this.measure();
       this.report.write({
         variant: this.variant,
+        ...(this.editPeaks.length ? { editPeaks: this.editPeaks } : {}),
         candidate: spawnSync("git", ["rev-parse", "HEAD"], {
           cwd: TtscBenchmarkConstant.REPOSITORY_ROOT,
           encoding: "utf8",
@@ -313,15 +316,19 @@ export class TtscBenchmarkPerformanceRelease {
         ): TtscBenchmarkPerformanceRelease.IEdit[] =>
           TtscBenchmarkPerformanceRelease.round(kind, index);
         const edits = async (pause: number): Promise<void> => {
+          const phase = (label: string) => {
+            if (memory) memory.phase = label;
+          };
           const timing = (label: string, ms: number) =>
             record(`${name}, ${label}`, "ms", ms);
           for (let index = 0; index < 6; ++index) {
             for (const edit of round(index)) {
+              phase(edit.name);
               timing(edit.name, await session.edit(edit.change));
               await session.settle(pause);
             }
             if (index === 0 && kind !== "automovie")
-              await session.stress(timing);
+              await session.stress(timing, phase);
           }
         };
         if (memory === undefined) {
@@ -343,6 +350,8 @@ export class TtscBenchmarkPerformanceRelease {
         memory.reset();
         await edits(500);
         record(`${name}, peak of the edits`, "MiB", memory.peak);
+        if (memory.breakdown)
+          this.editPeaks.push({ kind, variant, ...memory.breakdown });
         await session.settle(4_500);
         record(`${name}, 5 s after the edits`, "MiB", await memory.now());
         await sleep(55_000);

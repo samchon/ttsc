@@ -131,6 +131,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
    */
   public async stress(
     record: (name: string, ms: number) => void,
+    phase: (label: string) => void,
   ): Promise<void> {
     const src = path.join(this.directory, "src");
     const files = fs
@@ -149,6 +150,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
       const targets = files.slice(0, wave.files);
       for (const errors of [false, true]) {
         const label = errors ? `${name}, errors` : name;
+        phase(label);
         const key = (i: number, pass: number) =>
           `ttsc-burst-${revision + pass + 1}-${i}`;
         const expected = errors
@@ -183,6 +185,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
           );
       }
 
+      phase(`${name}, clean rebuild`);
       const repair = performance.now();
       const count = this.reports.count;
       for (const file of targets)

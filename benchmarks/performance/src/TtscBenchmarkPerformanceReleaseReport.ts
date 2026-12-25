@@ -105,7 +105,13 @@ export class TtscBenchmarkPerformanceReleaseReport {
         rows.set(name, row);
       }
     }
-    return { ...before, variant: undefined, measures: [...rows.values()] };
+    const editPeaks = [...(before.editPeaks ?? []), ...(after.editPeaks ?? [])];
+    return {
+      ...before,
+      variant: undefined,
+      measures: [...rows.values()],
+      ...(editPeaks.length ? { editPeaks } : {}),
+    };
   }
 
   /** Send the completed comparison to the console and the job summary. */
@@ -150,6 +156,13 @@ export class TtscBenchmarkPerformanceReleaseReport {
         (measure) =>
           `| ${measure.name} | ${measure.unit} | ${cell(measure, "release")} | ` +
           `${cell(measure, "candidate")} | ${this.verdict(measure)} |`,
+      ),
+      ...(report.editPeaks ?? []).map(
+        (peak) =>
+          `\n${peak.variant} ${peak.kind} edit peak during ${peak.phase} — ` +
+          `${peak.total.toFixed(1)} MiB total, ` +
+          `${peak.launcher.toFixed(1)} MiB launcher, ` +
+          `${peak.descendants.toFixed(1)} MiB descendants.\n`,
       ),
       "",
       "",

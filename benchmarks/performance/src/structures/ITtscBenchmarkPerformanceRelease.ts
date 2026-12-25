@@ -20,10 +20,37 @@ export interface ITtscBenchmarkPerformanceRelease {
 
   /** Measures in the order in which they were first recorded. */
   measures: ITtscBenchmarkPerformanceRelease.IMeasure[];
+
+  /** One process breakdown per observed watch edit turn, absent otherwise. */
+  editPeaks?: ITtscBenchmarkPerformanceRelease.IEditPeak[];
 }
 
 /** Types shared by the modules of the release comparison. */
 export namespace ITtscBenchmarkPerformanceRelease {
+  /** One process table at the largest observed total in a measurement. */
+  export interface IPeak {
+    /** Work in progress at the sample, empty outside watch edits. */
+    phase: string;
+
+    /** Resident memory of the process tree in MiB. */
+    total: number;
+
+    /** Resident memory of the root process in MiB, zero after it exits. */
+    launcher: number;
+
+    /** Resident memory of all other tree members in the same sample in MiB. */
+    descendants: number;
+  }
+
+  /** Peak of one watch edit turn, tagged for the paired report. */
+  export interface IEditPeak extends IPeak {
+    /** Watch project measured in this turn. */
+    kind: Kind;
+
+    /** Installation that ran this turn. */
+    variant: Variant;
+  }
+
   /** Independent part of the comparison that one CI job runs. */
   export type Lane =
     | "launch"
