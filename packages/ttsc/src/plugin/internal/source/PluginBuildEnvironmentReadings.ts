@@ -134,7 +134,8 @@ export namespace PluginBuildEnvironmentReadings {
 
   /**
    * Read synchronously for clients whose API owns synchronous native work.
-   * Explicit refresh preserves the original fresh-comparison semantics.
+   * Starting a fresh read retires both the previous answer and any older
+   * worker's right to publish for this directory and environment.
    *
    * WARNING (#1725): the map above ends with the process, and every consumer
    * that proves a plugin-source state starts a new one: a bundler worker, a
@@ -170,6 +171,8 @@ export namespace PluginBuildEnvironmentReadings {
     const identity = snapshotKey(directory, env);
     const known = refresh ? undefined : lookup(identity);
     if (known !== undefined) return known;
+    readings.delete(identity);
+    pending.delete(identity);
     if (projectRoot !== undefined)
       projectRoot = anchorDirectory(projectRoot, scope);
     const identities =
@@ -206,8 +209,9 @@ export namespace PluginBuildEnvironmentReadings {
    * witness invalidates the shared reading. The caller owns a fresh attempt.
    * Worker errors/exits retire and reject; a native-reader error returned in a
    * normal message rejects the request while retaining that live worker. Later
-   * requests can create a worker after retirement. Refresh bypasses a cached
-   * reading but can still share an equivalent in-flight request.
+   * requests can create a worker after retirement. A refresh withdraws the
+   * previous answer, so ordinary callers join the replacement and a failed
+   * refresh leaves no answer for cache-only validation (#3102).
    *
    * A caller that names its project lets the worker prove the SDK and
    * executables from the plugin cache's records (#1722). The worker is its own
@@ -245,6 +249,7 @@ export namespace PluginBuildEnvironmentReadings {
     if (known !== undefined) return known;
     let work = pending.get(identity);
     if (work === undefined) {
+      readings.delete(identity);
       if (projectRoot !== undefined)
         projectRoot = anchorDirectory(projectRoot, scope);
       const request = observe(directory, env, projectRoot, start);
@@ -262,7 +267,8 @@ export namespace PluginBuildEnvironmentReadings {
     const result = work.reading.then((reading) => {
       if (
         identity !== key(directory, scope.env) ||
-        !PluginBuildEnvironmentWitness.holds(reading.witness)
+        !PluginBuildEnvironmentWitness.holds(reading.witness) ||
+        pending.get(identity) !== work
       )
         throw new Error(
           `ttsc: plugin build environment could not be qualified for ${directory}`,
