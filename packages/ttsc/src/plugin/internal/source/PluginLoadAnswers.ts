@@ -55,7 +55,7 @@ export namespace PluginLoadAnswers {
     identity: unknown,
   ): unknown {
     if (store === undefined) return undefined;
-    const file = answerFile(store, kind, identity);
+    const { file, key } = answerFile(store, kind, identity);
     try {
       const entry = JSON.parse(
         fs.readFileSync(file, "utf8"),
@@ -64,6 +64,7 @@ export namespace PluginLoadAnswers {
         entry.format !== FORMAT ||
         entry.version !== store.version ||
         entry.kind !== kind ||
+        entry.key !== key ||
         !Object.prototype.hasOwnProperty.call(entry, "value")
       )
         return undefined;
@@ -102,7 +103,7 @@ export namespace PluginLoadAnswers {
     value: unknown,
   ): void {
     if (store === undefined) return;
-    const file = answerFile(store, kind, identity);
+    const { file, key } = answerFile(store, kind, identity);
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       SourceBuildCacheLayout.replaceCacheMetadataFile(
@@ -111,6 +112,7 @@ export namespace PluginLoadAnswers {
           format: FORMAT,
           version: store.version,
           kind,
+          key,
           value,
         } satisfies IEntry),
       );
@@ -124,12 +126,14 @@ export namespace PluginLoadAnswers {
   }
 
   /** Entry format tag; move it when the entry shape changes. */
-  const FORMAT = "ttsc-plugin-load-answer-v1";
+  const FORMAT = "ttsc-plugin-load-answer-v2";
 
   interface IEntry {
     format: string;
     version: string;
     kind: string;
+    /** Bind the envelope to the requested input even after a file move. */
+    key: string;
     value: unknown;
   }
 
@@ -137,15 +141,18 @@ export namespace PluginLoadAnswers {
     store: PluginContentIdentities.Store,
     kind: string,
     identity: unknown,
-  ): string {
+  ): { file: string; key: string } {
     const key = crypto
       .createHash("sha256")
       .update(JSON.stringify([FORMAT, store.version, kind, identity]))
       .digest("hex");
-    return path.join(
-      store.root,
-      SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME,
-      `${key}.json`,
-    );
+    return {
+      key,
+      file: path.join(
+        store.root,
+        SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME,
+        `${key}.json`,
+      ),
+    };
   }
 }
