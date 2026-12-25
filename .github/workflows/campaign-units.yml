@@ -968,6 +968,22 @@ jobs:
           cat "$log"
           grep -F 'missing new spelling /project/src/Group/item.ts' "$log"
           grep -F 'resolve /project/src/value.ts' "$log"
+      - name: Reproduce internal signature copies without declaration writes
+        id: backups_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/bridge/compiler/resident{compilation,diagnostics}.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/backups_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationLimitsInternalBackups$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'noEmit allocations grew from' "$log"
+          grep -F 'internal backups = 2, want 1' "$log"
       - name: Measure repeated output registration on the initial snapshot
         id: initial_before
         if: always()
@@ -1320,6 +1336,7 @@ jobs:
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report release_overlap '${{ steps.release_overlap.outcome }}' release_overlap.log
           report spelling_before '${{ steps.spelling_before.outcome }}' spelling_before.log
+          report backups_before '${{ steps.backups_before.outcome }}' backups_before.log
           report initial_before '${{ steps.initial_before.outcome }}' initial_before.log
           report locations_before '${{ steps.locations_before.outcome }}' locations_before.log
           report json_versions_before '${{ steps.json_versions_before.outcome }}' json_versions_before.log
@@ -1346,6 +1363,7 @@ jobs:
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
           grep -hF 'processors=' "$RUNNER_TEMP"/{signatures_before,copies_after}.log || true
           grep -hF 'first comparison allocations:' "$RUNNER_TEMP"/{initial_before,copies_after}.log || true
+          grep -hF 'noEmit allocations:' "$RUNNER_TEMP"/{backups_before,copies_after}.log || true
       - name: Generate public facades for the final tree comparison
         if: always()
         shell: bash

@@ -23,6 +23,29 @@ func FirstComparison(program *Program) func() bool {
   }
 }
 
+// RepeatHeldEmit runs the same resident emit again over the held snapshot.
+//
+// @evidence contracts/testing.md#behavioral-verification The closure calls the production adapter and leaves the compiler's pending work intact under noEmit.
+// @evidenceExclude contracts/testing.md#independent-expectations The calling unit sets the allocation allowance.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The caller chooses the number of marked inputs.
+// @evidence contracts/testing.md#execution-ownership Only the unit's in-memory project is reachable from the adapter.
+func RepeatHeldEmit(c *ResidentCompilation) func() {
+  view := &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state}
+  return func() { view.Emit(context.Background(), EmitOptions{}) }
+}
+
+// PendingInternalBackups counts the source versions kept for an ordinary emit.
+//
+// @evidence contracts/testing.md#behavioral-verification The preparation runs over a fresh incremental snapshot with every output pending.
+// @evidenceExclude contracts/testing.md#independent-expectations The caller authors the marked sources.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The caller configures declaration and script output.
+// @evidence contracts/testing.md#execution-ownership The snapshot lives only for this count.
+func PendingInternalBackups(program *Program) int {
+  var state ResidentDiagnostics
+  state.begin(context.Background(), program)
+  return len(state.internalSignatures())
+}
+
 // HeldFileInfo lets a case inspect the same record after the state advances
 // to a new generation and releases the previous wrapper.
 //
