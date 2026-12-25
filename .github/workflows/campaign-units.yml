@@ -886,12 +886,14 @@ jobs:
           trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
           git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "$file"
           log="$RUNNER_TEMP/function_exports_before.log"
-          if go test -count=1 -v -run '^TestFunctionCoverageRequiresPublicExports$' ./packages/ttsc/tools/shim_audit >"$log" 2>&1; then
+          if go test -count=1 -v -run '^Test(FunctionCoverageRequiresPublicExports|EnumGenerationPreservesExistingFamilyMembers)$' ./packages/ttsc/tools/shim_audit >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
           cat "$log"
           grep -F 'public function gaps = []' "$log"
+          grep -F 'test package selected for production output' "$log"
+          grep -F 'test-only selector concealed Beta' "$log"
           git restore --source=HEAD --worktree -- "$file"
           go test -count=1 -v -run '^Test(FunctionCoverageRequiresPublicExports|CheckShimDirCoverageRejectsUnregisteredShims|LinknameRe|EnumGeneration.*)$' ./packages/ttsc/tools/shim_audit 2>&1 | tee "$RUNNER_TEMP/function_exports_after.log"
       - name: Verify the missing core work group and the repaired export
