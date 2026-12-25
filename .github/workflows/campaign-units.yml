@@ -803,6 +803,33 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_session_,watch_asks_a_resident_compiler 2>&1 | tee "$RUNNER_TEMP/sessions_after.log"
+      - name: Reproduce discarded watch reads and unbounded editor allocations
+        id: overflow_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/compiler/internal/build/bufferResidentCheckEntryRequests.ts packages/ttsc/internal/lspserver/lsp_native_resident.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=d4423339bef98bc22e271c6eb080667ab611225b --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/overflow_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=resident_check_planning_preserves_duplicate_entry_buffers >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'discarded watch paths were read' "$log"
+          log="$RUNNER_TEMP/editor_before.log"
+          if go test -count=1 -v -run '^TestResidentBatchesBoundTemporaryStorage$' ./packages/ttsc/internal/lspserver >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'oversized queue allocation' "$log"
+      - name: Verify editor queue limits and routing
+        id: editor_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^(TestResidentBatchesBoundTemporaryStorage|TestResidentProtocolFollowsEveryAnswer|TestLSPResidentInvalidation.*)$' ./packages/ttsc/internal/lspserver 2>&1 | tee "$RUNNER_TEMP/editor_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -889,6 +916,8 @@ jobs:
           report buffers_after '${{ steps.buffers_after.outcome }}' buffers_after.log
           report sessions_before '${{ steps.sessions_before.outcome }}' sessions_before.log
           report sessions_after '${{ steps.sessions_after.outcome }}' sessions_after.log
+          report overflow_before '${{ steps.overflow_before.outcome }}' overflow_before.log editor_before.log
+          report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
       - name: Verify formatting
         if: always()
         shell: bash

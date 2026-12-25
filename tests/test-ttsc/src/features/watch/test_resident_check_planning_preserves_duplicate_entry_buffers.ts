@@ -14,8 +14,7 @@ import { takeResidentCheckEntryRequest } from "../../../../../packages/ttsc/src/
  * 1. Plan two identical synthetic check entries and require one shared key.
  * 2. Count path reads when buffering an already normalized request. Consume one
  *    entry and require only the deferred entry to retain both cycles.
- * 3. Gather names up to the limit and past it, and require an invalidation only
- *    for the latter (samchon/ttsc#2877).
+ * 3. Count reads when path counts alone prove overflow. Keep exact fits.
  * 4. Contrast nonresident and transform entries with empty/singleton plans.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls planResidentCheckEntries, bufferResidentCheckEntryRequests and takeResidentCheckEntryRequest to preserve separate entry positions and change delivery despite equal process keys.
@@ -148,6 +147,18 @@ export const test_resident_check_planning_preserves_duplicate_entry_buffers =
     const checkout = { changed: names(1025), complete: true as const };
     const external = ["/virtual/spec/a.md"];
     assert.deepEqual(gather(checkout), checkout);
+    const full = { changed: names(1024) };
+    assert.deepEqual(gather(full, full), full);
+    for (const large of [checkout, full]) {
+      for (const batches of [
+        [initial, large],
+        [large, initial],
+      ]) {
+        reads = 0;
+        assert.deepEqual(gather(...batches), { invalidate: true });
+        assert.equal(reads, 0, "discarded watch paths were read");
+      }
+    }
     assert.deepEqual(gather({ changed: names(1023) }, { external }), {
       changed: names(1023),
       external,
