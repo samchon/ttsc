@@ -3597,11 +3597,12 @@ export class WatchTopology {
    */
   private recordOutsideEdit(notification: PendingNotification): boolean {
     const { changed } = notification;
+    const { platform } = this.backend;
     if (
       changed === undefined ||
       notification.rename ||
       notification.gap ||
-      (this.backend.platform !== "win32" && this.backend.platform !== "linux") ||
+      (platform !== "win32" && platform !== "linux") ||
       this.unreportedBuild ||
       this.rootListingPending() ||
       isPackageManifest(changed)

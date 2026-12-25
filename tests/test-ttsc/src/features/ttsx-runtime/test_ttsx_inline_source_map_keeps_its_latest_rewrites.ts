@@ -9,10 +9,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies the source-map inliner keeps its last 128 rewrites by use, so a file
  * served again is not rewritten and a long run holds no more than that.
  *
- * 1. Rewrite as many files as are kept, and serve the oldest of them again: it is
- *    neither the rewrite nor the inline decoding runs again.
- * 2. Rewrite one more: the one used least recently leaves, and is the only one
- *    rewritten again.
+ * 1. Fill the cache and serve the oldest file again. Neither the rewrite
+ *    nor the inline decoder runs again.
+ * 2. Add one more file. Only the least recently used file needs a new
+ *    rewrite when served again.
  *
  * @evidence contracts/testing.md#behavioral-verification The production inliner serves each file, and V8's own call counts tell which of them it rewrote.
  * @evidence contracts/testing.md#independent-expectations The counts follow from the stated bound of 128 and the order in which the files are served.
