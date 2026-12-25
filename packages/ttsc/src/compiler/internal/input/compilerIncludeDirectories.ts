@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import { readJsoncFile } from "../project/readJsoncFile";
+import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath";
 
 /**
  * The directories the compiler lists for a project, as its config chain
@@ -30,7 +31,7 @@ import { readJsoncFile } from "../project/readJsoncFile";
  * @evidence contracts/common.md#clear-and-simple-design One reader of the declarations behind the compiler's directory listing, shared by the build's recorded observations and the watch's registration inspection.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Restated type options and wildcard excludes are never guessed: the former returns undefined, and the latter refuse no descent.
  * @evidence contracts/common.md#meaningful-documentation The prose states which config owns each declaration, what the descent skips and when type roots are listed.
- * @evidence contracts/portability.md#os-neutral-implementation Paths resolve through path.resolve and split on either separator; package names compare case-insensitively as the compiler's matcher does.
+ * @evidence contracts/portability.md#os-neutral-implementation Both separators split wildcard segments and resolve literal config paths through resolveCompilerOptionPath. Package names compare case-insensitively.
  * @evidence contracts/performance.md#efficient-algorithms One parse per config in the chain; the descent is constant-time per name.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller reads the chain when its declarations are current; callers own the reuse.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The result holds the include bases, the literal excludes and the type roots, and transfers to the caller.
@@ -77,9 +78,7 @@ export function compilerIncludeDirectories(
   });
   const configDir = chain[0]!.directory;
   const resolve = (spec: string, directory: string): string =>
-    spec.toLowerCase().startsWith("${configdir}")
-      ? path.resolve(configDir, spec.replace("${configDir}", "./"))
-      : path.resolve(directory, spec);
+    resolveCompilerOptionPath(directory, configDir, spec);
   const strings = (value: unknown): string[] =>
     Array.isArray(value)
       ? value.filter((entry): entry is string => typeof entry === "string")

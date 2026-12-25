@@ -5,6 +5,7 @@ import type { ITtscProjectPluginConfig } from "../../../structures/ITtscProjectP
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import type { ITtscProjectLocatorOptions } from "../../../structures/internal/ITtscProjectLocatorOptions";
 import { readJsoncFile } from "./readJsoncFile";
+import { resolveCompilerOptionPath } from "./resolveCompilerOptionPath";
 import { resolvePhysicalProjectPath } from "./resolvePhysicalProjectPath";
 import { resolveProjectIdentity } from "./resolveProjectIdentity";
 import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
@@ -267,20 +268,6 @@ function isProjectPluginConfig(
 }
 
 /**
- * Resolve `target` against `cwd`, normalized to native separators.
- *
- * An absolute `target` is normalized too, not returned as given. Every path
- * option is resolved once in the config that declares it and again in each
- * config that inherits it, after its separators were folded to `/` for the
- * `${configDir}` check, so returning an absolute value verbatim would hand an
- * inherited `rootDir` back as `C:/…/src` on Windows while a declared one comes
- * back as `C:\…\src`.
- */
-function resolveAbsolutePath(cwd: string, target: string): string {
-  return path.resolve(cwd, target);
-}
-
-/**
  * Recursively read and merge `compilerOptions` from `tsconfig` and all configs
  * in its `extends` chain. Active canonical paths reject circular references
  * before completed results are considered. Incoming selection observations
@@ -469,35 +456,4 @@ function resolvePathOptions(
     }
   }
   return resolved;
-}
-
-/**
- * Resolve an ordinary path from the config that declares it, but substitute a
- * leading `${configDir}` from the final config consuming the merged preset.
- */
-function resolveCompilerOptionPath(
-  declaringDir: string,
-  configDir: string,
-  value: string,
-): string {
-  const normalized = value.replaceAll("\\", "/");
-  if (
-    normalized.slice(0, CONFIG_DIR_TEMPLATE.length).toLowerCase() !==
-    CONFIG_DIR_TEMPLATE.toLowerCase()
-  ) {
-    return resolveAbsolutePath(declaringDir, normalized);
-  }
-  // The compiler picks the base directory from a case-insensitive prefix but
-  // substitutes only the exact spelling, so a mis-cased template still anchors
-  // here while staying in the path as written. Both halves are reproduced: this
-  // function exists to say where the compiler will put the file, and a value
-  // the compiler leaves literal is not ours to interpret.
-  //
-  // The exact spelling becomes "./" before the result is normalized, which
-  // keeps the value relative even when its remainder resembles an absolute
-  // Windows path. Either config-file separator is accepted on every host.
-  const substituted = normalized.startsWith(CONFIG_DIR_TEMPLATE)
-    ? `./${normalized.slice(CONFIG_DIR_TEMPLATE.length)}`
-    : normalized;
-  return resolveAbsolutePath(configDir, substituted);
 }
