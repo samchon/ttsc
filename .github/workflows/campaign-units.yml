@@ -645,6 +645,29 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=native_source_selection,buildsourceplugin_publishes_only 2>&1 | tee "$RUNNER_TEMP/contributors_after.log"
+      - name: Reproduce partial root lists and retained compiler failures
+        id: roots_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/compiler/internal/project/{ProjectRootFiles,resolveOwningProjectConfig}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=d7b27e4cc17e5b1c43b5eaa173e4ef477177918a --worktree -- "${files[@]}"
+          for unit in project_root_lists owning_project_lookup; do
+            log="$RUNNER_TEMP/$unit.log"
+            if pnpm --filter @ttsc/test-ttsc start --include="$unit" >"$log" 2>&1; then
+              cat "$log"
+              exit 1
+            fi
+            cat "$log"
+          done
+          grep -F 'accepted a partial root list' "$RUNNER_TEMP/project_root_lists.log"
+          grep -F 'reused a failed expansion' "$RUNNER_TEMP/owning_project_lookup.log"
+      - name: Verify project ownership after incomplete answers
+        id: roots_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=project_root_lists,owning_project_lookup 2>&1 | tee "$RUNNER_TEMP/roots_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -716,6 +739,8 @@ jobs:
           report stream_after '${{ steps.stream_after.outcome }}' stream_after.log
           report contributors_before '${{ steps.contributors_before.outcome }}' contributors_native_source_selection_reuses_recorded_answers.log contributors_buildsourceplugin_publishes_only.log
           report contributors_after '${{ steps.contributors_after.outcome }}' contributors_after.log
+          report roots_before '${{ steps.roots_before.outcome }}' project_root_lists.log owning_project_lookup.log
+          report roots_after '${{ steps.roots_after.outcome }}' roots_after.log
       - name: Verify formatting
         if: always()
         shell: bash

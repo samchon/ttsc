@@ -23,9 +23,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Ask twice from one state: only the first question starts the compiler.
  * 2. Move each input of the list and one file that is none of them, and return to
  *    an earlier state.
- * 3. Fail the compiler, and add a file while it lists: neither answer is kept. Ask
- *    where an input cannot be named: the compiler answers every time. A
- *    package's config is asked once per state of its lookup.
+ * 3. Reject partial lists, failures and edits during listing. Check reuse
+ *    across changes to a package lookup and with unknown inputs.
  * 4. Prepare a solution three times through the launcher, whose entry project
  *    extends a package: only the first run starts anything. The second adopts
  *    the parked build and reads an ordinary project's config once more to
@@ -34,7 +33,7 @@ import { answerCommands } from "../../internal/answerCommands";
  *
  * @evidence contracts/testing.md#behavioral-verification The production expansion, record store and launcher preparation run over real files; the authored compiler lists what lies on disk and counts its commands.
  * @evidence contracts/testing.md#independent-expectations Every list and count is a literal of the edit made before it.
- * @evidence contracts/testing.md#distinguishing-cases Each input moves alone, an unrelated file moves beside them, and a failed, a raced, a linked, a custom and a storeless question are separate rows, as are an edited, a nearer, a retargeted and a conditional package.
+ * @evidence contracts/testing.md#distinguishing-cases Empty lists survive a restart. Invalid rows before or after a real path prevent reuse. A changed input, an unrelated edit, a failed command, a race, a link, a custom compiler and a storeless query are separate cases.
  * @evidence contracts/testing.md#execution-ownership The case owns one temporary project with its cache. No process starts, and the inspector session ends in finally.
  */
 export async function test_project_root_lists_outlive_the_run_that_asked_for_them(): Promise<void> {
@@ -174,6 +173,19 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
   // 3. Answers that prove nothing.
   write("tsconfig.lib.json", lib);
   write("src/failed.ts", "export {};\n");
+  for (const files of [
+    ["./src/main.ts", null],
+    [1, "./src/main.ts"],
+    [""],
+    ["bad\0name.ts"],
+  ]) {
+    const partial = answerCommands(
+      () => ({ stdout: JSON.stringify({ files }) }),
+      () => ProjectRootFiles.expand(config, undefined, {}, open()),
+    );
+    assert.equal(partial.complete, false, "accepted a partial root list");
+    assert.equal(partial.files.size, 0);
+  }
   assert.equal(
     answerCommands(
       () => ({ status: 1 }),
@@ -182,6 +194,7 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
     false,
   );
   assert.deepEqual(ask(), [1, "src/failed.ts", ...added]);
+  assert.deepEqual(ask(), [0, "src/failed.ts", ...added]);
   fs.renameSync(at("src/failed.ts"), at("src/early.ts"));
   answerCommands(
     () => {
