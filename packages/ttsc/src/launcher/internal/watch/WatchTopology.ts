@@ -726,8 +726,8 @@ export class WatchTopology {
    * stream finds a change it already told in the file's stamp, so the change is
    * reported once.
    *
-   * Without the binding the directories are watched through Node already, and the
-   * project's own files have watches of their own (`watchedFiles`). Other
+   * Without the binding the directories are watched through Node already, and
+   * the project's own files have watches of their own (`watchedFiles`). Other
    * systems deliver at once. So nothing is opened there.
    *
    * @param open Opens each recursive watch; the watches of this thread by
@@ -2986,9 +2986,9 @@ export class WatchTopology {
    *
    * On Windows the watch of such a directory ends (`endWatchWithDirectory`),
    * where the other systems name the directory. That is news about the
-   * directory and no failed watch: what it held is compared as after lost names,
-   * and nothing is missed. Told as an error, it would make every later edit load
-   * the whole Program (samchon/ttsc#2996).
+   * directory and no failed watch: what it held is compared as after lost
+   * names, and nothing is missed. Told as an error, it would make every later
+   * edit load the whole Program (samchon/ttsc#2996).
    *
    * @param opened The directories the watches of each location stood on.
    */
