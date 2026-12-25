@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -30,7 +29,7 @@ import { spawnGoTool } from "./spawnGoTool";
  */
 export namespace GoEnvironmentReading {
   /**
-   * The Go environment file each Go tool and environment was last seen to name,
+   * The file each tool last named for these user configuration directories,
    * which lets a reading witness that file before `go env` reads it.
    */
   const goEnvironmentFiles = new Map<string, string | null>();
@@ -257,9 +256,9 @@ export namespace GoEnvironmentReading {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A remembered file name is only a discovery hint. Every call executes Go, and unresolved movement marks its witness unproven rather than lending a historical positive verdict.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain why file discovery can repeat and distinguish unavailable acquisition from current authority.
    * @evidence contracts/portability.md#os-neutral-implementation Go reports its actual environment-file location; native path metadata and the existing Go process owner supply observation and execution semantics.
-   * @evidence contracts/performance.md#efficient-algorithms Hashing the complete tool/environment identity and up to three JSON settings queries process full name/value/output bytes. A POSIX root containing the replacement character can add one plain byte confirmation to each settings query. A cold same-root answer can also query the launcher's local version once. File discovery uses metadata without an SDK walk.
+   * @evidence contracts/performance.md#efficient-algorithms File hints use the location variables. Only a local version check hashes the effective environment. At most three settings queries process their full output. A POSIX root containing the replacement character can add one plain byte confirmation to each settings query. A cold same-root answer can also query the launcher's local version once. File discovery uses metadata without an SDK walk.
    * @evidence contracts/performance.md#reuse-equivalent-work Each call queries current Go settings. File-location hints are shared in process and through the record store. A same-root launcher version is reused in process only for the same executable, environment and working directory while their metadata evidence holds.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The module retains one file-location hint per tool and environment and one current version proof per launcher path without eviction. The answer store collects persisted hints. Command capture belongs to spawnGoTool and the caller owns the settings witness.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The module retains one file-location hint per tool and distinct set of default location inputs and one current version proof per launcher path without eviction. The answer store collects persisted hints. Command capture belongs to spawnGoTool and the caller owns the settings witness.
    */
   export function read(
     goBinary: string,
@@ -301,28 +300,27 @@ export namespace GoEnvironmentReading {
     additionalProjectRoots: readonly string[] | undefined,
   ): { values: Record<string, unknown>; local: boolean } | undefined {
     const configured = SidecarEnvironment.read(env, "GOENV");
-    const memo = crypto.createHash("sha256").update(goBinary);
-    for (const [key, value] of Object.entries(env).sort(([left], [right]) =>
-      left < right ? -1 : left > right ? 1 : 0,
-    )) {
-      if (value !== undefined)
-        memo.update(`\0${key.length}:${key}${value.length}:${value}`);
+    // A hint only predicts the path. The answer still has to confirm it.
+    // A configured path needs no hint, even when it names a different file
+    // on every invocation.
+    let named: string | null | undefined;
+    let location: unknown;
+    let hint: string | undefined;
+    if (configured) named = configured === "off" ? null : configured;
+    else {
+      location = hintKey(goBinary, env);
+      hint = JSON.stringify(location);
+      named = goEnvironmentFiles.get(hint);
+      if (named === undefined) {
+        const hinted = PluginLoadAnswers.read(
+          identities,
+          ENVIRONMENT_FILE_HINT,
+          location,
+        );
+        if (hinted === null || typeof hinted === "string") named = hinted;
+      }
     }
-    const memoKey = memo.digest("hex");
-    // Hints keep Go's spelling, never a pathname resolved under another cwd.
-    let named = configured
-      ? configured === "off"
-        ? null
-        : configured
-      : goEnvironmentFiles.get(memoKey);
-    if (named === undefined) {
-      const hinted = PluginLoadAnswers.read(
-        identities,
-        ENVIRONMENT_FILE_HINT,
-        hintKey(goBinary, env),
-      );
-      if (hinted === null || typeof hinted === "string") named = hinted;
-    }
+    let versionVariables: string | undefined;
     const remembered = named;
     const args = [
       "env",
@@ -404,7 +402,7 @@ export namespace GoEnvironmentReading {
                 goBinary,
                 cwd,
                 env,
-                memoKey,
+                (versionVariables ??= goToolVariables(env)),
                 witness,
                 projectRoot,
                 additionalProjectRoots,
@@ -453,33 +451,24 @@ export namespace GoEnvironmentReading {
       if (reported !== null)
         parsed.GOENV = GoToolResolution.workingPath(cwd, reported);
       else if (configured === "off") parsed.GOENV = "off";
-      if (reported === named) {
-        goEnvironmentFiles.set(memoKey, named);
-        if (named !== remembered)
-          PluginLoadAnswers.write(
-            identities,
-            ENVIRONMENT_FILE_HINT,
-            hintKey(goBinary, env),
-            named,
-          );
-        if (repeatForToolchain) continue;
-        return reading;
-      }
-      if (named !== undefined && named !== null)
+      const changed = reported !== named;
+      if (changed && named !== undefined && named !== null)
         witness?.delete(GoToolResolution.workingPath(cwd, named));
       named = reported;
-      goEnvironmentFiles.set(memoKey, named);
-      // No file to witness: the reading depends on none.
-      if ((named === null || witness === undefined) && !repeatForToolchain) {
-        if (named !== remembered)
-          PluginLoadAnswers.write(
-            identities,
-            ENVIRONMENT_FILE_HINT,
-            hintKey(goBinary, env),
-            named,
-          );
-        return reading;
-      }
+      if (hint !== undefined) goEnvironmentFiles.set(hint, named);
+      if (
+        repeatForToolchain ||
+        (changed && named !== null && witness !== undefined)
+      )
+        continue;
+      if (hint !== undefined && named !== remembered)
+        PluginLoadAnswers.write(
+          identities,
+          ENVIRONMENT_FILE_HINT,
+          location,
+          named,
+        );
+      return reading;
     }
     if (named !== undefined && named !== null)
       PluginBuildEnvironmentWitness.refuse(
