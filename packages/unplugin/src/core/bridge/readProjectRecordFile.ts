@@ -247,6 +247,9 @@ function isCompilerArguments(
     isRecord(value) &&
     typeof value.identity === "string" &&
     /^[0-9a-f]{64}$/.test(value.identity) &&
+    (value.wholeEnvironment === undefined ||
+      (typeof value.wholeEnvironment === "string" &&
+        /^[0-9a-f]{64}$/.test(value.wholeEnvironment))) &&
     (value.runExternalCode === undefined ||
       typeof value.runExternalCode === "boolean")
   );

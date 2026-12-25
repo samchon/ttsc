@@ -804,11 +804,18 @@ export async function captureTransformGeneration(props: {
       adopted?.programGeneration ?? TtscCompiler.transformGeneration(result);
     const nativeBase =
       programGeneration === undefined ? {} : { programGeneration };
+    // Adoption already proved the publisher's digest under this environment.
+    const wholeEnvironment =
+      result.type !== "exception" && result.environmentReadsUndeclared === true
+        ? (adopted?.environment ??
+          environmentOfCompiler.whole(compilerEnvironment))
+        : undefined;
     const cached: TtscCachedProjectTransform = {
       ...nativeBase,
       compilerArguments: captureCompilerArguments(
         compilerEnvironment,
         props.runExternalCode,
+        wholeEnvironment,
       ),
       // The pass this compile was started for. Its snapshot describes the
       // project as of this compile, so it is settled for this pass and any
@@ -1118,9 +1125,9 @@ export async function captureTransformGeneration(props: {
         // module text its spill file no longer holds ends the publication.
         const publishing = publisher.publish({
           ...nativeBase,
-          ...(result.environmentReadsUndeclared === true
-            ? { environment: environmentOfCompiler.whole(compilerEnvironment) }
-            : {}),
+          ...(wholeEnvironment === undefined
+            ? {}
+            : { environment: wholeEnvironment }),
           externalInputHashes: externalInputSnapshot.hashes,
           externalInputRealpaths: externalInputSnapshot.realpaths,
           result: { ...result },

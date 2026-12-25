@@ -69,10 +69,16 @@ export class TransformFactStore {
     private readonly recent: number = RECENT_RESULTS,
   ) {}
 
+  /** Wrappers sharing these packs must also share the boundary set by clear. */
+  public get epoch(): number {
+    return this.generation;
+  }
+
   /**
-   * Store the facts of one result and return the evidence its entry carries.
+   * Prepare the references for one result. A clear during this operation
+   * retires those references before the wrapper can publish the entry.
    *
-   * @evidence contracts/common.md#principled-implementation The returned references exist only after every named pack was written, and after a pack proven earlier was proven again.
+   * @evidence contracts/common.md#principled-implementation In the current epoch every referenced pack has been written or verified. A clear retires outstanding references and prevents any later write for them.
    * @evidence contracts/common.md#clear-and-simple-design Positions are grouped by the pack that holds them.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed pack write rejects instead of returning a reference to nothing.
    * @evidence contracts/common.md#meaningful-documentation The comment states the effect and the result.
@@ -94,14 +100,19 @@ export class TransformFactStore {
     if (generation === this.generation) {
       for (const digest of digests.values()) this.use(digest);
       this.release();
+      await Promise.all(
+        [...digests].map(([pack, digest]) => this.prove(pack, digest)),
+      );
     }
-    await Promise.all(
-      [...digests].map(([pack, digest]) => this.prove(pack, digest)),
-    );
     const facts: Record<string, number[]> = {};
     for (const { index, pack } of locations)
       (facts[digests.get(pack)!] ??= []).push(index);
-    return { version: 2, environment: evidence.environment, facts };
+    return {
+      version: 3,
+      environment: evidence.environment,
+      wholeEnvironment: evidence.wholeEnvironment ?? null,
+      facts,
+    };
   }
 
   /**
@@ -145,7 +156,14 @@ export class TransformFactStore {
         inputs.push(fact);
       }
     }
-    return { version: 1, inputs, environment: stored.environment };
+    return {
+      version: 1,
+      inputs,
+      environment: stored.environment,
+      ...(stored.wholeEnvironment === null
+        ? {}
+        : { wholeEnvironment: stored.wholeEnvironment }),
+    };
   }
 
   /**
@@ -216,9 +234,12 @@ export class TransformFactStore {
 
   /** Write a pack again when the store no longer answers with it. */
   private async restore(pack: IPack, digest: string): Promise<void> {
+    const generation = this.generation;
     if ((await this.load(digest)) !== undefined) return;
+    const facts = await pack.facts;
+    if (generation !== this.generation) return;
     await this.store.set(Buffer.from(digest, "hex"), {
-      [TRANSFORM_FACTS_KEY]: await pack.facts,
+      [TRANSFORM_FACTS_KEY]: facts,
     });
   }
 
@@ -241,8 +262,9 @@ export class TransformFactStore {
     const texts: string[] = [];
     const generation = this.generation;
     const written = this.writing.then(async () => {
-      if (generation === this.generation) this.open = undefined;
       const digest = packDigest(texts);
+      if (generation !== this.generation) return digest;
+      this.open = undefined;
       try {
         await this.store.set(Buffer.from(digest, "hex"), {
           [TRANSFORM_FACTS_KEY]: facts,
@@ -325,8 +347,10 @@ const TRANSFORM_FACTS_KEY = "unstable_ttscMetroFacts";
 
 /** Evidence as an entry stores it: positions of its facts by pack digest. */
 interface StoredEvidence {
-  version: 2;
+  version: 3;
   environment: Readonly<Record<string, string>>;
+  /** Null proves the writer checked for undeclared reads. Older entries lack it. */
+  wholeEnvironment: string | null;
   facts: Record<string, number[]>;
 }
 
@@ -382,9 +406,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isStoredEvidence(value: unknown): value is StoredEvidence {
   return (
     isRecord(value) &&
-    value.version === 2 &&
+    value.version === 3 &&
     !("volatile" in value) &&
     isRecord(value.environment) &&
+    (value.wholeEnvironment === null ||
+      (typeof value.wholeEnvironment === "string" &&
+        /^[0-9a-f]{64}$/.test(value.wholeEnvironment))) &&
     isRecord(value.facts)
   );
 }

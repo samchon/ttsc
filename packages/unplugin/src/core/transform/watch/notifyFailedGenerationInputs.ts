@@ -204,6 +204,7 @@ export function notifyFailedGenerationInputs(
     cached.result.type === "exception"
       ? undefined
       : cached.result.environmentInputs,
+    cached.compilerArguments?.wholeEnvironment,
   );
 }
 

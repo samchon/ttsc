@@ -20,6 +20,10 @@ interface StoreBinding {
   base: string;
   runExternalCode: boolean | undefined;
 
+  /** Older copies cannot validate undeclared reads or retire pending writes. */
+  version?: 2;
+  filesystem?: TtscTransformFilesystemOperations;
+  environment?: NodeJS.ProcessEnv;
   /** Absent in a binding of an adapter copy that stored facts in entries. */
   facts?: TransformFactStore;
 }
@@ -29,12 +33,23 @@ function wrapStore(
   base: string,
   runExternalCode: boolean | undefined,
   validator: TransformEvidenceValidator,
+  filesystem?: TtscTransformFilesystemOperations,
+  environment?: NodeJS.ProcessEnv,
 ): MetroCacheStore {
   const prior = candidate[wrapper];
-  if (prior?.base === base && prior.runExternalCode === runExternalCode)
+  if (
+    prior?.version === 2 &&
+    prior.base === base &&
+    prior.runExternalCode === runExternalCode &&
+    (filesystem === undefined || prior.filesystem === filesystem) &&
+    (environment === undefined || prior.environment === environment)
+  )
     return candidate;
   const store = prior?.store ?? candidate;
-  const facts = prior?.facts ?? new TransformFactStore(store);
+  const facts =
+    prior?.version === 2 && prior.facts !== undefined
+      ? prior.facts
+      : new TransformFactStore(store);
   const wrapped: MetroCacheStore = {
     ...(typeof store.name === "string" ? { name: store.name } : {}),
     async get(key: Buffer) {
@@ -57,11 +72,12 @@ function wrapStore(
       if (typeof evidence !== "object" || evidence === null)
         return await store.set(key, value);
       if ("volatile" in evidence) return;
+      const epoch = facts.epoch;
+      const stored = await facts.write(evidence as TransformEvidence);
+      if (epoch !== facts.epoch) return;
       await store.set(key, {
         ...(value as object),
-        [WORKER_TRANSFORM_EVIDENCE_KEY]: await facts.write(
-          evidence as TransformEvidence,
-        ),
+        [WORKER_TRANSFORM_EVIDENCE_KEY]: stored,
       });
     },
     clear() {
@@ -70,7 +86,15 @@ function wrapStore(
     },
   };
   Object.defineProperty(wrapped, wrapper, {
-    value: { store, base, runExternalCode, facts } satisfies StoreBinding,
+    value: {
+      version: 2,
+      store,
+      base,
+      runExternalCode,
+      facts,
+      ...(filesystem === undefined ? {} : { filesystem }),
+      ...(environment === undefined ? {} : { environment }),
+    } satisfies StoreBinding,
   });
   return wrapped;
 }
@@ -111,7 +135,14 @@ export function wrapCacheStores(
     environment,
   );
   const wrap = (store: unknown) =>
-    wrapStore(store as MetroCacheStore, base, runExternalCode, validator);
+    wrapStore(
+      store as MetroCacheStore,
+      base,
+      runExternalCode,
+      validator,
+      filesystem,
+      environment,
+    );
   if (Array.isArray(cacheStores)) {
     return cacheStores.map(wrap);
   }
