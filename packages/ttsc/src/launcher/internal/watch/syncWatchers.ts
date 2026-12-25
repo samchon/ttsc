@@ -9,9 +9,9 @@ import { isWatchLimit } from "./isWatchLimit";
  * its own, which `covers` tells. Every other obsolete watcher is closed
  * whatever failed, or one directory that never opens would keep them all for
  * the session. This ordering alone does not prove native coverage during
- * backend failure. Only the current registration can report through
- * `onError`. An old handle can still report an error during close or after
- * another handle has taken its place (#3130).
+ * backend failure. Only the current registration can report through `onError`.
+ * An old handle can still report an error during close or after another handle
+ * has taken its place (#3130).
  *
  * Where the system grants no more watches, every obsolete watcher is closed at
  * once and the refused creation is tried again: they hold what it needs. A

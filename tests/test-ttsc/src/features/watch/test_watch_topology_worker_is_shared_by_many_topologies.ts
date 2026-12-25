@@ -20,10 +20,10 @@ import { serveWatchTopologyWorker } from "../../../../../packages/ttsc/src/launc
  *    topology, and a revision one of them reports moves it alone.
  * 2. Close them one by one: the others keep answering, and the thread retires with
  *    the last one.
- * 3. Refuse to send the first opening and a later one. Only a thread with
- *    another owner stays alive (#3122).
- * 4. Let one topology fail to open on the far end. Let the thread die. The
- *    other one fails too, once, and both closes reject.
+ * 3. Refuse to send the first opening and a later one. Only a thread with another
+ *    owner stays alive (#3122).
+ * 4. Let one topology fail to open on the far end. Let the thread die. The other
+ *    one fails too, once, and both closes reject.
  *
  * @evidence contracts/testing.md#behavioral-verification The real facade, connections and dispatcher exchange messages over real ports; threads started, operations received and failures reported are observed.
  * @evidence contracts/testing.md#independent-expectations One thread for three topologies and the independence of each follow from the required behavior, and every operation is told apart by the directory the case gave it.

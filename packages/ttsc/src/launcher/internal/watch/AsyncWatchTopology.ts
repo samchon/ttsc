@@ -576,8 +576,8 @@ export class AsyncWatchTopology {
   }
 
   /**
-   * Even a fallback must reach the worker to release its idle barrier.
-   * Closing the topology releases that barrier independently (#3129).
+   * Even a fallback must reach the worker to release its idle barrier. Closing
+   * the topology releases that barrier independently (#3129).
    */
   private async deliver(
     operation: Extract<

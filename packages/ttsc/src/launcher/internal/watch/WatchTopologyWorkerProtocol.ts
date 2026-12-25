@@ -22,8 +22,8 @@ import type { WatchTopology } from "./WatchTopology";
  */
 export namespace WatchTopologyWorkerProtocol {
   /**
-   * The core's selected data options and the client's subscription to
-   * sorted root reports cross the worker boundary.
+   * The core's selected data options and the client's subscription to sorted
+   * root reports cross the worker boundary.
    *
    * @evidence contracts/common.md#principled-implementation Deriving the data type from the core constructor keeps option meaning with its owner.
    * @evidence contracts/common.md#clear-and-simple-design One alias serves both ends of the worker's startup payload.

@@ -4,8 +4,8 @@ import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPa
 import { isReloadDirectoryEntries } from "./isReloadDirectoryEntries";
 
 /**
- * Parse and validate the JSON a native host printed for `project-inputs`.
- * After failure only the explicit recovery field can name repair inputs.
+ * Parse and validate the JSON a native host printed for `project-inputs`. After
+ * failure only the explicit recovery field can name repair inputs.
  *
  * Every path in the snapshot (root, files, globs, reload files and directories)
  * must satisfy host-native absolute namespace admission; relative/empty paths

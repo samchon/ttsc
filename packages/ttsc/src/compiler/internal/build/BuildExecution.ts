@@ -2456,9 +2456,9 @@ export namespace BuildExecution {
    * Launch, nonzero query results and invalid snapshots throw instead of
    * leaving a declared dependency unwatched. The selected project root must
    * agree with every contributing snapshot after filesystem identity
-   * resolution. A failed host may separately name the inputs needed to
-   * repair its configuration. Publish those before reporting the error,
-   * without returning a reusable snapshot.
+   * resolution. A failed host may separately name the inputs needed to repair
+   * its configuration. Publish those before reporting the error, without
+   * returning a reusable snapshot.
    *
    * @evidence contracts/common.md#principled-implementation Only capable check hosts are queried, their JSON and native paths are validated, and identity-based merging rejects contributions anchored at another project.
    * @evidence contracts/common.md#clear-and-simple-design Discovery owns host selection/execution while parsing and alias-preserving reconciliation remain dedicated operations.

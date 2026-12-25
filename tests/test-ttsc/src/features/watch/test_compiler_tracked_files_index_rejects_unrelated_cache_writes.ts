@@ -8,10 +8,10 @@ import { WatchPaths } from "../../../../../packages/ttsc/src/launcher/internal/w
 /**
  * Verifies cache writes outside the tracked tree cost no walk (#3131).
  *
- * 1. Write 128 names in each of two caches away from 512 Unicode paths.
- *    Count full enumerations and candidates checked by lexical key.
- * 2. Add two inputs under one cache. Check both names and their ancestors
- *    under sensitive and insensitive parents.
+ * 1. Write 128 names in each of two caches away from 512 Unicode paths. Count full
+ *    enumerations and candidates checked by lexical key.
+ * 2. Add two inputs under one cache. Check both names and their ancestors under
+ *    sensitive and insensitive parents.
  * 3. Remove each in turn. The last removal restores the original cost.
  *
  * @evidence contracts/testing.md#behavioral-verification The production query runs against a real revised index with counted access.

@@ -18,10 +18,10 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * owner whether a candidate moved (`WatchTopology.compilerChangesToReport`); an
  * event alone proves neither an edit nor a replacement. A named event for an
  * untracked path refreshes membership only when that path could move it
- * (namedEventMembership). A write the compiler never reads costs no
- * listing. Neither does a file the current program emits (`outputFiles`), as
- * tsc's watch passes over the files its program emitted: the build writes them,
- * and a listing after every build bought nothing (samchon/ttsc#1954).
+ * (namedEventMembership). A write the compiler never reads costs no listing.
+ * Neither does a file the current program emits (`outputFiles`), as tsc's watch
+ * passes over the files its program emitted: the build writes them, and a
+ * listing after every build bought nothing (samchon/ttsc#1954).
  *
  * On Windows and Linux, a named `change` of an untracked file that still exists
  * lists only when the name rules would and the file changed since the listing
@@ -247,8 +247,8 @@ function createdDirectory(
 }
 
 /**
- * Decide whether a named event needs a listing (#1865). Only a directory
- * known to hold no tracked member can ask for inspection instead (#3125).
+ * Decide whether a named event needs a listing (#1865). Only a directory known
+ * to hold no tracked member can ask for inspection instead (#3125).
  *
  * The compiler admits a root or a resolution only for a source, declaration,
  * JavaScript or JSON name (`package.json` and configs included), or for an
