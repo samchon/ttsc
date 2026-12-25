@@ -953,37 +953,33 @@ func (p *program) indexedSource(absPath string) (file *shimast.SourceFile, redir
   return file, file != nil && file.PathKey() != key
 }
 
-// changedSourcePaths resolves and deduplicates source notifications before any
-// update changes the Program. Unknown paths require a reload unless the caller
-// identified them as external rule inputs. A changed file that decides module
-// resolution or options requires one even when an import made it a source.
-func (p *program) changedSourcePaths(paths []string, external map[string]struct{}) ([]string, bool) {
-  changed := make([]string, 0, len(paths))
-  seen := make(map[string]struct{}, len(paths))
-  for _, path := range paths {
-    file, redirected := p.indexedSource(path)
-    if redirected {
-      return nil, false
-    }
-    if file == nil {
-      if p.decidesResolution(path) {
-        return nil, false
-      }
-      if _, declared := external[canonicalProjectPath("", realProjectPath(path))]; declared {
-        continue
-      }
-      return nil, false
-    }
-    name := string(file.FileName())
-    if p.decidesResolution(name) && !p.readsAsParsed(file) {
-      return nil, false
-    }
-    if _, repeated := seen[name]; !repeated {
-      seen[name] = struct{}{}
-      changed = append(changed, name)
-    }
+// sourceBatch lends the readings used for comparison to the compiler hosts
+// built during this update. They can outlive the update, so release the map
+// once the last construction has returned.
+type sourceBatch struct {
+  vfs.FS
+  readings map[shimtspath.RootedFilePath]batchReading
+}
+
+type batchReading struct {
+  text    string
+  ok      bool
+  changed bool
+}
+
+func (b *sourceBatch) ReadFile(name shimtspath.RootedFilePath) (string, bool) {
+  if r, found := b.readings[name]; found {
+    return r.text, r.ok
   }
-  return changed, true
+  return b.FS.ReadFile(name)
+}
+
+func (b *sourceBatch) capture(file *shimast.SourceFile) bool {
+  name := file.FileName()
+  text, ok := b.FS.ReadFile(name)
+  changed := !ok || text != shimast.SourceFileInputText(file)
+  b.readings[name] = batchReading{text: text, ok: ok, changed: changed}
+  return changed
 }
 
 // decidesResolution reports whether the Program resolved modules or took its
@@ -1014,50 +1010,62 @@ func (p *program) decidesResolution(path string) bool {
   })
 }
 
-// readsAsParsed reports whether file still has the text the Program parsed. The
-// read decodes the file as the host that parsed it did.
-func (p *program) readsAsParsed(file *shimast.SourceFile) bool {
-  text, ok := p.readSource(file.FileName())
-  return ok && text == shimast.SourceFileInputText(file)
-}
-
-// applyChangedSources moves the resident Program to the current contents of
-// the changed sources, one update per distinct source. It reports false, having
-// changed nothing, when changedSourcePaths requires a reload. A source dropped
-// by an earlier update in the same call is no longer selected and is skipped.
-// Equal saves count as updates but keep the same Program. After the last
-// allowed copy of the file list and path index, the next changed text loads
-// the whole batch from disk or the overlay (samchon/ttsc#3076).
+// applyChangedSources resolves all notifications against the held Program.
+// A redirect, an undeclared input or a change to resolution needs a reload
+// by the caller. No Program or physical index has changed on that return.
+//
+// Count real changes before making any copies (samchon/ttsc#3146). When the
+// batch exceeds the budget, build directly from the same readings. A build
+// also picks up all later edits. Count those still in the graph as updates.
 func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
-  changed, ok := p.changedSourcePaths(paths, external)
-  if !ok {
-    return 0, 0, false
-  }
-  named := make([]string, len(paths))
-  for i, path := range paths {
-    named[i] = path
-    // The path index knows a source under the Program's own spelling.
-    if file := p.sourceFileByPath(path); file != nil {
-      named[i] = string(file.FileName())
+  batch := &sourceBatch{FS: p.sourceDisk(), readings: make(map[shimtspath.RootedFilePath]batchReading, len(paths))}
+  defer func() { batch.readings = nil }()
+  named := make([]string, 0, len(paths))
+  keys := make([]shimtspath.PathKey, 0, len(paths))
+  changes := 0
+  for _, path := range paths {
+    file, redirected := p.indexedSource(path)
+    if redirected {
+      return 0, 0, false
     }
-  }
-  p.followPhysicalPaths(true, named)
-  missed := p.misses(changed...)
-  copies := 0
-  for _, path := range changed {
-    if p.sourceFileByPath(path) == nil {
+    if file == nil {
+      if p.decidesResolution(path) {
+        return 0, 0, false
+      }
+      if _, declared := external[canonicalProjectPath("", realProjectPath(path))]; !declared {
+        return 0, 0, false
+      }
+      named = append(named, path)
       continue
     }
-    before := p.tsProgram
-    if p.applySource(path, missed, copies >= driver.MaxBatchReplacements) {
-      if p.tsProgram != before {
-        copies++
+    name := file.FileName()
+    if _, repeated := batch.readings[name]; repeated {
+      continue
+    }
+    if batch.capture(file) {
+      if p.decidesResolution(string(name)) {
+        return 0, 0, false
       }
+      changes++
+    }
+    named = append(named, string(name))
+    keys = append(keys, file.PathKey())
+  }
+  p.followPhysicalPaths(true, named)
+  missed := p.missed.Has(batch, keys...)
+  for _, key := range keys {
+    file := p.tsProgram.GetSourceFileByPath(key)
+    if file == nil {
+      continue
+    }
+    if loads != 0 || (!missed && !batch.readings[file.FileName()].changed) {
+      updates++
+      continue
+    }
+    if p.applySource(file.FileName(), batch, missed || changes > driver.MaxBatchReplacements) {
       updates++
     } else {
       loads++
-      // The new Program resolved every import over the disk as it is now.
-      missed = false
     }
   }
   return updates, loads, true
@@ -1070,18 +1078,6 @@ func (p *program) followPhysicalPaths(complete bool, changed []string) {
   if p.physicalPaths != nil && p.physicalPaths.follow(complete, changed) {
     p.projectRoots = nil
   }
-}
-
-// misses reports whether a lookup of the resident Program that did not find one
-// of its sources paths finds it by now.
-func (p *program) misses(paths ...string) bool {
-  members := make([]shimtspath.PathKey, 0, len(paths))
-  for _, path := range paths {
-    if file := p.findSourceFile(path); file != nil {
-      members = append(members, file.PathKey())
-    }
-  }
-  return p.missed.Has(p.sourceDisk(), members...)
 }
 
 // rememberGeneration returns a function that puts the current generation back
@@ -1160,36 +1156,40 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 // imports were resolved, and is back, gets a new Program whatever its text is,
 // since an update would keep those imports (samchon/ttsc#2884).
 func (p *program) applyChange(absPath string) bool {
-  if p == nil {
+  if p == nil || p.tsProgram == nil {
     return false
   }
+  file := p.findSourceFile(absPath)
   if p.physicalPaths != nil {
     names := []string{absoluteProjectPath(p.cwd, absPath)}
-    if file := p.findSourceFile(absPath); file != nil {
+    if file != nil {
       names = append(names, absoluteProjectPath(p.cwd, string(file.FileName())))
     }
     p.physicalPaths.forget(names...)
   }
-  return p.applySource(absPath, p.misses(absPath), false)
-}
-
-// applySource is applyChange for a caller that asked misses and told the path
-// index already. A newly satisfied lookup requires reconstruction even for an
-// equal save. The copy limit requires it only when the text changed.
-func (p *program) applySource(absPath string, missed, copyLimitReached bool) bool {
-  if p == nil || p.tsProgram == nil {
-    return false
+  disk := p.sourceDisk()
+  if file == nil {
+    cwd, ok := rootedDirectory(p.cwd)
+    if !ok || absPath == "" {
+      return false
+    }
+    return p.applySource(shimtspath.ToRootedFilePath(absPath, cwd), disk, false)
   }
-  name, ok := p.changedFileName(absPath)
-  if !ok {
-    return false
+  if p.missed.Has(disk, file.PathKey()) {
+    return p.applySource(file.FileName(), disk, true)
   }
-  // A save that left the text as parsed changes nothing; a new generation
-  // would only re-parse the file and withdraw diagnostic reuse (#2011).
-  if file := p.findSourceFile(absPath); file != nil && !missed && p.readsAsParsed(file) {
+  batch := &sourceBatch{FS: disk, readings: make(map[shimtspath.RootedFilePath]batchReading, 1)}
+  if !batch.capture(file) {
     return true
   }
-  recorder := shimcompiler.RecordMissedLookups(p.sourceDisk())
+  defer func() { batch.readings = nil }()
+  return p.applySource(file.FileName(), batch, false)
+}
+
+// applySource installs a changed source from disk. A recovered lookup or a
+// batch over the copy budget needs a fresh resolution of the whole Program.
+func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebuild bool) bool {
+  recorder := shimcompiler.RecordMissedLookups(disk)
   var fs vfs.FS = bundled.WrapFS(cachedvfs.From(recorder))
   var lookups *programLookups
   if p.lookups != nil {
@@ -1207,7 +1207,7 @@ func (p *program) applySource(absPath string, missed, copyLimitReached bool) boo
   // cache can release it; the weak cache needs no release.
   var newProg *shimcompiler.Program
   reused := false
-  if shared := p.process.shareParsedFiles(p.parsedFiles, host); missed || copyLimitReached {
+  if shared := p.process.shareParsedFiles(p.parsedFiles, host); rebuild {
     // The context is never cancelled, the only error this call reports.
     newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(p.parsed, shared, true))
   } else {
@@ -1243,20 +1243,6 @@ func (p *program) applySource(absPath string, missed, copyLimitReached bool) boo
   // re-evaluates its rules over the updated ASTs.
   p.projectCycle = nil
   return reused
-}
-
-// changedFileName names the file absPath addresses as the compiler keys it. The
-// resident Program's own spelling wins; otherwise absPath resolves against the
-// Program's cwd. It reports false when no rooted name exists.
-func (p *program) changedFileName(absPath string) (shimtspath.RootedFilePath, bool) {
-  if file := p.findSourceFile(absPath); file != nil {
-    return file.FileName(), true
-  }
-  cwd, ok := rootedDirectory(p.cwd)
-  if !ok || absPath == "" {
-    return "", false
-  }
-  return shimtspath.ToRootedFilePath(absPath, cwd), true
 }
 
 // rootedDirectory gives an absolute native directory the compiler's rooted
