@@ -1,10 +1,10 @@
 /**
- * One `replace` directive of a plugin module's `go.mod` whose target is a local
- * directory outside the module (`pluginModuleReplaceDirectories`).
+ * A local `go.mod` replacement that needs redirection in a plugin copy
+ * (`pluginModuleReplaceDirectories`).
  *
  * `go build` in the original module compiles that directory in place, so ttsc
- * keys and snapshots it, reports its state, and resolves a relative spelling
- * from the module's own directory.
+ * keys and snapshots external targets separately. An internal target travels
+ * with the module even when the original spelling would leave the copy.
  *
  * @evidence contracts/common.md#principled-implementation Logical module/version identity, original spelling and resolved directory preserve the distinction needed to hash sources and rewrite the correct Go replacement directive.
  * @evidence contracts/common.md#clear-and-simple-design One replacement record travels from Go's directive reader to keying and scratch anchoring without reparsing its text.
@@ -21,6 +21,9 @@ export interface IPluginModuleReplaceDirectory {
 
   /** The replaced module path, the directive's left side. */
   modulePath: string;
+
+  /** Location in the module copy for an internal target needing a rewrite. */
+  moduleRelative?: string;
 
   /** The target as `go.mod` spells it. */
   spelled: string;

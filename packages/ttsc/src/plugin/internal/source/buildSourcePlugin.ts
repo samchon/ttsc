@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { E2ETrace } from "../../../internal/E2ETrace";
@@ -341,6 +342,7 @@ function buildSourcePluginAttempt(
       },
     );
   };
+  let keyedReplacements: readonly IPluginModuleReplaceDirectory[] = [];
   const originKey = computeCacheKey({
     contributors,
     packageOwnership: opts.packageOwnership,
@@ -367,6 +369,9 @@ function buildSourcePluginAttempt(
     filesystem: opts.filesystem,
     goBinary,
     identities,
+    onReplacements: (rows) => {
+      keyedReplacements = rows;
+    },
     overlayDirs,
     projectRoot: opts.baseDir,
     environmentDigests,
@@ -450,6 +455,7 @@ function buildSourcePluginAttempt(
             goBinary,
             goModReader,
             keyedDigests: sourceDigests,
+            keyedReplacements,
             overlayDirs,
             pluginName: opts.pluginName,
           },
@@ -616,6 +622,7 @@ function buildSourcePluginAttempt(
           normalizeGoToolPermissions: compiler.bundled,
           key,
           keyedDigests: sourceDigests,
+          keyedReplacements,
           label,
           goBuildCacheRoot: paths.goBuildRoot,
           manageGoBuildCache,
@@ -745,6 +752,7 @@ function prepareSourceWorkspace(
     | "goBinary"
     | "goModReader"
     | "keyedDigests"
+    | "keyedReplacements"
     | "overlayDirs"
     | "pluginName"
     | "projectRoot"
@@ -753,23 +761,29 @@ function prepareSourceWorkspace(
 ): void {
   copyKeyedSource(opts.dir, scratchDir, opts.keyedDigests, opts.pluginName);
   const replacements = pluginModuleReplaceDirectories(
-    opts.dir,
+    { moduleRoot: opts.dir, manifestDirectory: scratchDir },
     opts.env,
     opts.goBinary,
     opts.goModReader,
   );
+  // A digest from a different build of this load cannot authorize a
+  // substitution. Check the entire selection, including absent directives.
+  if (!isDeepStrictEqual(replacements, opts.keyedReplacements))
+    throw new Error(
+      `ttsc: plugin "${opts.pluginName}" replacements changed while copying ${opts.dir}`,
+    );
   OwnedSynchronousProcess.checkpoint();
   // Every source the build would otherwise read in place, an overlay and
   // each replace target outside the module, is copied and proven against the
   // key before Go reads it, as the module and its contributors are: a check
   // after the build cannot tell a source that held still from one that
   // changed and changed back while Go was reading it.
+  const directories = [...opts.overlayDirs];
+  for (const row of replacements)
+    if (row.moduleRelative === undefined) directories.push(row.directory);
   const external = snapshotExternalSources(
     scratchDir,
-    [
-      ...opts.overlayDirs,
-      ...replacements.map((replacement) => replacement.directory),
-    ],
+    directories,
     opts.keyedDigests,
     opts.pluginName,
   );
@@ -777,7 +791,10 @@ function prepareSourceWorkspace(
   anchorReplaceDirectories(
     replacements.map((replacement) => ({
       ...replacement,
-      directory: external.get(path.resolve(replacement.directory))!,
+      directory:
+        replacement.moduleRelative === undefined
+          ? external.get(path.resolve(replacement.directory))!
+          : path.join(scratchDir, replacement.moduleRelative),
     })),
     scratchDir,
     opts.goBinary,
@@ -853,6 +870,9 @@ function compileSourcePlugin(opts: {
 
   /** The digest of every directory the key covers, as the key read it. */
   keyedDigests: ReadonlyMap<string, string>;
+
+  /** The replacement directives and physical targets selected for this key. */
+  keyedReplacements: readonly IPluginModuleReplaceDirectory[];
 
   label: string;
   overlayDirs: readonly string[];
@@ -1356,14 +1376,14 @@ function snapshotExternalSources(
 }
 
 /**
- * Point every `replace` target outside the module at the build's copy of it.
+ * Point every `replace` that would escape the copy at its proven target.
  *
  * The build runs in a scratch copy of the module, where `../dep` names a
  * sibling of the copy instead of the module's sibling that `go build` in the
  * module compiles, and an absolute target would be read in place. The copy's
  * `go.mod` is rewritten to the absolute directory of the proven copy through
- * `go mod edit`, Go's own editor of the file. A target inside the module moved
- * with the copy and is left as it is.
+ * `go mod edit`, Go's own editor of the file. Relative paths that still name
+ * the right directory in the copy need no edit.
  */
 function anchorReplaceDirectories(
   replacements: readonly IPluginModuleReplaceDirectory[],
@@ -1414,10 +1434,12 @@ function copyKeyedSource(
   keyedDigests: ReadonlyMap<string, string>,
   pluginName: string,
 ): void {
-  const digest = SourcePluginWorkspace.materialize(source, copy);
-  OwnedSynchronousProcess.checkpoint();
   const keyed = keyedDigests.get(path.resolve(source));
-  if (keyed === undefined || digest === keyed) return;
+  if (keyed !== undefined) {
+    const digest = SourcePluginWorkspace.materialize(source, copy);
+    OwnedSynchronousProcess.checkpoint();
+    if (digest === keyed) return;
+  }
   throw new Error(
     `ttsc: plugin "${pluginName}" source ${source} changed while it was being ` +
       `built, so the binary was not cached under the key of its earlier state. ` +
