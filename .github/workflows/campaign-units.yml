@@ -946,6 +946,25 @@ jobs:
           cat "$log"
           grep -F 'missing new spelling /project/src/Group/item.ts' "$log"
           grep -F 'resolve /project/src/value.ts' "$log"
+      - name: Reproduce stale nested diagnostic locations
+        id: locations_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentdiagnostics.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "$file"
+          log="$RUNNER_TEMP/locations_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationChecksNestedLocations$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          for mode in resident serialized; do
+            grep -F "FAIL: TestResidentCompilationChecksNestedLocations/$mode/moved" "$log"
+            grep -F "PASS: TestResidentCompilationChecksNestedLocations/$mode/stable" "$log"
+          done
+          grep -F 'nested explanation retained=true, want false' "$log"
       - name: Reproduce declaration signatures replacing JSON versions
         id: json_versions_before
         if: always()
@@ -1262,6 +1281,7 @@ jobs:
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report release_overlap '${{ steps.release_overlap.outcome }}' release_overlap.log
           report spelling_before '${{ steps.spelling_before.outcome }}' spelling_before.log
+          report locations_before '${{ steps.locations_before.outcome }}' locations_before.log
           report json_versions_before '${{ steps.json_versions_before.outcome }}' json_versions_before.log
           report signatures_before '${{ steps.signatures_before.outcome }}' signatures_before.log
           report information_before '${{ steps.information_before.outcome }}' information_before.log
