@@ -137,7 +137,15 @@ export function planCompilerDirectoryWatchEvent(input: {
     const structural =
       input.event !== "change" ||
       (input.platform !== "win32" && input.platform !== "linux");
-    return { changes, refresh: structural && !input.outputFiles?.has(key) };
+    // The key can change between registration and delivery. Only a literal
+    // survivor settles the name among possible aliases (#3112, #3127).
+    return {
+      changes,
+      refresh:
+        structural &&
+        !input.outputFiles?.has(key) &&
+        !changes.includes(input.changed),
+    };
   }
   const changed = resolveFilesystemPath(input.changed, identities.platform);
   const pathApi = identities.platform === "win32" ? path.win32 : path.posix;
