@@ -522,6 +522,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle,runtimebuildcache_counts_the_encoded_bundle 2>&1 | tee "$RUNNER_TEMP/ownership_after.log"
+      - name: Reproduce executable lines consumed as part of a map URL
+        id: endings_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/{compiler/internal/build/RuntimeEmitBundle,launcher/internal/{inlineServedSourceMap,runtime/{CommonJsRuntimeSource,DescriptorEmitIndependence}}}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=4c4c038e2ffe8ffc9e1da934c756177bd4a15094 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/endings_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=source_map_line_terminators >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'source map line terminators' "$log"
+      - name: Check JavaScript line terminators in source map readers
+        id: endings_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=source_map_line_terminators,comments_are_skipped,long_blank_runs_in_compiler_texts,a_descriptor_answer_rests,ttsx_inline_source_map,runtimeemitbundle 2>&1 | tee "$RUNNER_TEMP/endings_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -581,6 +601,8 @@ jobs:
           report sibling_after '${{ steps.sibling_after.outcome }}' sibling_after.log
           report ownership_before '${{ steps.ownership_before.outcome }}' ownership_before.log
           report ownership_after '${{ steps.ownership_after.outcome }}' ownership_after.log
+          report endings_before '${{ steps.endings_before.outcome }}' endings_before.log
+          report endings_after '${{ steps.endings_after.outcome }}' endings_after.log
       - name: Verify formatting
         if: always()
         shell: bash
