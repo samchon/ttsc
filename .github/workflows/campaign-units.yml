@@ -43,7 +43,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare}.go)
+          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare,store_identity_test}.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=65f3de1f1d3a11223d68c659e4c1af4f3b93d2f2 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/put-before.log"
@@ -57,7 +57,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare}.go)
+          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare,store_identity_test}.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=5d5c6a3d2fc795a4d5483e6b056b67c108627cee --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/pins-before.log"
@@ -68,9 +68,24 @@ jobs:
           cat "$log"
           grep -F 'linked directory: admitted=true hit=true' "$log"
           grep -F 'pinned bytes after refusing new = 7, want 4' "$log"
+      - name: Reproduce an equal-length rewrite surviving repair
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare,store_identity_test}.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=77dacfce661897dbce5e48f0f0ab8ddbc90dff10 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/repair-before.log"
+          if go test -count=1 -v -run '^TestRepairChangedContents$' ./packages/ttsc/cmd/ttsc-cache >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'damaged bytes still admitted after failed lookup' "$log"
+          grep -F 'repaired body 0: hit=false' "$log"
       - name: Exercise the store and request loop with temporary files and memory streams
         if: always()
-        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestUnpublishedPins|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache
+        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestUnpublishedPins|TestRepairChangedContents|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache
       - name: Reproduce both formatter defects before the repair
         if: always()
         shell: bash
