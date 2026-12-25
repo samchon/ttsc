@@ -1279,6 +1279,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=recursive_fs_watch_binding_releases_failed_registrations,watch_retirement_survives_native_close_failures,recursive_fs_watch_binding_announces_what_a_rebuilt_stream_lost 2>&1 | tee "$RUNNER_TEMP/fallback_setup_after.log"
+      - name: Reproduce a failure delivered during watch registration
+        id: setup_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/syncWatchers.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=d672b41f838009b345df1c04c8024d8841b01941 --worktree -- "$file"
+          log="$RUNNER_TEMP/setup_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_registration_handles_interrupted_setup >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'published a failed subscription' "$log"
+      - name: Verify watch ownership across setup and retirement
+        id: setup_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_registration_handles_interrupted_setup,watch_topology_reconciles_project_input_watchers_transactionally,watch_retirement_survives_native_close_failures 2>&1 | tee "$RUNNER_TEMP/setup_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2998,6 +3018,8 @@ jobs:
           report stream_delivery_after '${{ steps.stream_delivery_after.outcome }}' stream_delivery_after.log
           report fallback_setup_before '${{ steps.fallback_setup_before.outcome }}' fallback_setup_before.log
           report fallback_setup_after '${{ steps.fallback_setup_after.outcome }}' fallback_setup_after.log
+          report setup_before '${{ steps.setup_before.outcome }}' setup_before.log
+          report setup_after '${{ steps.setup_after.outcome }}' setup_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
