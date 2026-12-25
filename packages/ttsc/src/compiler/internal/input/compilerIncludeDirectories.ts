@@ -32,8 +32,8 @@ import { resolveCompilerOptionPath } from "../project/resolveCompilerOptionPath"
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Restated type options and wildcard excludes are never guessed: the former returns undefined, and the latter refuse no descent.
  * @evidence contracts/common.md#meaningful-documentation The prose states which config owns each declaration, what the descent skips and when type roots are listed.
  * @evidence contracts/portability.md#os-neutral-implementation Both separators split wildcard segments and resolve literal config paths through resolveCompilerOptionPath. Package names compare case-insensitively.
- * @evidence contracts/performance.md#efficient-algorithms One parse per config in the chain; the descent is constant-time per name.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each caller reads the chain when its declarations are current; callers own the reuse.
+ * @evidence contracts/performance.md#efficient-algorithms Read each config once and scan its include segments once. Map and set lookups are expected constant time apart from the path text.
+ * @evidence contracts/performance.md#reuse-equivalent-work Equal resolved bases share a walk. Recursive descent wins in either order and every pattern can admit hidden or package directories.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The result holds the include bases, the literal excludes and the type roots, and transfers to the caller.
  */
 export function compilerIncludeDirectories(
@@ -99,33 +99,29 @@ export function compilerIncludeDirectories(
       : owner("files") !== undefined
         ? []
         : ["**/*"];
-  const includes = specs.map((spec) => {
+  // All callers walk the same bases. Merge their depth here, after accounting
+  // for the literal segments of every pattern (samchon/ttsc#3058).
+  const bases = new Map<string, boolean>();
+  const includeDir = (includeOwner ?? chain[0]!).directory;
+  let allowHidden = false;
+  let allowPackages = false;
+  for (const spec of specs) {
     const segments = spec.split(/[\\/]/);
     const wildcard = segments.findIndex((segment) => /[*?]/.test(segment));
-    if (wildcard !== -1)
-      return {
-        base: resolve(
-          segments.slice(0, wildcard).join("/") || ".",
-          (includeOwner ?? chain[0]!).directory,
-        ),
-        recursive: true,
-        afterWildcard: segments.slice(wildcard),
-      };
-    // A path whose last name has no extension is a directory and matches
-    // as `<path>/**/*`.
-    const base = resolve(spec, (includeOwner ?? chain[0]!).directory);
-    return {
-      base,
-      recursive: !path.basename(base).includes("."),
-      afterWildcard: [],
-    };
-  });
-  const afterWildcard = includes.flatMap((include) => include.afterWildcard);
-  const hidden = !afterWildcard.some((segment) => segment.startsWith("."));
-  const packages = !afterWildcard.some(
-    (segment) =>
-      !/[*?]/.test(segment) && PACKAGE_FOLDERS.has(segment.toLowerCase()),
-  );
+    if (wildcard === -1) {
+      const base = resolve(spec, includeDir);
+      // A final name without an extension implies a recursive glob.
+      if (!bases.has(base)) bases.set(base, !path.basename(base).includes("."));
+      continue;
+    }
+    const prefix = segments.slice(0, wildcard).join("/") || ".";
+    bases.set(resolve(prefix, includeDir), true);
+    for (let i = wildcard; i < segments.length; i++) {
+      const segment = segments[i]!;
+      allowHidden ||= segment.startsWith(".");
+      allowPackages ||= PACKAGE_FOLDERS.has(segment.toLowerCase());
+    }
+  }
   const excludeOwner = owner("exclude");
   const excluded = new Set(
     excludeOwner === undefined
@@ -161,10 +157,10 @@ export function compilerIncludeDirectories(
         : strings(filesOwner.declared.files).map((spec) =>
             resolve(spec, filesOwner.directory),
           ),
-    includes: includes.map(({ base, recursive }) => ({ base, recursive })),
+    includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
     descends: (directory, name) =>
-      !(hidden && name.startsWith(".")) &&
-      !(packages && PACKAGE_FOLDERS.has(name.toLowerCase())) &&
+      (allowHidden || !name.startsWith(".")) &&
+      (allowPackages || !PACKAGE_FOLDERS.has(name.toLowerCase())) &&
       !excluded.has(path.join(directory, name)),
     typeRoots,
   };

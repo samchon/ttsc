@@ -70,17 +70,11 @@ export class IncludedDirectories {
       if (declared === undefined) continue;
       for (const file of declared.files) named.add(file);
       for (const root of declared.typeRoots) typeRoots.add(root);
-      const recursive = new Map<string, boolean>();
-      for (const include of declared.includes)
-        recursive.set(
-          include.base,
-          include.recursive || recursive.get(include.base) === true,
-        );
-      for (const [base, deep] of recursive) {
+      for (const { base, recursive } of declared.includes) {
         const outside = !passesOver(base);
         const present = this.walk(
           base,
-          deep
+          recursive
             ? (directory, name) =>
                 declared.descends(directory, name) &&
                 !(outside && passesOver(path.join(directory, name)))
