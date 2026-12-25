@@ -713,6 +713,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=compiler_include_directories,compiler_root_names,project_root_lists,watch_topology_looks_at_a_reported_directory,watch_topology_hears_the_first_source 2>&1 | tee "$RUNNER_TEMP/includes_after.log"
+      - name: Reproduce per-file containment checks in the source root
+        id: ancestor_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/CompilerRootNames.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=d7b27e4cc17e5b1c43b5eaa173e4ef477177918a --worktree -- "$file"
+          log="$RUNNER_TEMP/ancestor_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=compiler_root_names >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'root work grew per file' "$log"
+      - name: Verify inferred roots and compiler observations
+        id: ancestor_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=compiler_root_names,compilertraceobservations_move 2>&1 | tee "$RUNNER_TEMP/ancestor_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -790,6 +810,8 @@ jobs:
           report separators_after '${{ steps.separators_after.outcome }}' selection_fixture.log separators_after.log
           report includes_before '${{ steps.includes_before.outcome }}' includes_before.log
           report includes_after '${{ steps.includes_after.outcome }}' includes_after.log
+          report ancestor_before '${{ steps.ancestor_before.outcome }}' ancestor_before.log
+          report ancestor_after '${{ steps.ancestor_after.outcome }}' ancestor_after.log
       - name: Verify formatting
         if: always()
         shell: bash
