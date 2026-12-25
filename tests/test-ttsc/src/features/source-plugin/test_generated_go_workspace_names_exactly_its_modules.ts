@@ -14,8 +14,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * `use`, a compiler source left out of `replace`, or a manifest edited during
  * its reading builds the plugin against other code, and Go reports nothing.
  *
- * 1. Compare the whole file and count manifest reads per write. Change an
- *    overlay and check the next write. Keep ttsc's own module unique.
+ * 1. Check workspace contents and manifest reads across an overlay edit.
  * 2. Refuse a plugin that replaces one of these modules, and a compiler source of
  *    another module.
  * 3. Edit the manifest, the settings and the tool while Go reads: refuse, then

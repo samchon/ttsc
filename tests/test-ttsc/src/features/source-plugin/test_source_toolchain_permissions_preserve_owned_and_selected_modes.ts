@@ -13,9 +13,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Author a nonexecutable tool and normalize its owned mode to 0755. Restore
  *    0666 and require only owner execution for a selected tool.
  * 2. Keep an already executable selected mode unchanged on the warm call.
- * 3. Repair ordinary SDK tools. Leave linked helper files and directories
- *    alone while still repairing the selected launcher. Check byte names on
- *    volumes that accept them.
+ * 3. Check ordinary helpers, linked paths and distinct byte names.
  * 4. Reject directory inputs without changing their modes or sentinel bytes,
  *    including a gofmt directory beside a recognized SDK's ordinary go file.
  *

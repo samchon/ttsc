@@ -252,7 +252,9 @@ export namespace SourcePluginWorkspace {
     }
     replaceLines.sort();
     if (ttscRoot !== undefined)
-      replaceLines.unshift(`replace ${TTSC_GO_MODULE_PATH} v0.0.0 => ${ttscRoot}`);
+      replaceLines.unshift(
+        `replace ${TTSC_GO_MODULE_PATH} v0.0.0 => ${ttscRoot}`,
+      );
     const replaceBlock =
       replaceLines.length === 0 ? "" : `\n\n${replaceLines.join("\n")}\n`;
     const goWork = `use (\n${useLines.join("\n")}\n)${replaceBlock}`;
