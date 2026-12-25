@@ -263,6 +263,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce missing membership refresh beside a possible alias
+        id: alias_member_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=e4b1f3912817c97b3ade584433f2f59737d12ffb --worktree -- "$file"
+          log="$RUNNER_TEMP/alias_member_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=compiler_directory_watch_event_keeps_membership_when_aliases_survive >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'possible alias hid a new member' "$log"
+      - name: Verify structural events and case authority
+        id: alias_member_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=compiler_directory_watch_event_keeps_membership_when_aliases_survive,windows_directory_case_sensitivity_parser_is_locale_independent 2>&1 | tee "$RUNNER_TEMP/alias_member_after.log"
       - name: Reproduce repeated non-ASCII membership scans
         id: retire_before
         if: always()
@@ -1555,6 +1575,8 @@ jobs:
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
+          report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
           report retire_before '${{ steps.retire_before.outcome }}' retire_before.log
           report retire_after '${{ steps.retire_after.outcome }}' retire_after.log
           report cache_link_before '${{ steps.cache_link_before.outcome }}' cache_link_before.log
