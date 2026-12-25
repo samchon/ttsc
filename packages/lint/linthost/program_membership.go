@@ -111,42 +111,29 @@ func (fs *programLookups) merge(later *programLookups) {
 // moved reports whether current answers differently for any recorded lookup of
 // a path that relates to one `concerns` accepts.
 func (fs *programLookups) moved(current vfs.FS, concerns func(path string) bool) bool {
+  return lookupMoved(&fs.files, concerns, func(path shimtspath.RootedFilePath, before bool) bool {
+    return current.FileExists(path) != before
+  }) || lookupMoved(&fs.directories, concerns, func(path shimtspath.RootedDirectoryPath, before bool) bool {
+    return current.DirectoryExists(path) != before
+  }) || lookupMoved(&fs.documents, concerns, func(path shimtspath.RootedFilePath, before [sha256.Size]byte) bool {
+    text, ok := current.ReadFile(path)
+    return !ok || sha256.Sum256([]byte(text)) != before
+  }) || lookupMoved(&fs.entries, concerns, func(path shimtspath.RootedDirectoryPath, before vfs.Entries) bool {
+    now := current.GetAccessibleEntries(path)
+    return !slices.Equal(before.Files, now.Files) || !slices.Equal(before.Directories, now.Directories)
+  }) || lookupMoved(&fs.realpaths, concerns, func(path, before shimtspath.RootedPath) bool {
+    return current.Realpath(path) != before
+  })
+}
+
+// Filter the names before consulting the disk. The comparison belongs to
+// the whole map, so unrelated entries need no callback of their own.
+func lookupMoved[Path ~string, Answer any](answers *sync.Map, concerns func(string) bool, differs func(Path, Answer) bool) bool {
   moved := false
-  compare := func(answers *sync.Map, differs func(key, value any) (string, func() bool)) {
-    if moved {
-      return
-    }
-    answers.Range(func(key, value any) bool {
-      path, check := differs(key, value)
-      moved = concerns(path) && check()
-      return !moved
-    })
-  }
-  compare(&fs.files, func(key, value any) (string, func() bool) {
-    path := key.(shimtspath.RootedFilePath)
-    return string(path), func() bool { return current.FileExists(path) != value.(bool) }
-  })
-  compare(&fs.directories, func(key, value any) (string, func() bool) {
-    path := key.(shimtspath.RootedDirectoryPath)
-    return string(path), func() bool { return current.DirectoryExists(path) != value.(bool) }
-  })
-  compare(&fs.documents, func(key, value any) (string, func() bool) {
-    path := key.(shimtspath.RootedFilePath)
-    return string(path), func() bool {
-      text, ok := current.ReadFile(path)
-      return !ok || sha256.Sum256([]byte(text)) != value.([sha256.Size]byte)
-    }
-  })
-  compare(&fs.entries, func(key, value any) (string, func() bool) {
-    path := key.(shimtspath.RootedDirectoryPath)
-    return string(path), func() bool {
-      before, now := value.(vfs.Entries), current.GetAccessibleEntries(path)
-      return !slices.Equal(before.Files, now.Files) || !slices.Equal(before.Directories, now.Directories)
-    }
-  })
-  compare(&fs.realpaths, func(key, value any) (string, func() bool) {
-    path := key.(shimtspath.RootedPath)
-    return string(path), func() bool { return current.Realpath(path) != value.(shimtspath.RootedPath) }
+  answers.Range(func(key, value any) bool {
+    path := key.(Path)
+    moved = concerns(string(path)) && differs(path, value.(Answer))
+    return !moved
   })
   return moved
 }
