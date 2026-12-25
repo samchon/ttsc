@@ -50,6 +50,7 @@ import { WatchListingOwners } from "./WatchListingOwners";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import { WatchPaths } from "./WatchPaths";
 import { closeWatchers } from "./closeWatchers";
+import { collectTopologyDirectories } from "./collectTopologyDirectories";
 import { compilerMayReadName } from "./compilerMayReadName";
 import { directoryIdentity } from "./directoryIdentity";
 import { foldReloadDirectoryEntries } from "./foldReloadDirectoryEntries";
@@ -6077,7 +6078,7 @@ export class WatchTopology {
       return this.memberAncestorKeys.keys;
     const keys = new Set<string>();
     const directories = new Set<string>();
-    const known = this.resolved?.members.keys;
+    const known = this.resolved?.members.directoryKeys;
     for (const file of this.files.values()) directories.add(path.dirname(file));
     for (const directory of directories)
       for (let current = directory; ; ) {
@@ -6398,11 +6399,10 @@ type ResolvedWatchTopology = {
 
 /** What the next topology needs to key only the members that moved (#2149). */
 type WatchTopologyMembers = {
-  /**
-   * The path key of each listed compiler input and of each directory the
-   * topology walked, by its resolved spelling.
-   */
+  /** The path key of each listed compiler input by resolved spelling. */
   keys: Map<string, string>;
+  /** Directory keys used by the walk from holders to project roots. */
+  directoryKeys: Map<string, string>;
   /** How many listed inputs lie directly in each directory. */
   directories: Map<string, number>;
   /** Keys a config, a response file or a positional file holds on its own. */
@@ -6742,11 +6742,10 @@ function resolveWatchTopology(
   const holders = aliased
     ? new Set([...files.values()].map((file) => path.dirname(file)))
     : memberDirectories(files, pinned, members);
-  const directories = collectTopologyDirectories(
+  const { directories, keys: directoryKeys } = collectTopologyDirectories(
     holders,
     roots,
     identities,
-    listed,
   );
   return {
     analysisOnly,
@@ -6763,6 +6762,7 @@ function resolveWatchTopology(
     reloadFiles,
     members: {
       keys: listed,
+      directoryKeys,
       directories: members,
       pinned,
       projects: projects.map((project, index) => ({
@@ -6821,13 +6821,15 @@ function reviseWatchTopology(
 ): ResolvedWatchTopology | undefined {
   const { members } = previous;
   if (members.aliased) return undefined;
-  const current = new Set(inputs.flat());
-  const before = new Set(previous.inputs.flat());
+  const current = new Set<string>();
+  for (const listing of inputs)
+    for (const location of listing) current.add(location);
+  const before = members.keys;
   const files = new Map(previous.files);
   const keys = new Map(members.keys);
   const counts = new Map(members.directories);
   let directoriesMoved = false;
-  for (const location of before) {
+  for (const location of before.keys()) {
     if (current.has(location)) continue;
     const key = keys.get(location)!;
     keys.delete(location);
@@ -6862,7 +6864,7 @@ function reviseWatchTopology(
     visitCompilerOutputs(
       project,
       emit,
-      was,
+      was.keys(),
       identities,
       (file) => update(file, -1),
       now,
@@ -6879,21 +6881,22 @@ function reviseWatchTopology(
   const holders = directoriesMoved
     ? memberDirectories(files, members.pinned, counts)
     : previous.holders;
+  const { directories, keys: directoryKeys } = directoriesMoved
+    ? collectTopologyDirectories(
+        holders,
+        members.projects.map(({ project }) => project.root),
+        identities,
+        members.directoryKeys,
+      )
+    : { directories: previous.directories, keys: members.directoryKeys };
   return {
     ...previous,
     inputs,
-    directories: directoriesMoved
-      ? collectTopologyDirectories(
-          holders,
-          members.projects.map(({ project }) => project.root),
-          identities,
-          keys,
-        )
-      : previous.directories,
+    directories,
     files,
     holders,
     products,
-    members: { ...members, directories: counts, keys },
+    members: { ...members, directories: counts, keys, directoryKeys },
   };
 }
 
@@ -7076,10 +7079,10 @@ function updateCompilerOutput(
 function visitCompilerOutputs(
   project: ITtscParsedProjectConfig,
   emit: EffectiveCompilerEmit,
-  inputs: ReadonlySet<string>,
+  inputs: Iterable<string>,
   identities: ProjectInputPathIdentityContext,
   visit: (file: string) => void,
-  unchanged?: ReadonlySet<string>,
+  unchanged?: Pick<ReadonlySet<string>, "has">,
 ): void {
   // TypeScript-Go 7 requires an explicit rootDir when output layout would
   // otherwise need inference. While reporting TS5011 it still emits relative
@@ -7321,60 +7324,6 @@ function passthroughPathOption(
 ): string | null | undefined {
   const value = values.get(name.slice(2));
   return typeof value === "string" || value === null ? value : undefined;
-}
-
-/**
- * @param holders The distinct directories that directly hold a tracked file.
- * @param keys Path keys already resolved, by spelling; the walk reads and adds
- *   its own, so a directory keyed once is not asked of the filesystem again.
- */
-function collectTopologyDirectories(
-  holders: Iterable<string>,
-  roots: readonly string[],
-  identities: ProjectInputPathIdentityContext,
-  keys: Map<string, string>,
-): Map<string, string> {
-  const directories = new Map<string, string>();
-  const keyOf = (directory: string): string => {
-    let key = keys.get(directory);
-    if (key === undefined) {
-      key = WatchPaths.pathKey(directory, identities);
-      keys.set(directory, key);
-    }
-    return key;
-  };
-  const rootEntries = roots.map((root) => {
-    const key = keyOf(root);
-    directories.set(key, root);
-    return { key, root };
-  });
-  // A directory a walk reached already holds its whole walk to its root, so a
-  // sibling's walk stops there instead of repeating it (#2013). Deduplicating
-  // immediate parent directories first avoids repeating root checks for every
-  // sibling file in the same directory (#2113). A preset root is not a walk:
-  // a nested root does not hold the directories above it.
-  const walked = new Set<string>();
-  for (const directory of holders) {
-    const matchedRoot = rootEntries.find((candidate) =>
-      WatchPaths.isPathWithin(candidate.root, directory, identities),
-    );
-    if (matchedRoot === undefined) {
-      directories.set(keyOf(directory), directory);
-      continue;
-    }
-    let current = directory;
-    while (true) {
-      const key = keyOf(current);
-      if (walked.has(key)) break;
-      walked.add(key);
-      directories.set(key, current);
-      if (key === matchedRoot.key) break;
-      const parent = path.dirname(current);
-      if (parent === current) break;
-      current = parent;
-    }
-  }
-  return directories;
 }
 
 /** Preserve a POSIX physical pathname that cannot round-trip through UTF-8. */
