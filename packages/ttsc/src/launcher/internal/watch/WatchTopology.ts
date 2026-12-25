@@ -1746,7 +1746,11 @@ export class WatchTopology {
       const key = this.pathKey(file);
       return (
         next.files.has(key) &&
-        (editedOutside.has(key) ||
+        (editedOutside.has(
+          key,
+          report.startedAt,
+          this.compilerFileSnapshots.get(key),
+        ) ||
           (heard?.(path.dirname(file)) !== true &&
             !this.projectLaneHeardSince(file, reportSince)))
       );
@@ -3549,10 +3553,7 @@ export class WatchTopology {
     for (const file of this.compilerChangesToReport(plan.changes)) {
       this.reportCompilerFileChange(file);
     }
-    if (plan.refresh && this.editsOutsideProgram(notification)) {
-      this.editedOutside.add(this.pathKey(changed));
-      return;
-    }
+    if (plan.refresh && this.recordOutsideEdit(notification)) return;
     if (plan.refresh || this.observeCreatedDirectories(plan.observe ?? [])) {
       if (process.env.TTSC_WATCH_DEBUG_INPUTS)
         this.writeDebug(
@@ -3585,27 +3586,39 @@ export class WatchTopology {
   }
 
   /**
-   * Whether a notification is an edit in place of an ordinary file outside the
-   * Program, which cannot select it (#2145).
+   * Record an in-place edit outside the Program, which cannot select the
+   * file (#2145). Keep the metadata used to establish its file kind so a
+   * report can distinguish a creation echo from a later edit (#3045).
    *
    * Only the Windows and Linux backends separate content from appearance
    * (`planCompilerDirectoryWatchEvent`). A manifest decides resolution by its
    * content, and after a build that never reported its membership the file may
    * be one that build read, so both keep the membership decision.
    */
-  private editsOutsideProgram(notification: PendingNotification): boolean {
+  private recordOutsideEdit(notification: PendingNotification): boolean {
     const { changed } = notification;
-    return (
-      changed !== undefined &&
-      !notification.rename &&
-      !notification.gap &&
-      (this.backend.platform === "win32" ||
-        this.backend.platform === "linux") &&
-      !this.unreportedBuild &&
-      !this.rootListingPending() &&
-      !isPackageManifest(changed) &&
-      isExistingRegularFile(changed)
+    if (
+      changed === undefined ||
+      notification.rename ||
+      notification.gap ||
+      (this.backend.platform !== "win32" && this.backend.platform !== "linux") ||
+      this.unreportedBuild ||
+      this.rootListingPending() ||
+      isPackageManifest(changed)
+    )
+      return false;
+    let stats: fs.BigIntStats | undefined;
+    try {
+      stats = fs.lstatSync(changed, { bigint: true, throwIfNoEntry: false });
+    } catch {
+      return false;
+    }
+    if (!stats?.isFile()) return false;
+    this.editedOutside.add(
+      this.pathKey(changed),
+      stats.ctimeNs > 0n ? WatchFileSnapshot.stamp(stats, "") : undefined,
     );
+    return true;
   }
 
   /**
