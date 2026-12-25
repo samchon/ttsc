@@ -383,7 +383,8 @@ func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string
     s.mu.Unlock()
     return value.Text, value.OK
   }
-  if cached, ok := s.data.Realpaths[key]; ok {
+  cached, known := s.data.Realpaths[key]
+  if known {
     physicalKey := s.key(cached)
     if value, found := s.data.Reads[physicalKey]; found {
       s.data.Reads[key] = value
@@ -396,19 +397,21 @@ func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string
   // The disk read stays outside the lock so two files do not wait for each
   // other. The first store wins if they race on one path (samchon/ttsc#2165).
   physical := s.FS.Realpath(shimtspath.RootedPath(path))
+  physicalKey := s.key(string(physical))
+  if physicalKey != key && (!known || cached != string(physical)) {
+    // A newly discovered link can already have a captured target (#3153).
+    // A direct read still takes only the initial and final locks.
+    s.mu.Lock()
+    value, found := s.capturedRead(key, physicalKey, string(physical))
+    s.mu.Unlock()
+    if found {
+      return value.Text, value.OK
+    }
+  }
   text, ok := s.FS.ReadFile(path)
   s.mu.Lock()
   defer s.mu.Unlock()
-  if value, found := s.data.Reads[key]; found {
-    return value.Text, value.OK
-  }
-  physicalKey := s.key(string(physical))
-  if value, found := s.data.Reads[physicalKey]; found {
-    s.data.Reads[key] = value
-    s.dirty = true
-    if _, seen := s.data.Realpaths[key]; !seen {
-      s.data.Realpaths[key] = string(physical)
-    }
+  if value, found := s.capturedRead(key, physicalKey, string(physical)); found {
     return value.Text, value.OK
   }
   value := compilationSnapshotRead{Text: text, OK: ok}
@@ -421,6 +424,23 @@ func (s *compilationSnapshotFS) ReadFile(path shimtspath.RootedFilePath) (string
     s.data.Reads[physicalKey] = value
   }
   return text, ok
+}
+
+// capturedRead gives the original spelling priority and records an alias
+// when only the target was read before. The caller holds s.mu.
+func (s *compilationSnapshotFS) capturedRead(key, target, physical string) (compilationSnapshotRead, bool) {
+  if value, found := s.data.Reads[key]; found || key == target {
+    return value, found
+  }
+  value, found := s.data.Reads[target]
+  if found {
+    s.data.Reads[key] = value
+    if _, seen := s.data.Realpaths[key]; !seen {
+      s.data.Realpaths[key] = physical
+    }
+    s.dirty = true
+  }
+  return value, found
 }
 
 func (s *compilationSnapshotFS) FileExists(path shimtspath.RootedFilePath) bool {
