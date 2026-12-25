@@ -602,9 +602,10 @@ export class WorkspaceProjectWatch {
             onWatchInputs: ((...inputs) => {
               // An intermediate root report leaves an earlier workspace in
               // force. An explicit empty workspace withdraws it (#3121).
-              if (inputs[2] === undefined && captured.watchInputs !== undefined) {
-                inputs[2] = captured.watchInputs[2];
-                inputs[3] = captured.watchInputs[3];
+              const prior = captured.watchInputs;
+              if (inputs[2] === undefined && prior?.[2] !== undefined) {
+                inputs[2] = prior[2];
+                inputs[3] = prior[3];
               }
               captured.watchInputs = inputs;
             }) as TtscPluginSourceInputsHandler,
@@ -927,7 +928,7 @@ function stands(unit: Unit): unit is Unit & { result: TtscBuildResult } {
   );
 }
 
-/** Keep the inputs the topology accepted, excluding the load's identity store. */
+/** Remember accepted roots and workspace data without the identity store. */
 function rememberPluginInputs(
   unit: Unit,
   [roots, , workspace]: Parameters<AsyncWatchTopology["setExtraInputs"]>,

@@ -74,6 +74,7 @@ interface Report extends Partial<TtscBuildResult> {
   /** Files its project rules read; none when it failed before it knew them. */
   inputs?: string[];
   plugins?: string[];
+  laterRoots?: string[];
   pluginWorkspace?: Parameters<
     NonNullable<RunBuildOptions["onWatchInputs"]>
   >[2];
@@ -312,6 +313,11 @@ function pluginWorkspaces(root: string): Rows {
       ],
       ["cleared", { plugins: ["plugin"], pluginWorkspace: {} }, true],
       ["repaired", { ...baseline(), repaired: ["anchor"] }, true],
+      [
+        "retained through a later root report",
+        { ...baseline(), laterRoots: ["replacement"] },
+        true,
+      ],
     ] as [string, Report, boolean][]
   ).map(([name, report, publish]) => [
     `plugin workspace ${name}`,
@@ -728,6 +734,10 @@ function open(
             report.repaired,
           ),
     () =>
+      report.laterRoots === undefined
+        ? undefined
+        : given.onWatchInputs?.(report.laterRoots),
+    () =>
       report.inputs === undefined
         ? undefined
         : given.onProjectInputs?.({ files: report.inputs, globs: [], root }),
@@ -736,6 +746,7 @@ function open(
     delegates: _delegates,
     inputs: _inputs,
     plugins: _plugins,
+    laterRoots: _laterRoots,
     pluginWorkspace: _pluginWorkspace,
     repaired: _repaired,
     throws: _throws,
