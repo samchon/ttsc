@@ -1,9 +1,4 @@
-import crypto from "node:crypto";
-import fs from "node:fs";
-import path from "node:path";
-
-import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
-import { hashPluginSourceFile } from "./hashPluginSourceFile";
+import { readPluginSourceDigest } from "./readPluginSourceDigest";
 
 /**
  * The files of one plugin source directory as a plugin build reads them: a
@@ -44,12 +39,5 @@ import { hashPluginSourceFile } from "./hashPluginSourceFile";
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The hash and per-file buffers are call-local; no persistent descriptor or cache is owned here.
  */
 export function pluginSourceDigest(directory: string): string {
-  const hash = crypto.createHash("sha256");
-  for (const file of collectPluginSourceFiles(directory))
-    hashPluginSourceFile(
-      hash,
-      path.relative(directory, file),
-      fs.readFileSync(file),
-    );
-  return hash.digest("hex");
+  return readPluginSourceDigest(directory);
 }

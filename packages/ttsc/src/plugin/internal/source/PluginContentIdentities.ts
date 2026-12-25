@@ -12,9 +12,9 @@ import type { SourceBuildCachePreparation } from "./SourceBuildCachePreparation"
 import { collectClockProbes } from "./collectClockProbes";
 import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
 import { pluginSourceCovers } from "./pluginSourceCovers";
-import { pluginSourceDigest } from "./pluginSourceDigest";
 import { pluginSourceDirectoryEvidence } from "./pluginSourceDirectoryEvidence";
 import { pluginSourceFilesSignature } from "./pluginSourceFilesSignature";
+import { readPluginSourceDigest } from "./readPluginSourceDigest";
 import { recordCacheFileUse } from "./recordCacheFileUse";
 import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
 import { ttscBuildLabel } from "./ttscBuildLabel";
@@ -457,6 +457,8 @@ export namespace PluginContentIdentities {
    * @param directory The source directory.
    * @param enumerate The walk a proof falls back to when it cannot replay the
    *   recorded listing.
+   * @param observe Receive selected paths from proofs and reads. A miss can
+   *   report a path more than once.
    * @evidence contracts/common.md#principled-implementation The signature walks, or replays a recorded listing of, the same `collectPluginSourceFiles` population the digest reads, with the capability cache's separable-stamp evidence; additions, removals and renames change that population and the stamps of the directory they happen in.
    * @evidence contracts/common.md#clear-and-simple-design Selection and hashing remain with their owners; this adapter only names the family and subject and supplies the store's evidence.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Links and unreadable files fail as the content reader would; no metadata stands for a file the digest does not read, and a directory whose stamps moved is listed again.
@@ -470,24 +472,32 @@ export namespace PluginContentIdentities {
     store: Store | undefined,
     directory: string,
     enumerate: typeof collectPluginSourceFiles = collectPluginSourceFiles,
+    observe?: (file: string) => void,
   ): string {
     const resolved = path.resolve(directory);
     return digest(
       store,
       "plugin-source",
       resolved,
-      (references, known) =>
-        pluginSourceFilesSignature(
+      (references, known) => {
+        const evidence = sourceEvidence(references);
+        return pluginSourceFilesSignature(
           resolved,
-          sourceEvidence(references),
+          observe === undefined
+            ? evidence
+            : (file) => {
+                observe(file);
+                return evidence(file);
+              },
           {
             directory: (entry) =>
               pluginSourceDirectoryEvidence(entry, references, store!.listings),
             known,
           },
           enumerate,
-        ),
-      () => pluginSourceDigest(resolved),
+        );
+      },
+      () => readPluginSourceDigest(resolved, observe),
     );
   }
 

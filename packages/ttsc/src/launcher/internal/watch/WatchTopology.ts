@@ -214,7 +214,7 @@ export class WatchTopology {
    * plugin build keys it on (`pluginInputState`). A notification about an input
    * whose state did not move is not a plugin change.
    */
-  private pluginInputStates = new Map<string, string>();
+  private pluginInputStates = new Map<string, PluginInputState>();
 
   /**
    * The record store of the latest plugin load that reported the inputs, which
@@ -2107,13 +2107,17 @@ export class WatchTopology {
     // recorded here precedes every read, and an edit after it moves the state.
     // An input already tracked keeps its baseline: restamping it would absorb
     // a change nobody reported.
-    const states = new Map<string, string>();
+    const states = new Map<string, PluginInputState>();
     for (const input of next) {
       const key = this.pathKey(input);
       states.set(
         key,
         this.pluginInputStates.get(key) ??
-          pluginInputState(input, this.pluginInputIdentities),
+          pluginInputState(
+            input,
+            this.pluginInputIdentities,
+            this.lexicalIdentities,
+          ),
       );
     }
     this.pluginInputStates = states;
@@ -6237,9 +6241,14 @@ export class WatchTopology {
       const key = this.pathKey(input);
       const locations = pending.get(key);
       if (locations === undefined) continue;
-      const state = pluginInputState(input, this.pluginInputIdentities);
-      if (this.pluginInputStates.get(key) === state) continue;
+      const state = pluginInputState(
+        input,
+        this.pluginInputIdentities,
+        this.lexicalIdentities,
+      );
+      const previous = this.pluginInputStates.get(key);
       this.pluginInputStates.set(key, state);
+      if (previous?.signature === state.signature) continue;
       for (const location of locations) {
         if (reported.has(location)) continue;
         reported.add(location);
@@ -6254,18 +6263,29 @@ export class WatchTopology {
    * (`pluginSourceCovers`). A write in a plugin module's `node_modules` or
    * `.git` is not one, whatever watcher heard it.
    *
-   * Nor is such a directory's own entry. Windows reports every write inside a
-   * directory as a change of that directory's entry to a watch on its parent,
-   * and nothing of a directory the build passes over, or below it, is a source.
-   * An entry of the same name that is a file is one the build reads.
+   * Windows can report writes inside a pruned directory at its own entry.
+   * Ignore those unless the directory replaced a selected file, is itself
+   * a selected root or has no usable baseline (#3192).
    */
   private isPluginInput(location: string): boolean {
+    if (this.extraInputs.length === 0) return false;
     const resolved = path.resolve(location);
     if (
       prunesPluginSourceDirectory(path.basename(resolved)) &&
       WatchPaths.isDirectory(resolved)
     ) {
-      return false;
+      const entry = this.pathKey(resolved);
+      return this.extraInputs.some((input) => {
+        if (!pluginSourceCovers(input, resolved, "entry")) return false;
+        const key = this.pathKey(input);
+        const previous = this.pluginInputStates.get(key);
+        return (
+          key === entry ||
+          previous === undefined ||
+          previous.unreadable === true ||
+          previous.prunableFiles?.has(entry) === true
+        );
+      });
     }
     return this.extraInputs.some((input) =>
       pluginSourceCovers(input, resolved, "entry"),
@@ -8179,6 +8199,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+type PluginInputState = {
+  signature: string;
+  /** Files whose names would be pruned if they became directories. */
+  prunableFiles?: ReadonlySet<string>;
+  unreadable?: boolean;
+};
+
 /**
  * What a plugin build keys a plugin input on: the digest of the files its build
  * reads from a source directory (`pluginSourceDigest`), or a file's bytes. An
@@ -8190,24 +8217,41 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function pluginInputState(
   input: string,
   identities: PluginContentIdentities.Store | undefined,
-): string {
+  lexical: ProjectInputPathIdentityContext,
+): PluginInputState {
   try {
     if (!WatchPaths.isDirectory(input))
-      return `file:${fingerprintProjectInputFile(input)}`;
+      return { signature: `file:${fingerprintProjectInputFile(input)}` };
     const physical = fs.realpathSync.native(input);
     const bytes = physical.includes("\uFFFD")
       ? pluginWatchBytePath(input)
       : undefined;
-    return JSON.stringify([
-      "directory",
-      bytes === undefined ? physical : ["byte", bytes.toString("hex")],
-      PluginContentIdentities.sourceDirectory(
-        identities,
-        bytes === undefined ? physical : input,
-      ),
-    ]);
+    const root = bytes === undefined ? physical : input;
+    let prunableFiles: Set<string> | undefined;
+    const digest = PluginContentIdentities.sourceDirectory(
+      identities,
+      root,
+      undefined,
+      (file) => {
+        if (!prunesPluginSourceDirectory(path.basename(file).toLowerCase()))
+          return;
+        const entry = path.resolve(input, path.relative(root, file));
+        (prunableFiles ??= new Set()).add(WatchPaths.pathKey(entry, lexical));
+      },
+    );
+    return {
+      signature: JSON.stringify([
+        "directory",
+        bytes === undefined ? physical : ["byte", bytes.toString("hex")],
+        digest,
+      ]),
+      prunableFiles,
+    };
   } catch (error) {
-    return `unreadable:${error instanceof Error ? error.message : String(error)}`;
+    return {
+      signature: `unreadable:${error instanceof Error ? error.message : String(error)}`,
+      unreadable: true,
+    };
   }
 }
 

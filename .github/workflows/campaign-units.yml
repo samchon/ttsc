@@ -1084,6 +1084,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_listing_owners_visit_only_projects_sharing_an_edit,watch_topology_invalidates_every_case_equivalent_owner,watch_topology_invalidates_one_project_without_copying_members,watch_topology_keeps_an_unmoved_membership_after_a_build 2>&1 | tee "$RUNNER_TEMP/project_owners_after.log"
+      - name: Reproduce a pruned directory hiding a removed plugin file
+        id: pruned_file_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=ef185fa290d05c2100fcd8a8aa51e4acff7b9b4e --worktree -- "$file"
+          log="$RUNNER_TEMP/pruned_file_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_keeps_a_plugin_file_replaced_by_a_pruned_directory >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a pruned directory hid the removal of a plugin file' "$log"
+      - name: Verify plugin replacements with fresh digests and cached listings
+        id: pruned_file_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_keeps_a_plugin_file_replaced_by_a_pruned_directory,plugin_source_listing_replaces_enumeration_while_directory_stamps_hold,watch_plugin_notifications_report_only_keyed_source_changes,watch_topology_baselines_plugin_inputs_from_the_loads_records 2>&1 | tee "$RUNNER_TEMP/pruned_file_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2740,6 +2760,8 @@ jobs:
           report read_start_after '${{ steps.read_start_after.outcome }}' read_start_after.log
           report project_owners_before '${{ steps.project_owners_before.outcome }}' project_owners_before.log
           report project_owners_after '${{ steps.project_owners_after.outcome }}' project_owners_after.log
+          report pruned_file_before '${{ steps.pruned_file_before.outcome }}' pruned_file_before.log
+          report pruned_file_after '${{ steps.pruned_file_after.outcome }}' pruned_file_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log

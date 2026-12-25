@@ -24,7 +24,7 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  * 1. Prepare the identity directory, then open a store after the filesystem clock
  *    has had time to advance. The real probe must move both stamps.
  * 2. A hit records the listing its walk read. A held listing returns the record
- *    without listing any directory.
+ *    without listing any directory. A watch still learns the files (#3192).
  * 3. A store that has not admitted the device walks, and still reuses by
  *    signature.
  * 4. A file added in a nested directory moves that directory's stamps; the proof
@@ -98,6 +98,7 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
   /** The proof's digest and how many times it walked the module. */
   const prove = (store: PluginContentIdentities.Store): [string, number] => {
     let walks = 0;
+    const seen = new Set<string>();
     const digest = PluginContentIdentities.sourceDirectory(
       store,
       module,
@@ -106,7 +107,10 @@ export function test_plugin_source_listing_replaces_enumeration_while_directory_
         walks += 1;
         return collectPluginSourceFiles(root, visit);
       },
+      (file) => seen.add(file),
     );
+    assert.ok(seen.has(path.join(module, "main.go")));
+    assert.ok(seen.has(path.join(module, "internal", "mark", "mark.go")));
     return [digest, walks];
   };
 
