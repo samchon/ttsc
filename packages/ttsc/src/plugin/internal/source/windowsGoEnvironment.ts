@@ -1,8 +1,8 @@
 import { windowsEnvironmentNames } from "../../../compiler/internal/input/windowsEnvironmentNames";
 
 /**
- * Read Windows launcher variables for one synchronous search or validation.
- * An exact value wins. Otherwise the lexically first spelling with the same
+ * Read Windows launcher variables for one synchronous search or validation. An
+ * exact value wins. Otherwise the lexically first spelling with the same
  * lowercase name wins, even if another alias was inserted first.
  *
  * @evidence contracts/common.md#principled-implementation The launcher and its witness use the same precedence for supplied environments with several aliases.

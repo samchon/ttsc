@@ -7,8 +7,8 @@ import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/
  * Verifies Windows Go search and cache validation read the same parent
  * variables (samchon/ttsc#3085).
  *
- * 1. Search with an absent, empty or supplied child path. Change the parent
- *    path and require invalidation only when the search inherited it.
+ * 1. Search with an absent, empty or supplied child path. Change the parent path
+ *    and require invalidation only when the search inherited it.
  * 2. Change the selected alias and a shadowed one separately.
  * 3. Count enumerations for two inherited variables and for a qualified tool.
  *
