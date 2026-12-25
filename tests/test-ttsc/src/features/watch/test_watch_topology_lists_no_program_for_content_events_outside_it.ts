@@ -46,9 +46,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    an edit of a `package.json` above no member lists without a rebuild. Edit
  *    the member and deliver `change`: assert it is reported without a listing.
  * 4. On Windows and Linux, edit the untracked source while a build runs whose
- *    report then names it. Require a second update unless a matching file
- *    was observed before the build. Beyond the limit, require every file to
- *    count as edited (samchon/ttsc#2850, samchon/ttsc#3045).
+ *    report then names it. Require a second update unless a matching file was
+ *    observed before the build. Beyond the limit, require every file to count
+ *    as edited (samchon/ttsc#2850, samchon/ttsc#3045).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.

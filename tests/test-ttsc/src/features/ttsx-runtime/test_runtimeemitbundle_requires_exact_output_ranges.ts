@@ -23,8 +23,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
 export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
   const root = TestProject.tmpdir("ttsx-bundle-ranges-");
   const file = path.join(root, "outputs");
-  const hash = (text: string) =>
-    crypto.createHash("sha256").update(text).digest("hex");
+  const hash = (bytes: string | Buffer) =>
+    crypto.createHash("sha256").update(bytes).digest("hex");
+  const body = Buffer.from("xx");
   const writeRows = (rows: unknown): void => {
     const payload = JSON.stringify(rows);
     const metadata = Buffer.from(
@@ -39,10 +40,7 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
     const header = Buffer.alloc(12);
     header.write("TTSCBND2");
     header.writeUInt32LE(metadata.length, 8);
-    fs.writeFileSync(
-      file,
-      Buffer.concat([header, metadata, Buffer.from("xx")]),
-    );
+    fs.writeFileSync(file, Buffer.concat([header, metadata, body]));
   };
   const write = (rows: [string, number, number][]): void =>
     writeRows(
@@ -50,7 +48,7 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
         name,
         offset,
         size,
-        hash(size === 0 ? "" : "x"),
+        hash(body.subarray(offset, offset + size)),
       ]),
     );
   const ledger = new TestFailureLedger();
@@ -117,9 +115,15 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
   }
   ledger.throwIfFailed("malformed output rows reached inspection");
 
+  const legacy = path.join(root, "legacy");
+  writeRows([["old.js", 0, 2, hash("x")]]);
+  assert.throws(
+    () => RuntimeEmitBundle.extract(file, legacy, []),
+    /invalid runtime output bundle body/,
+  );
+  assert.equal(fs.existsSync(legacy), false);
   write([["old.js", 0, 2]]);
   assert.equal(RuntimeEmitBundle.inspect(file).bundleable, false);
-  const legacy = path.join(root, "legacy");
   RuntimeEmitBundle.extract(file, legacy, []);
   assert.equal(fs.readFileSync(path.join(legacy, "old.js"), "utf8"), "xx");
 }
