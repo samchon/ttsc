@@ -755,7 +755,8 @@ type sourceReading struct {
 }
 
 // batchHost lends the readings until construction ends. A file the new graph
-// omits costs no parse. A different name or parse mode takes the ordinary path.
+// omits costs no parse. A different name needs its own read. A new module
+// detection mode needs a new parse of the same observation (#3196).
 type batchHost struct {
   innercompiler.CompilerHost
   parser   *parsingHost
@@ -764,10 +765,10 @@ type batchHost struct {
 
 func (h *batchHost) GetSourceFile(options innerast.SourceFileParseOptions) *innerast.SourceFile {
   reading, ok := h.readings[options.PathKey]
-  if !ok || reading.file.ContentMapper() != "" || reading.file.ParseOptions() != options {
+  if !ok || reading.file.ContentMapper() != "" || reading.file.FileName() != options.FileName {
     return h.CompilerHost.GetSourceFile(options)
   }
-  if reading.text == reading.file.Text() {
+  if reading.file.ParseOptions() == options && reading.text == reading.file.Text() {
     return reading.file
   }
   return h.parser.parse(options, reading.text)
