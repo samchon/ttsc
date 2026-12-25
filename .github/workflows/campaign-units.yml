@@ -892,6 +892,26 @@ jobs:
         shell: bash
         run: |
           pnpm --filter @ttsc/test-ttsc start --include=watch_import_names_require_a_successful_reading,names_read_from_a_text_do_not_keep_the_text,installed_names_keep_every_package,silent_import_scan_names_only,source_imports_are_read 2>&1 | tee "$RUNNER_TEMP/imports_after.log"
+      - name: Reproduce a subpath answering a missing root export
+        id: exports_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/input/SourceImports.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=73fa111e2cdc311922e82424bb5333e99659eff5 --worktree -- "$file"
+          log="$RUNNER_TEMP/exports_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=source_imports_distinguish_root_exports >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'entry lookup for dep in' "$log"
+      - name: Check root and subpath exports for both import scans
+        id: exports_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=source_imports_distinguish_root_exports,watch_topology_asks_for_imports_no_diagnostic_names 2>&1 | tee "$RUNNER_TEMP/exports_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -985,6 +1005,8 @@ jobs:
           report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
           report imports_before '${{ steps.imports_before.outcome }}' imports_before.log
           report imports_after '${{ steps.imports_after.outcome }}' imports_after.log
+          report exports_before '${{ steps.exports_before.outcome }}' exports_before.log
+          report exports_after '${{ steps.exports_after.outcome }}' exports_after.log
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
       - name: Verify formatting
