@@ -30,6 +30,15 @@ export class WatchListingOwners {
   /**
    * The same keys map means every project kept its inputs. Surviving inputs
    * keep their registered keys unless the directory policy changed.
+   *
+   * @evidence contracts/common.md#principled-implementation Remove departed contributions with their old keys before adding current contributions. Replace the listing records even when their input arrays survive.
+   * @evidence contracts/common.md#clear-and-simple-design Publication owns both membership snapshots. Only an existing index needs incremental maintenance.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A change in key policy discards all previous ownership. The next lookup derives it from the new registration.
+   * @evidence contracts/common.md#meaningful-documentation The comment states when map identity permits reuse and when key policy overrides that shortcut.
+   * @evidence contracts/portability.md#os-neutral-implementation Both generations supply the keys computed by the caller under their respective directory policies.
+   * @evidence contracts/performance.md#efficient-algorithms Updating an existing index visits both project maps and the inputs of changed records. Reset and unchanged publication take constant work.
+   * @evidence contracts/performance.md#reuse-equivalent-work Identical input arrays preserve their contributions. Identical key maps skip the project walks.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the current records and keys remain. A departing owner leaves its set and a sole project releases the whole index.
    */
   public publish(listings: Listings, keys: MemberKeys, rekeyed: boolean): void {
     if (rekeyed || listings.size <= 1) this.owners = undefined;
@@ -48,7 +57,19 @@ export class WatchListingOwners {
     this.keys = keys;
   }
 
-  /** An unowned name or a sole project needs no owner selection. */
+  /**
+   * Mark every current owner stale. A missing or unknown key can affect any
+   * project. A sole project needs no index to make that decision.
+   *
+   * @evidence contracts/common.md#principled-implementation A shared edit invalidates each project that lists it. Without an owner the safe scope is every current project.
+   * @evidence contracts/common.md#clear-and-simple-design A hit selects one name or a set of names. All other cases share one pass over current listings.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The index supplies names only. Each write targets the current record, including after a publication with unchanged inputs.
+   * @evidence contracts/common.md#meaningful-documentation The comment describes the fallback for missing keys and the single-project case.
+   * @evidence contracts/portability.md#os-neutral-implementation The lookup uses the registered key verbatim, preserving the caller's case and separator rules.
+   * @evidence contracts/performance.md#efficient-algorithms The first named multi-project edit indexes all inputs. A hit then visits only its owners. A miss visits every project.
+   * @evidence contracts/performance.md#reuse-equivalent-work The lazy index serves later edits until publication updates or retires it.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The index holds one contribution per distinct key and project pair. No history of edits or stale records is kept.
+   */
   public invalidate(key?: string): void {
     if (key !== undefined && this.listings.size > 1) {
       if (this.owners === undefined) {
