@@ -182,6 +182,10 @@ type ResidentCompilationResult struct {
 // An incomplete change reads the config again. Each build takes every file
 // that still reads the same from the previous Program.
 //
+// An invalidation, an incomplete list or a report naming the project's build
+// information reads that document again even if its metadata did not move.
+// A complete source-only change needs just the metadata checks.
+//
 // The incremental state also serves a project that keeps no build information.
 // Only affected files are written then, as with `tsc --watch`: an output that
 // somebody else deleted returns with the next change of its source. Where tsc
@@ -303,7 +307,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
 
   started = process.Now()
-  restored := c.buildInfo() != c.recorded
+  restored := c.restoreRequired(program, change, loaded)
   if restored {
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
@@ -672,9 +676,43 @@ func (h *batchHost) GetSourceFile(options innerast.SourceFileParseOptions) *inne
   return h.parser.parse(options, reading.text)
 }
 
-// fileStamp tells two states of one file apart. The zero value is no file.
+// fileStamp records the selected document and its metadata. A matching stamp
+// alone cannot prove that another writer left the contents intact.
 type fileStamp struct {
+  name           tspath.RootedFilePath
   size, modified int64
+}
+
+// restoreRequired honors change reports even when a writer preserved both
+// the size and timestamp (samchon/ttsc#3081). A project without a document
+// keeps its in-memory state unless a previously recorded document disappeared.
+func (c *ResidentCompilation) restoreRequired(program *Program, change ResidentChange, loaded bool) bool {
+  current := c.buildInfo()
+  if current != c.recorded {
+    return true
+  }
+  if current.name == "" {
+    return false
+  }
+  if change.Invalidate || !change.Complete {
+    return true
+  }
+  if len(change.Paths) == 0 {
+    return false
+  }
+  key := program.PathKeyForFileName(current.name)
+  // A successful in-place update already proved every non-external path is
+  // a member. Usually the build information is outside the source graph.
+  if !loaded && len(change.External) == 0 && program.GetSourceFileByPath(key) == nil {
+    return false
+  }
+  for _, path := range change.Paths {
+    name, ok := tspath.TryRootedFilePathFromAbsolute(path)
+    if !ok || program.PathKeyForFileName(name) == key {
+      return true
+    }
+  }
+  return false
 }
 
 // buildInfo stamps the build information the project keeps for itself, asking
@@ -688,7 +726,7 @@ func (c *ResidentCompilation) buildInfo() fileStamp {
   if info == nil {
     return fileStamp{}
   }
-  return fileStamp{size: info.Size(), modified: info.ModTime().UnixNano()}
+  return fileStamp{name: name, size: info.Size(), modified: info.ModTime().UnixNano()}
 }
 
 // incrementalProgram names the embedded field below. Under its own name it
