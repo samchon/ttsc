@@ -52,14 +52,19 @@ func (l *pathLinks) equal(other *pathLinks) bool {
     maps.Equal(l.Directories, other.Directories) && maps.Equal(l.Files, other.Files)
 }
 
-// movedSince returns nil if every path is where it was under before. Otherwise
-// it returns a test for the sources about which resolver can answer differently
-// now. Where a directory moved that patterns are relative to, those are all.
+// movedSince returns nil if every path is where it was under before, or if
+// resolver matches no pattern against a physical path. Otherwise it returns a
+// test for the sources about which resolver can answer differently now. Where a
+// directory moved that patterns are relative to, those are all.
 func (l *pathLinks) movedSince(before *pathLinks, resolver RuleResolver) func(fileName string) bool {
   if l.equal(before) {
     return nil
   }
-  for _, base := range matchBases(resolver) {
+  bases, known := matchBases(resolver)
+  if known && len(bases) == 0 {
+    return nil
+  }
+  for _, base := range bases {
     if l.directory(base) != before.directory(base) {
       return func(string) bool { return true }
     }
@@ -71,19 +76,21 @@ func (l *pathLinks) movedSince(before *pathLinks, resolver RuleResolver) func(fi
 }
 
 // matchBases returns the directories that the patterns of resolver are relative
-// to, once each.
-func matchBases(resolver RuleResolver) []string {
+// to, once each. A pattern without such a directory matches the name alone.
+// known is false for a resolver of another kind, whose patterns nobody can tell.
+func matchBases(resolver RuleResolver) (bases []string, known bool) {
   for {
     switch wrapped := resolver.(type) {
     case boundProjectRuleResolver:
       resolver = wrapped.RuleResolver
     case formatCommandResolver:
       resolver = wrapped.inner
+    case RuleConfig, InlineRuleResolver:
+      return nil, true
     case *ConfigStore:
       if wrapped == nil {
-        return nil
+        return nil, true
       }
-      var bases []string
       for _, entry := range wrapped.entries {
         if entry.BaseDir == "" || len(entry.Files) == 0 && len(entry.Ignores) == 0 {
           continue
@@ -92,9 +99,9 @@ func matchBases(resolver RuleResolver) []string {
           bases = append(bases, base)
         }
       }
-      return bases
+      return bases, true
     default:
-      return nil
+      return nil, false
     }
   }
 }
@@ -124,7 +131,8 @@ func (p *program) linksFor(engine *Engine, files []*shimast.SourceFile) *pathLin
       }
     }
   }
-  for _, base := range matchBases(engine.config) {
+  bases, _ := matchBases(engine.config)
+  for _, base := range bases {
     index.base(base)
   }
   return index.current()

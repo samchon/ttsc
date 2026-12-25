@@ -72,9 +72,10 @@ type cachedFileLint struct {
 // and parsed inline directives across resident check cycles. Entries are keyed
 // by exact *ast.SourceFile pointer identity (which TypeScript-Go's
 // UpdateProgram reuses only for unchanged sources), invalidated whenever the
-// Engine or cwd changes or the resident session closes, dropped when the
-// physical path of their source moves, and pruned to the live Program's files
-// after every cycle so retained memory stays bounded by the active Program.
+// Engine or cwd changes or the resident session closes, dropped when a moved
+// physical path can change what the config says about their source, and pruned
+// to the live Program's files after every cycle so retained memory stays bounded
+// by the active Program.
 type residentFileLintCache struct {
   mu      sync.RWMutex
   engine  *Engine

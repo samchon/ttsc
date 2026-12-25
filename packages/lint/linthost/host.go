@@ -777,7 +777,7 @@ func (p *program) consumerAffected(engine *Engine) affectedFileSet {
 // currentDirectory with the supplied project results, optional per-file cache,
 // and incremental affected-file set. The consumer and in-process sibling
 // workspace packages use it on the same single Program. The cache first drops
-// what it knows of files whose physical path moved.
+// what it knows of files that a moved physical path can decide differently.
 func (p *program) packageLint(
   engine *Engine,
   files []*shimast.SourceFile,
