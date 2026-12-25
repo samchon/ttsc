@@ -35,6 +35,10 @@ type compilationSnapshotFS struct {
   // invocation holds the document advance opened until the Program followed it.
   invocation compilationSnapshotData
   dirty      bool
+  // Realpaths grows by first answers until renew replaces the whole view.
+  // Index only alternate spellings when an edit first needs them.
+  indexedPaths int
+  aliases      map[string][]string
   // publish is false when no later stage will read the document. The
   // in-memory answers and their identifier stay; save writes nothing
   // (samchon/ttsc#2165).
@@ -167,31 +171,72 @@ func (s *compilationSnapshotFS) advance(document string, paths []shimtspath.Root
   defer s.mu.Unlock()
   moved := map[string]struct{}{}
   texts := make([]string, len(paths))
+  targets := make([]string, len(paths))
   for index, path := range paths {
     text, ok := next.ReadFile(path)
-    if !ok || string(next.realpath(shimtspath.RootedPath(path))) != string(s.realpath(shimtspath.RootedPath(path))) {
+    if !ok {
+      return nil, false
+    }
+    physical := s.realpath(shimtspath.RootedPath(path))
+    if next.realpath(shimtspath.RootedPath(path)) != physical {
       return nil, false
     }
     texts[index] = text
-    moved[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = struct{}{}
+    targets[index] = s.key(string(physical))
+    moved[targets[index]] = struct{}{}
   }
   if !s.agrees(next, moved) {
     return nil, false
   }
-  // Every spelling of a moved file holds its text, so all of them go.
-  for key := range s.data.Reads {
-    if _, stale := moved[s.physicalKey(key)]; stale {
-      delete(s.data.Reads, key)
-    }
-  }
+  s.forgetMoved(moved, next)
   for index, path := range paths {
     value := compilationSnapshotRead{Text: texts[index], OK: true}
     s.data.Reads[s.key(string(path))] = value
-    s.data.Reads[s.key(string(s.realpath(shimtspath.RootedPath(path))))] = value
+    s.data.Reads[targets[index]] = value
   }
   s.path, s.publish, s.data.ID, s.writes = next.path, next.publish, next.data.ID, 0
   s.invocation = next.data
   return texts, true
+}
+
+// forgetMoved retires old text and metadata together. A spelling may have
+// answered Stat without a ReadFile. Repeated saves under the same identities
+// visit only the targets and their aliases (samchon/ttsc#3151).
+func (s *compilationSnapshotFS) forgetMoved(moved map[string]struct{}, next *compilationSnapshotFS) {
+  if len(moved) == 0 {
+    return
+  }
+  if s.indexedPaths != len(s.data.Realpaths) {
+    s.aliases = nil
+    for key, physical := range s.data.Realpaths {
+      if key == physical {
+        continue
+      }
+      if target := s.key(physical); target != key {
+        if s.aliases == nil {
+          s.aliases = make(map[string][]string)
+        }
+        s.aliases[target] = append(s.aliases[target], key)
+      }
+    }
+    s.indexedPaths = len(s.data.Realpaths)
+  }
+  for target := range moved {
+    delete(s.data.Reads, target)
+    delete(s.data.Stats, target)
+    for _, alias := range s.aliases[target] {
+      delete(s.data.Reads, alias)
+      delete(s.data.Stats, alias)
+    }
+  }
+  for key, info := range next.data.Stats {
+    if _, changed := moved[next.physicalKey(key)]; changed {
+      s.data.Stats[key] = info
+      if physical, found := next.data.Realpaths[key]; found {
+        s.data.Realpaths[key] = physical
+      }
+    }
+  }
 }
 
 // renew forgets the answers a rebuilt Program asks again, so it finds what was
@@ -203,6 +248,7 @@ func (s *compilationSnapshotFS) renew(files []shimtspath.RootedFilePath) {
   s.mu.Lock()
   defer s.mu.Unlock()
   held := s.data
+  s.indexedPaths, s.aliases = 0, nil
   s.data = compilationSnapshotData{
     Version: held.Version, ID: held.ID,
     Reads: map[string]compilationSnapshotRead{}, Files: map[string]bool{}, Directories: map[string]bool{},
