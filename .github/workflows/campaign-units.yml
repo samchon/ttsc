@@ -263,14 +263,34 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce repeated non-ASCII membership scans
+        id: retire_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/launcher/internal/watch/{WatchTopology,CompilerTrackedFilesIndex}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=bb3a7562de7d98ec3f3f8039481cb97f7df39121 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/retire_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_matches_unindexed_event_planning >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'retirement scanned unrelated members' "$log"
+      - name: Verify membership retirement and indexed event plans
+        id: retire_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_matches_unindexed_event_planning,compiler_directory_watch_event_planning 2>&1 | tee "$RUNNER_TEMP/retire_after.log"
       - name: Reproduce stale physical cache roots
         id: cache_link_before
         if: always()
         shell: bash
         run: |
-          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
-          git restore --source=a1fe6646696d7be384515155cb138b7d69a7961e --worktree -- "$file"
+          files=(packages/ttsc/src/launcher/internal/watch/{WatchTopology,CompilerTrackedFilesIndex}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=a1fe6646696d7be384515155cb138b7d69a7961e --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/cache_link_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_passes_over_its_own_build_writes >"$log" 2>&1; then
             cat "$log"
@@ -1535,6 +1555,8 @@ jobs:
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report retire_before '${{ steps.retire_before.outcome }}' retire_before.log
+          report retire_after '${{ steps.retire_after.outcome }}' retire_after.log
           report cache_link_before '${{ steps.cache_link_before.outcome }}' cache_link_before.log
           report cache_link_after '${{ steps.cache_link_after.outcome }}' cache_link_after.log
           report dispatch_before '${{ steps.dispatch_before.outcome }}' dispatch_before.log
