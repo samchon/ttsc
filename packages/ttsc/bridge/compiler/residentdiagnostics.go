@@ -15,6 +15,7 @@ import (
   "iter"
   "maps"
   "reflect"
+  "runtime"
   "slices"
   "strings"
   "sync"
@@ -705,9 +706,8 @@ type pendingSignature struct {
 // pending file of program and stores it in the file's record of snapshot. It
 // reports whether any was stored.
 //
-// Upstream's parallel work group starts each function as it is queued, so the
-// work is queued only once WithInternalDeclarations has lifted stripInternal: a
-// function queued before would emit a declaration without its @internal members.
+// All workers start and finish inside WithInternalDeclarations so every emit
+// includes the @internal members that the rest of the Program sees.
 func storeDeclarationSignatures(ctx context.Context, program *Program, snapshot incrementalSnapshot, pending []pendingSignature) bool {
   if len(pending) == 0 {
     return false
@@ -726,12 +726,36 @@ func storeDeclarationSignatures(ctx context.Context, program *Program, snapshot 
 }
 
 // forEachSignature visits each pending file once and waits for every emit.
+// Follow upstream's collectAllAffectedFiles limit, but start only that many
+// workers. A worker takes another file as soon as it finishes a declaration,
+// so a large file cannot hold up a whole partition (samchon/ttsc#3075).
 func forEachSignature(count int, singleThreaded bool, emit func(int)) {
-  group := innercore.NewWorkGroup(innercore.WorkGroupConcurrency(singleThreaded))
-  for index := range count {
-    group.Queue(func() { emit(index) })
+  workers := min(count, runtime.GOMAXPROCS(0))
+  if singleThreaded || workers <= 1 {
+    // Keep the order of upstream's single-threaded work group.
+    for index := count - 1; index >= 0; index-- {
+      emit(index)
+    }
+    return
   }
-  group.RunAndWait()
+  var remaining atomic.Int64
+  remaining.Store(int64(count))
+  visit := func() {
+    for {
+      index := remaining.Add(-1)
+      if index < 0 {
+        return
+      }
+      emit(int(index))
+    }
+  }
+  var group sync.WaitGroup
+  for worker := 1; worker < workers; worker++ {
+    group.Go(visit)
+  }
+  // A panic on the caller must not restore stripInternal under a worker.
+  defer group.Wait()
+  visit()
 }
 
 // declarationSignature is the signature upstream's affected-file walk computes
