@@ -862,6 +862,21 @@ jobs:
           cat "$log"
           grep -F 'deleted redirect member=true same=true' "$log"
           grep -F 'TS2307' "$log"
+      - name: Reproduce a replacement hidden by matching metadata
+        id: information_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentcompilation.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=1ae44ada483144c28df4b163f7b936539f7dbc91 --worktree -- "$file"
+          log="$RUNNER_TEMP/information_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationRevalidatesBuildInformation$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'skipped replacement at ' "$log"
       - name: Reproduce unbounded signature work with the original scheduler
         id: signatures_before
         if: always()
@@ -1154,6 +1169,7 @@ jobs:
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report signatures_before '${{ steps.signatures_before.outcome }}' signatures_before.log
+          report information_before '${{ steps.information_before.outcome }}' information_before.log
           report work_group '${{ steps.work_group.outcome }}' work_group_before.log work_group_after.log
           report function_exports '${{ steps.function_exports.outcome }}' function_exports_before.log function_exports_after.log
           report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
