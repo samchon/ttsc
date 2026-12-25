@@ -2890,6 +2890,26 @@ jobs:
         shell: bash
         run: |
           go test -count=1 -v -run '^Test((Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)|SessionKeepsOneRecordPerOverlayKey|SessionAdvanceKeepsTheProofOfARebuiltProgram|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|SessionFollowsOnlyTheEditsItCanApply|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles|CheckServeAnswersMembershipCandidates|ChangedSourcesShareBatchReads|ChangedSourcesRespectReferencedConfigs|EditorReleasesRetiredSpellings|BorrowOverlayProgramPreservesBufferOwners|ChangedSourcesReselectDeletedRoots|ResidentManifestEditResolvesModulesAgain|SessionPlansLargeBatches|SessionComparesCertifiedEditsOnce|ProjectedSourcesFollowSessionGeneration|SourceProjectionKeepsOnlyWhatTheNextOneTakes|SourceProjectionReleasesSpentCallbacks)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
+      - name: Reproduce duplicate unchanged string retention in a lint edit
+        id: lint_equal_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/lint/linthost/host.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=939f40bf7a1a8b1071431006515cdf5ddc03a150 --worktree -- "$file"
+          log="$RUNNER_TEMP/lint_equal_before.log"
+          if go test -count=1 -v -run '^TestChangedSourcesShareEqualText$' ./packages/lint/linthost >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'lint batch retained a duplicate source string' "$log"
+      - name: Verify lint batch text reuse and read counts
+        id: lint_equal_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^TestChangedSourcesShare(EqualText|BatchReads)$' ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/lint_equal_after.log"
       - name: Reproduce conflicting snapshot metadata and borrowed listings
         id: snapshot_metadata_before
         if: always()
