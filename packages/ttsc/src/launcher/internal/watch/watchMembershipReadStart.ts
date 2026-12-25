@@ -20,14 +20,25 @@
 export function watchMembershipReadStart(
   listings: ReadonlyMap<string, { pending?: boolean; since?: number }>,
 ): (skipPending?: boolean) => number | undefined {
+  let inspected = false;
+  let pending = false;
+  let since: number | undefined;
   return (skipPending = false) => {
-    let since: number | undefined;
-    for (const listing of listings.values()) {
-      if (skipPending && listing.pending === true) continue;
-      if (listing.since === undefined) return undefined;
-      since =
-        since === undefined ? listing.since : Math.min(since, listing.since);
+    if (!inspected) {
+      for (const listing of listings.values()) {
+        if (listing.pending) {
+          pending = true;
+          continue;
+        }
+        const start = listing.since;
+        if (start === undefined) {
+          since = undefined;
+          break;
+        }
+        since = since === undefined ? start : Math.min(since, start);
+      }
+      inspected = true;
     }
-    return since;
+    return pending && !skipPending ? undefined : since;
   };
 }

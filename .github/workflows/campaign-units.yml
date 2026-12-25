@@ -1044,6 +1044,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_file_snapshot_avoids_waiting_for_pipe_writers,watch_file_snapshot_bounds_async_reads_to_the_observed_length,watch_topology_publishes_only_current_gap_edits,watch_topology_reads_only_what_moved_after_a_directory_gap,watch_topology_stops_gap_recovery_on_close,watch_topology_recovers_a_member_replaced_after_losing_names 2>&1 | tee "$RUNNER_TEMP/snapshot_bounds_after.log"
+      - name: Reproduce repeated project timestamp scans in a burst
+        id: read_start_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/watchMembershipReadStart.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=c844419b0cfdd7c89a526b9b75a94787c56bc55b --worktree -- "$file"
+          log="$RUNNER_TEMP/read_start_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_membership_read_start_is_shared_by_one_publication >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'one listing traversal per publication' "$log"
+      - name: Check lazy read times across pending and replaced memberships
+        id: read_start_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_membership_read_start_is_shared_by_one_publication,watch_membership_read_covers_all_events,watch_topology_keeps_newer_equal_membership_reports,watch_topology_lets_a_following_report_answer_the_listing_after_registration,compiler_directory_watch_event_planning_is_backend_complete,compiler_tracked_files_index_matches_unindexed_event_planning 2>&1 | tee "$RUNNER_TEMP/read_start_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2696,6 +2716,8 @@ jobs:
           report snapshot_flags_before '${{ steps.snapshot_flags_before.outcome }}' snapshot_flags_before.log
           report snapshot_bytes_before '${{ steps.snapshot_bytes_before.outcome }}' snapshot_bytes_before.log
           report snapshot_bounds_after '${{ steps.snapshot_bounds_after.outcome }}' snapshot_bounds_after.log
+          report read_start_before '${{ steps.read_start_before.outcome }}' read_start_before.log
+          report read_start_after '${{ steps.read_start_after.outcome }}' read_start_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
