@@ -11,7 +11,8 @@ import { readPosixDirectoryEntries } from "./readPosixDirectoryEntries";
  * bundled toolchain (`normalizeBundledPermissions`) the `go` and `gofmt`
  * regular binaries and observed regular files under ordinary `pkg/tool`
  * directories are normalized to `0755`. For a user-selected toolchain, add
- * owner execution only when no execute bit is present. Windows needs no repair.
+ * owner execution only when no execute bit is present. Windows needs no
+ * repair.
  *
  * A launcher link can select a regular file. Secondary tools must be ordinary
  * entries below ordinary SDK directories (#3050). A failed repair leaves Go to
