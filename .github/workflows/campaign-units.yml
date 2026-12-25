@@ -418,11 +418,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'loss reached a retired subscription' "$log"
+      - name: Reproduce lost native handles after a throwing close
+        id: native_retire_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/launcher/internal/watch/{InotifyQueueGauge,ParentWatches,endWatchWithDirectory,syncWatchers}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=cc9bd3141ff94a044711942097397acd9e1ac229 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/native_retire_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_retirement_survives_native_close_failures >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'lost retired handle' "$log"
       - name: Verify complete watcher shutdown
         id: shutdown_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=watch_shutdown_visits_every_subscription,place_watch_asks_its_places,watch_topology_reconciles_project_input_watchers_transactionally,inotify_queue_gauge_reports_a_burst 2>&1 | tee "$RUNNER_TEMP/shutdown_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_retirement_survives_native_close_failures,windows_watch_ends_once,watch_shutdown_visits_every_subscription,place_watch_asks_its_places,watch_topology_reconciles_project_input_watchers_transactionally,inotify_queue_gauge_reports_a_burst 2>&1 | tee "$RUNNER_TEMP/shutdown_after.log"
       - name: Reproduce a leaked connection after a failed transfer
         id: transfer_before
         if: always()
@@ -2093,6 +2108,7 @@ jobs:
           report retired_owner_before '${{ steps.retired_owner_before.outcome }}' retired_owner_before.log
           report retired_notice_before '${{ steps.retired_notice_before.outcome }}' retired_notice_before.log
           report shutdown_after '${{ steps.shutdown_after.outcome }}' shutdown_after.log
+          report native_retire_before '${{ steps.native_retire_before.outcome }}' native_retire_before.log
           report transfer_before '${{ steps.transfer_before.outcome }}' transfer_before.log
           report transfer_after '${{ steps.transfer_after.outcome }}' transfer_after.log
           report verified_before '${{ steps.verified_before.outcome }}' verified_before.log
