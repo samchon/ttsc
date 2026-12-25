@@ -830,6 +830,25 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run '^(TestResidentBatchesBoundTemporaryStorage|TestResidentProtocolFollowsEveryAnswer|TestLSPResidentInvalidation.*)$' ./packages/ttsc/internal/lspserver 2>&1 | tee "$RUNNER_TEMP/editor_after.log"
+      - name: Reproduce lost answers during a release and check both triggers
+        id: release_overlap
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/driver/residentmemory/residentmemory.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=ed1ccbbf5a3f3fb352a52c4d479ea71f376e58fc --worktree -- "$file"
+          log="$RUNNER_TEMP/release_overlap.log"
+          if go test -count=1 -v -run '^TestReleaserCountsAnswersDuringRelease$' ./packages/ttsc/driver/residentmemory >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          for trigger in idle busy; do
+            grep -F "$trigger: releases after 7 overlapping answers and one more with growth=true: got 1, want 2" "$log"
+          done
+          git restore --source=HEAD --worktree -- "$file"
+          go test -count=1 -v ./packages/ttsc/driver/residentmemory 2>&1 | tee -a "$log"
       - name: Reproduce repeated resident parses and whole-project copies
         id: copies_before
         if: always()
@@ -1199,6 +1218,7 @@ jobs:
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
+          report release_overlap '${{ steps.release_overlap.outcome }}' release_overlap.log
           report spelling_before '${{ steps.spelling_before.outcome }}' spelling_before.log
           report json_versions_before '${{ steps.json_versions_before.outcome }}' json_versions_before.log
           report signatures_before '${{ steps.signatures_before.outcome }}' signatures_before.log
