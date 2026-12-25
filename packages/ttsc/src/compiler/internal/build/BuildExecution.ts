@@ -300,7 +300,11 @@ export namespace BuildExecution {
     timing: BuildTiming.BuildTiming,
     execution: ReturnType<typeof resolveExecutionContext>,
     setupStartedAt: bigint,
-  ): { buildOptions: RunBuildOptions; result?: TtscBuildResult } {
+  ): {
+    buildOptions: RunBuildOptions;
+    projectInputs?: ITtscProjectInputSnapshot;
+    result?: TtscBuildResult;
+  } {
     return WatchInputPublication.run(
       prepareBuildExecutionSteps(options, timing, execution, setupStartedAt),
     );
@@ -345,6 +349,7 @@ export namespace BuildExecution {
     setupStartedAt: bigint,
   ): WatchInputPublication.Sequence<{
     buildOptions: RunBuildOptions;
+    projectInputs?: ITtscProjectInputSnapshot;
     result?: TtscBuildResult;
   }> {
     if (
@@ -369,9 +374,11 @@ export namespace BuildExecution {
       };
     }
     if (options.onProjectInputs !== undefined) {
-      yield options.onProjectInputs(
-        discoverNativeProjectInputs(options, execution),
+      const projectInputs = yield* discoverNativeProjectInputs(
+        options,
+        execution,
       );
+      return { buildOptions, projectInputs };
     }
     return { buildOptions };
   }
@@ -2449,7 +2456,9 @@ export namespace BuildExecution {
    * Launch, nonzero query results and invalid snapshots throw instead of
    * leaving a declared dependency unwatched. The selected project root must
    * agree with every contributing snapshot after filesystem identity
-   * resolution.
+   * resolution. A failed host may separately name the inputs needed to
+   * repair its configuration. Publish those before reporting the error,
+   * without returning a reusable snapshot.
    *
    * @evidence contracts/common.md#principled-implementation Only capable check hosts are queried, their JSON and native paths are validated, and identity-based merging rejects contributions anchored at another project.
    * @evidence contracts/common.md#clear-and-simple-design Discovery owns host selection/execution while parsing and alias-preserving reconciliation remain dedicated operations.
@@ -2460,10 +2469,10 @@ export namespace BuildExecution {
    * @evidence contracts/performance.md#reuse-equivalent-work A single merge identity context reuses repeated path resolution across hosts; each host query remains necessary because its rules may contribute distinct effect-dependent inputs.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Snapshots and identity memoization grow with contributed path/alias bytes during synchronous discovery; the result transfers to the watch/cache caller. No process timeout or report ceiling is supplied here. Native capture/probe cleanup remains delegated and may be best effort; returning a snapshot does not certify descendant release.
    */
-  export function discoverNativeProjectInputs(
+  export function* discoverNativeProjectInputs(
     options: RunBuildOptions,
     execution: ReturnType<typeof resolveExecutionContext>,
-  ): ITtscProjectInputSnapshot {
+  ): WatchInputPublication.Sequence<ITtscProjectInputSnapshot> {
     const snapshots: ITtscProjectInputSnapshot[] = [];
     for (const plugin of execution.nativePlugins.filter(
       (candidate) =>
@@ -2488,14 +2497,49 @@ export namespace BuildExecution {
       const stdout = outputText(res.stdout).trim();
       if (res.status !== 0) {
         const detail = outputText(res.stderr).trim() || stdout;
-        throw new Error(
+        const failure = new Error(
           `ttsc.project-inputs: ${plugin.name ?? plugin.binary} failed${detail ? `: ${detail}` : ""}`,
         );
+        const recovery = recoveryInputs(
+          stdout,
+          plugin,
+          execution.projectRoot,
+          snapshots,
+        );
+        if (recovery !== undefined) {
+          try {
+            yield options.onProjectInputs?.(recovery);
+          } catch (error) {
+            throw new AggregateError([failure, error], failure.message);
+          }
+        }
+        throw failure;
       }
       const snapshot = parseProjectInputSnapshot(stdout, plugin);
       snapshots.push(snapshot);
     }
-    return mergeProjectInputSnapshots(execution.projectRoot, snapshots);
+    const next = mergeProjectInputSnapshots(execution.projectRoot, snapshots);
+    yield options.onProjectInputs?.(next);
+    return next;
+  }
+
+  // Failure output can also be arbitrary diagnostic text. Only an explicit,
+  // well-formed recovery record from this project can replace watch inputs.
+  function recoveryInputs(
+    stdout: string,
+    plugin: ITtscLoadedNativePlugin,
+    root: string,
+    snapshots: readonly ITtscProjectInputSnapshot[],
+  ): ITtscProjectInputSnapshot | undefined {
+    if (!stdout.startsWith("{")) return undefined;
+    try {
+      return mergeProjectInputSnapshots(root, [
+        ...snapshots,
+        parseProjectInputSnapshot(stdout, plugin, "recovery"),
+      ]);
+    } catch {
+      return undefined;
+    }
   }
 
   /**

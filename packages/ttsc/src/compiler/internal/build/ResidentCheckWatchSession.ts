@@ -364,9 +364,8 @@ export class ResidentCheckWatchSession {
         onCompilerInput: this.compilerInputs.record,
       });
       this.assertOpen(generation);
-      const discoveryOptions = this.captureProjectInputs(options);
       const prepared = await BuildExecution.prepareBuildExecutionAsync(
-        discoveryOptions,
+        options,
         timing,
         execution,
         setupStartedAt,
@@ -377,6 +376,7 @@ export class ResidentCheckWatchSession {
         await this.resetForRun("preparation-result");
         return BuildTiming.appendTimingOutput(prepared.result, timing);
       }
+      this.projectInputs = prepared.projectInputs;
       this.execution = execution;
       for (const plugin of execution.nativePlugins)
         this.binaries.add(plugin.binary);
@@ -1019,24 +1019,6 @@ export class ResidentCheckWatchSession {
   }
 
   /**
-   * Retain discovered project topology after its watch owner confirms the
-   * publication; rejected registration leaves the previous snapshot intact.
-   */
-  private captureProjectInputs(options: RunBuildOptions): RunBuildOptions {
-    const onProjectInputs = options.onProjectInputs;
-    if (onProjectInputs === undefined) return options;
-    const generation = this.generation;
-    return {
-      ...options,
-      onProjectInputs: async (snapshot) => {
-        await onProjectInputs(snapshot);
-        this.assertOpen(generation);
-        this.projectInputs = snapshot;
-      },
-    };
-  }
-
-  /**
    * Refresh normalized Program topology while always publishing declared alias
    * updates to the watcher, even when physical dependency identity is
    * unchanged. Await registration before checks reuse the selected execution.
@@ -1045,19 +1027,34 @@ export class ResidentCheckWatchSession {
     options: RunBuildOptions,
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
   ): Promise<boolean> {
-    if (options.onProjectInputs === undefined) return false;
+    const publish = options.onProjectInputs;
+    if (publish === undefined) return false;
     const generation = this.generation;
-    const next = BuildExecution.discoverNativeProjectInputs(options, execution);
+    let next: ITtscProjectInputSnapshot;
+    try {
+      next = await WatchInputPublication.runAsync(
+        BuildExecution.discoverNativeProjectInputs(
+          {
+            ...options,
+            onProjectInputs: (snapshot) =>
+              publish(
+                withWorkspaceInputFiles(snapshot, this.workspaceInputFiles),
+              ),
+          },
+          execution,
+        ),
+      );
+    } catch (error) {
+      // The watcher may now hold only repair paths. A source-only edit must
+      // discover the full set again before any host can reuse its selection.
+      if (generation === this.generation && !this.closed)
+        await this.resetForRun("project-input-discovery");
+      throw error;
+    }
+    this.assertOpen(generation);
     const changed =
       this.projectInputs !== undefined &&
       !projectInputSnapshotsEqual(this.projectInputs, next);
-    // Replaying an unchanged population still crosses the worker's publication
-    // barrier. Starting checks first would accept edits before registration.
-    // The last workspace ownership inputs stay watched across the replay.
-    await options.onProjectInputs(
-      withWorkspaceInputFiles(next, this.workspaceInputFiles),
-    );
-    this.assertOpen(generation);
     this.projectInputs = next;
     return changed;
   }
