@@ -274,8 +274,8 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms Each distinct member costs one read. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. Both paths compare incremental state and check and emit the files the edits reach.
-// @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply the old sources for signature comparison without another program scan. A reload, a content mapper or restored build information requires independent comparison.
+// @evidence contracts/performance.md#efficient-algorithms Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A noEmit reload can compare source texts until it finds a reusable member to avoid declaration work on a complete replacement.
+// @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply the old sources for signature comparison. Reloads retain borrowed trees and preserve comparison when checked text survives or output history matters.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
@@ -312,6 +312,8 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     replaced = nil
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
+  } else if loaded && replacesEveryCheckedSource(c.program, program) {
+    c.state.restore(nil)
   }
   read := since()
   c.program = program
@@ -350,6 +352,29 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     Parsed:       int(host.parsed.Load()),
     Checked:      checked,
   }
+}
+
+// A check with no output or build information can start from the loaded
+// Program when no checked text survives. Comparing declarations then has
+// no diagnostics to save and can rebuild the previous checkers after Rest
+// (#3138). A reported path alone says nothing about whether its text moved.
+func replacesEveryCheckedSource(previous, current *Program) bool {
+  options := current.Options()
+  if previous == nil || !options.NoEmit.IsTrue() || options.IsIncremental() || options.Build.IsTrue() || options.NoCheck.IsTrue() {
+    return false
+  }
+  checked := false
+  for _, file := range current.GetSourceFiles() {
+    if current.SkipTypeChecking(file, true) {
+      continue
+    }
+    checked = true
+    old := previous.GetSourceFileByPath(file.PathKey())
+    if old == file || old != nil && old.Text() == file.Text() {
+      return false
+    }
+  }
+  return checked
 }
 
 // Holds reports whether the held Program can answer for path, and whether it
