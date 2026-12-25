@@ -30,7 +30,8 @@ export function collectTopologyDirectories(
   const keyOf = (directory: string): string => {
     let key = keys.get(directory);
     if (key === undefined) {
-      key = previous?.get(directory) ?? WatchPaths.pathKey(directory, identities);
+      key =
+        previous?.get(directory) ?? WatchPaths.pathKey(directory, identities);
       keys.set(directory, key);
     }
     return key;
