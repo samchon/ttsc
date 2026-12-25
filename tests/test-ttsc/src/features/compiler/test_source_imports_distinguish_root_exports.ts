@@ -7,12 +7,12 @@ import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/inte
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that an exported subpath cannot answer an import of the package
- * root and prevent a watch or pre-emit lookup (samchon/ttsc#3070).
+ * Verifies that an exported subpath cannot answer an import of the package root
+ * and prevent a watch or pre-emit lookup (samchon/ttsc#3070).
  *
  * 1. Make a declaration a member under several shapes of package exports.
- * 2. Import the root or one public entry. Both scans must ask the compiler
- *    exactly when the member cannot account for that import.
+ * 2. Import the root or one public entry. Both scans must ask the compiler exactly
+ *    when the member cannot account for that import.
  *
  * @evidence contracts/testing.md#behavioral-verification Both scans read the source and manifest and decide whether to ask the compiler.
  * @evidence contracts/testing.md#independent-expectations Each row states whether the literal export names the one declaration for this request.

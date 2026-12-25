@@ -21,7 +21,8 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * imports no member answers, and the text stands until a source names others
  * (samchon/ttsc#2903). Of a checked source whose imports are all reported
  * nothing is kept. A byte scan can answer for it without decoding the text
- * (samchon/ttsc#2895). Resuming checks releases its bindings (samchon/ttsc#3069).
+ * (samchon/ttsc#2895). Resuming checks releases its bindings
+ * (samchon/ttsc#3069).
  *
  * @evidence contracts/common.md#principled-implementation Whatever no member plainly answers is left to the compiler's resolution.
  * @evidence contracts/common.md#clear-and-simple-design The scan yields one comparable text; `UnresolvedImportWatch` owns the question and the places.
