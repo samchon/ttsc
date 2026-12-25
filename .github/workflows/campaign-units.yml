@@ -1002,6 +1002,28 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=source_imports_are_read,source_imports_follow_comments,comments_are_skipped_in_one_step,names_read_from_a_text_do_not_keep_the_text 2>&1 | tee "$RUNNER_TEMP/trivia_after.log"
+      - name: Reproduce unbounded Program replacements in both resident hosts
+        id: batch_copies_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/driver/session.go packages/lint/linthost/host.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/batch_copies_before.log"
+          if go test -count=1 -v -run '^Test(Session|CheckServe)BoundsBatchReplacements$' ./packages/ttsc/driver ./packages/lint/linthost >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'driver burst loads=0, want 1' "$log"
+          grep -F 'lint burst loads=1, want 2' "$log"
+      - name: Verify bounded bursts and continued incremental updates
+        id: batch_copies_after
+        if: always()
+        shell: bash
+        run: |
+          go test -count=1 -v -run '^Test((Session|CheckServe)BoundsBatchReplacements|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -1105,6 +1127,8 @@ jobs:
           report ancestry_after '${{ steps.ancestry_after.outcome }}' ancestry_after.log
           report trivia_before '${{ steps.trivia_before.outcome }}' trivia_before.log
           report trivia_after '${{ steps.trivia_after.outcome }}' trivia_after.log
+          report batch_copies_before '${{ steps.batch_copies_before.outcome }}' batch_copies_before.log
+          report batch_copies_after '${{ steps.batch_copies_after.outcome }}' batch_copies_after.log
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
           grep -hF 'processors=' "$RUNNER_TEMP"/{signatures_before,copies_after}.log || true
