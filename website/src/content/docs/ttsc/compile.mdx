@@ -67,6 +67,8 @@ With either project watch command, a capable check sidecar keeps its no-emit Pro
 
 A resident Program moves forward as `tsc --watch` moves its own. A cycle type-checks again only the files an edit affects, and the other files keep their diagnostics. An edit that moves imports, or a file added or removed, rebuilds the Program. The rebuild takes every file the previous Program parsed that still reads the same, and those files keep their diagnostics too. A host whose plugins change the parsed ASTs checks every file on each cycle.
 
+When a single cycle changes more than 32 source texts, the resident compiler builds the Program once from the current config to avoid copying the project file index for each edit. Repeated notifications and saves that leave the text unchanged do not count toward this limit.
+
 When `@ttsc/lint` checks several workspace packages in one Program, their caches share one index of live source files during cleanup. Editing a file retires findings for its previous syntax tree even when its path stays the same.
 
 When a project adds many files at once, its watcher uses up to four readers to fingerprint new inputs. A file already under watch keeps its previous fingerprint until the watcher checks for changes.

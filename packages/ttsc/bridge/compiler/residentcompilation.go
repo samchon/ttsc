@@ -177,9 +177,10 @@ type ResidentCompilationResult struct {
 // as `tsc --watch` does, and reports and emits through the same upstream
 // functions the command itself calls. So an edit costs the files it affects.
 //
-// A compile that knows every change updates the Program in place. Any other one
-// reads the config again and builds a Program, which takes every file that
-// still reads the same from the previous one.
+// A compile that knows every change updates a small set of sources in place.
+// A large edit or a change of imports builds one Program over the same config.
+// An incomplete change reads the config again. Each build takes every file
+// that still reads the same from the previous Program.
 //
 // The incremental state also serves a project that keeps no build information.
 // Only affected files are written then, as with `tsc --watch`: an output that
@@ -269,7 +270,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms An edit of a source costs its parse, one hash and reference pass over the Program, and the check and emit of the files the edit reaches; a load adds the config, every resolution and one read per file.
+// @evidence contracts/performance.md#efficient-algorithms Each distinct member costs one read. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. Both paths compare incremental state and check and emit the files the edits reach.
 // @evidence contracts/performance.md#reuse-equivalent-work A file that no change reaches is neither parsed nor checked nor written again, and one that only a moved declaration reaches is not parsed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
@@ -293,7 +294,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     }
     emit.ConfigTime = since()
     started = process.Now()
-    program, loaded = loadOver(ctx, c.config, c.program, host), true
+    program, loaded = loadOver(ctx, c.config, c.program, host, nil), true
   }
   emit.ParseTime = since()
   // An update keeps every resolution, and so what they missed.
@@ -443,9 +444,14 @@ func withoutCheckers(program *Program) *Program {
   return nil
 }
 
+// Each upstream ReuseProgram copies the file list and path index. Limit those
+// copies to 32 pointers and 32 index entries per project file across a batch
+// (about 1 KiB of payload per file on a 64-bit host). Beyond that, resolve the
+// graph once from the same readings (samchon/ttsc#3066).
+const maxFileReplacements = 32
+
 // follow moves the held Program to change, or returns nil when only the config
-// can say what the Program is now. loaded reports that it had to be built,
-// which an edit of the imports asks for.
+// can say what the Program is now. loaded reports a new graph construction.
 func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange, host *parsingHost) (next *Program, loaded bool) {
   if c.program == nil || c.broken || change.Invalidate || !change.Complete {
     return nil, false
@@ -454,11 +460,8 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
   for _, path := range change.External {
     external[path] = struct{}{}
   }
-  type edit struct {
-    options innerast.SourceFileParseOptions
-    text    string
-  }
-  var edited []edit
+  readings := make(map[tspath.PathKey]sourceReading)
+  var edited []tspath.PathKey
   var members []tspath.PathKey
   for _, path := range change.Paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
@@ -476,29 +479,39 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     if c.configures(file) || c.respelled(file, name) {
       return nil, false
     }
+    // Check each reported spelling before coalescing aliases.
+    if _, read := readings[key]; read {
+      continue
+    }
     members = append(members, key)
     text, ok := host.FS().ReadFile(file.FileName())
     if !ok {
       return nil, false
     }
+    readings[key] = sourceReading{file, text}
     if text != file.Text() {
-      edited = append(edited, edit{file.ParseOptions(), text})
+      edited = append(edited, key)
     }
   }
   // An update keeps the resolutions that missed a file, whatever its text.
   if c.missed.Has(c.options.FS, members...) {
     return nil, false
   }
+  if len(edited) > maxFileReplacements {
+    return loadOver(ctx, c.config, c.program, host, readings), true
+  }
   next = c.program
-  for _, change := range edited {
+  for _, key := range edited {
     // The next Program takes this parse instead of reading the file again.
-    parsedHost := &parsedFileHost{CompilerHost: host, file: host.parse(change.options, change.text)}
-    if reused, _, ok := next.ReuseProgram(change.options.PathKey, parsedHost, nil, nil); ok {
+    reading := readings[key]
+    reading.file = host.parse(reading.file.ParseOptions(), reading.text)
+    readings[key] = reading
+    parsedHost := &parsedFileHost{CompilerHost: host, file: reading.file}
+    if reused, _, ok := next.ReuseProgram(reading.file.PathKey(), parsedHost, nil, nil); ok {
       next = reused
       continue
     }
-    // A Program built now reads every later edit of this change as well.
-    return loadOver(ctx, c.config, next, parsedHost), true
+    return loadOver(ctx, c.config, next, host, readings), true
   }
   return next, false
 }
@@ -618,12 +631,42 @@ func servesOptions(options *innercore.CompilerOptions) bool {
 
 // loadOver builds the Program of config, taking every file previous parsed that
 // still reads the same.
-func loadOver(ctx context.Context, config *innertsoptions.ParsedCommandLine, previous *Program, host innercompiler.CompilerHost) *Program {
+func loadOver(ctx context.Context, config *innertsoptions.ParsedCommandLine, previous *Program, host *parsingHost, readings map[tspath.PathKey]sourceReading) *Program {
   lending, release := LendParsedFiles(previous, host)
   defer release()
+  if len(readings) != 0 {
+    batch := &batchHost{CompilerHost: lending, parser: host, readings: readings}
+    defer func() { batch.readings = nil }()
+    lending = batch
+  }
   // The context is never cancelled, the only error this call reports.
   program, _ := innercompiler.NewProgram(ctx, NewProgramOptions(config, lending, false))
   return program
+}
+
+// sourceReading pairs the last parse with the text read for this compile.
+type sourceReading struct {
+  file *innerast.SourceFile
+  text string
+}
+
+// batchHost lends the readings until construction ends. A file the new graph
+// omits costs no parse. A different name or parse mode takes the ordinary path.
+type batchHost struct {
+  innercompiler.CompilerHost
+  parser   *parsingHost
+  readings map[tspath.PathKey]sourceReading
+}
+
+func (h *batchHost) GetSourceFile(options innerast.SourceFileParseOptions) *innerast.SourceFile {
+  reading, ok := h.readings[options.PathKey]
+  if !ok || reading.file.ContentMapper() != "" || reading.file.ParseOptions() != options {
+    return h.CompilerHost.GetSourceFile(options)
+  }
+  if reading.text == reading.file.Text() {
+    return reading.file
+  }
+  return h.parser.parse(options, reading.text)
 }
 
 // fileStamp tells two states of one file apart. The zero value is no file.

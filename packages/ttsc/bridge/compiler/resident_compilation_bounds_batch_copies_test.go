@@ -14,7 +14,8 @@ import (
 // twice the allocation of loading the same changes once (samchon/ttsc#3066).
 //
 //  1. Send one edit repeatedly, then name every file with only two texts changed.
-//     Require one parse per changed file and no load.
+//     Require one parse per changed file and no load. Cross the replacement
+//     limit by one edit and change a source again during the read.
 //  2. Change every body in two identical projects. Compare the allocation of a
 //     complete batch with a forced load. Require one read per edited source.
 //  3. Break every file, repair them and change the last import. Compare each
@@ -56,6 +57,28 @@ func TestResidentCompilationBoundsBatchCopies(t *testing.T) {
   project.disk.write(paths[1], initial)
   project.disk.write(paths[2], initial)
   project.compile("reset", change)
+  for _, path := range paths[:32] {
+    project.disk.write(path, changed)
+  }
+  if result := project.compile("limit", change); result.Loaded || result.Parsed != 32 {
+    t.Errorf("limit loaded=%v parsed=%d", result.Loaded, result.Parsed)
+  }
+  for _, path := range paths[:33] {
+    project.disk.write(path, "export const value: number = 2;\n")
+  }
+  project.disk.overtaken = map[string]string{paths[0]: "export const value: number = false;\n"}
+  burst := project.host.Compile(ResidentChange{Complete: true, Paths: paths[:33]})
+  project.disk.overtaken = nil
+  if !burst.Loaded || burst.Status != 0 || burst.Parsed != 33 {
+    t.Errorf("over limit loaded=%v status=%d parsed=%d", burst.Loaded, burst.Status, burst.Parsed)
+  }
+  if result := project.compile("next save", repeated); result.Status == 0 || result.Parsed != 1 {
+    t.Errorf("next save status=%d parsed=%d", result.Status, result.Parsed)
+  }
+  for _, path := range paths[:33] {
+    project.disk.write(path, initial)
+  }
+  project.compile("restore", change)
 
   measure := func(p *residentProject, batch ResidentChange) uint64 {
     for _, path := range paths {
