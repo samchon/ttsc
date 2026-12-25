@@ -744,23 +744,7 @@ export namespace NativeSourcePackages {
       else if (token === "{") depth += 1;
       else if (token === "}" && --depth === 0) {
         const input: unknown = JSON.parse(output.slice(start, offset + 1));
-        if (typeof input !== "object" || input === null || Array.isArray(input))
-          throw new Error("ttsc: invalid Go package metadata object");
-        const record = input as Package;
-        if (
-          (record.Dir !== undefined && typeof record.Dir !== "string") ||
-          (record.Name !== undefined && typeof record.Name !== "string") ||
-          [record.GoFiles, record.CgoFiles].some(
-            (files) =>
-              files !== undefined &&
-              (!Array.isArray(files) ||
-                files.some((file) => typeof file !== "string")),
-          ) ||
-          (record.Error !== undefined &&
-            (record.Error === null || typeof record.Error.Err !== "string"))
-        )
-          throw new Error("ttsc: invalid Go package metadata fields");
-        packages.push(record);
+        packages.push(packageRecord(input));
         start = -1;
       }
     }
@@ -768,6 +752,31 @@ export namespace NativeSourcePackages {
       throw new Error("ttsc: incomplete Go package metadata stream");
     return packages;
   }
+}
+
+/** Check the same fields in a Go response and a decoded cache entry (#3053). */
+function packageRecord(input: unknown): NativeSourcePackages.Package {
+  if (typeof input !== "object" || input === null || Array.isArray(input))
+    throw new Error("ttsc: invalid Go package metadata object");
+  const record = input as NativeSourcePackages.Package;
+  if (
+    (record.Dir !== undefined && typeof record.Dir !== "string") ||
+    (record.Name !== undefined && typeof record.Name !== "string") ||
+    !validFiles(record.GoFiles) ||
+    !validFiles(record.CgoFiles) ||
+    (record.Error !== undefined &&
+      (record.Error === null || typeof record.Error.Err !== "string"))
+  )
+    throw new Error("ttsc: invalid Go package metadata fields");
+  return record;
+}
+
+/** Go can omit either list when it selects no files of that kind. */
+function validFiles(files: unknown): boolean {
+  return (
+    files === undefined ||
+    (Array.isArray(files) && files.every((file) => typeof file === "string"))
+  );
 }
 
 /** The maintained generic host supplies source-only proposal manifests. */
@@ -943,19 +952,17 @@ function recallSelection(
   moduleRoot: string,
   count: number,
 ): NativeSourcePackages.Package[] | undefined {
-  if (!Array.isArray(value)) return undefined;
+  if (!Array.isArray(value) || value.length !== count) return undefined;
   try {
-    const packages = NativeSourcePackages.parse(
-      value.map((input) => JSON.stringify(input)).join("\n"),
-    );
-    if (packages.length !== count) return undefined;
-    return packages.map((input) => ({
-      ...input,
-      Dir:
-        input.Dir === undefined
-          ? undefined
-          : path.resolve(moduleRoot, input.Dir),
-    }));
+    const packages: NativeSourcePackages.Package[] = [];
+    for (const item of value) {
+      const input = packageRecord(item);
+      // Only successful selections with a matching directory are recorded.
+      if (input.Dir === undefined || input.Error !== undefined)
+        return undefined;
+      packages.push({ ...input, Dir: path.resolve(moduleRoot, input.Dir) });
+    }
+    return packages;
   } catch {
     return undefined;
   }
