@@ -131,6 +131,9 @@ func stripShouldStripStatement(node *shimast.Node, strip *stripRewriter) bool
 //go:linkname stripFilterChildStatements github.com/samchon/ttsc/packages/strip/driver.filterChildStatements
 func stripFilterChildStatements(node *shimast.Node, strip *stripRewriter)
 
+//go:linkname stripFilterStatements github.com/samchon/ttsc/packages/strip/driver.filterStatements
+func stripFilterStatements(list *shimast.NodeList, strip *stripRewriter)
+
 // registeredPlugins reads the registrations of this test process. The strip
 // driver is the first, because this package imports it.
 //

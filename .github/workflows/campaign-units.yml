@@ -158,6 +158,27 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-metro start --include=fact_pack,evidence_cache 2>&1 | tee "$RUNNER_TEMP/metro_after.log"
+      - name: Reproduce duplicated strip pattern work and callee buffers
+        id: strip_match_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/strip/driver/strip.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "$file"
+          log="$RUNNER_TEMP/strip_match_before.log"
+          if go test -count=1 -v -run '^TestStatementFilterSharesPatternDecisions$' ./packages/strip/test/unit >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'exact match allocated a callee buffer' "$log"
+          grep -F 'list repeated pattern work' "$log"
+      - name: Verify strip call matching and statement compaction
+        id: strip_match_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^Test(StatementFilterSharesPatternDecisions|ConfigAndPatternHelpers)$' ./packages/strip/test/unit 2>&1 | tee "$RUNNER_TEMP/strip_match_after.log"
       - name: Reproduce duplicate library hashing before the repair
         id: library_before
         if: always()
@@ -2116,6 +2137,8 @@ jobs:
           report pack_before '${{ steps.pack_before.outcome }}' metro-before.log
           report clear_before '${{ steps.clear_before.outcome }}' clear-before.log
           report metro_after '${{ steps.metro_after.outcome }}' metro_after.log
+          report strip_match_before '${{ steps.strip_match_before.outcome }}' strip_match_before.log
+          report strip_match_after '${{ steps.strip_match_after.outcome }}' strip_match_after.log
           report library_before '${{ steps.library_before.outcome }}' library-before.log
           report library_after '${{ steps.library_after.outcome }}' library_after.log
           report input_priority_before '${{ steps.input_priority_before.outcome }}' input_priority_before.log
