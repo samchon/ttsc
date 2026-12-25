@@ -52,6 +52,55 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
     const exists = (location: string): boolean =>
       location === source || location === config;
 
+    // A new name has one existence, kind and containment decision per event.
+    // Reuse the spelling across different observations (#3125).
+    const entry = path.join(root, "incoming.ts");
+    for (const platform of ["linux", "darwin", "win32"] as const)
+      for (const kind of ["file", "absent", "directory"]) {
+        let probes = 0;
+        let kinds = 0;
+        let comparisons = 0;
+        let inspections = 0;
+        const decision = planCompilerDirectoryWatchEvent({
+          changed: entry,
+          event: kind === "directory" ? "rename" : "change",
+          exists: () => {
+            ++probes;
+            return kind !== "absent";
+          },
+          identities: {
+            ...identities,
+            lexicalIsWithin: (parent, file) => {
+              ++comparisons;
+              return identities.lexicalIsWithin(parent, file);
+            },
+          },
+          inspectDirectory: () => {
+            ++inspections;
+            return { directories: [entry], holds: false };
+          },
+          isDirectory: () => {
+            ++kinds;
+            return kind === "directory";
+          },
+          location: root,
+          platform,
+          trackedFiles,
+        });
+        assert.deepEqual(
+          decision,
+          kind === "directory"
+            ? { changes: [], observe: [entry], refresh: false }
+            : { changes: [], refresh: true },
+        );
+        assert.deepEqual(
+          [probes, kinds, inspections],
+          [1, Number(kind !== "absent"), Number(kind === "directory")],
+          `repeated directory probes for ${platform} ${kind}`,
+        );
+        assert.ok(comparisons <= trackedFiles.size, "repeated containment");
+      }
+
     for (const platform of ["linux", "darwin", "win32"] as const)
       for (const event of ["change", "rename"]) {
         assert.deepEqual(
