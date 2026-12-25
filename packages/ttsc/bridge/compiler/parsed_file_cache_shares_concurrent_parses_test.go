@@ -63,8 +63,9 @@ func (p *pausedParser) parse(opts ast.SourceFileParseOptions, text string) *ast.
 // @evidence contracts/testing.md#distinguishing-cases Cold and stale entries both race. A global parse lock blocks the independent file and a path-only answer mixes versions.
 // @evidence contracts/testing.md#execution-ownership Channels and synctest control the in-memory parsers without a process or clock.
 func TestParsedFileCacheSharesConcurrentParses(t *testing.T) {
-  for _, warm := range []bool{false, true} {
-    synctest.Test(t, func(t *testing.T) {
+  for _, name := range []string{"cold", "warm"} {
+    verify := func(t *testing.T) {
+      warm := name == "warm"
       cache := NewParsedFileCache()
       options := func(name string) ast.SourceFileParseOptions {
         path := tspath.RootedFilePathFromAbsolute("/project/" + name)
@@ -110,9 +111,11 @@ func TestParsedFileCacheSharesConcurrentParses(t *testing.T) {
         }
       }
       runtime.KeepAlive(original)
-    })
+    }
+    // A failing bubble calls FailNow. Keep each schedule independent.
+    t.Run(name, func(t *testing.T) { synctest.Test(t, verify) })
   }
-  synctest.Test(t, func(t *testing.T) {
+  interrupt := func(t *testing.T) {
     cache := NewParsedFileCache()
     opts := ast.SourceFileParseOptions{FileName: tspath.RootedFilePathFromAbsolute("/a.ts"), PathKey: "/a.ts"}
     const text = "export const a = 1;"
@@ -134,5 +137,6 @@ func TestParsedFileCacheSharesConcurrentParses(t *testing.T) {
     if file := <-answer; file == nil || file.Text() != text || retry.parses.Load() != 1 {
       t.Error("failed parser prevented retry")
     }
-  })
+  }
+  t.Run("interrupted", func(t *testing.T) { synctest.Test(t, interrupt) })
 }
