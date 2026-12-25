@@ -252,6 +252,7 @@ function readSourceMap(
   // tsgo names the comment after the emit basename; fall back to the canonical
   // sibling path when the comment's relative form does not resolve on disk.
   const sibling = `${emittedFile}.map`;
+  if (sibling === direct) return null;
   const json = readFile(sibling);
   return json === null ? null : { json, anchor: sibling };
 }
