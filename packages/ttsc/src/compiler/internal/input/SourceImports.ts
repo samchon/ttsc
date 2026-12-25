@@ -294,9 +294,17 @@ function entriesOf(folder: string, entry: string): string[] {
     return entry === "."
       ? [entry, ...stringsIn([main, types, typings])]
       : [entry];
+  // As in the compiler's loadModuleFromExports, only conditions, arrays and
+  // strings can supply a root without an explicit dot entry (#3070).
   const own = (exports as Record<string, unknown>)[entry];
-  // Exports without a subpath are those of the package itself.
-  return stringsIn(own === undefined && entry === "." ? exports : own);
+  if (entry !== "." || own !== undefined) return stringsIn(own);
+  if (
+    typeof exports === "object" &&
+    !Array.isArray(exports) &&
+    Object.keys(exports).some((key) => key[0] === "." || key[0] === "#")
+  )
+    return [];
+  return stringsIn(exports);
 }
 
 /** The texts at any depth of a JSON value. */
