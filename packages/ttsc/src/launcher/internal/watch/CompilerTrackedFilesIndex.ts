@@ -13,9 +13,9 @@ import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFil
  *
  * Every entry in `trackedFiles` is indexed once by its ASCII-folded resolved
  * path, its ASCII-folded ancestor directories, and its lower-case extension.
- * Paths containing any non-ASCII character are kept in `nonAscii` so callers
- * always verify them through the transaction's native lexical relation without
- * inventing Unicode case equivalence.
+ * Paths containing any non-ASCII character keep their exact spelling in a set.
+ * A single parent can put the whole program there. Exact lookups and removals
+ * need no scan, while alias checks still visit each candidate (#3111).
  *
  * @evidence contracts/common.md#principled-implementation ASCII-folded exact paths and ancestors are necessary conditions for ASCII lexical matching and containment; non-ASCII entries remain explicitly enumerated for full native verification.
  * @evidence contracts/common.md#clear-and-simple-design One namespace builds a single immutable index shared by event planning, own-write filtering and directory-extension checks.
@@ -32,7 +32,7 @@ export namespace CompilerTrackedFilesIndex {
    *
    * @evidence contracts/common.md#principled-implementation Stores exact ASCII-folded paths, ASCII-folded ancestors, lower-case extensions and all non-ASCII paths separately so callers never miss a lexical alias.
    * @evidence contracts/common.md#clear-and-simple-design Four readonly collections expose the exact lookups needed by event planning and own-write checks.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts Non-ASCII members stay in their own list rather than being folded by JS `toLowerCase()`.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The separate set preserves each original non-ASCII spelling for native alias checks.
    * @evidence contracts/common.md#meaningful-documentation Each field states its normalized key and membership meaning.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The interface defines data fields without executing native operations.
    * @evidenceExclude contracts/performance.md#efficient-algorithms The interface executes no algorithm.
@@ -53,7 +53,7 @@ export namespace CompilerTrackedFilesIndex {
     /** Lower-case `path.extname` of every tracked file. */
     readonly extensions: ReadonlySet<string>;
     /** Tracked files whose resolved spelling contains a non-ASCII character. */
-    readonly nonAscii: readonly string[];
+    readonly nonAscii: ReadonlySet<string>;
     /** Platform path grammar used to normalize and split keys in this index. */
     readonly platform: NodeJS.Platform;
   }
@@ -99,7 +99,7 @@ export namespace CompilerTrackedFilesIndex {
       children: new Map(),
       extensionCounts: new Map(),
       extensions: new Set(),
-      nonAscii: [],
+      nonAscii: new Set(),
       platform,
     };
     for (const file of trackedFiles.values()) admit(index, file);
@@ -118,7 +118,7 @@ export namespace CompilerTrackedFilesIndex {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An index without the counts is rebuilt instead of being edited on a guess.
    * @evidence contracts/common.md#meaningful-documentation The comment states the ownership premise and the equality with a new index.
    * @evidence contracts/portability.md#os-neutral-implementation Paths resolve and fold through the same platform rule creation uses.
-   * @evidence contracts/performance.md#efficient-algorithms The cost follows the files that came and left and their depth, not the population.
+   * @evidence contracts/performance.md#efficient-algorithms Revision visits changed paths and their ancestors. Non-ASCII removals use keyed deletion. ASCII removals search only the bucket of equal folded names.
    * @evidence contracts/performance.md#reuse-equivalent-work Entries of unchanged files stand.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Entries leave with their last file, and the earlier index shares its storage with the result.
    */
@@ -143,7 +143,7 @@ export namespace CompilerTrackedFilesIndex {
     children: Map<string, number>;
     extensionCounts: Map<string, number>;
     extensions: Set<string>;
-    nonAscii: string[];
+    nonAscii: Set<string>;
     platform: NodeJS.Platform;
   };
 
@@ -159,7 +159,7 @@ export namespace CompilerTrackedFilesIndex {
     }
     const resolved = resolveFilesystemPath(file, index.platform);
     if (!isAscii(resolved)) {
-      index.nonAscii.push(file);
+      index.nonAscii.add(file);
       return;
     }
     const lower = resolved.toLowerCase();
@@ -187,7 +187,7 @@ export namespace CompilerTrackedFilesIndex {
     }
     const resolved = resolveFilesystemPath(file, index.platform);
     if (!isAscii(resolved)) {
-      index.nonAscii.splice(index.nonAscii.indexOf(file), 1);
+      index.nonAscii.delete(file);
       return;
     }
     const lower = resolved.toLowerCase();

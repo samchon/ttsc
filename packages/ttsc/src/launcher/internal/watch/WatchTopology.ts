@@ -2357,7 +2357,7 @@ export class WatchTopology {
       const index = this.trackedFilesIndex();
       if (
         CompilerTrackedFilesIndex.isAscii(resolved) &&
-        index.nonAscii.length === 0
+        index.nonAscii.size === 0
       ) {
         const lower = resolved.toLowerCase();
         // The last entry of a directory can leave and return, so the policy of
@@ -2794,9 +2794,13 @@ export class WatchTopology {
     if (this.closed || this.rootListingPending()) return;
     const index = this.trackedFilesIndex();
     const resolved = resolveFilesystemPath(named);
-    const files = CompilerTrackedFilesIndex.isAscii(resolved)
-      ? index.byLower.get(resolved.toLowerCase())
-      : index.nonAscii.filter((file) => file === named);
+    if (!CompilerTrackedFilesIndex.isAscii(resolved)) {
+      if (!index.nonAscii.has(named)) return;
+      this.beginLexicalTransaction();
+      this.decideFile(named, false);
+      return;
+    }
+    const files = index.byLower.get(resolved.toLowerCase());
     if (files === undefined || files.length === 0) return;
     this.beginLexicalTransaction();
     for (const file of [...files]) this.decideFile(file, false);
@@ -4039,12 +4043,16 @@ export class WatchTopology {
   private membersWithin(directory: string): string[] {
     const resolved = resolveFilesystemPath(directory);
     const index = this.trackedFilesIndex();
-    return (
+    const candidates =
       CompilerTrackedFilesIndex.isAscii(resolved) &&
       !index.ancestorLowers.has(resolved.toLowerCase())
         ? index.nonAscii
-        : [...this.files.values()]
-    ).filter((file) => this.lexicalIdentities.lexicalIsWithin(directory, file));
+        : this.files.values();
+    const members: string[] = [];
+    for (const file of candidates)
+      if (this.lexicalIdentities.lexicalIsWithin(directory, file))
+        members.push(file);
+    return members;
   }
 
   /** A candidate's metadata and owner, or its absence. */
