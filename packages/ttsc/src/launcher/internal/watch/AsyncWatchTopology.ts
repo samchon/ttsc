@@ -73,8 +73,12 @@ export class AsyncWatchTopology {
     | undefined;
   /** The last build during which each file was rewritten with equal bytes. */
   private readonly rewrites = new Map<string, number>();
-  /** Repeated rewrites the hosts are asked about; none of them rejects. */
-  private readonly questions = new Set<Promise<void>>();
+  /** Host questions still outstanding after the worker's idle reply. */
+  private questions = 0;
+  private readonly rewriteWaiters = new Set<{
+    resolve(): void;
+    reject(error: unknown): void;
+  }>();
   /**
    * The files nobody could tell about, each with the delay of its last request
    * and what cancels that request, or the build it asked for once it was made.
@@ -382,19 +386,28 @@ export class AsyncWatchTopology {
    * Wait for delivered topology work and its preceding callback messages, and
    * for the questions about rewrites those messages raised. A build requested
    * for later, because nobody could answer such a question, is not waited for.
+   * Close and failure also settle callers already past the worker reply. A
+   * host answer arriving after shutdown cannot affect the watch (#3115).
    *
    * @evidence contracts/common.md#principled-implementation The worker's core barrier observes its scheduled owners, and callbacks sent before the completion reply arrive first on the same FIFO channel.
    * @evidence contracts/common.md#clear-and-simple-design One request exposes the core's complete queue ownership instead of duplicating queue flags here.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual queue completion replaces elapsed quiet-time estimates.
    * @evidence contracts/common.md#meaningful-documentation Prose identifies delivered work and callback ordering.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The operation uses portable MessagePort ordering without a native path or process call.
-   * @evidence contracts/performance.md#efficient-algorithms Fixed-size framing adds one correlation; the core checks flags per yielded turn and still pays its pending operations' costs.
+   * @evidence contracts/performance.md#efficient-algorithms Each caller adds one correlation and at most one active rewrite waiter. The last host answer wakes those waiters in one pass.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each barrier observes current pending work rather than a previous receipt.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One request remains live until idle, close or failure; continuous new work can keep it pending without an implicit deadline.
    */
   public async whenIdle(): Promise<void> {
     await this.request({ method: "whenIdle" });
-    while (this.questions.size !== 0) await Promise.all(this.questions);
+    while (this.questions !== 0) {
+      if (this.failed) throw this.failure;
+      if (this.closing !== undefined)
+        throw new Error("ttsc: watch topology is closing");
+      await new Promise<void>((resolve, reject) => {
+        this.rewriteWaiters.add({ resolve, reject });
+      });
+    }
   }
 
   /**
@@ -411,8 +424,9 @@ export class AsyncWatchTopology {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Closure rejects new requests and joins the worker; pending requests settle by replies or terminal failure. Native FSEvents stop errors are suppressed by its existing backend, so thread joining alone cannot certify that optional binding's physical cleanup.
    */
   public close(): Promise<void> {
-    this.dropDoubts();
-    this.closing ??= this.finishClose();
+    if (this.closing !== undefined) return this.closing;
+    this.stopRewrites(new Error("ttsc: watch topology is closing"));
+    this.closing = this.finishClose();
     return this.closing;
   }
 
@@ -427,6 +441,7 @@ export class AsyncWatchTopology {
    * when nobody can tell (samchon/ttsc#2884).
    */
   private decideRewrite(change: WatchInputChange, changedAt: number): void {
+    if (this.failed || this.closing !== undefined) return;
     const build = this.build;
     if (
       build === undefined ||
@@ -442,12 +457,15 @@ export class AsyncWatchTopology {
       this.requestNow(change, change.path);
       return;
     }
-    const question: Promise<void> = this.reconsider(
-      change,
-      change.path,
-      build.sequence,
-    ).then(() => void this.questions.delete(question));
-    this.questions.add(question);
+    ++this.questions;
+    void this.reconsider(change, change.path, build.sequence).then(
+      () => {
+        if (--this.questions !== 0) return;
+        for (const waiter of this.rewriteWaiters) waiter.resolve();
+        this.rewriteWaiters.clear();
+      },
+      (error: unknown) => this.fail(error),
+    );
   }
 
   /**
@@ -517,8 +535,11 @@ export class AsyncWatchTopology {
     this.doubts.delete(file);
   }
 
-  private dropDoubts(): void {
-    for (const file of [...this.doubts.keys()]) this.dropDoubt(file);
+  private stopRewrites(error: unknown): void {
+    for (const waiter of this.rewriteWaiters) waiter.reject(error);
+    this.rewriteWaiters.clear();
+    for (const file of this.doubts.keys()) this.dropDoubt(file);
+    this.rewrites.clear();
   }
 
   /**
@@ -601,7 +622,7 @@ export class AsyncWatchTopology {
     if (this.failed) return;
     this.failed = true;
     this.failure = error;
-    this.dropDoubts();
+    this.stopRewrites(error);
     for (const waiting of this.pending.values()) waiting.reject(error);
     this.pending.clear();
     this.callbacks.onFailure(error);
