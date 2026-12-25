@@ -1087,6 +1087,23 @@ jobs:
           cat "$log"
           grep -F 'missing new spelling /project/src/Group/item.ts' "$log"
           grep -F 'resolve /project/src/value.ts' "$log"
+      - name: Reproduce lost lookups through two package links
+        id: missed_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/missedlookups.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=e68980b8cac4234a3b6216fb4c6a2726f035f6ad --worktree -- "$file"
+          log="$RUNNER_TEMP/missed_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationKeepsEachMissedSpelling$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'lost file spelling' "$log"
+          grep -F 'lost directory spelling' "$log"
+          grep -F 'repeated absent package lookup' "$log"
       - name: Count the previous full scan after a sparse dependency walk
         id: scripts_before
         if: always()
@@ -1480,6 +1497,7 @@ jobs:
           report release_overlap '${{ steps.release_overlap.outcome }}' release_overlap.log
           report spelling_before '${{ steps.spelling_before.outcome }}' spelling_before.log
           report scripts_before '${{ steps.scripts_before.outcome }}' scripts_before.log
+          report missed_before '${{ steps.missed_before.outcome }}' missed_before.log
           report backups_before '${{ steps.backups_before.outcome }}' backups_before.log
           report initial_before '${{ steps.initial_before.outcome }}' initial_before.log
           report locations_before '${{ steps.locations_before.outcome }}' locations_before.log
