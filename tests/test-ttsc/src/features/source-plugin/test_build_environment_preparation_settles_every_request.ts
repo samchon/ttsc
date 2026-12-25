@@ -9,6 +9,7 @@ import { PluginBuildEnvironmentReadings } from "../../../../../packages/ttsc/src
 import { PluginBuildEnvironmentWitness } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
 
 /**
  * Verifies a bundler's request for the build environment ends with its own
@@ -25,11 +26,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    file. End the worker between two requests.
  * 4. Prove two directories by one check of the file they share. Answer with an
  *    executable, for a scope that is not the working directory of the process:
- *    assert that the clock probe goes into the scope's installation.
+ *    assert that the clock probe goes into the scope's installation. Fail a
+ *    refresh, then let a synchronous refresh overtake an older worker request.
  *
- * @evidence contracts/testing.md#behavioral-verification The production queue, sharing and publication run; only the worker is an emitter the case answers for.
- * @evidence contracts/testing.md#independent-expectations Each answer is a literal of the case, and the number of questions and workers follows from what the case ended.
- * @evidence contracts/testing.md#distinguishing-cases A reading that fails keeps its worker and every other failure replaces it; a moved variable or file refuses an answer that is accepted otherwise.
+ * @evidence contracts/testing.md#behavioral-verification The production queue, sharing and publication run with an authored worker and synchronous Go answers.
+ * @evidence contracts/testing.md#independent-expectations Worker answers are literals. The distinct synchronous result must survive a late reply. Counts follow from the requests and worker exits.
+ * @evidence contracts/testing.md#distinguishing-cases A reading that fails keeps its worker and every other failure replaces it. Unchanged variables and files allow publication until a synchronous refresh overtakes the worker.
  * @evidence contracts/testing.md#execution-ownership One unit with its own folder; no thread and no process starts.
  */
 export async function test_build_environment_preparation_settles_every_request(): Promise<void> {
@@ -44,6 +46,9 @@ export async function test_build_environment_preparation_settles_every_request()
 
   const workers: AuthoredWorker[] = [];
   let starts = (): void => {};
+  // Without a system temporary directory the installation holds the probe.
+  const clock = (cwd: string) =>
+    PluginContentIdentities.temporaryReference(cwd, new Map(), []).references;
   const prepare = (
     directory: string,
     refresh?: boolean,
@@ -60,10 +65,7 @@ export async function test_build_environment_preparation_settles_every_request()
         workers.push(new AuthoredWorker());
         return workers.at(-1) as unknown as Worker;
       },
-      // Without a system temporary directory the installation holds the probe.
-      (project) =>
-        PluginContentIdentities.temporaryReference(project, new Map(), [])
-          .references,
+      clock,
     );
   const { cached, cachedAll } = PluginBuildEnvironmentReadings;
   const witness = (): PluginBuildEnvironmentWitness.Record => {
@@ -248,6 +250,51 @@ export async function test_build_environment_preparation_settles_every_request()
   const batch = cachedAll(["counted", "absent"], counted);
   assert.equal(batch.get("counted"), "counted");
   assert.equal(snapshots, 1, "batch lookup");
+
+  // A failed refresh leaves no old answer for cache-only proof (#3102).
+  const active = workers[4]!;
+  const requests = Promise.allSettled([
+    prepare("counted", true, undefined, counted),
+    prepare("counted", false, undefined, counted),
+  ]);
+  await turn();
+  const during = cached("counted", counted);
+  const duringBatch = cachedAll(["counted"], counted).get("counted");
+  const failure = new Error("refresh failed");
+  active.emit("message", { thrown: failure });
+  const replies = await requests;
+  const after = cached("counted", counted);
+  assert.equal(cached("revived", scope), "revived");
+
+  const go = new AuthoredGoTool(at("sdk"));
+  const caller = {
+    ...scope,
+    env: {
+      GOENV: at("settings"),
+      GOTOOLCHAIN: "local",
+      TTSC_GO_BINARY: go.binary,
+    },
+  };
+  const dir = at("overtaken");
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, "go.mod"), "module example.com/p\n");
+  const older = Promise.allSettled([prepare(dir, true, undefined, caller)]);
+  await turn();
+  const current = go.run(() =>
+    PluginBuildEnvironmentReadings.read(dir, true, undefined, caller, clock),
+  );
+  answer(active, "obsolete");
+  const [late] = await older;
+  active.emit("exit", 0);
+  assert.deepEqual(
+    [during, duringBatch, after, late.status, cached(dir, caller)],
+    [undefined, undefined, undefined, "rejected", current],
+    "refresh left an obsolete reading eligible",
+  );
+  assert.deepEqual(replies, [
+    { status: "rejected", reason: failure },
+    { status: "rejected", reason: failure },
+  ]);
 }
 
 /** The side of a worker its owner sees. */

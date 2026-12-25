@@ -354,6 +354,21 @@ jobs:
             cat "$log"
             grep -E 'repeated (worker|synchronous) snapshot' "$log"
           done
+      - name: Reproduce stale readings during refresh and late publication
+        id: refresh_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/PluginBuildEnvironmentReadings.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=e68980b8cac4234a3b6216fb4c6a2726f035f6ad --worktree -- "$file"
+          log="$RUNNER_TEMP/refresh_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=build_environment_preparation_settles_every_request >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'refresh left an obsolete reading eligible' "$log"
       - name: Verify shared readings across distinct environment owners
         id: callers_after
         if: always()
@@ -1399,6 +1414,7 @@ jobs:
           report variables_after '${{ steps.variables_after.outcome }}' variables_after.log
           report discovery_before '${{ steps.discovery_before.outcome }}' go_environment_readings_ask_only_for_what_moved.log
           report callers_before '${{ steps.callers_before.outcome }}' callers_before.log
+          report refresh_before '${{ steps.refresh_before.outcome }}' refresh_before.log
           report snapshots_before '${{ steps.snapshots_before.outcome }}' snapshots_pluginsourcestate_holds_only_while.log snapshots_build_environment_preparation_settles_every_request.log
           report callers_after '${{ steps.callers_after.outcome }}' callers_after.log
           report replacements_before '${{ steps.replacements_before.outcome }}' replacements_before.log
