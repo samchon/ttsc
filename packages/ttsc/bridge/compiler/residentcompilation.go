@@ -351,10 +351,10 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
 // read that file as the disk has it now: it was parsed from the same text, and
 // no lookup that missed the file finds it by now.
 //
-// member is false for a path outside the Program, and for a package.json or a
-// config that an import made a member: more than its text depends on it. After a
-// config that could not be read, the held Program belongs to another one and
-// answers for no path.
+// member is false for a path outside the Program, a path redirected to another
+// installation of a package, and a package.json or config that an import made
+// a member. After a config that could not be read, the held Program belongs to
+// another one and answers for no path.
 //
 // @evidence contracts/common.md#principled-implementation The parsed text is compared with a new read of the uncached disk, and MissedMembers asks the failed lookups again.
 // @evidence contracts/common.md#clear-and-simple-design One lookup, one read and two comparisons; nothing held changes.
@@ -371,7 +371,7 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
   }
   key := c.program.PathKeyForFileName(name)
   file := c.program.GetSourceFileByPath(key)
-  if file == nil || c.configures(file) {
+  if file == nil || !c.canFollow(key, file) {
     return false, false
   }
   text, ok := c.options.FS.ReadFile(file.FileName())
@@ -476,7 +476,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       }
       return nil, false
     }
-    if c.configures(file) || c.respelled(file, name) {
+    if !c.canFollow(key, file) || c.respelled(file, name) {
       return nil, false
     }
     // Check each reported spelling before coalescing aliases.
@@ -507,7 +507,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     reading.file = host.parse(reading.file.ParseOptions(), reading.text)
     readings[key] = reading
     parsedHost := &parsedFileHost{CompilerHost: host, file: reading.file}
-    if reused, _, ok := next.ReuseProgram(reading.file.PathKey(), parsedHost, nil, nil); ok {
+    if reused, _, ok := next.ReuseProgram(key, parsedHost, nil, nil); ok {
       next = reused
       continue
     }
@@ -533,16 +533,19 @@ func (c *ResidentCompilation) respelled(file *innerast.SourceFile, reported tspa
   return false
 }
 
-// configures reports whether file, a member of the Program, also decides what
-// the Program is: a package.json, or a config the project was parsed from. An
-// update in place would keep what it decided.
-func (c *ResidentCompilation) configures(file *innerast.SourceFile) bool {
-  name := file.FileName()
-  if !tspath.FileExtensionIs(name.AsString(), ".json") {
+// canFollow reports whether the source text can answer for key. A package
+// redirect indexes another installation's file under this key (#3067).
+// A manifest or config decides more than the source text alone.
+func (c *ResidentCompilation) canFollow(key tspath.PathKey, file *innerast.SourceFile) bool {
+  if file.PathKey() != key {
     return false
   }
-  if strings.EqualFold(name.BaseName(), "package.json") {
+  name := file.FileName()
+  if !tspath.FileExtensionIs(name.AsString(), ".json") {
     return true
+  }
+  if strings.EqualFold(name.BaseName(), "package.json") {
+    return false
   }
   identity := func(path tspath.RootedFilePath) tspath.PathKey {
     return c.program.PathKeyForFileName(tspath.RootedFilePathFromPath(c.options.FS.Realpath(path.AsPath())))
@@ -562,7 +565,7 @@ func (c *ResidentCompilation) configures(file *innerast.SourceFile) bool {
     visit(config)
     return true
   })
-  return found
+  return !found
 }
 
 // configure parses the command and its config as upstream's command does. It
