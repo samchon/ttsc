@@ -1,9 +1,9 @@
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
 
 import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
 import { hashPluginSourceFile } from "./hashPluginSourceFile";
+import { readPluginSourceFile } from "./readPluginSourceFile";
 
 /**
  * Hash selected sources and optionally report the paths the digest reads.
@@ -27,11 +27,12 @@ export function readPluginSourceDigest(
   const hash = crypto.createHash("sha256");
   for (const file of collectPluginSourceFiles(directory)) {
     observe?.(file);
-    hashPluginSourceFile(
-      hash,
-      path.relative(directory, file),
-      fs.readFileSync(file),
-    );
+    const current = readPluginSourceFile(file);
+    if (current === undefined)
+      throw new Error(
+        `ttsc: plugin source is no longer a regular file: ${file}`,
+      );
+    hashPluginSourceFile(hash, path.relative(directory, file), current.bytes);
   }
   return hash.digest("hex");
 }

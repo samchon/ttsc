@@ -1104,6 +1104,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_keeps_a_plugin_file_replaced_by_a_pruned_directory,plugin_source_listing_replaces_enumeration_while_directory_stamps_hold,watch_plugin_notifications_report_only_keyed_source_changes,watch_topology_baselines_plugin_inputs_from_the_loads_records 2>&1 | tee "$RUNNER_TEMP/pruned_file_after.log"
+      - name: Reproduce a final source link substituted before hashing
+        id: plugin_file_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/readPluginSourceDigest.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=688eae09d22a2784b055115e05d226c99acb556c --worktree -- "$file"
+          log="$RUNNER_TEMP/plugin_file_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=plugin_source_reads_bind_bytes_and_mode_to_one_descriptor >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a replaced link supplied unselected plugin bytes' "$log"
+      - name: Check source descriptor identity and copy policy
+        id: plugin_file_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=plugin_source_reads_bind_bytes_and_mode_to_one_descriptor,source_copy_preserves_entry_kinds_and_keyed_bytes,materialize_makes_read_only_source_copies_writable_and_removable,materialize_preserves_lexical_compiler_source_alias,source_snapshot_rejects_lossy_descendant_names,the_ttsc_overlay_holds_only_its_go_module 2>&1 | tee "$RUNNER_TEMP/plugin_file_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2762,6 +2782,8 @@ jobs:
           report project_owners_after '${{ steps.project_owners_after.outcome }}' project_owners_after.log
           report pruned_file_before '${{ steps.pruned_file_before.outcome }}' pruned_file_before.log
           report pruned_file_after '${{ steps.pruned_file_after.outcome }}' pruned_file_after.log
+          report plugin_file_before '${{ steps.plugin_file_before.outcome }}' plugin_file_before.log
+          report plugin_file_after '${{ steps.plugin_file_after.outcome }}' plugin_file_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log

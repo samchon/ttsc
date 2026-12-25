@@ -21,6 +21,7 @@ import { hashPluginSourceFile } from "./hashPluginSourceFile";
 import { isPathWithin } from "./isPathWithin";
 import { projectWorkspaceGoEnvironmentFile } from "./projectWorkspaceGoEnvironmentFile";
 import { readPluginSourceDirectory } from "./readPluginSourceDirectory";
+import { readPluginSourceFile } from "./readPluginSourceFile";
 import { shippedGoModSyntax } from "./shippedGoModSyntax";
 import { spawnGoTool } from "./spawnGoTool";
 import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
@@ -103,14 +104,13 @@ export namespace SourcePluginWorkspace {
     for (const relative of files) {
       OwnedSynchronousProcess.checkpoint();
       const input = path.join(root, relative);
-      // An entry replaced since its listing is left out, which the digest shows.
-      const current = fs.lstatSync(input, { throwIfNoEntry: false });
-      if (!current?.isFile()) continue;
-      const contents = fs.readFileSync(input);
-      fs.writeFileSync(path.join(scratch, relative), contents, {
+      // Skip a departed entry. A regular replacement supplies its own mode.
+      const current = readPluginSourceFile(input);
+      if (current === undefined) continue;
+      fs.writeFileSync(path.join(scratch, relative), current.bytes, {
         mode: (current.mode & 0o777) | 0o200,
       });
-      hashPluginSourceFile(hash, relative, contents);
+      hashPluginSourceFile(hash, relative, current.bytes);
     }
     if (
       target !== undefined &&
