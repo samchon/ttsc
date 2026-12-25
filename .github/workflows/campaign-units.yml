@@ -427,6 +427,25 @@ jobs:
         id: map_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_refuses_every_document_it_cannot_prove
+      - name: Reproduce malformed output tuples admitted to the runtime index
+        id: tuple_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=675a20b33c876f2de5b6d08bb3bbb6b3b008681b --worktree -- "$file"
+          log="$RUNNER_TEMP/runtimeemitbundle_requires_exact_output_ranges.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_requires_exact_output_ranges >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'malformed output rows reached inspection' "$log"
+      - name: Verify runtimeemitbundle_requires_exact_output_ranges
+        id: tuple_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_requires_exact_output_ranges
       - name: Verify formatting
         id: formatting
         if: always()
@@ -509,4 +528,6 @@ jobs:
           echo 'decode_after = ${{ steps.decode_after.outcome }}'
           echo 'map_before = ${{ steps.map_before.outcome }}'
           echo 'map_after = ${{ steps.map_after.outcome }}'
+          echo 'tuple_before = ${{ steps.tuple_before.outcome }}'
+          echo 'tuple_after = ${{ steps.tuple_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
