@@ -503,6 +503,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map 2>&1 | tee "$RUNNER_TEMP/sibling_after.log"
+      - name: Reproduce unchecked map ownership after an index flag change
+        id: ownership_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=1c2719ba2efd2d3ca8543c3b0358af6adf161b96 --worktree -- "$file"
+          log="$RUNNER_TEMP/ownership_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_refuses_every_document_it_cannot_prove >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'changed source map ownership' "$log"
+      - name: Verify runtimeemitbundle_refuses_every_document_it_cannot_prove
+        id: ownership_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle,runtimebuildcache_counts_the_encoded_bundle 2>&1 | tee "$RUNNER_TEMP/ownership_after.log"
       - name: Verify formatting
         id: formatting
         if: always()
@@ -601,4 +621,6 @@ jobs:
           report creation_after '${{ steps.creation_after.outcome }}' creation_after.log
           report sibling_before '${{ steps.sibling_before.outcome }}' ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps.log
           report sibling_after '${{ steps.sibling_after.outcome }}' sibling_after.log
+          report ownership_before '${{ steps.ownership_before.outcome }}' ownership_before.log
+          report ownership_after '${{ steps.ownership_after.outcome }}' ownership_after.log
           report formatting '${{ steps.formatting.outcome }}'
