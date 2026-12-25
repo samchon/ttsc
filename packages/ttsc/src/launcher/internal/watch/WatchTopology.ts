@@ -4193,16 +4193,16 @@ export class WatchTopology {
 
   /**
    * List the Program for a batch no host answered, without holding this thread,
-   * and reconcile with the answer. A membership that moved meanwhile supersedes
-   * it: one read after every event answers them all, and an older one is listed
-   * again.
+   * and reconcile with the answer. An intervening publication supersedes it
+   * even if the members match. A read after every event answers them all.
+   * Otherwise list again against the current selection.
    */
   private async listInBackground(
     batch: readonly (DirectoryRefresh & { at: number })[],
   ): Promise<void> {
     const arrived = Math.max(...batch.map(({ at }) => at));
     for (;;) {
-      const before = [...this.compilerListings.values()];
+      const before = this.compilerListings;
       const listings = new Map<string, BackgroundListing>();
       let selected: ReturnType<typeof resolveWatchProjects> | undefined;
       try {
@@ -4224,11 +4224,9 @@ export class WatchTopology {
         }
         if (this.closed) return;
       }
-      const after = [...this.compilerListings.values()];
-      if (
-        after.length === before.length &&
-        after.every((listing, i) => listing.inputs === before[i]!.inputs)
-      ) {
+      // Each refresh publishes a new map but can share every input array
+      // with the previous report (#3177).
+      if (this.compilerListings === before) {
         this.beginLexicalTransaction();
         this.backgroundListings = listings;
         try {
