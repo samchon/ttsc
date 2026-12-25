@@ -318,11 +318,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'scanned every sibling' "$log"
+      - name: Reproduce scans for unrelated cache writes
+        id: cache_writes_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/CompilerTrackedFilesIndex.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=59cdf050a08d916539730c66f868b94d00e0f93e --worktree -- "$file"
+          log="$RUNNER_TEMP/cache_writes_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_rejects_unrelated_cache_writes >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'cache miss scanned members' "$log"
       - name: Verify leaf queries and ambiguity across index revisions
         id: leaf_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_bounds_leaf_queries 2>&1 | tee "$RUNNER_TEMP/leaf_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_bounds_leaf_queries,compiler_tracked_files_index_rejects_unrelated_cache_writes 2>&1 | tee "$RUNNER_TEMP/leaf_after.log"
       - name: Reproduce repeated filesystem probes within an event
         id: probes_before
         if: always()
@@ -1911,6 +1926,7 @@ jobs:
           report idle_before '${{ steps.idle_before.outcome }}' idle_before.log
           report idle_after '${{ steps.idle_after.outcome }}' idle_after.log
           report leaf_before '${{ steps.leaf_before.outcome }}' leaf_before.log
+          report cache_writes_before '${{ steps.cache_writes_before.outcome }}' cache_writes_before.log
           report leaf_after '${{ steps.leaf_after.outcome }}' leaf_after.log
           report probes_before '${{ steps.probes_before.outcome }}' probes_before.log
           report literal_before '${{ steps.literal_before.outcome }}' literal_before.log
