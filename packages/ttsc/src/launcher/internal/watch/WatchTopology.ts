@@ -2835,7 +2835,10 @@ export class WatchTopology {
     const read = this.snapshots.read(location);
     const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
     this.compilerFileSnapshots.set(key, snapshot);
-    this.announceRewrite(location, previous, snapshot, read.stats);
+    this.announceRewrite(
+      location,
+      this.rewriteTime(previous, snapshot, read.stats),
+    );
     return {
       content:
         previous === undefined
@@ -2846,16 +2849,15 @@ export class WatchTopology {
   }
 
   /**
-   * Tell the caller that a file was written again with the bytes last observed.
+   * When a file was written again with the bytes last observed.
    * Only the caller knows whether a build could have read the bytes between
    * (samchon/ttsc#2306).
    */
-  private announceRewrite(
-    location: string,
+  private rewriteTime(
     previous: WatchFileSnapshot.Stamp | undefined,
     current: WatchFileSnapshot.Stamp,
     stats: fs.BigIntStats | undefined,
-  ): void {
+  ): number | undefined {
     if (
       this.callbacks.onRewrite === undefined ||
       previous === undefined ||
@@ -2863,10 +2865,16 @@ export class WatchTopology {
       previous.fingerprint !== current.fingerprint ||
       (previous.content === current.content && previous.owner === current.owner)
     )
-      return;
-    const changedAt = WatchFileSnapshot.changedAt(stats);
+      return undefined;
+    return WatchFileSnapshot.changedAt(stats);
+  }
+
+  private announceRewrite(
+    location: string,
+    changedAt: number | undefined,
+  ): void {
     if (changedAt !== undefined)
-      this.callbacks.onRewrite(
+      this.callbacks.onRewrite?.(
         { kind: this.classifyCompilerInput(location), path: location },
         changedAt,
       );
@@ -3675,6 +3683,9 @@ export class WatchTopology {
     const below = this.belowAny(locations);
     const suspects: {
       before: WatchFileSnapshot.Stamp | undefined;
+      after?: WatchFileSnapshot.Stamp;
+      rewrittenAt?: number;
+      readable: boolean;
       file: string;
       key: string;
     }[] = [];
@@ -3686,36 +3697,26 @@ export class WatchTopology {
         const before = this.compilerFileSnapshots.get(key);
         const stats = await this.snapshots.statAsync(file);
         if (this.closed) return;
-        if (!stats?.isFile()) names.add(file);
-        else if (!WatchFileSnapshot.holds(before, stats))
-          suspects.push({ before, file, key });
+        const readable = stats?.isFile() === true;
+        if (!readable || !WatchFileSnapshot.holds(before, stats))
+          suspects.push({ before, file, key, readable });
       },
     );
     if (this.closed) return;
-    const moved: (CompilerFileMovement & { file: string })[] = [];
     await this.scanEach(suspects, READ_LANES, async (suspect) => {
       const { before, file, key } = suspect;
-      const read = await this.snapshots.readAsync(file);
-      // A named event that arrived meanwhile decided newer bytes.
       if (
-        this.closed ||
+        !suspect.readable ||
         this.files.get(key) !== file ||
         this.compilerFileSnapshots.get(key) !== before
       )
         return;
-      // A replacement between stat and open changes membership too (#3165).
-      if (!read.stats?.isFile()) {
-        names.add(file);
-        return;
-      }
-      const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
-      this.compilerFileSnapshots.set(key, snapshot);
-      this.announceRewrite(file, before, snapshot, read.stats);
-      moved.push({
-        content: (before?.fingerprint ?? "") !== snapshot.fingerprint,
-        file,
-        owner: before?.owner !== snapshot.owner,
-      });
+      const read = await this.snapshots.readAsync(file);
+      if (this.closed) return;
+      // Leave a replacement between stat and open to membership (#3165).
+      if (!read.stats?.isFile()) return;
+      suspect.after = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
+      suspect.rewrittenAt = this.rewriteTime(before, suspect.after, read.stats);
     });
     if (this.closed) return;
     // Without the start of the read behind membership, nothing tells an entry
@@ -3732,18 +3733,42 @@ export class WatchTopology {
     this.beginLexicalTransaction();
     // The lost names may include a watched directory's replacement.
     this.renewReplacedDirectories(locations, true);
-    this.rearmFileWatchers(
-      moved.filter(({ owner }) => owner).map(({ file }) => file),
-      true,
-    );
-    for (const movement of moved)
-      if (this.compilerMovementReports(movement.file, movement))
-        this.reportCompilerFileChange(movement.file);
+    // Publish the stamp with its edit. A named event or a new membership
+    // report can supersede either while other reads finish (#3171).
+    const rearm: string[] = [];
+    const edits: string[] = [];
+    for (const { before, after, file, key, rewrittenAt } of suspects) {
+      if (this.closed) return;
+      if (
+        this.files.get(key) !== file ||
+        this.compilerFileSnapshots.get(key) !== before
+      )
+        continue;
+      if (after === undefined) {
+        names.add(file);
+        continue;
+      }
+      this.compilerFileSnapshots.set(key, after);
+      this.announceRewrite(file, rewrittenAt);
+      const content = (before?.fingerprint ?? "") !== after.fingerprint;
+      const owner = before?.owner !== after.owner;
+      if (owner) rearm.push(file);
+      if (this.compilerMovementReports(file, { content, owner })) {
+        edits.push(file);
+      }
+    }
+    if (this.closed) return;
+    this.rearmFileWatchers(rearm, true);
+    for (const file of edits) {
+      if (this.closed) return;
+      this.reportCompilerFileChange(file);
+    }
     const refreshes: DirectoryRefresh[] = named
       ? []
       : [{ changed: undefined, location: locations[0]! }];
     const batch: ProjectInputBatch = {};
     for (const changed of names) {
+      if (this.closed) return;
       // Nothing recorded whether this manifest was there before, so its absence
       // is a question about membership rather than a change of its content.
       if (

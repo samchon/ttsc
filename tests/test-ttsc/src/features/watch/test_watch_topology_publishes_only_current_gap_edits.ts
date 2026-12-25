@@ -66,7 +66,12 @@ export async function test_watch_topology_publishes_only_current_gap_edits(): Pr
             joined = true;
             if (action === "remove") {
               files = [b];
-              topology.refresh(false, files, undefined, Number.MAX_SAFE_INTEGER);
+              topology.refresh(
+                false,
+                files,
+                undefined,
+                Number.MAX_SAFE_INTEGER,
+              );
             } else {
               if (action === "newer") fs.appendFileSync(a, "// newer\n");
               deliverWatchEvent(recorder.watchers, a, "change");
