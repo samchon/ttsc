@@ -83,6 +83,10 @@ func NewTextRange(p0 int, p1 int) tsccore.TextRange {
   return tsccore.NewTextRange(p0, p1)
 }
 
+func NewWorkGroup(p0 int) tsccore.WorkGroup {
+  return tsccore.NewWorkGroup(p0)
+}
+
 type ResolutionMode = tsccore.ResolutionMode
 
 const ResolutionModeCommonJS = tsccore.ResolutionModeCommonJS
@@ -128,6 +132,8 @@ func UndefinedTextRange() tsccore.TextRange {
 func Version() string {
   return tsccore.Version()
 }
+
+type WorkGroup = tsccore.WorkGroup
 
 func WorkGroupConcurrency(p0 bool) int {
   return tsccore.WorkGroupConcurrency(p0)
