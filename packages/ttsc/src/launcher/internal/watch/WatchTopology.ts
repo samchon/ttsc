@@ -3661,14 +3661,14 @@ export class WatchTopology {
       file: string;
       key: string;
     }[] = [];
-    const names: string[] = [];
+    const names = new Set<string>();
     await eachOf(
       [...this.files].filter(([, file]) => below(path.dirname(file))),
       SCAN_LANES,
       async ([key, file]) => {
         const before = this.compilerFileSnapshots.get(key);
         const stats = await this.snapshots.statAsync(file);
-        if (stats === undefined) names.push(file);
+        if (!stats?.isFile()) names.add(file);
         else if (!WatchFileSnapshot.holds(before, stats))
           suspects.push({ before, file, key });
       },
@@ -3682,6 +3682,11 @@ export class WatchTopology {
         this.compilerFileSnapshots.get(key) !== before
       )
         return;
+      // A replacement between stat and open changes membership too (#3165).
+      if (!read.stats?.isFile()) {
+        names.add(file);
+        return;
+      }
       const snapshot = WatchFileSnapshot.stamp(read.stats, read.fingerprint);
       this.compilerFileSnapshots.set(key, snapshot);
       this.announceRewrite(file, before, snapshot, read.stats);
@@ -3697,7 +3702,9 @@ export class WatchTopology {
     if (since !== undefined) {
       const entries = await this.scanEntries(locations, since);
       if (entries.length > MAX_LOST_NAMES) named = false;
-      else names.push(...entries);
+      else {
+        for (const entry of entries) names.add(entry);
+      }
     }
     if (this.closed) return;
     this.beginLexicalTransaction();
