@@ -2919,6 +2919,9 @@ jobs:
         run: go test -count=1 -v -run '^Test(CompilationSnapshot(ComparesMetadata|ReadsNewAliasesFromTheTarget|MovesOnlyBetweenAgreeingStages|AsksTheDiskWithoutWaiting)|SourceProgramIsReusedOnlyForEqualInputs|InputObservation(IndexesChangedAliases|FollowsLinksAndRenewals))$' ./packages/ttsc/driver 2>&1 | tee "$RUNNER_TEMP/snapshot_metadata_after.log"
       - name: Report individual campaign results
         if: always()
+        env:
+          STEP_RESULTS: ${{ toJSON(steps) }}
+        shell: bash
         run: |
           report() {
             echo "$1 = $2"
@@ -2930,248 +2933,45 @@ jobs:
               fi
             done
           }
-          report overlay_before '${{ steps.overlay_before.outcome }}' overlay-before.log
-          report put_before '${{ steps.put_before.outcome }}' put-before.log
-          report pins_before '${{ steps.pins_before.outcome }}' pins-before.log
-          report recovery_before '${{ steps.recovery_before.outcome }}' repair-before.log
-          report store_after '${{ steps.store_after.outcome }}' store_after.log
-          report format_before '${{ steps.format_before.outcome }}' format-before.log
-          report format_after '${{ steps.format_after.outcome }}' format_after.log
-          report deps '${{ steps.deps.outcome }}'
-          report batch_read_before '${{ steps.batch_read_before.outcome }}' batch_read_before.log
-          report batch_read_after '${{ steps.batch_read_after.outcome }}' batch_read_after.log
-          report pack_before '${{ steps.pack_before.outcome }}' metro-before.log
-          report clear_before '${{ steps.clear_before.outcome }}' clear-before.log
-          report metro_after '${{ steps.metro_after.outcome }}' metro_after.log
-          report strip_match_before '${{ steps.strip_match_before.outcome }}' strip_match_before.log
-          report strip_match_after '${{ steps.strip_match_after.outcome }}' strip_match_after.log
-          report library_before '${{ steps.library_before.outcome }}' library-before.log
-          report library_after '${{ steps.library_after.outcome }}' library_after.log
-          report input_priority_before '${{ steps.input_priority_before.outcome }}' input_priority_before.log
-          report input_reference_before '${{ steps.input_reference_before.outcome }}' input_reference_before.log
-          report index_reuse_before '${{ steps.index_reuse_before.outcome }}' index_reuse_before.log
-          report parents_before '${{ steps.parents_before.outcome }}' parents_before.log
-          report ranges_before '${{ steps.ranges_before.outcome }}' ranges-before.log
-          report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
-          report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
-          report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
-          report owner_array_before '${{ steps.owner_array_before.outcome }}' owner_array_before.log
-          report owner_array_after '${{ steps.owner_array_after.outcome }}' owner_array_after.log
-          report idle_before '${{ steps.idle_before.outcome }}' idle_before.log
-          report idle_after '${{ steps.idle_after.outcome }}' idle_after.log
-          report leaf_before '${{ steps.leaf_before.outcome }}' leaf_before.log
-          report cache_writes_before '${{ steps.cache_writes_before.outcome }}' cache_writes_before.log
-          report leaf_after '${{ steps.leaf_after.outcome }}' leaf_after.log
-          report probes_before '${{ steps.probes_before.outcome }}' probes_before.log
-          report literal_before '${{ steps.literal_before.outcome }}' literal_before.log
-          report probes_after '${{ steps.probes_after.outcome }}' probes_after.log
-          report shutdown_before '${{ steps.shutdown_before.outcome }}' shutdown_before.log
-          report retired_owner_before '${{ steps.retired_owner_before.outcome }}' retired_owner_before.log
-          report retired_notice_before '${{ steps.retired_notice_before.outcome }}' retired_notice_before.log
-          report shutdown_after '${{ steps.shutdown_after.outcome }}' shutdown_after.log
-          report native_retire_before '${{ steps.native_retire_before.outcome }}' native_retire_before.log
-          report transfer_before '${{ steps.transfer_before.outcome }}' transfer_before.log
-          report transfer_after '${{ steps.transfer_after.outcome }}' transfer_after.log
-          report verified_before '${{ steps.verified_before.outcome }}' verified_before.log
-          report plugin_workspace_before '${{ steps.plugin_workspace_before.outcome }}' plugin_workspace_before.log
-          report evicted_before '${{ steps.evicted_before.outcome }}' evicted_before.log
-          report verified_after '${{ steps.verified_after.outcome }}' verified_after.log
-          report disconnected_before '${{ steps.disconnected_before.outcome }}' disconnected_before.log
-          report worker_roots_before '${{ steps.worker_roots_before.outcome }}' worker_roots_before.log
-          report rewrite_idle_before '${{ steps.rewrite_idle_before.outcome }}' rewrite_idle_before.log
-          report answer_delivery_before '${{ steps.answer_delivery_before.outcome }}' answer_delivery_before.log
-          report rewrite_idle_after '${{ steps.rewrite_idle_after.outcome }}' rewrite_idle_after.log
-          report debug_before '${{ steps.debug_before.outcome }}' debug_before.log
-          report debug_after '${{ steps.debug_after.outcome }}' debug_after.log
-          report sole_before '${{ steps.sole_before.outcome }}' sole_before.log
-          report directory_member_before '${{ steps.directory_member_before.outcome }}' directory_member_before.log
-          report gap_kind_before '${{ steps.gap_kind_before.outcome }}' gap_kind_before.log
-          report gap_close_before '${{ steps.gap_close_before.outcome }}' gap_close_before.log
-          report gap_publish_before '${{ steps.gap_publish_before.outcome }}' gap_publish_before.log
-          report gap_limit_before '${{ steps.gap_limit_before.outcome }}' gap_limit_before.log
-          report gap_io_before '${{ steps.gap_io_before.outcome }}' gap_io_before.log
-          report holders_before '${{ steps.holders_before.outcome }}' holders_before.log
-          report holders_after '${{ steps.holders_after.outcome }}' holders_after.log
-          report overtaken_before '${{ steps.overtaken_before.outcome }}' overtaken_before.log
-          report coverage_before '${{ steps.coverage_before.outcome }}' coverage_before.log
-          report overtaken_after '${{ steps.overtaken_after.outcome }}' overtaken_after.log
-          report view_before '${{ steps.view_before.outcome }}' view_before.log
-          report view_after '${{ steps.view_after.outcome }}' view_after.log
-          report wide_before '${{ steps.wide_before.outcome }}' wide_before.log
-          report diagnostic_width_before '${{ steps.diagnostic_width_before.outcome }}' diagnostic_width_before.log
-          report wide_after '${{ steps.wide_after.outcome }}' wide_after.log
-          report declarations_before '${{ steps.declarations_before.outcome }}' declarations_before.log
-          report declarations_after '${{ steps.declarations_after.outcome }}' declarations_after.log
-          report refused_text_before '${{ steps.refused_text_before.outcome }}' refused_text_before.log
-          report refused_text_after '${{ steps.refused_text_after.outcome }}' refused_text_after.log
-          report text_policy_before '${{ steps.text_policy_before.outcome }}' text_policy_before.log
-          report text_policy_after '${{ steps.text_policy_after.outcome }}' text_policy_after.log
-          report metadata_suffix_before '${{ steps.metadata_suffix_before.outcome }}' metadata_suffix_before.log
-          report metadata_suffix_after '${{ steps.metadata_suffix_after.outcome }}' metadata_suffix_after.log
-          report case_owner_before '${{ steps.case_owner_before.outcome }}' case_owner_before.log
-          report case_owner_after '${{ steps.case_owner_after.outcome }}' case_owner_after.log
-          report output_owners_before '${{ steps.output_owners_before.outcome }}' output_owners_before.log
-          report output_owners_after '${{ steps.output_owners_after.outcome }}' output_owners_after.log
-          report snapshot_flags_before '${{ steps.snapshot_flags_before.outcome }}' snapshot_flags_before.log
-          report snapshot_bytes_before '${{ steps.snapshot_bytes_before.outcome }}' snapshot_bytes_before.log
-          report snapshot_bounds_after '${{ steps.snapshot_bounds_after.outcome }}' snapshot_bounds_after.log
-          report read_start_before '${{ steps.read_start_before.outcome }}' read_start_before.log
-          report read_start_after '${{ steps.read_start_after.outcome }}' read_start_after.log
-          report project_owners_before '${{ steps.project_owners_before.outcome }}' project_owners_before.log
-          report project_owners_after '${{ steps.project_owners_after.outcome }}' project_owners_after.log
-          report pruned_file_before '${{ steps.pruned_file_before.outcome }}' pruned_file_before.log
-          report pruned_file_after '${{ steps.pruned_file_after.outcome }}' pruned_file_after.log
-          report plugin_file_before '${{ steps.plugin_file_before.outcome }}' plugin_file_before.log
-          report plugin_file_after '${{ steps.plugin_file_after.outcome }}' plugin_file_after.log
-          report copy_alias_before '${{ steps.copy_alias_before.outcome }}' copy_alias_before.log
-          report copy_alias_after '${{ steps.copy_alias_after.outcome }}' copy_alias_after.log
-          report cache_alias_before '${{ steps.cache_alias_before.outcome }}' cache_alias_before.log
-          report cache_alias_after '${{ steps.cache_alias_after.outcome }}' cache_alias_after.log
-          report registered_output_before '${{ steps.registered_output_before.outcome }}' registered_output_before.log
-          report registered_output_after '${{ steps.registered_output_after.outcome }}' registered_output_after.log
-          report departed_keys_before '${{ steps.departed_keys_before.outcome }}' departed_keys_before.log
-          report departed_keys_after '${{ steps.departed_keys_after.outcome }}' departed_keys_after.log
-          report retry_retired_before '${{ steps.retry_retired_before.outcome }}' retry_retired_before.log
-          report retry_retired_after '${{ steps.retry_retired_after.outcome }}' retry_retired_after.log
-          report stream_delivery_before '${{ steps.stream_delivery_before.outcome }}' stream_delivery_before.log
-          report stream_rebuild_before '${{ steps.stream_rebuild_before.outcome }}' stream_rebuild_before.log
-          report stream_delivery_after '${{ steps.stream_delivery_after.outcome }}' stream_delivery_after.log
-          report fallback_setup_before '${{ steps.fallback_setup_before.outcome }}' fallback_setup_before.log
-          report fallback_setup_after '${{ steps.fallback_setup_after.outcome }}' fallback_setup_after.log
-          report setup_before '${{ steps.setup_before.outcome }}' setup_before.log
-          report setup_after '${{ steps.setup_after.outcome }}' setup_after.log
-          report alias_drop_before '${{ steps.alias_drop_before.outcome }}' alias_drop_before.log
-          report alias_drop_after '${{ steps.alias_drop_after.outcome }}' alias_drop_after.log
-          report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
-          report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
-          report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
-          report retire_before '${{ steps.retire_before.outcome }}' retire_before.log
-          report retire_after '${{ steps.retire_after.outcome }}' retire_after.log
-          report cache_link_before '${{ steps.cache_link_before.outcome }}' cache_link_before.log
-          report cache_link_after '${{ steps.cache_link_after.outcome }}' cache_link_after.log
-          report dispatch_before '${{ steps.dispatch_before.outcome }}' dispatch_before.log
-          report dispatch_after '${{ steps.dispatch_after.outcome }}' dispatch_after.log
-          report budget_before '${{ steps.budget_before.outcome }}' budget-before.log
-          report budget_after '${{ steps.budget_after.outcome }}' budget_after.log
-          report variables_before '${{ steps.variables_before.outcome }}' go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log
-          report variables_after '${{ steps.variables_after.outcome }}' variables_after.log
-          report discovery_before '${{ steps.discovery_before.outcome }}' go_environment_readings_ask_only_for_what_moved.log
-          report callers_before '${{ steps.callers_before.outcome }}' callers_before.log
-          report refresh_before '${{ steps.refresh_before.outcome }}' refresh_before.log
-          report history_before '${{ steps.history_before.outcome }}' history_before.log
-          report snapshots_before '${{ steps.snapshots_before.outcome }}' snapshots_pluginsourcestate_holds_only_while.log snapshots_build_environment_preparation_settles_every_request.log
-          report callers_after '${{ steps.callers_after.outcome }}' callers_after.log
-          report replacements_before '${{ steps.replacements_before.outcome }}' replacements_before.log
-          report tool_roots_before '${{ steps.tool_roots_before.outcome }}' tool_roots_before.log
-          report discovery_after '${{ steps.discovery_after.outcome }}' discovery_after.log
-          report hint_before '${{ steps.hint_before.outcome }}' go_environment_keeps_independent_evidence.log
-          report hint_after '${{ steps.hint_after.outcome }}' hint_after.log
-          report displaced_before '${{ steps.displaced_before.outcome }}' plugin_load_answers_reject_displaced_records.log
-          report displaced_after '${{ steps.displaced_after.outcome }}' displaced_after.log
-          report rows_before '${{ steps.rows_before.outcome }}' witnessed_load_answers_shares_observations.log
-          report rows_after '${{ steps.rows_after.outcome }}' rows_after.log
-          report c_search '${{ steps.c_search.outcome }}' c_search.log
-          report go_search '${{ steps.go_search.outcome }}' go_search.log
-          report publish_before '${{ steps.publish_before.outcome }}' go_workspace_environment_validates_once.log
-          report publish_after '${{ steps.publish_after.outcome }}' publish_after.log
-          report launcher_before '${{ steps.launcher_before.outcome }}' go_mod_reader_qualifies_each_executable_once.log
-          report launcher_after '${{ steps.launcher_after.outcome }}' launcher_after.log
-          report replacement_before '${{ steps.replacement_before.outcome }}' runtimeemitbundle_rechecks_the_inspected_index.log
-          report replacement_after '${{ steps.replacement_after.outcome }}' replacement_after.log
-          report decode_before '${{ steps.decode_before.outcome }}' ttsx_inline_source_map_keeps_its_latest_rewrites.log mode-before.log
-          report decode_after '${{ steps.decode_after.outcome }}' decode_after.log
-          report map_before '${{ steps.map_before.outcome }}' runtimeemitbundle_refuses_every_document_it_cannot_prove.log
-          report map_after '${{ steps.map_after.outcome }}' map_after.log
-          report tuple_before '${{ steps.tuple_before.outcome }}' runtimeemitbundle_requires_exact_output_ranges.log
-          report tuple_after '${{ steps.tuple_after.outcome }}' tuple_after.log
-          report creation_before '${{ steps.creation_before.outcome }}' watch_topology_distinguishes_creation_from_a_later_edit.log
-          report creation_after '${{ steps.creation_after.outcome }}' creation_after.log
-          report sibling_before '${{ steps.sibling_before.outcome }}' ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps.log
-          report sibling_after '${{ steps.sibling_after.outcome }}' sibling_after.log
-          report ownership_before '${{ steps.ownership_before.outcome }}' ownership_before.log
-          report ownership_after '${{ steps.ownership_after.outcome }}' ownership_after.log
-          report endings_before '${{ steps.endings_before.outcome }}' endings_before.log
-          report endings_after '${{ steps.endings_after.outcome }}' endings_after.log
-          report permissions_before '${{ steps.permissions_before.outcome }}' permissions_before.log
-          report permissions_after '${{ steps.permissions_after.outcome }}' permissions_after.log
-          report plan_before '${{ steps.plan_before.outcome }}' plan_before.log
-          report plan_after '${{ steps.plan_after.outcome }}' plan_after.log
-          report checksum_before '${{ steps.checksum_before.outcome }}' checksum_before.log
-          report checksum_after '${{ steps.checksum_after.outcome }}' checksum_after.log
-          report stream_before '${{ steps.stream_before.outcome }}' stream_before.log
-          report stream_after '${{ steps.stream_after.outcome }}' stream_after.log
-          report contributors_before '${{ steps.contributors_before.outcome }}' contributors_native_source_selection_reuses_recorded_answers.log contributors_buildsourceplugin_publishes_only.log
-          report contributors_after '${{ steps.contributors_after.outcome }}' contributors_after.log
-          report roots_before '${{ steps.roots_before.outcome }}' project_root_lists.log owning_project_lookup.log
-          report roots_after '${{ steps.roots_after.outcome }}' roots_after.log
-          report separators_before '${{ steps.separators_before.outcome }}' separators_compiler_include_directories.log separators_project_root_lists.log
-          report separators_after '${{ steps.separators_after.outcome }}' selection_fixture.log separators_after.log
-          report includes_before '${{ steps.includes_before.outcome }}' includes_before.log
-          report includes_after '${{ steps.includes_after.outcome }}' includes_after.log
-          report ancestor_before '${{ steps.ancestor_before.outcome }}' ancestor_before.log
-          report ancestor_after '${{ steps.ancestor_after.outcome }}' ancestor_after.log
-          report benchmark_values_before '${{ steps.benchmark_values_before.outcome }}' benchmark_values_before.log
-          report empty_watch_before '${{ steps.empty_watch_before.outcome }}' empty_watch_before.log
-          report benchmark_units '${{ steps.benchmark_units.outcome }}' benchmark_units.log
-          report mixed_before '${{ steps.mixed_before.outcome }}' mixed_before.log
-          report mixed_after '${{ steps.mixed_after.outcome }}' mixed_after.log
-          report buffers_before '${{ steps.buffers_before.outcome }}' buffers_before.log
-          report buffers_after '${{ steps.buffers_after.outcome }}' buffers_after.log
-          report sessions_before '${{ steps.sessions_before.outcome }}' sessions_before.log
-          report sessions_after '${{ steps.sessions_after.outcome }}' sessions_after.log
-          report overflow_before '${{ steps.overflow_before.outcome }}' overflow_before.log editor_before.log
-          report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
-          report lint_repair_before '${{ steps.lint_repair_before.outcome }}' lint_repair_before.log
-          report lint_reads_before '${{ steps.lint_reads_before.outcome }}' lint_reads_before.log
-          report lint_repair_after '${{ steps.lint_repair_after.outcome }}' lint_repair_after.log
-          report lint_membership_before '${{ steps.lint_membership_before.outcome }}' lint_membership_before.log
-          report lint_membership_after '${{ steps.lint_membership_after.outcome }}' lint_membership_after.log
-          report membership_batch_before '${{ steps.membership_batch_before.outcome }}' membership_batch_before.log
-          report membership_batch_after '${{ steps.membership_batch_after.outcome }}' membership_batch_after.log
-          report equal_readings_before '${{ steps.equal_readings_before.outcome }}' equal_readings_before.log
-          report parse_mode_before '${{ steps.parse_mode_before.outcome }}' parse_mode_before.log
-          report parse_read_before '${{ steps.parse_read_before.outcome }}' parse_read_before.log
-          report replacement_signatures_before '${{ steps.replacement_signatures_before.outcome }}' replacement_signatures_before.log
-          report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
-          report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
-          report release_overlap '${{ steps.release_overlap.outcome }}' release_overlap.log
-          report spelling_before '${{ steps.spelling_before.outcome }}' spelling_before.log
-          report scripts_before '${{ steps.scripts_before.outcome }}' scripts_before.log
-          report rediscovery_before '${{ steps.rediscovery_before.outcome }}' rediscovery_before.log
-          report missed_before '${{ steps.missed_before.outcome }}' missed_before.log
-          report backups_before '${{ steps.backups_before.outcome }}' backups_before.log
-          report initial_before '${{ steps.initial_before.outcome }}' initial_before.log
-          report pending_outputs_before '${{ steps.pending_outputs_before.outcome }}' pending_outputs_before.log
-          report checked_paths_before '${{ steps.checked_paths_before.outcome }}' checked_paths_before.log
-          report locations_before '${{ steps.locations_before.outcome }}' locations_before.log
-          report json_versions_before '${{ steps.json_versions_before.outcome }}' json_versions_before.log
-          report signatures_before '${{ steps.signatures_before.outcome }}' signatures_before.log
-          report information_before '${{ steps.information_before.outcome }}' information_before.log
-          report work_group '${{ steps.work_group.outcome }}' work_group_before.log work_group_after.log
-          report function_exports '${{ steps.function_exports.outcome }}' function_exports_before.log function_exports_after.log
-          report bridge_operations '${{ steps.bridge_operations.outcome }}' bridge_operations.log
-          report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
-          report imports_before '${{ steps.imports_before.outcome }}' imports_before.log
-          report imports_after '${{ steps.imports_after.outcome }}' imports_after.log
-          report exports_before '${{ steps.exports_before.outcome }}' exports_before.log
-          report exports_after '${{ steps.exports_after.outcome }}' exports_after.log
-          report answers_before '${{ steps.answers_before.outcome }}' answers_before.log
-          report answers_after '${{ steps.answers_after.outcome }}' answers_after.log
-          report importers_before '${{ steps.importers_before.outcome }}' importers_before.log
-          report ancestry_before '${{ steps.ancestry_before.outcome }}' ancestry_before.log
-          report ancestry_after '${{ steps.ancestry_after.outcome }}' ancestry_after.log
-          report trivia_before '${{ steps.trivia_before.outcome }}' trivia_before.log
-          report trivia_after '${{ steps.trivia_after.outcome }}' trivia_after.log
-          report batch_copies_before '${{ steps.batch_copies_before.outcome }}' batch_copies_before.log
-          report overlay_keys_before '${{ steps.overlay_keys_before.outcome }}' overlay_keys_before.log
-          report driver_members_before '${{ steps.driver_members_before.outcome }}' driver_members_before.log
-          report driver_members_after '${{ steps.driver_members_after.outcome }}' driver_members_after.log
-          report admission_before '${{ steps.admission_before.outcome }}' admission_before.log
-          report admission_after '${{ steps.admission_after.outcome }}' admission_after.log
-          report lint_batch_reads_before '${{ steps.lint_batch_reads_before.outcome }}' lint_batch_reads_before.log
-          report snapshot_metadata_before '${{ steps.snapshot_metadata_before.outcome }}' snapshot_metadata_before.log
-          report snapshot_metadata_after '${{ steps.snapshot_metadata_after.outcome }}' snapshot_metadata_after.log
-          report batch_copies_after '${{ steps.batch_copies_after.outcome }}' batch_copies_after.log
+          # A separate expression per result exceeded the expression limit.
+          jq -r 'to_entries[] | [.key, .value.outcome] | @tsv' <<< "$STEP_RESULTS" > "$RUNNER_TEMP/outcomes.tsv"
+          while IFS=$'\t' read -r id outcome; do
+            case "$id" in
+              overlay_before) report "$id" "$outcome" overlay-before.log ;;
+              put_before) report "$id" "$outcome" put-before.log ;;
+              pins_before) report "$id" "$outcome" pins-before.log ;;
+              recovery_before) report "$id" "$outcome" repair-before.log ;;
+              format_before) report "$id" "$outcome" format-before.log ;;
+              pack_before) report "$id" "$outcome" metro-before.log ;;
+              clear_before) report "$id" "$outcome" clear-before.log ;;
+              library_before) report "$id" "$outcome" library-before.log ;;
+              ranges_before) report "$id" "$outcome" ranges-before.log ;;
+              owner_before) report "$id" "$outcome" owner-before.log ;;
+              budget_before) report "$id" "$outcome" budget-before.log ;;
+              variables_before) report "$id" "$outcome" go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log ;;
+              discovery_before) report "$id" "$outcome" go_environment_readings_ask_only_for_what_moved.log ;;
+              snapshots_before) report "$id" "$outcome" snapshots_pluginsourcestate_holds_only_while.log snapshots_build_environment_preparation_settles_every_request.log ;;
+              hint_before) report "$id" "$outcome" go_environment_keeps_independent_evidence.log ;;
+              displaced_before) report "$id" "$outcome" plugin_load_answers_reject_displaced_records.log ;;
+              rows_before) report "$id" "$outcome" witnessed_load_answers_shares_observations.log ;;
+              publish_before) report "$id" "$outcome" go_workspace_environment_validates_once.log ;;
+              launcher_before) report "$id" "$outcome" go_mod_reader_qualifies_each_executable_once.log ;;
+              replacement_before) report "$id" "$outcome" runtimeemitbundle_rechecks_the_inspected_index.log ;;
+              decode_before) report "$id" "$outcome" ttsx_inline_source_map_keeps_its_latest_rewrites.log mode-before.log ;;
+              map_before) report "$id" "$outcome" runtimeemitbundle_refuses_every_document_it_cannot_prove.log ;;
+              tuple_before) report "$id" "$outcome" runtimeemitbundle_requires_exact_output_ranges.log ;;
+              creation_before) report "$id" "$outcome" watch_topology_distinguishes_creation_from_a_later_edit.log ;;
+              sibling_before) report "$id" "$outcome" ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps.log ;;
+              contributors_before) report "$id" "$outcome" contributors_native_source_selection_reuses_recorded_answers.log contributors_buildsourceplugin_publishes_only.log ;;
+              roots_before) report "$id" "$outcome" project_root_lists.log owning_project_lookup.log ;;
+              separators_before) report "$id" "$outcome" separators_compiler_include_directories.log separators_project_root_lists.log ;;
+              separators_after) report "$id" "$outcome" selection_fixture.log separators_after.log ;;
+              overflow_before) report "$id" "$outcome" overflow_before.log editor_before.log ;;
+              work_group) report "$id" "$outcome" work_group_before.log work_group_after.log ;;
+              function_exports) report "$id" "$outcome" function_exports_before.log function_exports_after.log ;;
+              *) report "$id" "$outcome" "$id.log" ;;
+            esac
+          done < "$RUNNER_TEMP/outcomes.tsv"
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
           grep -hF 'processors=' "$RUNNER_TEMP"/{signatures_before,copies_after}.log || true
