@@ -270,11 +270,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'unneeded Go location or version queries' "$log"
+      - name: Reproduce retention across inactive toolchains
+        id: tool_roots_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/plugin/internal/source/{GoEnvironmentReading,hashPluginBuildEnvironment}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/tool_roots_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=go_tool_caches_retire_inactive_roots >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'oldest tool was retained' "$log"
       - name: Verify go_environment_readings_ask_only_for_what_moved
         id: discovery_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_readings_ask_only_for_what_moved,go_environment_reading_proves_the_toolchain 2>&1 | tee "$RUNNER_TEMP/discovery_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_readings_ask_only_for_what_moved,go_environment_reading_proves_the_toolchain,go_tool_caches_retire_inactive_roots 2>&1 | tee "$RUNNER_TEMP/discovery_after.log"
       - name: Reproduce erasure of an independent launcher observation
         id: hint_before
         if: always()
@@ -1244,6 +1259,7 @@ jobs:
           report variables_before '${{ steps.variables_before.outcome }}' go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log
           report variables_after '${{ steps.variables_after.outcome }}' variables_after.log
           report discovery_before '${{ steps.discovery_before.outcome }}' go_environment_readings_ask_only_for_what_moved.log
+          report tool_roots_before '${{ steps.tool_roots_before.outcome }}' tool_roots_before.log
           report discovery_after '${{ steps.discovery_after.outcome }}' discovery_after.log
           report hint_before '${{ steps.hint_before.outcome }}' go_environment_keeps_independent_evidence.log
           report hint_after '${{ steps.hint_after.outcome }}' hint_after.log
