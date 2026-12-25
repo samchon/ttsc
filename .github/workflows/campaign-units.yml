@@ -929,6 +929,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=parsed_texts_respects_refused_reads,readprojectconfig_names_the_config_it_refuses,readprojectconfig_reuses_completed_diamond_ancestors 2>&1 | tee "$RUNNER_TEMP/refused_text_after.log"
+      - name: Reproduce a guarded read answered by a followed link
+        id: text_policy_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/internal/ParsedTexts.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=589924f77bbc006cffa06cdf26a124891c5f3e72 --worktree -- "$file"
+          log="$RUNNER_TEMP/text_policy_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=parsed_texts_preserves_final_link_policy >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'accepted a followed link' "$log"
+      - name: Verify final link policy and project snapshot ownership
+        id: text_policy_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=parsed_texts_preserves_final_link_policy,parsed_texts_respects_refused_reads,plugin_load_reports_only_inputs_it_proved 2>&1 | tee "$RUNNER_TEMP/text_policy_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2570,6 +2590,8 @@ jobs:
           report declarations_after '${{ steps.declarations_after.outcome }}' declarations_after.log
           report refused_text_before '${{ steps.refused_text_before.outcome }}' refused_text_before.log
           report refused_text_after '${{ steps.refused_text_after.outcome }}' refused_text_after.log
+          report text_policy_before '${{ steps.text_policy_before.outcome }}' text_policy_before.log
+          report text_policy_after '${{ steps.text_policy_after.outcome }}' text_policy_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log

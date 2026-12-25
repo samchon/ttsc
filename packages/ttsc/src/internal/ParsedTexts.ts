@@ -18,7 +18,10 @@ import { RuntimeFilesystem } from "../launcher/internal/runtime/RuntimeFilesyste
  * @evidence contracts/performance.md#bound-retention-and-release-resources The bytes and values of the files read, released with the operation that owns the instance.
  */
 export class ParsedTexts {
-  private readonly contents = new Map<string, Buffer>();
+  private readonly contents = new Map<
+    string,
+    Buffer | { bytes: Buffer; refusal: Error }
+  >();
   private readonly values = new Map<unknown, Map<string, unknown>>();
 
   /**
@@ -29,14 +32,14 @@ export class ParsedTexts {
    * @param noFollow Whether a final link is refused
    *   (`RuntimeFilesystem.readObservedRegularFile`).
    * @param reportDirectoryError Request the native directory read error.
-   * @evidence contracts/common.md#principled-implementation The first successful read answers every later request for the spelling.
+   * @evidence contracts/common.md#principled-implementation An ordinary read may follow a refused final link. The original refusal still answers guarded requests, even after replacement.
    * @evidence contracts/common.md#clear-and-simple-design One lookup, else one guarded read.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a failure nor a nonregular file is remembered as content.
    * @evidence contracts/common.md#meaningful-documentation The prose states the first reading and both other outcomes.
    * @evidence contracts/portability.md#os-neutral-implementation The shared read owns the native guards.
-   * @evidence contracts/performance.md#efficient-algorithms One lookup, and one read of a spelling not read yet.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup and a single content read. An ordinary request that encounters a final link retries the open with following enabled.
    * @evidence contracts/performance.md#reuse-equivalent-work Later requests receive the same buffer, which they must not modify.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The buffer lives with the instance; the read closes its descriptor.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each spelling retains a buffer and, only for followed links, the refusal until the observation ends.
    */
   public bytes(
     file: string,
@@ -44,14 +47,38 @@ export class ParsedTexts {
     reportDirectoryError: boolean = false,
   ): Buffer | undefined {
     const known = this.contents.get(file);
-    if (known !== undefined) return known;
-    const read = RuntimeFilesystem.readObservedRegularFile(
-      file,
-      noFollow,
-      reportDirectoryError,
-    );
-    if (read !== undefined) this.contents.set(file, read);
-    return read;
+    if (known !== undefined) {
+      if (Buffer.isBuffer(known)) return known;
+      if (noFollow) throw known.refusal;
+      return known.bytes;
+    }
+    // A regular file can satisfy both readers in one open. A later stat
+    // cannot establish how we reached bytes already in the cache (#3184).
+    try {
+      const read = RuntimeFilesystem.readObservedRegularFile(
+        file,
+        true,
+        reportDirectoryError,
+      );
+      if (read !== undefined) this.contents.set(file, read);
+      return read;
+    } catch (error) {
+      if (
+        noFollow ||
+        !(error instanceof Error) ||
+        !("code" in error) ||
+        error.code !== "ELOOP"
+      )
+        throw error;
+      const bytes = RuntimeFilesystem.readObservedRegularFile(
+        file,
+        false,
+        reportDirectoryError,
+      );
+      if (bytes !== undefined)
+        this.contents.set(file, { bytes, refusal: error });
+      return bytes;
+    }
   }
 
   /**
