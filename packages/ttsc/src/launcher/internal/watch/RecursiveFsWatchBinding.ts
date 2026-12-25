@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import type { FilesystemWatch } from "./FilesystemWatch";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Serve `FseventsStreams` through Node's recursive `fs.watch`, for a macOS
@@ -100,7 +101,9 @@ export class RecursiveFsWatchBinding {
     if (this.notices.size === 0) return;
     this.notice = setTimeout(() => {
       this.notice = undefined;
-      for (const notice of [...this.notices]) notice();
+      visitWatchGroup([...this.notices], (notice) => {
+        if (this.notices.has(notice)) notice();
+      });
     }, REBUILD_MS);
     this.notice.unref();
   }

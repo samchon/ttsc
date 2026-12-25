@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * The FSEventStreams serving this process's macOS directory watches.
@@ -188,11 +189,7 @@ export class FseventsStreams {
         // Retired streams reject later callbacks through their inactive guard.
         // The new stream receives later events; a gap notice lets the owner
         // recheck the handoff.
-        for (const watch of transferred) {
-          if (watch.active && watch.stream === stream) {
-            watch.listener("rename", null, true);
-          }
-        }
+        deliverGap(stream, transferred);
       });
     }
     return stream;
@@ -221,8 +218,9 @@ export class FseventsStreams {
     stream.active = false;
     this.unregisterStream(stream);
     stopStream(stream);
-    for (const watch of [...stream.watches.values()].flatMap((set) => [...set]))
+    visitWatchGroup(snapshotWatches(stream), (watch) => {
       if (watch.active) watch.emitter.emit("error", error);
+    });
   }
 
   private registerStream(stream: Stream): void {
@@ -416,18 +414,28 @@ function deliver(stream: Stream, file: string, flags: number): void {
       if (isPathWithin(lost, target))
         for (const watch of watches)
           deliveries.push({ name: path.basename(lost), watch });
-  for (const { name, watch } of deliveries) {
+  visitWatchGroup(deliveries, ({ name, watch }) => {
     if (watch.active && watch.stream === stream) watch.listener(event, name);
-  }
+  });
 }
 
-function deliverGap(stream: Stream): void {
-  const watches = [...stream.watches.values()].flatMap((set) => [...set]);
-  for (const watch of watches) {
+/** Capture the recipients before any callback can add or remove a watch. */
+function snapshotWatches(stream: Stream): Watch[] {
+  const watches: Watch[] = [];
+  for (const group of stream.watches.values())
+    for (const watch of group) watches.push(watch);
+  return watches;
+}
+
+function deliverGap(
+  stream: Stream,
+  watches: Iterable<Watch> = snapshotWatches(stream),
+): void {
+  visitWatchGroup(watches, (watch) => {
     if (watch.active && watch.stream === stream) {
       watch.listener("rename", null, true);
     }
-  }
+  });
 }
 
 function* strictAncestors(location: string): Iterable<string> {
