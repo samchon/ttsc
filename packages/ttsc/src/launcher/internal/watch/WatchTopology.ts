@@ -3570,7 +3570,7 @@ export class WatchTopology {
       ) {
         this.announcedCandidates.set(
           this.pathKey(changed),
-          this.candidateState(changed),
+          candidateState(this.snapshots.stat(changed)),
         );
         this.callbacks.onInputChange({
           invalidate: true,
@@ -3984,7 +3984,7 @@ export class WatchTopology {
       if (!complete || files.length === 0) asked = false;
       for (const file of files) {
         const key = this.pathKey(file);
-        const state = this.candidateState(file);
+        const state = candidateState(this.snapshots.stat(file));
         if (this.announcedCandidates.get(key) === state) continue;
         asked = false;
         if (!this.files.has(key)) this.announcedCandidates.set(key, state);
@@ -4003,9 +4003,9 @@ export class WatchTopology {
       moved: false,
       named: true,
     };
-    const ask = (file: string): void => {
+    const ask = (file: string, stats: fs.BigIntStats | undefined): void => {
       const key = this.pathKey(file);
-      const state = this.candidateState(file);
+      const state = candidateState(stats);
       if (this.announcedCandidates.get(key) === state) return;
       question.candidates.set(key, { path: file, state });
       // A member that is gone needs no question.
@@ -4017,7 +4017,10 @@ export class WatchTopology {
         continue;
       }
       const tracked = this.files.get(this.pathKey(changed));
-      if (WatchPaths.isDirectory(changed)) {
+      const stats = this.snapshots.stat(changed);
+      if (stats?.isDirectory()) {
+        // An empty replacement still removed the file at this path (#3112).
+        if (tracked !== undefined) ask(tracked, stats);
         const arrival = readCreatedDirectory(
           changed,
           this.trackedFilesIndex().extensions,
@@ -4026,14 +4029,18 @@ export class WatchTopology {
         question.arrivals.push(arrival);
         question.named &&= arrival.complete;
         for (const file of arrival.files)
-          if (!this.files.has(this.pathKey(file))) ask(file);
-      } else if (tracked !== undefined && fs.existsSync(tracked)) {
+          if (!this.files.has(this.pathKey(file)))
+            ask(file, this.snapshots.stat(file));
+      } else if (tracked !== undefined && stats?.isFile()) {
         // It left and returned before this question.
         this.decideFile(tracked, true);
         continue;
-      } else ask(changed);
-      for (const member of this.membersWithin(changed))
-        if (!fs.existsSync(member)) ask(member);
+      } else ask(changed, stats);
+      for (const member of this.membersWithin(changed)) {
+        if (member === tracked) continue;
+        const current = this.snapshots.stat(member);
+        if (!current?.isFile()) ask(member, current);
+      }
     }
     return question;
   }
@@ -4052,15 +4059,6 @@ export class WatchTopology {
       if (this.lexicalIdentities.lexicalIsWithin(directory, file))
         members.push(file);
     return members;
-  }
-
-  /** A candidate's metadata and owner, or its absence. */
-  private candidateState(location: string): string {
-    const { content, owner } = WatchFileSnapshot.stamp(
-      this.snapshots.stat(location),
-      "",
-    );
-    return `${content}/${owner}`;
   }
 
   /** No build of the root project reports what a referenced project holds. */
@@ -6489,6 +6487,12 @@ function compilerEntryChangedAt(location: string): number | undefined {
   } catch {
     return undefined;
   }
+}
+
+/** A candidate's metadata and owner from the observation of its kind. */
+function candidateState(stats: fs.BigIntStats | undefined): string {
+  const { content, owner } = WatchFileSnapshot.stamp(stats, "");
+  return `${content}/${owner}`;
 }
 
 type CompilerListing = {
