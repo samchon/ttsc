@@ -41,9 +41,13 @@ func TestResidentCompilationFollowsPathSpelling(t *testing.T) {
       if member, same := project.host.Holds(renamed); !member || !same {
         t.Errorf("after rename to %s: member=%v same=%v", renamed, member, same)
       }
+      project.disk.asked = nil
       again := project.host.Compile(ResidentChange{Complete: true, Paths: []string{renamed, renamed}})
       if again.Declined || again.Loaded || again.Status != 0 || again.Parsed != 0 || again.Checked != 0 {
         t.Errorf("repeated save at %s: %+v", renamed, again)
+      }
+      if !slices.Equal(project.disk.asked, []string{"resolve " + renamed, "read " + renamed}) {
+        t.Errorf("disk work for a duplicate notification: %v", project.disk.asked)
       }
     }
   }

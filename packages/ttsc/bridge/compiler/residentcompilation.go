@@ -352,8 +352,8 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
 }
 
 // Holds reports whether the held Program can answer for path, and whether it
-// read that file as the disk has it now: it was parsed from the same text, and
-// no lookup that missed the file finds it by now.
+// read that file as the disk has it now: its spelling and text still match,
+// and no lookup that missed the file finds it by now.
 //
 // member is false for a path outside the Program, a path redirected to another
 // installation of a package, and a package.json or config that an import made
@@ -365,7 +365,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text, and a file that cannot be read is not the same.
 // @evidence contracts/common.md#meaningful-documentation Native prose states both results, the members it does not answer for and the broken config.
 // @evidence contracts/portability.md#os-neutral-implementation The path is converted by the compiler's own rooted conversion and looked up under its case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and the read of one file; only a JSON member is compared with the configs.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and at most one read. Only a case-insensitive disk needs a spelling probe, and only JSON needs config comparisons.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is about the disk as it is now, so none is kept.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
 func (c *ResidentCompilation) Holds(path string) (member, same bool) {
@@ -377,6 +377,9 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
   file := c.program.GetSourceFileByPath(key)
   if file == nil || !c.canFollow(key, file) {
     return false, false
+  }
+  if c.respelled(file, name) {
+    return true, false
   }
   text, ok := c.options.FS.ReadFile(file.FileName())
   return true, ok && text == file.OriginalText() && !c.missed.Has(c.options.FS, key)
@@ -473,6 +476,14 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       return nil, false
     }
     key := c.program.PathKeyForFileName(name)
+    // Coalesce exact repeats. Two spellings of one key need a new listing
+    // even when the first notification still named the held file.
+    if reading, read := readings[key]; read {
+      if reading.file.FileName() != name {
+        return nil, false
+      }
+      continue
+    }
     file := c.program.GetSourceFileByPath(key)
     if file == nil {
       if _, foreign := external[path]; foreign && !tspath.FileExtensionIs(name.AsString(), ".json") {
@@ -482,10 +493,6 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     }
     if !c.canFollow(key, file) || c.respelled(file, name) {
       return nil, false
-    }
-    // Check each reported spelling before coalescing aliases.
-    if _, read := readings[key]; read {
-      continue
     }
     members = append(members, key)
     text, ok := host.FS().ReadFile(file.FileName())
@@ -520,21 +527,20 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
   return next, false
 }
 
-// respelled reports whether file's name changed in letter case alone, which a
-// disk that ignores case shows as the same file with the same text. The compiler
-// reports names and compares import spellings by case. Not every system's
-// Realpath answers with the spelling on the disk, so the reported one counts too.
+// respelled compares the whole path because a parent rename also changes the
+// compiler's file list. The caller has already matched the reported key. On a
+// disk that folds case either the report or Realpath may still use the old
+// spelling. A link target with a different key is no evidence of a rename.
 func (c *ResidentCompilation) respelled(file *innerast.SourceFile, reported tspath.RootedFilePath) bool {
-  held := file.FileName().BaseName()
-  for _, now := range []string{
-    reported.BaseName(),
-    tspath.RootedFilePathFromPath(c.options.FS.Realpath(file.FileName().AsPath())).BaseName(),
-  } {
-    if now != held && strings.EqualFold(now, held) {
-      return true
-    }
+  if !c.program.CaseSensitivity().IsCaseInsensitive() {
+    return false
   }
-  return false
+  held := file.FileName()
+  if reported != held {
+    return true
+  }
+  physical := tspath.RootedFilePathFromPath(c.options.FS.Realpath(held.AsPath()))
+  return physical != held && c.program.PathKeyForFileName(physical) == file.PathKey()
 }
 
 // canFollow reports whether the source text can answer for key. A package
