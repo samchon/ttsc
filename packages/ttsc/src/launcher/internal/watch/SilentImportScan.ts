@@ -24,9 +24,9 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * (samchon/ttsc#2895). Resuming checks releases its bindings
  * (samchon/ttsc#3069).
  *
- * Moving the same name to another source can change where the compiler
- * looks. The scan keeps a key grouping unanswered names by importing file
- * alongside the list of names (samchon/ttsc#3072).
+ * Moving the same name to another source can change where the compiler looks.
+ * The scan keeps a key grouping unanswered names by importing file alongside
+ * the list of names (samchon/ttsc#3072).
  *
  * @evidence contracts/common.md#principled-implementation Every unanswered name stays associated with its importing file for the compiler's lookup.
  * @evidence contracts/common.md#clear-and-simple-design One pass produces the list of names and the lookup key. `UnresolvedImportWatch` owns the question and the places.
