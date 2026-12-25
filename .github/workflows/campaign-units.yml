@@ -362,6 +362,25 @@ jobs:
         id: launcher_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_qualifies_each_executable_once
+      - name: Reproduce same-owner bundle replacements
+        id: replacement_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=e16017353053ff301957a18e01a2a91a7762ef2e --worktree -- "$file"
+          log="$RUNNER_TEMP/runtimeemitbundle_rechecks_the_inspected_index.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_rechecks_the_inspected_index >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'replacement index under the same owner' "$log"
+      - name: Verify runtimeemitbundle_rechecks_the_inspected_index
+        id: replacement_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_rechecks_the_inspected_index
       - name: Verify formatting
         id: formatting
         if: always()
@@ -403,4 +422,6 @@ jobs:
           echo 'publish_after = ${{ steps.publish_after.outcome }}'
           echo 'launcher_before = ${{ steps.launcher_before.outcome }}'
           echo 'launcher_after = ${{ steps.launcher_after.outcome }}'
+          echo 'replacement_before = ${{ steps.replacement_before.outcome }}'
+          echo 'replacement_after = ${{ steps.replacement_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
