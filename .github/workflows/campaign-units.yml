@@ -1507,6 +1507,27 @@ jobs:
           log="$RUNNER_TEMP/lint_repair_after.log"
           go test -count=1 -v -run '^TestProjectInput(sKeepInvalidRuleConfig|SnapshotRejectsRemoteURLs|SnapshotReconcilesOptionsAndPhysicalPaths)$' ./packages/lint/linthost 2>&1 | tee "$log"
           pnpm --filter @ttsc/test-ttsc start --include=watch_session_registers_repairs,watch_session_selects_its_plugins_again,watch_session_keeps_its_hosts,watch_input_publication_waits,resident_watch_publication_respects,one_shot_build_follows 2>&1 | tee -a "$log"
+      - name: Reproduce repeated lint probes and lookup allocations
+        id: lint_membership_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/lint/linthost/program_membership.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "$file"
+          log="$RUNNER_TEMP/lint_membership_before.log"
+          if go test -count=1 -v -run '^Test(MembershipSharesPackageProbes|UnrelatedProgramLookupsShareComparisons)$' ./packages/lint/linthost >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'lint membership work: 3 probes and 3 reads' "$log"
+          grep -F 'unrelated lookup allocations grew' "$log"
+      - name: Verify lint membership work and lookup decisions
+        id: lint_membership_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^Test(MembershipSharesPackageProbes|UnrelatedProgramLookupsShareComparisons|CheckServeAnswersMembershipCandidates|CheckServeDistinguishesRedirectedPackages|ResidentProgramResolvesAgainForAMemberItMissed)$' ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/lint_membership_after.log"
       - name: Reproduce package probes repeated for each candidate
         id: membership_batch_before
         if: always()
@@ -2093,6 +2114,8 @@ jobs:
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
           report lint_repair_before '${{ steps.lint_repair_before.outcome }}' lint_repair_before.log
           report lint_repair_after '${{ steps.lint_repair_after.outcome }}' lint_repair_after.log
+          report lint_membership_before '${{ steps.lint_membership_before.outcome }}' lint_membership_before.log
+          report lint_membership_after '${{ steps.lint_membership_after.outcome }}' lint_membership_after.log
           report membership_batch_before '${{ steps.membership_batch_before.outcome }}' membership_batch_before.log
           report membership_batch_after '${{ steps.membership_batch_after.outcome }}' membership_batch_after.log
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
