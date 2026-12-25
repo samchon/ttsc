@@ -25,7 +25,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Inline an emit with a CRLF body line ending; assert it too becomes a data:
  *    trailer.
  * 4. Anchor maps in the compiler's own form and in others, parsed and not, and
- *    compare them.
+ *    compare them in both orders at the same emitted path.
  *
  * @evidence contracts/testing.md#behavioral-verification inlineServedSourceMap inlines external metadata, removes sourceRoot, retains the map fields and emitted code, produces identical bytes when its own output is fed back in, and rewrites an emit with a CRLF body line ending once.
  * @evidence contracts/testing.md#independent-expectations The decoded version/file/names/mappings literals and independently constructed source URL constrain correctness before byte-equal idempotence is tested.
@@ -108,8 +108,11 @@ export const test_ttsx_inline_source_map_rewrites_external_maps_and_is_idempoten
     // A runtime emit's map changes at its head alone (samchon/ttsc#2520). A
     // parsed map would lose the spaces this one has after its head.
     let file = 0;
-    const anchored = (json: string, compilerEmitted: boolean): string => {
-      const emitted = path.join(dir, `emit-${file++}.js`);
+    const anchored = (
+      json: string,
+      compilerEmitted: boolean,
+      emitted = path.join(dir, `emit-${file++}.js`),
+    ): string => {
       fs.writeFileSync(`${emitted}.map`, json);
       const text = inlineServedSourceMap(
         `exports.x = 1;\n//# sourceMappingURL=${path.basename(emitted)}.map`,
@@ -145,6 +148,18 @@ export const test_ttsx_inline_source_map_rewrites_external_maps_and_is_idempoten
       assert.equal(served.endsWith(tail), expected !== undefined, head);
     }
     // Two sources keep their own places.
+    const spaced = `{"version":3,"file":"lib.js","sources":["lib.ts"],${tail}`;
+    for (const first of [false, true]) {
+      const target = path.join(dir, `mode-${first}.js`);
+      assert.deepEqual(
+        [first, !first, first].map((mode) =>
+          anchored(spaced, mode, target).endsWith(tail),
+        ),
+        [first, !first, first],
+        "source map rewrite reused another emission mode",
+      );
+    }
+
     const pair = JSON.stringify({
       version: 3,
       file: "lib.js",

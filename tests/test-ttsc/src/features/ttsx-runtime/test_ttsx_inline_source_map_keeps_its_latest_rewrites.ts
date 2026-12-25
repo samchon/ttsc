@@ -10,7 +10,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * served again is not rewritten and a long run holds no more than that.
  *
  * 1. Rewrite as many files as are kept, and serve the oldest of them again: it is
- *    not rewritten.
+ *    neither the rewrite nor the inline decoding runs again.
  * 2. Rewrite one more: the one used least recently leaves, and is the only one
  *    rewritten again.
  *
@@ -55,15 +55,14 @@ export async function test_ttsx_inline_source_map_keeps_its_latest_rewrites(): P
       await session.post("Profiler.takePreciseCoverage");
       for (const file of files) inlineServedSourceMap(text, file, sourceFile);
       const { result } = await session.post("Profiler.takePreciseCoverage");
-      assert.equal(
+      const calls = (target: string) =>
         result
           .filter(({ url }) => url.endsWith("/inlineServedSourceMap.ts"))
           .flatMap(({ functions }) => functions)
-          .filter(({ functionName }) => functionName === "rewrite")
-          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
-        expected,
-        name,
-      );
+          .filter(({ functionName }) => functionName === target)
+          .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0);
+      assert.equal(calls("rewrite"), expected, name);
+      assert.equal(calls("decodeDataUri"), expected, "inline decode " + name);
     }
     await session.post("Profiler.stopPreciseCoverage");
   } finally {
