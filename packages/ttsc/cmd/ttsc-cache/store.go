@@ -194,11 +194,15 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
   }
   defer store.root.Remove(staging)
   hash := sha256.New()
-  written, copyErr := io.CopyN(io.MultiWriter(file, hash), body, size)
+  // Read through EOF so a framed input can reject its trailer before publication.
+  written, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, size+1))
   syncErr := file.Sync()
   closeErr := file.Close()
-  if copyErr != nil || written != size {
+  if copyErr != nil {
     return "", fmt.Errorf("incomplete Go cache body: %w", copyErr)
+  }
+  if written != size {
+    return "", fmt.Errorf("incomplete Go cache body: got %d bytes, expected %d", written, size)
   }
   if syncErr != nil {
     return "", syncErr
