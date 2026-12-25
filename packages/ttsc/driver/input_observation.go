@@ -202,6 +202,8 @@ type inputObservationFS struct {
   observations         map[string]observedInput
   observationOrder     []string
   observationSpellings map[string]string
+  // Built on the first edit and retired when another realpath joins.
+  aliases map[string][]string
 }
 
 func newInputObservationFS(inner vfs.FS) *inputObservationFS {
@@ -353,6 +355,9 @@ func (fs *inputObservationFS) readPaths() []string {
 // every spelling it was recorded for. Their other predicates, and every other
 // path's, still hold.
 func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
+  if len(files) == 0 {
+    return
+  }
   moved := map[string]struct{}{}
   for _, file := range files {
     moved[fs.observationKey(string(fs.FS.Realpath(shimtspath.RootedPath(file))))] = struct{}{}
@@ -360,27 +365,42 @@ func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
   }
   var spellings []shimtspath.RootedFilePath
   fs.mu.Lock()
-  for key, observed := range fs.observations {
-    if observed.proof.ReadFile == nil {
-      continue
-    }
-    physical := key
-    if realpath := observed.proof.Realpath; realpath != nil && realpath.OK {
-      physical = fs.observationKey(realpath.Path)
-    }
-    if _, changed := moved[physical]; !changed {
-      if _, changed = moved[key]; !changed {
+  if fs.aliases == nil {
+    fs.aliases = make(map[string][]string)
+    for key, observed := range fs.observations {
+      realpath := observed.proof.Realpath
+      if realpath == nil || !realpath.OK || realpath.Path == key {
         continue
       }
+      if physical := fs.observationKey(realpath.Path); physical != key {
+        fs.aliases[physical] = append(fs.aliases[physical], key)
+      }
+    }
+  }
+  refresh := func(key string) {
+    observed := fs.observations[key]
+    if observed.proof.ReadFile == nil {
+      return
     }
     observed.proof.ReadFile = nil
     fs.observations[key] = observed
     spelling, spelled := fs.observationSpellings[key]
     if !spelled {
+      // A read through a link adds a physical proof without a separate
+      // lexical spelling. Keep its actual case on the next read (#3152).
       spelling = key
+      if target := observed.proof.Realpath; target != nil && target.OK {
+        spelling = target.Path
+      }
     }
     if file, ok := shimtspath.TryRootedFilePathFromAbsolute(shimtspath.NormalizePath(spelling)); ok {
       spellings = append(spellings, file)
+    }
+  }
+  for key := range moved {
+    refresh(key)
+    for _, alias := range fs.aliases[key] {
+      refresh(alias)
     }
   }
   fs.mu.Unlock()
@@ -421,6 +441,7 @@ func (fs *inputObservationFS) renew(kept *inputObservationFS) *inputObservationF
     observationSpellings: fs.observationSpellings,
   }
   fs.observations, fs.observationOrder, fs.observationSpellings = map[string]observedInput{}, nil, map[string]string{}
+  fs.aliases = nil
   if kept != nil {
     for _, key := range kept.observationOrder {
       fs.take(key, kept)
@@ -498,6 +519,9 @@ func (fs *inputObservationFS) observe(rooted shimtspath.RootedPath, next observe
 // mergeObservation merges one observation key while the caller holds fs.mu.
 func (fs *inputObservationFS) mergeObservation(key string, next observedInput) {
   previous, found := fs.observations[key]
+  if previous.proof.Realpath == nil && next.proof.Realpath != nil {
+    fs.aliases = nil
+  }
   if !found {
     fs.observations[key] = next
     return

@@ -1,6 +1,7 @@
 package driver
 
 import (
+  "crypto/sha256"
   "fmt"
   "testing"
 
@@ -15,7 +16,7 @@ import (
 //  3. Renew and adopt that link and check the proof again.
 //
 // @evidence contracts/testing.md#behavioral-verification The observing filesystem refreshes real path and read proofs. Allocations measure path folding during reread.
-// @evidence contracts/testing.md#independent-expectations Only the selected source changes. Every spelling must prove the new text against a fresh observer.
+// @evidence contracts/testing.md#independent-expectations Only the selected source changes. Every spelling must prove the digest of its new text.
 // @evidence contracts/testing.md#distinguishing-cases A large unrelated set accompanies one named source. A new replay and an adoption introduce the same link at different times.
 // @evidence contracts/testing.md#execution-ownership This serial unit owns a memory disk and observers. Allocation counts require no time threshold.
 func TestInputObservationIndexesChangedAliases(t *testing.T) {
@@ -49,10 +50,10 @@ func TestInputObservationIndexesChangedAliases(t *testing.T) {
     t.Helper()
     disk.files[string(link)], disk.files[string(moved[0])] = text, text
     fs.reread(moved)
-    _, want := readObserved(disk, moved[0])
+    want := fmt.Sprintf("%x", sha256.Sum256([]byte(text)))
     for _, path := range []string{string(link), string(moved[0])} {
       got, failure := fs.predicateProof(path)
-      if failure != "" || got.ReadFile == nil || got.ReadFile.Hash != want.Hash {
+      if failure != "" || got.ReadFile == nil || got.ReadFile.Hash != want {
         t.Errorf("%s did not prove %q: %+v %s", path, text, got.ReadFile, failure)
       }
     }
