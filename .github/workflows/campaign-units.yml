@@ -3,6 +3,7 @@ on:
   push:
     branches: [fix/metro-fact-packs]
 permissions:
+  actions: read
   contents: read
 jobs:
   units:
@@ -542,6 +543,35 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=source_map_line_terminators,comments_are_skipped,long_blank_runs_in_compiler_texts,a_descriptor_answer_rests,ttsx_inline_source_map,runtimeemitbundle 2>&1 | tee "$RUNNER_TEMP/endings_after.log"
+      - name: Identify failed steps in the Windows job on b1dae1667
+        id: windows_log
+        if: always()
+        env:
+          ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { stripVTControlCharacters } from "node:util";
+          const job = "https://api.github.com/repos/samchon/ttsc/actions/jobs/159965246528";
+          const read = async (path) => {
+            const result = await fetch(job + path, {
+              headers: { Authorization: "Bearer " + process.env.ACTIONS_READ_TOKEN },
+              signal: AbortSignal.timeout(30000),
+            });
+            if (!result.ok) throw new Error("Windows job lookup returned " + result.status);
+            return result;
+          };
+          const { steps } = await (await read("")).json();
+          for (const step of steps.filter((item) => item.conclusion === "failure")) {
+            console.log("Previous Windows failure", step.number, step.name);
+            const response = await read("/steps/" + step.number + "/logs");
+            const lines = stripVTControlCharacters(await response.text()).split(/\r?\n/);
+            const errors = lines.filter((line) =>
+              /--- FAIL:|Test (?:import )?failed:|AssertionError|panic:|\.go:\d+:| - test_\w+ \(|##\[error\]/.test(line),
+            );
+            for (const line of (errors.length ? errors : lines).slice(-20))
+              console.log("Windows evidence", JSON.stringify(line.slice(0, 320)).replaceAll("##[", "# ["));
+          }
+          NODE
       - name: Report individual campaign results
         if: always()
         run: |
@@ -603,6 +633,7 @@ jobs:
           report ownership_after '${{ steps.ownership_after.outcome }}' ownership_after.log
           report endings_before '${{ steps.endings_before.outcome }}' endings_before.log
           report endings_after '${{ steps.endings_after.outcome }}' endings_after.log
+          report windows_log '${{ steps.windows_log.outcome }}'
       - name: Verify formatting
         if: always()
         shell: bash
