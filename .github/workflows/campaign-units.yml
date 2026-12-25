@@ -602,6 +602,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=plugin_load_answers_,witnessed_load_answers_,native_source_selection,go_mod_reader 2>&1 | tee "$RUNNER_TEMP/checksum_after.log"
+      - name: Reproduce a second Go stream parse on a recorded selection
+        id: stream_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/NativeSourcePackages.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=b9cb57ee0c19e6c7ab2bea3d648b967e7d34cc31 --worktree -- "$file"
+          log="$RUNNER_TEMP/stream_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=native_source_selection_parses_only >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'one stream parse per list command' "$log"
+      - name: Check the stream parser and package selection reuse
+        id: stream_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=native_source_selection,native_source_packages_frames 2>&1 | tee "$RUNNER_TEMP/stream_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -669,6 +689,8 @@ jobs:
           report plan_after '${{ steps.plan_after.outcome }}' plan_after.log
           report checksum_before '${{ steps.checksum_before.outcome }}' checksum_before.log
           report checksum_after '${{ steps.checksum_after.outcome }}' checksum_after.log
+          report stream_before '${{ steps.stream_before.outcome }}' stream_before.log
+          report stream_after '${{ steps.stream_after.outcome }}' stream_after.log
       - name: Verify formatting
         if: always()
         shell: bash
