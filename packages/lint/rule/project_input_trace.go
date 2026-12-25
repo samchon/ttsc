@@ -28,11 +28,12 @@ import (
 type ProjectInputTrace struct {
   inner ProjectInputReader
 
-  mu        sync.Mutex
-  reads     map[tracedRead]tracedAnswer
-  order     []tracedRead
-  withdrawn bool
-  touched   map[string]struct{}
+  mu          sync.Mutex
+  reads       map[tracedRead]tracedAnswer
+  order       []tracedRead
+  withdrawn   bool
+  unavailable bool
+  touched     map[string]struct{}
 }
 
 type tracedOperation uint8
@@ -122,6 +123,11 @@ func (t *ProjectInputTrace) Stands(inner ProjectInputReader) bool {
     if answer != t.reads[read] {
       return false
     }
+  }
+  // The caller can keep the result but cannot certify a read that its rule
+  // could not record. Only the reader taking that result inherits it (#3207).
+  if t.unavailable {
+    inner.Unavailable()
   }
   // Equal answers can come from a new target. The next edit must be
   // compared with the spellings of this observation (#3206).
@@ -350,18 +356,25 @@ func (t *ProjectInputTrace) WalkDir(root string, visit fs.WalkDirFunc) error {
   return WalkProjectInputs(t, root, visit)
 }
 
-// Unavailable withdraws the proof the host publishes. It leaves the trace as it
-// is: a rule that keeps results across cycles answers for such reads itself.
+// Unavailable withdraws the proof for the current reader and every reader that
+// later accepts this result. A rule that keeps results across cycles still
+// answers for such reads itself.
 //
-// @evidence contracts/common.md#principled-implementation An unavailable read concerns the host proof, which the inner reader owns.
-// @evidence contracts/common.md#clear-and-simple-design One forwarding call.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The trace does not claim to hold the read it cannot compare.
+// @evidence contracts/common.md#principled-implementation An unsupported observation prevents every host publishing this result from claiming a complete proof.
+// @evidence contracts/common.md#clear-and-simple-design A sticky flag records the withdrawal independently of equality of recorded answers.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A successful replay cannot restore authority to a new reader.
 // @evidence contracts/common.md#meaningful-documentation The comment separates the host proof from a rule kept across cycles.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation No native operation runs here.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Constant forwarding.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The method withdraws a proof and grants no reuse.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
-func (t *ProjectInputTrace) Unavailable() { t.inner.Unavailable() }
+// @evidence contracts/performance.md#bound-retention-and-release-resources One flag lasts for the trace lifetime. No past reader is kept.
+func (t *ProjectInputTrace) Unavailable() {
+  t.mu.Lock()
+  t.unavailable = true
+  inner := t.inner
+  t.mu.Unlock()
+  inner.Unavailable()
+}
 
 // WalkProjectInputs is filepath.WalkDir over the Lstat and ReadDir of a reader.
 // It neither lists a skipped directory nor follows a linked entry.
