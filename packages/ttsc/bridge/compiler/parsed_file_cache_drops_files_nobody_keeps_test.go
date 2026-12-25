@@ -3,6 +3,7 @@ package compiler
 import (
   "fmt"
   "runtime"
+  "slices"
   "testing"
 
   innerast "github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -12,11 +13,12 @@ import (
 // TestParsedFileCacheDropsFilesNobodyKeeps verifies that a resident host's cache
 // does not grow with the names its watch has seen (samchon/ttsc#2601).
 //
-//  1. Store a file that stays in use, then another version of it that does not.
+//  1. Keep two versions of a source in use among short-lived versions.
+//     Hold a reader's snapshot of the list before collection (#3158).
 //  2. Store thousands of files under new names that nobody keeps, as a watch does
 //     whose sources are renamed again and again.
 //  3. Require the number of names to stay below the size that starts a sweep, and
-//     the file in use to be found still.
+//     both survivors to be found in order and the reader's list to stay intact.
 //
 // @evidence contracts/testing.md#behavioral-verification The cache's own store and lookup run, and the collector ends the files.
 // @evidence contracts/testing.md#independent-expectations The limit is twice the least size a sweep counts with, far below the authored number of names.
@@ -28,9 +30,17 @@ func TestParsedFileCacheDropsFilesNobodyKeeps(t *testing.T) {
     return innerast.SourceFileParseOptions{FileName: innertspath.RootedFilePathFromAbsolute("/project/" + name)}
   }
   cache := NewParsedFileCache()
-  used := &innerast.SourceFile{}
-  cache.store(options("used.ts"), used)
-  cache.store(options("used.ts"), &innerast.SourceFile{})
+  key := options("used.ts")
+  files := make([]*innerast.SourceFile, 32)
+  for i := range files {
+    files[i] = &innerast.SourceFile{}
+    cache.store(key, files[i])
+  }
+  oldest, newer := files[0], files[16]
+  reader := cache.lookup(key)
+  saved := slices.Clone(reader.older)
+  runtime.KeepAlive(files)
+  files = nil
   for index := range names {
     cache.store(options(fmt.Sprintf("renamed%d.ts", index)), &innerast.SourceFile{})
     if index%512 == 0 {
@@ -40,9 +50,13 @@ func TestParsedFileCacheDropsFilesNobodyKeeps(t *testing.T) {
       t.Fatalf("%d names after %d files nobody keeps", len(cache.files), index+1)
     }
   }
-  versions := cache.lookup(options("used.ts"))
-  if len(versions.older) != 1 || versions.older[0].Value() != used {
-    t.Error("the sweep dropped a file in use")
+  versions := cache.lookup(key)
+  if versions.latest.Value() != newer || len(versions.older) != 1 || versions.older[0].Value() != oldest {
+    t.Errorf("mixed cache key retained %d older handles, want only the oldest behind the newer live tree", len(versions.older))
   }
-  runtime.KeepAlive(used)
+  if len(saved) != 31 || !slices.Equal(reader.older, saved) {
+    t.Error("the sweep rewrote the list held by an earlier reader")
+  }
+  runtime.KeepAlive(oldest)
+  runtime.KeepAlive(newer)
 }

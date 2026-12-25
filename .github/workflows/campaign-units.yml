@@ -1653,7 +1653,7 @@ jobs:
           trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
           git restore --source=cc9bd3141ff94a044711942097397acd9e1ac229 --worktree -- "$file"
           log="$RUNNER_TEMP/parse_read_before.log"
-          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^Test(ResidentCompilationReadsAParseMissOnce|ParsedFileCacheSharesConcurrentParses)$' . >"$log" 2>&1; then
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^Test(ResidentCompilationReadsAParseMissOnce|ParsedFileCacheSharesConcurrentParses|ParsedFileCacheDropsFilesNobodyKeeps)$' . >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
@@ -1661,6 +1661,7 @@ jobs:
           grep -F 'stacked miss read the source 3 times' "$log"
           grep -F 'warm=false active parses=8' "$log"
           grep -F 'warm=true active parses=8' "$log"
+          grep -F 'mixed cache key retained 31 older handles' "$log"
           grep -F 'reload read the source 2 times' "$log"
       - name: Reproduce repeated reads on mixed edits and spent declaration work
         id: replacement_signatures_before
