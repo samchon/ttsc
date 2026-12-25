@@ -423,12 +423,20 @@ export class RuntimeEmitBundle {
     // record on the descriptor supplying the actual run bytes.
     if (expectedAnnex !== undefined && document.annex !== expectedAnnex)
       throw new Error("runtime cache outputs belong to another record");
-    const rows: OutputRange[] = JSON.parse(document.payload);
+    const rows: unknown = JSON.parse(document.payload);
+    if (!Array.isArray(rows))
+      throw new Error("invalid runtime output bundle population");
     const names = new Set<string>();
     let end = 0;
-    for (const [name, offset, length] of rows) {
+    for (const row of rows) {
+      if (!Array.isArray(row) || row.length !== 4)
+        throw new Error("invalid runtime output bundle population");
+      const [name, offset, length, hash] = row;
       if (
+        typeof name !== "string" ||
         !this.safeRelative(name) ||
+        typeof hash !== "string" ||
+        !/^[0-9a-f]{64}$/.test(hash) ||
         names.has(name) ||
         offset !== end ||
         !Number.isSafeInteger(length) ||
@@ -791,6 +799,8 @@ export class RuntimeEmitBundle {
   /** A transported output is a normalized native private descendant. */
   private static safeRelative(name: string): boolean {
     return (
+      !name.includes("\0") &&
+      !name.endsWith(path.sep) &&
       path.normalize(name) === name &&
       path.parse(name).root === "" &&
       name !== "." &&
