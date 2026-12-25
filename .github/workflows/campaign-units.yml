@@ -2134,6 +2134,29 @@ jobs:
         shell: bash
         run: |
           go test -count=1 -v -run '^Test((Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)|SessionKeepsOneRecordPerOverlayKey|SessionAdvanceKeepsTheProofOfARebuiltProgram|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|SessionFollowsOnlyTheEditsItCanApply|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles|CheckServeAnswersMembershipCandidates|ChangedSourcesShareBatchReads|SessionPlansLargeBatches|ProjectedSourcesFollowSessionGeneration|SourceProjectionKeepsOnlyWhatTheNextOneTakes|SourceProjectionReleasesSpentCallbacks)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
+      - name: Reproduce conflicting snapshot metadata and borrowed listings
+        id: snapshot_metadata_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/driver/compilation_snapshot.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "$file"
+          log="$RUNNER_TEMP/snapshot_metadata_before.log"
+          if go test -count=1 -v -run '^TestCompilationSnapshotComparesMetadata$' ./packages/ttsc/driver >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'removed link: link agreement should be false' "$log"
+          grep -F 'unknown links: link agreement should be false' "$log"
+          grep -F 'provider changed the snapshot listing' "$log"
+          grep -F 'size: stat agreement should be false' "$log"
+      - name: Verify snapshot agreement and source reuse
+        id: snapshot_metadata_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^Test(CompilationSnapshot(ComparesMetadata|MovesOnlyBetweenAgreeingStages|AsksTheDiskWithoutWaiting)|SourceProgramIsReusedOnlyForEqualInputs)$' ./packages/ttsc/driver 2>&1 | tee "$RUNNER_TEMP/snapshot_metadata_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -2321,6 +2344,8 @@ jobs:
           report admission_before '${{ steps.admission_before.outcome }}' admission_before.log
           report admission_after '${{ steps.admission_after.outcome }}' admission_after.log
           report lint_batch_reads_before '${{ steps.lint_batch_reads_before.outcome }}' lint_batch_reads_before.log
+          report snapshot_metadata_before '${{ steps.snapshot_metadata_before.outcome }}' snapshot_metadata_before.log
+          report snapshot_metadata_after '${{ steps.snapshot_metadata_after.outcome }}' snapshot_metadata_after.log
           report batch_copies_after '${{ steps.batch_copies_after.outcome }}' batch_copies_after.log
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
