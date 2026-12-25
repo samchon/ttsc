@@ -11,9 +11,8 @@ import type { WatchFileSnapshot } from "./WatchFileSnapshot";
  * edit: the report then decides each added member by the time the file changed,
  * or rebuilds when it does not know when the build started.
  *
- * A creation can also send a content event before its build starts. The
- * report supplies the start time later. Only an earlier observation with
- * the same owner and metadata as the new member can rule that event out.
+ * The report supplies the build start. An earlier content event can belong to
+ * the creation itself if the new member retains the same owner and metadata.
  *
  * @evidence contracts/common.md#principled-implementation An unknown set is answered as the whole set, which can cost a comparison of times or one build but never hides an edit.
  * @evidence contracts/common.md#clear-and-simple-design One owner holds the names, the limit and the answer past it.

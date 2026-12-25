@@ -3586,9 +3586,9 @@ export class WatchTopology {
   }
 
   /**
-   * Record an in-place edit outside the Program, which cannot select the
-   * file (#2145). Keep the metadata used to establish its file kind so a
-   * report can distinguish a creation echo from a later edit (#3045).
+   * An edit in place cannot add an ordinary file to the Program (#2145).
+   *
+   * Save its metadata to distinguish creation from a later edit (#3045).
    *
    * Only the Windows and Linux backends separate content from appearance
    * (`planCompilerDirectoryWatchEvent`). A manifest decides resolution by its

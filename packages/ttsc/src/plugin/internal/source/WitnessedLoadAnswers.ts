@@ -90,8 +90,7 @@ export namespace WitnessedLoadAnswers {
    * @param identity Every keyed input of the answer.
    * @param value JSON-serializable answer.
    * @param witness Metadata observed before the reading.
-   * @param transient Inputs checked now but covered by the caller's content
-   *   key once the generated workspace is removed.
+   * @param transient Generated inputs covered by the key after validation.
    * @evidence contracts/common.md#principled-implementation Only a reading whose witness held right after it is recorded.
    * @evidence contracts/common.md#clear-and-simple-design Admission and serialization share the store's single-file publication.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused or moved witness records nothing.

@@ -23,9 +23,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Select once, then again: the second answer needs no Go. Move each input of
  *    the selection, one at a time.
- * 2. Move scratch, unrelated names and bundler variables, then the lookup path of
- *    the toolchain. Then share one batch of observations between two
- *    selections.
+ * 2. Vary scratch and lookup paths, then share observations across selections.
  * 3. Select a directory Go refuses, and select in proposal mode.
  * 4. Move an input between its identity and Go's answer, then move it back. Then
  *    damage the record.

@@ -465,8 +465,7 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Reuse the inspected ranges for the same file. A copy or replacement
-   * must agree with every output and the map policy used during admission.
+   * Reuse ranges only for the same file. Recheck copies against the index.
    */
   private static deliveryIndex(
     fd: number,

@@ -19,9 +19,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * wrapped; and a multi-source map must have each relative source absolutized
  * against the map's own directory.
  *
- * 1. Preserve plain text. Check one read per missing path and discover a map
- *    that appears later. Rewrite each inline encoding to one trailer with
- *    an absolute source.
+ * 1. Check plain text, missing maps, later arrivals and inline encodings.
  * 2. Assert a two-source map uses the sibling fallback directory, then move the
  *    unchanged map to its referenced subdirectory and check both URLs. Replace
  *    that map under the same text with ones whose sources are URLs, then with
