@@ -23,7 +23,7 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  *
  * 1. Select once, then again: the second answer needs no Go. Move each input of
  *    the selection, one at a time.
- * 2. Move variables only a bundler or a terminal reads, then the lookup path of
+ * 2. Move scratch, unrelated names and bundler variables, then the lookup path of
  *    the toolchain. Then share one batch of observations between two
  *    selections.
  * 3. Select a directory Go refuses, and select in proposal mode.
@@ -127,6 +127,13 @@ export function test_native_source_selection_reuses_recorded_answers_until_input
   assert.equal(again.listed, false);
   assert.equal(again.value.Name, "main");
   assert.deepEqual(again.value.GoFiles, ["main.go"]);
+  const discarded: NodeJS.ProcessEnv[] = [{ GOTMPDIR: root }];
+  if (process.platform !== "win32") discarded.push({ goflags: "-tags=tagged" });
+  assert.deepEqual(
+    discarded.map((extra) => own({ ...base, ...extra }).listed),
+    discarded.map(() => false),
+    "discarded variables triggered another package selection",
+  );
 
   // Each input is one row: unchanged it needs no Go, moved it does.
   const ledger = new TestFailureLedger();
