@@ -120,6 +120,9 @@ type ResidentDiagnostics struct {
   unlocated map[string]struct{}
   // restart withdraws every stored result at the next comparison.
   restart bool
+  // initial means upstream already supplied the complete first snapshot.
+  // It expires on replacement even if a syntax error postponed the restart.
+  initial bool
   // suggestions is true after modules resolved again, until a check drops the
   // results whose text can follow that. A generation that stops at a syntax
   // error keeps them, so build information it emits names what tsc's does.
@@ -631,6 +634,7 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
     s.recordDeclarationSignatures(ctx, program, previous)
   }
   s.wrapper = incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
+  s.initial = previous == nil && !program.Options().Build.IsTrue()
   s.fromBuildInfo = false
   if previous == nil {
     return
@@ -983,13 +987,18 @@ func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
   if s.settled == weak.Make(program) {
     return true
   }
-  before := make(map[tspath.PathKey]string)
-  snapshot.changedFiles.Range(func(path tspath.PathKey) bool {
-    if info, ok := snapshot.fileInfos.Load(path); ok {
-      before[path] = info.Signature()
-    }
-    return true
-  })
+  var before map[tspath.PathKey]string
+  if !s.restart {
+    snapshot.changedFiles.Range(func(path tspath.PathKey) bool {
+      if info, ok := snapshot.fileInfos.Load(path); ok {
+        if before == nil {
+          before = make(map[tspath.PathKey]string)
+        }
+        before[path] = info.Signature()
+      }
+      return true
+    })
+  }
   WithInternalDeclarations(program, func() { incrementalCollectAllAffectedFiles(ctx, s.wrapper) })
   if ctx.Err() != nil {
     return false
@@ -1003,7 +1012,12 @@ func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
   // A restart compared nothing, so recordMoved keeps no file for it.
   s.recordMoved(program, snapshot, before)
   if s.restart {
-    s.reached = snapshot.restart(program)
+    // With no predecessor, upstream already used each source version and
+    // queued every output. Repeating that work writes every entry twice
+    // (samchon/ttsc#3089). A non-incremental build may have no such state.
+    if !s.initial {
+      s.reached = snapshot.restart(program)
+    }
     s.whole = true
   } else {
     snapshot.dropStale(program)
