@@ -1478,6 +1478,26 @@ jobs:
           done
           git restore --source=HEAD --worktree -- "$file"
           go test -count=1 -v ./packages/ttsc/driver/residentmemory 2>&1 | tee -a "$log"
+      - name: Reproduce package probes repeated for each candidate
+        id: membership_batch_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/internal/compileserve/run.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "$file"
+          log="$RUNNER_TEMP/membership_batch_before.log"
+          if go test -count=1 -v -run '^TestMembershipSharesMissedLookups$' ./packages/ttsc/internal/compileserve >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'membership work: 3 package probes and 3 reads' "$log"
+      - name: Verify one membership batch and the single-file protocol
+        id: membership_batch_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^Test(MembershipSharesMissedLookups|ServeAnswersEveryRequestLine)$' ./packages/ttsc/internal/compileserve 2>&1 | tee "$RUNNER_TEMP/membership_batch_after.log"
       - name: Reproduce repeated resident parses and whole-project copies
         id: copies_before
         if: always()
@@ -2042,6 +2062,8 @@ jobs:
           report sessions_after '${{ steps.sessions_after.outcome }}' sessions_after.log
           report overflow_before '${{ steps.overflow_before.outcome }}' overflow_before.log editor_before.log
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
+          report membership_batch_before '${{ steps.membership_batch_before.outcome }}' membership_batch_before.log
+          report membership_batch_after '${{ steps.membership_batch_after.outcome }}' membership_batch_after.log
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report release_overlap '${{ steps.release_overlap.outcome }}' release_overlap.log
