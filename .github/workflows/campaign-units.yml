@@ -335,6 +335,23 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=witnessed_load_answers_shares_observations 2>&1 | tee "$RUNNER_TEMP/rows_after.log"
+      - name: Reproduce missed C tool candidates and verify environment reuse
+        id: c_search
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/hashPluginBuildEnvironment.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=1ae44ada483144c28df4b163f7b936539f7dbc91 --worktree -- "$file"
+          log="$RUNNER_TEMP/c_search.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=c_command_witness_follows_search_order >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'earlier candidate for command' "$log"
+          git restore --source=HEAD --worktree -- "$file"
+          pnpm --filter @ttsc/test-ttsc start --include=c_command_witness_follows_search_order,hashpluginbuildenvironment_hashes_every_program_a_c_command_names,plugin_build_environment_reuses_record 2>&1 | tee -a "$log"
       - name: Reproduce stale inherited Go lookup and verify the search rules
         id: go_search
         if: always()
@@ -1186,6 +1203,7 @@ jobs:
           report displaced_after '${{ steps.displaced_after.outcome }}' displaced_after.log
           report rows_before '${{ steps.rows_before.outcome }}' witnessed_load_answers_shares_observations.log
           report rows_after '${{ steps.rows_after.outcome }}' rows_after.log
+          report c_search '${{ steps.c_search.outcome }}' c_search.log
           report go_search '${{ steps.go_search.outcome }}' go_search.log
           report publish_before '${{ steps.publish_before.outcome }}' go_workspace_environment_validates_once.log
           report publish_after '${{ steps.publish_after.outcome }}' publish_after.log
