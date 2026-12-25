@@ -1259,6 +1259,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=fsevents_streams_finish_delivery_after_listener_failure,recursive_fs_watch_binding_finishes_rebuild_notices,fsevents_streams_recheck_a_child_when_an_ancestor_takes_over,fsevents_streams_recheck_every_watch_after_gap_flags,recursive_fs_watch_binding_announces_what_a_rebuilt_stream_lost 2>&1 | tee "$RUNNER_TEMP/stream_delivery_after.log"
+      - name: Reproduce a leaked recursive watch on failed subscription
+        id: fallback_setup_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/RecursiveFsWatchBinding.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=f316727a8b3566ec76615ecee59bee68db9b10e3 --worktree -- "$file"
+          log="$RUNNER_TEMP/fallback_setup_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=recursive_fs_watch_binding_releases_failed_registrations >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'unreleased recursive watch' "$log"
+      - name: Verify fallback ownership, release failures and pending notices
+        id: fallback_setup_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=recursive_fs_watch_binding_releases_failed_registrations,watch_retirement_survives_native_close_failures,recursive_fs_watch_binding_announces_what_a_rebuilt_stream_lost 2>&1 | tee "$RUNNER_TEMP/fallback_setup_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2976,6 +2996,8 @@ jobs:
           report stream_delivery_before '${{ steps.stream_delivery_before.outcome }}' stream_delivery_before.log
           report stream_rebuild_before '${{ steps.stream_rebuild_before.outcome }}' stream_rebuild_before.log
           report stream_delivery_after '${{ steps.stream_delivery_after.outcome }}' stream_delivery_after.log
+          report fallback_setup_before '${{ steps.fallback_setup_before.outcome }}' fallback_setup_before.log
+          report fallback_setup_after '${{ steps.fallback_setup_after.outcome }}' fallback_setup_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
