@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import type { ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
 
 /**
@@ -133,6 +134,37 @@ export namespace CompilerTrackedFilesIndex {
     for (const file of removed) retire(owned, file);
     for (const file of added) admit(owned, file);
     return { ...owned };
+  }
+
+  /**
+   * Return members at or below the name delivered by a directory watcher.
+   *
+   * @evidence contracts/common.md#principled-implementation The watch transaction confirms lexical containment for every candidate.
+   * @evidence contracts/common.md#clear-and-simple-design The index selects candidates and the caller owns subsequent file observations.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Unicode and ambiguous spellings remain eligible for native case checks.
+   * @evidence contracts/common.md#meaningful-documentation The query includes the entry itself as well as descendants.
+   * @evidence contracts/portability.md#os-neutral-implementation The transaction supplies both path grammar and case authority. An incompatible index cannot narrow the population.
+   * @evidence contracts/performance.md#efficient-algorithms An absent ASCII key visits only non-ASCII members. Other names may require a full pass.
+   * @evidence contracts/performance.md#reuse-equivalent-work Each query borrows the current index and the caller's identity observations.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only the resulting members escape the call.
+   */
+  export function membersWithin(
+    index: Index,
+    files: ReadonlyMap<string, string>,
+    directory: string,
+    identities: ProjectInputPathIdentityContext,
+  ): string[] {
+    const resolved = resolveFilesystemPath(directory, identities.platform);
+    const candidates =
+      index.platform === identities.platform &&
+      isAscii(resolved) &&
+      !index.ancestorLowers.has(resolved.toLowerCase())
+        ? index.nonAscii
+        : files.values();
+    const members: string[] = [];
+    for (const file of candidates)
+      if (identities.lexicalIsWithin(directory, file)) members.push(file);
+    return members;
   }
 
   /** An index with the counts that let one file leave it. */

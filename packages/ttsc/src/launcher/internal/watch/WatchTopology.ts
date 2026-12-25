@@ -4047,18 +4047,12 @@ export class WatchTopology {
 
   /** The tracked files below `directory`; most paths hold none. */
   private membersWithin(directory: string): string[] {
-    const resolved = resolveFilesystemPath(directory);
-    const index = this.trackedFilesIndex();
-    const candidates =
-      CompilerTrackedFilesIndex.isAscii(resolved) &&
-      !index.ancestorLowers.has(resolved.toLowerCase())
-        ? index.nonAscii
-        : this.files.values();
-    const members: string[] = [];
-    for (const file of candidates)
-      if (this.lexicalIdentities.lexicalIsWithin(directory, file))
-        members.push(file);
-    return members;
+    return CompilerTrackedFilesIndex.membersWithin(
+      this.trackedFilesIndex(),
+      this.files,
+      directory,
+      this.lexicalIdentities,
+    );
   }
 
   /** No build of the root project reports what a referenced project holds. */
