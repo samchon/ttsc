@@ -42,7 +42,7 @@ type physicalPaths struct {
 
 // physicalPathWork counts the filesystem work of a physicalPaths. A resolved
 // directory is listed too, so listings counts only those of the kept ones. names
-// counts the reported names that are no sources.
+// counts the reported names asked what they are now, which a known source is not.
 type physicalPathWork struct{ directories, listings, files, components, bases, names int }
 
 type physicalDirectory struct {
@@ -137,7 +137,8 @@ func (p *physicalPaths) forget(files ...string) map[string]string {
 // loses its own answer. A name that is or holds a known directory can move every
 // path below it, so the next use confirms the directories again and lists those
 // the name covers. Any other name that is no source confirms them too, unless it
-// is a regular file, such as an edited config or document. An incomplete report
+// is a regular file, such as an edited config or document. So does a directory
+// with the name of a source, such as the package chart.js. An incomplete report
 // can hide a known file that became a link. So can a source of an unknown
 // directory, which may be another path of a known one. The next use then lists
 // them all.
@@ -155,25 +156,25 @@ func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
       continue
     }
     covered[path] = true
+    names = append(names, path)
     directory := p.directories[filepath.Dir(path)]
     if isLintSourceFileName(path) {
-      _, known := p.known(path)
-      moved = moved || !known
-      list = list || directory == nil
-      names = append(names, path)
+      if directory == nil {
+        moved, list = true, true
+      } else if _, known := p.known(path); !known {
+        moved = true
+        p.work.names++
+        info, err := os.Stat(path)
+        confirm = confirm || err == nil && info.IsDir()
+      }
       continue
     }
     p.work.names++
     info, err := os.Lstat(path)
     if err == nil && info.Mode().IsRegular() {
-      // One that was no link before either has moved nothing.
-      if directory == nil || !directory.plain[filepath.Base(path)] {
-        names = append(names, path)
-      }
       continue
     }
     confirm = true
-    names = append(names, path)
     if directory == nil && err == nil && !info.IsDir() {
       // The directory can be another path of a known one, which lists the name.
       names = append(names, filepath.Join(realProjectPath(filepath.Dir(path)), filepath.Base(path)))
@@ -343,9 +344,12 @@ func (p *physicalPaths) answer(files []string, workers int) {
   })
   p.work.files += len(files)
   for i, file := range files {
-    if directory := p.directories[filepath.Dir(file)]; plain[i] && directory != nil {
-      name := filepath.Base(file)
-      if _, listed := directory.plain[name]; listed && resolved[i] == filepath.Join(directory.physical, name) {
+    parent, name := filepath.Dir(file), filepath.Base(file)
+    if directory := p.directories[parent]; plain[i] && directory != nil && resolved[i] == filepath.Join(directory.physical, name) {
+      if _, listed := directory.plain[name]; !listed {
+        p.relist(parent, name)
+      }
+      if _, listed := directory.plain[name]; listed {
         for _, alias := range p.directories {
           if _, listed := alias.plain[name]; listed && alias.physical == directory.physical {
             alias.plain[name] = true
@@ -355,6 +359,34 @@ func (p *physicalPaths) answer(files []string, workers int) {
       }
     }
     p.files[file] = resolved[i]
+  }
+}
+
+// relist adds what a directory got since its listing, which holds no entry name.
+// An edit can import such a file in the same generation. Outside the listing it
+// would answer itself as a loop does, and every later report would ask it again.
+// Where the listing has the name in another letter case, no new entry is missing.
+func (p *physicalPaths) relist(path, name string) {
+  directory := p.directories[path]
+  if directory.generation != p.generation {
+    return
+  }
+  for listed := range directory.plain {
+    if strings.EqualFold(listed, name) {
+      return
+    }
+  }
+  entries := plainEntries(path)
+  p.work.listings++
+  for _, alias := range p.directories {
+    if alias.plain == nil || alias.physical != directory.physical {
+      continue
+    }
+    for entry := range entries {
+      if _, listed := alias.plain[entry]; !listed {
+        alias.plain[entry] = true
+      }
+    }
   }
 }
 
