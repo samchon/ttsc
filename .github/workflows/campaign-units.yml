@@ -749,11 +749,41 @@ jobs:
           fi
           cat "$log"
           grep -F 'obsolete gap result: remove' "$log"
+      - name: Reproduce excess metadata reads past the gap limit
+        id: gap_limit_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=dcbe37ff6849cf9faa3ca40cb8a9482bede7ab76 --worktree -- "$file"
+          log="$RUNNER_TEMP/gap_limit_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_limits_gap_entry_probes >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'excess entry probes' "$log"
+      - name: Reproduce a lost membership question after a failed directory read
+        id: gap_io_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=dcbe37ff6849cf9faa3ca40cb8a9482bede7ab76 --worktree -- "$file"
+          log="$RUNNER_TEMP/gap_io_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_rechecks_incomplete_gap_listings >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'incomplete gap: readdir EIO' "$log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_one_project_without_copying_members,watch_topology_keeps_an_unmoved_membership_after_a_build,watch_topology_recovers_a_member_replaced_after_losing_names,watch_topology_reads_only_what_moved_after_a_directory_gap,watch_topology_stops_gap_recovery_on_close,watch_topology_publishes_only_current_gap_edits 2>&1 | tee "$RUNNER_TEMP/sole_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_one_project_without_copying_members,watch_topology_keeps_an_unmoved_membership_after_a_build,watch_topology_recovers_a_member_replaced_after_losing_names,watch_topology_reads_only_what_moved_after_a_directory_gap,watch_topology_stops_gap_recovery_on_close,watch_topology_publishes_only_current_gap_edits,watch_topology_limits_gap_entry_probes,watch_topology_rechecks_incomplete_gap_listings 2>&1 | tee "$RUNNER_TEMP/sole_after.log"
       - name: Reproduce missing membership refresh beside a possible alias
         id: alias_member_before
         if: always()
@@ -2374,6 +2404,8 @@ jobs:
           report gap_kind_before '${{ steps.gap_kind_before.outcome }}' gap_kind_before.log
           report gap_close_before '${{ steps.gap_close_before.outcome }}' gap_close_before.log
           report gap_publish_before '${{ steps.gap_publish_before.outcome }}' gap_publish_before.log
+          report gap_limit_before '${{ steps.gap_limit_before.outcome }}' gap_limit_before.log
+          report gap_io_before '${{ steps.gap_io_before.outcome }}' gap_io_before.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log

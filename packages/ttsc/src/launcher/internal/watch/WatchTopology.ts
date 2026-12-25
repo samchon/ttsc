@@ -3664,10 +3664,11 @@ export class WatchTopology {
     items: readonly T[],
     lanes: number,
     work: (item: T) => Promise<void>,
+    pending: () => boolean = () => !this.closed,
   ): Promise<void> {
     let cursor = 0;
     const lane = async (): Promise<void> => {
-      while (!this.closed && cursor < items.length) {
+      while (cursor < items.length && pending()) {
         await work(items[cursor++]!);
       }
     };
@@ -3724,7 +3725,7 @@ export class WatchTopology {
     let named = since !== undefined;
     if (since !== undefined) {
       const entries = await this.scanEntries(locations, since);
-      if (entries.length > MAX_LOST_NAMES) named = false;
+      if (entries === undefined) named = false;
       else {
         for (const entry of entries) names.add(entry);
       }
@@ -3803,12 +3804,20 @@ export class WatchTopology {
    * the files of a directory older than `since` are passed over, except a
    * manifest, which decides resolution by its content. A directory above a
    * member whose entries moved names its manifest even when it is gone.
+   * Return undefined as soon as the names exceed the limit or an I/O error
+   * leaves them incomplete. Either requires a whole listing (#3174, #3175).
    */
   private async scanEntries(
     locations: readonly string[],
     since: number,
-  ): Promise<string[]> {
+  ): Promise<string[] | undefined> {
     const found: string[] = [];
+    let complete = true;
+    const pending = () => complete && !this.closed;
+    const record = (file: string): void => {
+      if (found.length === MAX_LOST_NAMES) complete = false;
+      else found.push(file);
+    };
     const reader = this.snapshots.entries ?? fs.promises;
     const recursive = this.backend.platform === "win32";
     const { extensions } = this.trackedFilesIndex();
@@ -3819,7 +3828,8 @@ export class WatchTopology {
       let stats: fs.BigIntStats;
       try {
         stats = await reader.lstat(location, { bigint: true });
-      } catch {
+      } catch (error) {
+        if (!WatchFileSnapshot.vanished(error)) complete = false;
         return false;
       }
       return (
@@ -3828,22 +3838,23 @@ export class WatchTopology {
       );
     };
     let level = [...locations];
-    while (level.length !== 0 && !this.closed) {
+    while (level.length !== 0 && pending()) {
       const next: string[] = [];
-      await this.scanEach(level, SCAN_LANES, async (directory) => {
+      const scan = async (directory: string): Promise<void> => {
         let entries: fs.Dirent[];
         try {
           entries = await reader.readdir(directory, {
             withFileTypes: true,
           });
-        } catch {
+        } catch (error) {
+          if (!WatchFileSnapshot.vanished(error)) complete = false;
           return;
         }
-        if (this.closed) return;
+        if (!pending()) return;
         const moved = await movedSince(directory);
         let manifest = false;
         for (const entry of entries) {
-          if (this.closed) return;
+          if (!pending()) return;
           const location = path.join(directory, entry.name);
           if (entry.isDirectory()) {
             if (
@@ -3863,7 +3874,7 @@ export class WatchTopology {
               !ancestors.has(this.pathKey(location)) &&
               (await movedSince(location))
             )
-              found.push(location);
+              record(location);
             else if (recursive) next.push(location);
             continue;
           }
@@ -3881,15 +3892,16 @@ export class WatchTopology {
             continue;
           const key = this.pathKey(location);
           if (this.files.has(key) || this.outputFiles.has(key)) continue;
-          if (await movedSince(location)) found.push(location);
+          if (await movedSince(location)) record(location);
         }
-        if (this.closed) return;
+        if (!pending()) return;
         if (moved && !manifest && ancestors.has(this.pathKey(directory)))
-          found.push(path.join(directory, "package.json"));
-      });
+          record(path.join(directory, "package.json"));
+      };
+      await this.scanEach(level, SCAN_LANES, scan, pending);
       level = next;
     }
-    return found;
+    return complete ? found : undefined;
   }
 
   /**
