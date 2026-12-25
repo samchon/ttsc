@@ -1678,6 +1678,7 @@ jobs:
           grep -F 'mixed reload read the source 2 times' "$log"
           grep -F 'FAIL: TestResidentCompilationRevalidatesBuildInformation/alias' "$log"
           grep -F 'FAIL: TestResidentCompilationRevalidatesBuildInformation/external_alias' "$log"
+          grep -F 'FAIL: TestResidentCompilationRevalidatesBuildInformation/recovered' "$log"
           grep -F 'PASS: TestResidentCompilationRevalidatesBuildInformation/reported' "$log"
           grep -F 'PASS: TestResidentCompilationSkipsSpentComparisons/one_unchanged' "$log"
       - name: Reproduce repeated resident parses and whole-project copies

@@ -15,7 +15,8 @@ import (
 //  1. Compile a project and replace its build information with invalid bytes
 //     while preserving the exact length and timestamp.
 //  2. Report a change by name or through a linked parent, an incomplete
-//     list, an invalidation or a new location.
+//     list, an invalidation or a new location. Also report a replacement
+//     while the config is missing and then restore only the config (#3156).
 //  3. Require a fresh read and a valid replacement at the selected location.
 //  4. Compile again with no changes and require no document read or write.
 //
@@ -25,7 +26,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership This Go unit owns the compiler and its in-memory disk. No clock, process or external project is required.
 func TestResidentCompilationRevalidatesBuildInformation(t *testing.T) {
   const options = `"strict":true,"incremental":true`
-  for _, mode := range []string{"reported", "folded", "alias", "external alias", "incomplete", "invalidated", "relocated"} {
+  for _, mode := range []string{"reported", "folded", "alias", "external alias", "incomplete", "invalidated", "relocated", "recovered"} {
     t.Run(mode, func(t *testing.T) {
       project := openResidentProject(t, nil, options)
       project.disk.folds = mode == "folded"
@@ -56,9 +57,21 @@ func TestResidentCompilationRevalidatesBuildInformation(t *testing.T) {
       case "relocated":
         name = "/project/next.tsbuildinfo"
         change.Paths = []string{project.configure(options + `,"tsBuildInfoFile":"next.tsbuildinfo"`)}
+      case "recovered":
+        const config = "/project/tsconfig.json"
+        delete(project.disk.files, config)
+        if !project.host.Compile(ResidentChange{Complete: true, Paths: []string{config}}).Declined {
+          t.Fatal("accepted the missing config")
+        }
       }
       document.text = strings.Repeat("!", len(document.text))
       project.disk.files[name] = document
+      if mode == "recovered" {
+        if !project.host.Compile(ResidentChange{Complete: true, Paths: []string{name}}).Declined {
+          t.Fatal("accepted the replacement without a config")
+        }
+        change.Paths = []string{project.configure(options)}
+      }
       project.disk.asked = nil
       result := project.host.Compile(change)
       if !slices.Contains(project.disk.asked, "read "+name) {
