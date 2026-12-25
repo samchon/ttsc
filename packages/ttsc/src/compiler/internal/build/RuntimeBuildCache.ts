@@ -508,7 +508,7 @@ export namespace RuntimeBuildCache {
         const refused = unrestorable(entry.result, entry.emitDir);
         if (refused !== undefined) throw new Error(refused);
         operation = "document-validation";
-        const names = new Set(document.names);
+        const names = document.index.rows;
         if (entry.result.checkFailed === true) {
           if (names.size !== 0)
             throw new Error("unexpected outputs for failed check");
@@ -552,8 +552,8 @@ export namespace RuntimeBuildCache {
           "reused",
           undefined,
           key,
-          document.names.length,
-          bundled ? 1 : document.names.length,
+          names.size,
+          bundled ? 1 : names.size,
         );
         return {
           ...relocate(entry.result, entry.emitDir, props.emitDir),

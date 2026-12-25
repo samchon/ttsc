@@ -77,7 +77,7 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     // one (samchon/ttsc#2837). A shorter index shows which of the two serves.
     const shorter = {
       ...inspected.index,
-      rows: inspected.index.rows.filter(([name]) => name === "data.bin"),
+      rows: new Map([["data.bin", inspected.index.rows.get("data.bin")!]]),
     };
     const own = ["lib/main.js"];
     for (const [label, index, expected] of [

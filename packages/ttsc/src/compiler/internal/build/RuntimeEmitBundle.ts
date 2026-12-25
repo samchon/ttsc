@@ -29,7 +29,6 @@ export class RuntimeEmitBundle {
 
   /** The root's spelling followed by a separator, for {@link locate}. */
   private readonly prefix: string;
-  private readonly ranges: ReadonlyMap<string, [number, number, string]>;
 
   /** Descriptor serving reads, opened by the first one and kept for the rest. */
   private descriptor: number | undefined;
@@ -40,14 +39,11 @@ export class RuntimeEmitBundle {
   /** Retain only the validated index and immutable artifact boundaries. */
   private constructor(
     root: string,
-    outputs: OutputRange[],
+    private readonly ranges: OutputIndex,
     private readonly dataOffset: number,
   ) {
     this.root = root;
     this.prefix = this.root + path.sep;
-    this.ranges = new Map(
-      outputs.map(([name, offset, size, hash]) => [name, [offset, size, hash]]),
-    );
   }
 
   /**
@@ -172,7 +168,8 @@ export class RuntimeEmitBundle {
 
   /**
    * Read a persistent document's index and annex without reading its bodies.
-   * Throws for anything that is not a complete, self-consistent document.
+   * The returned index is shared with the run. Treat its entries as immutable.
+   * A caller asking only for names gets a detached list in payload order.
    *
    * @param file Absolute path of a document written by {@link archive}.
    * @evidence contracts/common.md#principled-implementation Regular-file kind, size, magic, both metadata checksums, contained coordinates and ranges covering the whole body are established before any field is returned; body hashes are checked by whichever reader takes the bytes.
@@ -203,7 +200,9 @@ export class RuntimeEmitBundle {
       return {
         annex,
         bundleable,
-        names: rows.map(([name]) => name),
+        get names() {
+          return [...rows.keys()];
+        },
         index: { dev, ino, rows, size, mtimeNs, start, hash },
       };
     } finally {
@@ -245,7 +244,6 @@ export class RuntimeEmitBundle {
     root: string,
     document: InspectedDocument,
   ): boolean {
-    const { names } = document;
     const artifact = path.join(root, this.filename);
     try {
       // A published document is immutable: it is replaced by renaming a new
@@ -259,11 +257,15 @@ export class RuntimeEmitBundle {
     let placed = false;
     try {
       const own = fs.lstatSync(artifact, { bigint: true });
-      for (const name of new Set(
-        names
-          .map((name) => name.split(path.sep)[0]!)
-          .filter((name) => name.startsWith(".") || name.includes("~")),
-      )) {
+      const parents = new Set<string>();
+      const aliases = new Set<string>();
+      for (const output of document.index.rows.keys()) {
+        const separator = output.indexOf(path.sep);
+        const first = separator < 0 ? output : output.slice(0, separator);
+        if (first.startsWith(".") || first.includes("~")) aliases.add(first);
+        if (separator >= 0) parents.add(path.dirname(output));
+      }
+      for (const name of aliases) {
         try {
           const stat = fs.lstatSync(path.join(root, name), { bigint: true });
           if (stat.dev === own.dev && stat.ino === own.ino) return false;
@@ -271,10 +273,8 @@ export class RuntimeEmitBundle {
           if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         }
       }
-      for (const directory of new Set(
-        names.map((name) => path.dirname(path.join(root, name))),
-      ))
-        fs.mkdirSync(directory, { recursive: true });
+      for (const directory of parents)
+        fs.mkdirSync(path.join(root, directory), { recursive: true });
       if (this.opened(root, true, false, document) === undefined)
         throw new Error("restored runtime bundle is missing");
       placed = true;
@@ -321,12 +321,9 @@ export class RuntimeEmitBundle {
     const fd = fs.openSync(file, "r");
     try {
       const index = this.deliveryIndex(fd, stat, expected);
-      if (
-        seed !== undefined &&
-        !index.rows.some(([name]) => name === seed.required)
-      )
+      if (seed !== undefined && !index.rows.has(seed.required))
         throw new Error("missing required runtime output");
-      for (const [name, offset, size, digest] of index.rows) {
+      for (const [name, offset, size, digest] of index.rows.values()) {
         const bytes = Buffer.alloc(size);
         this.readAll(fd, bytes, index.start + offset);
         if (this.digest(bytes) !== digest)
@@ -413,7 +410,7 @@ export class RuntimeEmitBundle {
     size: number,
     expectedAnnex?: string,
   ): {
-    rows: OutputRange[];
+    rows: OutputIndex;
     start: number;
     hash: string;
     annex: string;
@@ -447,7 +444,9 @@ export class RuntimeEmitBundle {
       (!legacy && typeof index.selfMapped !== "boolean")
     )
       throw new Error("invalid runtime output bundle population");
-    const names = new Set<string>();
+    // Keep the validated tuples in payload order. The membership check,
+    // extraction and individual file reads all use this index (#3100).
+    const ranges = new Map<string, OutputRange>();
     const lengths = new Set<number>();
     let end = 0;
     for (const row of rows) {
@@ -459,14 +458,14 @@ export class RuntimeEmitBundle {
         !this.safeRelative(name) ||
         typeof hash !== "string" ||
         !/^[0-9a-f]{64}$/.test(hash) ||
-        names.has(name) ||
+        ranges.has(name) ||
         offset !== end ||
         !Number.isSafeInteger(length) ||
         length < 0 ||
         length > size - start - end
       )
         throw new Error("invalid runtime output bundle population");
-      names.add(name);
+      ranges.set(name, row as OutputRange);
       lengths.add(name.length);
       end += length;
     }
@@ -474,16 +473,16 @@ export class RuntimeEmitBundle {
       throw new Error("invalid runtime output bundle population");
     // The parent can come last (#3099). Only a prefix ending at a native
     // separator and as long as an output can be a conflicting file.
-    for (const name of names)
+    for (const name of ranges.keys())
       for (
         let i = name.indexOf(path.sep);
         i !== -1;
         i = name.indexOf(path.sep, i + 1)
       )
-        if (lengths.has(i) && names.has(name.slice(0, i)))
+        if (lengths.has(i) && ranges.has(name.slice(0, i)))
           throw new Error("invalid runtime output bundle population");
     return {
-      rows,
+      rows: ranges,
       start,
       hash: document.hash,
       annex: document.annex,
@@ -497,7 +496,7 @@ export class RuntimeEmitBundle {
     fd: number,
     stat: fs.BigIntStats,
     expected?: string | InspectedDocument,
-  ): { rows: OutputRange[]; start: number } {
+  ): { rows: OutputIndex; start: number } {
     if (typeof expected !== "object")
       return this.readIndex(fd, Number(stat.size), expected);
     this.checkedFile(fd, stat);
@@ -571,9 +570,9 @@ export class RuntimeEmitBundle {
     const fd = fs.openSync(file, "r");
     try {
       const { rows, start } = this.deliveryIndex(fd, stat, inspected);
-      if (whole && rows.length !== 0) {
+      if (whole && rows.size !== 0) {
         const buffer = Buffer.alloc(64 * 1024);
-        for (const [, offset, size, expected] of rows) {
+        for (const [, offset, size, expected] of rows.values()) {
           const hash = crypto.createHash("sha256");
           for (let read = 0; read < size; ) {
             const part = buffer.subarray(
@@ -763,7 +762,7 @@ export class RuntimeEmitBundle {
     // changed bytes fail the hash, so the descriptor's metadata is not asked
     // again for every module.
     const fd = this.descriptor;
-    const [offset, size, expected] = range;
+    const [, offset, size, expected] = range;
     const bytes = Buffer.alloc(size);
     RuntimeEmitBundle.readAll(fd, bytes, this.dataOffset + offset);
     if (RuntimeEmitBundle.digest(bytes) !== expected)
@@ -847,6 +846,9 @@ export class RuntimeEmitBundle {
 /** An output's name, the offset and size of its body, and its hash. */
 type OutputRange = [name: string, offset: number, size: number, hash: string];
 
+/** Unique relative names in the same order as the contiguous body ranges. */
+type OutputIndex = ReadonlyMap<string, Readonly<OutputRange>>;
+
 /** What {@link RuntimeEmitBundle.inspect} proved of a persistent document. */
 interface InspectedDocument {
   /** Owner text stored by {@link RuntimeEmitBundle.archive}. */
@@ -856,13 +858,13 @@ interface InspectedDocument {
   bundleable: boolean;
 
   /** Every stored relative output coordinate. */
-  names: string[];
+  readonly names: string[];
 
   /** The validated index, and the native file it was read from. */
   index: {
     dev: bigint;
     ino: bigint;
-    rows: OutputRange[];
+    rows: OutputIndex;
     size: bigint;
     mtimeNs: bigint;
     start: number;
