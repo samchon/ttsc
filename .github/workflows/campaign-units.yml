@@ -381,6 +381,32 @@ jobs:
         id: replacement_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_rechecks_the_inspected_index
+      - name: Reproduce repeated inline decoding
+        id: decode_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/inlineServedSourceMap.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=deaceb83382824281262d005a820979a60d7f7eb --worktree -- "$file"
+          log="$RUNNER_TEMP/ttsx_inline_source_map_keeps_its_latest_rewrites.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map_keeps_its_latest_rewrites >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'inline decode the oldest' "$log"
+          log="$RUNNER_TEMP/mode-before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map_rewrites_external_maps >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'source map rewrite reused another emission mode' "$log"
+      - name: Verify ttsx_inline_source_map_keeps_its_latest_rewrites
+        id: decode_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map_
       - name: Verify formatting
         id: formatting
         if: always()
@@ -424,4 +450,6 @@ jobs:
           echo 'launcher_after = ${{ steps.launcher_after.outcome }}'
           echo 'replacement_before = ${{ steps.replacement_before.outcome }}'
           echo 'replacement_after = ${{ steps.replacement_after.outcome }}'
+          echo 'decode_before = ${{ steps.decode_before.outcome }}'
+          echo 'decode_after = ${{ steps.decode_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
