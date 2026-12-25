@@ -46,6 +46,7 @@ export async function test_workspace_project_watch_answers_for_every_part_it_joi
     ...cycles(root),
     ...publications(root),
     ...seconds(root),
+    ...verifiedDiagnostics(root),
     ...certainty(root),
     ...owners(root),
   ])
@@ -332,6 +333,49 @@ function seconds(root: string): Rows {
         watch.take(),
         second.delegates === undefined ? [] : ["b check"],
       );
+    },
+  ]);
+}
+
+/** Unchanged text can accompany a new structured report (#3120). */
+function verifiedDiagnostics(root: string): Rows {
+  const missing = {
+    category: "error",
+    code: 2307,
+    file: "index.ts",
+    length: 4,
+    messageText: "Missing module",
+    start: 10,
+  } as const;
+  return (
+    [
+      ["added", [], [missing], true],
+      ["removed", [missing], [], true],
+      ["moved", [missing], [{ ...missing, start: 11 }], true],
+      ["recoded", [missing], [{ ...missing, code: 2792 }], true],
+      ["unchanged", [missing], [{ ...missing }], false],
+    ] as [
+      string,
+      TtscBuildResult["diagnostics"],
+      TtscBuildResult["diagnostics"],
+      boolean,
+    ][]
+  ).map(([name, before, after, changed]) => [
+    `verified diagnostics ${name}`,
+    async () => {
+      const watch = open(root, "one-shot", {
+        a: [{ diagnostics: before }, { diagnostics: after }],
+      });
+      assert.deepEqual((await watch.cycle(["a"])).diagnostics, before);
+      await watch.watch.settle();
+      const lines = watch.take();
+      assert.deepEqual(lines.slice(lines.lastIndexOf("a end") + 1), [
+        ...(changed ? ["change"] : []),
+        `a follow ${after.length}`,
+      ]);
+      assert.deepEqual((await watch.cycle(["a"])).diagnostics, after);
+      assert.deepEqual(watch.take(), []);
+      await watch.watch.close();
     },
   ]);
 }

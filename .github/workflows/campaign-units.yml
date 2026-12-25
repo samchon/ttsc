@@ -323,6 +323,27 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_bounds_leaf_queries 2>&1 | tee "$RUNNER_TEMP/leaf_after.log"
+      - name: Reproduce replay of obsolete workspace diagnostics
+        id: verified_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=73a38f32c8782e7aa3aa648063ad099440891afe --worktree -- "$file"
+          log="$RUNNER_TEMP/verified_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=workspace_project_watch_answers_for_every_part_it_joins >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'verified diagnostics added' "$log"
+          grep -F 'verified diagnostics moved' "$log"
+      - name: Verify workspace diagnostic refresh and replay
+        id: verified_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=workspace_project_watch_answers_for_every_part_it_joins 2>&1 | tee "$RUNNER_TEMP/verified_after.log"
       - name: Reproduce root reports for a worker without subscribers
         id: roots_before
         if: always()
@@ -1733,6 +1754,8 @@ jobs:
           report idle_after '${{ steps.idle_after.outcome }}' idle_after.log
           report leaf_before '${{ steps.leaf_before.outcome }}' leaf_before.log
           report leaf_after '${{ steps.leaf_after.outcome }}' leaf_after.log
+          report verified_before '${{ steps.verified_before.outcome }}' verified_before.log
+          report verified_after '${{ steps.verified_after.outcome }}' verified_after.log
           report roots_before '${{ steps.roots_before.outcome }}' roots_before.log
           report rewrite_idle_before '${{ steps.rewrite_idle_before.outcome }}' rewrite_idle_before.log
           report rewrite_idle_after '${{ steps.rewrite_idle_after.outcome }}' rewrite_idle_after.log
