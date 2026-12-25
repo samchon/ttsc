@@ -32,7 +32,11 @@ func TestArtifactStoreMarker(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  defer store.close()
+  defer func() {
+    if store != nil {
+      store.close()
+    }
+  }()
   folder := filepath.Join(store.path, "base", "packs", pack.Name+"-"+pack.SHA256)
   if err := os.MkdirAll(filepath.Join(folder, "bodies"), 0700); err != nil {
     t.Fatal(err)
@@ -76,7 +80,21 @@ func TestArtifactStoreMarker(t *testing.T) {
   }
   dir := filepath.Join(folder, "bodies")
   if err := os.Rename(dir, dir+".copy"); err != nil {
-    t.Skipf("cannot move the pinned directory: %v", err)
+    // Windows can refuse to move a directory with an open body. Keep
+    // the pin when possible, otherwise repeat after ending its lifetime.
+    root := store.path
+    err = store.close()
+    store = nil
+    if err != nil {
+      t.Fatal(err)
+    }
+    if err := os.Rename(dir, dir+".copy"); err != nil {
+      t.Fatal(err)
+    }
+    store, err = openArtifactStore(root, &manifest)
+    if err != nil {
+      t.Fatal(err)
+    }
   }
   check("absent directory", false, false)
   if err := os.Symlink("bodies.copy", dir); err == nil {

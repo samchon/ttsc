@@ -92,7 +92,7 @@ jobs:
         id: store_after
         if: always()
         shell: bash
-        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestUnpublishedPins|TestRepairChangedContents|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache 2>&1 | tee "$RUNNER_TEMP/store_after.log"
+        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPrepareSelectedPackWaitsForPublication|TestPutVerification|TestUnpublishedPins|TestRepairChangedContents|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache 2>&1 | tee "$RUNNER_TEMP/store_after.log"
       - name: Reproduce both formatter defects before the repair
         id: format_before
         if: always()
