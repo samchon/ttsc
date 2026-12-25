@@ -70,6 +70,9 @@ export namespace WitnessedLoadAnswers {
     const record: PluginBuildEnvironmentWitness.Record = new Map(
       witness as [string, string][],
     );
+    // A writer emits one row per input. A duplicate would let the last
+    // observation replace an earlier one before either was checked.
+    if (record.size !== witness.length) return undefined;
     return PluginBuildEnvironmentWitness.reusable(
       record,
       currentReadings,
