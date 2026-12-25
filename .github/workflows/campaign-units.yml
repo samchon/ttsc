@@ -2933,6 +2933,26 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run '^TestProjectInputTrace(FollowsFileLinks|PreservesUnavailableProofs|StandsWhileItsReadsAnswerTheSame)$' ./packages/lint/rule 2>&1 | tee "$RUNNER_TEMP/trace_links_after.log"
+      - name: Reproduce reuse of conflicting lint observations
+        id: trace_conflict_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/lint/linthost/project_reuse.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=8bb4f23c4a860a1dc8a97ed97d02909343937686 --worktree -- "$file"
+          log="$RUNNER_TEMP/trace_conflict_before.log"
+          if go test -count=1 -v -run '^TestProjectResultRejectsConflictingReads$' ./packages/lint/linthost >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'cycle 1 ran the rule 1 times, want 2' "$log"
+      - name: Verify lint result admission after repeated reads
+        id: trace_conflict_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^TestProjectResult(RejectsConflictingReads|StandsOnlyForAFinishedCheck)$' ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/trace_conflict_after.log"
       - name: Reproduce conflicting snapshot metadata and borrowed listings
         id: snapshot_metadata_before
         if: always()
