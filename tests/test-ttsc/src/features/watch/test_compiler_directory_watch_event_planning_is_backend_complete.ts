@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { createProjectInputPathIdentityContext } from "../../../../../packages/ttsc/src/internal/pathIdentity/createProjectInputPathIdentityContext";
+import { CompilerTrackedFilesIndex } from "../../../../../packages/ttsc/src/launcher/internal/watch/CompilerTrackedFilesIndex";
 import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent";
 
 /**
@@ -100,6 +101,35 @@ export const test_compiler_directory_watch_event_planning_is_backend_complete =
         );
         assert.ok(comparisons <= trackedFiles.size, "repeated containment");
       }
+
+    // A different key can still lead to the very same spelling (#3127).
+    const windows = createProjectInputPathIdentityContext({
+      caseSensitive: () => undefined,
+      platform: "win32",
+      realpath: (file) => file,
+    });
+    const member = "D:\\Work\\Main.ts";
+    for (const previous of [member, member.toLowerCase()]) {
+      const held = new Map([[previous, member]]);
+      for (const trackedIndex of [
+        undefined,
+        CompilerTrackedFilesIndex.create(held, "win32"),
+      ])
+        assert.deepEqual(
+          planCompilerDirectoryWatchEvent({
+            changed: member,
+            event: "rename",
+            exists: (file) => file === member,
+            identities: windows,
+            location: "D:\\Work",
+            platform: "win32",
+            trackedFiles: held,
+            trackedIndex,
+          }),
+          { changes: [member], refresh: false },
+          "literal survivor mistaken for a possible alias",
+        );
+    }
 
     for (const platform of ["linux", "darwin", "win32"] as const)
       for (const event of ["change", "rename"]) {

@@ -338,6 +338,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'repeated directory probes for linux file' "$log"
+      - name: Reproduce a structural refresh for a literal Windows survivor
+        id: literal_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/planCompilerDirectoryWatchEvent.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=4b4c21cb93c5fc36e2986c4a171526024988376c --worktree -- "$file"
+          log="$RUNNER_TEMP/literal_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=compiler_directory_watch_event_planning_is_backend_complete >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'literal survivor mistaken for a possible alias' "$log"
       - name: Verify event decisions and filesystem probe counts
         id: probes_after
         if: always()
@@ -1848,6 +1863,7 @@ jobs:
           report leaf_before '${{ steps.leaf_before.outcome }}' leaf_before.log
           report leaf_after '${{ steps.leaf_after.outcome }}' leaf_after.log
           report probes_before '${{ steps.probes_before.outcome }}' probes_before.log
+          report literal_before '${{ steps.literal_before.outcome }}' literal_before.log
           report probes_after '${{ steps.probes_after.outcome }}' probes_after.log
           report shutdown_before '${{ steps.shutdown_before.outcome }}' shutdown_before.log
           report shutdown_after '${{ steps.shutdown_after.outcome }}' shutdown_after.log
