@@ -1575,7 +1575,7 @@ export class WatchTopology {
       selectionChanged ||
       filesChanged ||
       !WatchPaths.mapsEqual(this.directories, next.directories) ||
-      !WatchPaths.mapsEqual(this.outputFiles, next.outputFiles);
+      !WatchPaths.mapsEqual(this.outputFiles, next.products.files);
     if (notify && changed && process.env.TTSC_WATCH_DEBUG_INPUTS) {
       const added = [...next.files.keys()].filter(
         (key) => !this.files.has(key),
@@ -1626,7 +1626,7 @@ export class WatchTopology {
     const heardDirectories = this.directories;
     this.directories = next.directories;
     this.fixedOutputFiles = next.fixedOutputFiles;
-    this.outputFiles = next.outputFiles;
+    this.outputFiles = next.products.files;
     this.outputs = next.outputs;
     this.reloadFiles = next.reloadFiles;
     const projectInputProgramReload =
@@ -1880,7 +1880,7 @@ export class WatchTopology {
     };
     const index = this.declaredInputIndex();
     return (
-      differs(this.outputFiles, next.outputFiles, (location) =>
+      differs(this.outputFiles, next.products.files, (location) =>
         index.declares(location),
       ) ||
       (next.outputs.size !== 0 &&
@@ -6403,7 +6403,7 @@ type ResolvedWatchTopology = {
    * membership.
    */
   fixedOutputFiles: Map<string, string>;
-  outputFiles: Map<string, string>;
+  products: CompilerOutputFiles;
   outputs: Map<string, string>;
   reloadFiles: Map<string, string>;
   members: WatchTopologyMembers;
@@ -6680,7 +6680,9 @@ function resolveWatchTopology(
   }
   const files = new Map<string, string>();
   const fixedOutputFiles = new Map<string, string>();
-  const outputFiles = new Map<string, string>();
+  const products: CompilerOutputFiles = { files: new Map(), shared: new Map() };
+  const addOutput = (file: string) =>
+    updateCompilerOutput(products, file, identities, 1);
   const outputs = new Map<string, string>();
   const reloadFiles = new Map<string, string>();
   const roots: string[] = [];
@@ -6705,17 +6707,14 @@ function resolveWatchTopology(
       emits[index] = emit;
     const compilerOutputs = resolveCompilerOutputs(project, emit);
     addPaths(fixedOutputFiles, compilerOutputs.files, identities);
-    addPaths(outputFiles, compilerOutputs.files, identities);
+    for (const file of compilerOutputs.files) addOutput(file);
     if (emits[index] !== undefined) {
-      addPaths(
-        outputFiles,
-        inferPerSourceCompilerOutputs(
-          project,
-          emit,
-          compilerInputs,
-          identities,
-        ),
+      visitCompilerOutputs(
+        project,
+        emit,
+        new Set(compilerInputs),
         identities,
+        addOutput,
       );
       addPaths(outputs, compilerOutputs.directories, identities);
     }
@@ -6740,7 +6739,7 @@ function resolveWatchTopology(
         project,
       );
       addPaths(fixedOutputFiles, [output], identities);
-      addPaths(outputFiles, [output], identities);
+      addOutput(output);
     }
     addPaths(files, positionalInputs, identities);
   }
@@ -6774,7 +6773,7 @@ function resolveWatchTopology(
     files,
     holders,
     fixedOutputFiles,
-    outputFiles,
+    products,
     outputs,
     reloadFiles,
     members: {
@@ -6861,44 +6860,35 @@ function reviseWatchTopology(
     keys.set(location, key);
     countMember(counts, location, 1);
   }
-  const outputFiles = new Map(previous.outputFiles);
-  // Two inputs can share an output, such as `a.ts` and `a.tsx`, so the inputs
-  // that remain beside a departed one are inferred again.
-  const stems = new Set<string>();
-  const stemOf = (location: string): string =>
-    location.slice(0, -path.extname(location).length);
+  let products = previous.products;
+  const update = (file: string, step: 1 | -1) => {
+    if (products === previous.products) {
+      products = { files: new Map(products.files), shared: new Map() };
+      for (const [key, names] of previous.products.shared)
+        products.shared.set(key, new Map(names));
+    }
+    updateCompilerOutput(products, file, identities, step);
+  };
   for (const [index, { emit, project }] of members.projects.entries()) {
-    const was = previous.inputs[index]!;
-    if (emit === undefined || inputs[index] === was) continue;
-    const is = new Set(inputs[index]);
-    const departed = was.filter((location) => !is.has(location));
-    for (const location of departed) stems.add(stemOf(location));
-    for (const output of inferPerSourceCompilerOutputs(
+    if (emit === undefined || inputs[index] === previous.inputs[index])
+      continue;
+    const was = inputs.length === 1 ? before : new Set(previous.inputs[index]);
+    const now = inputs.length === 1 ? current : new Set(inputs[index]);
+    visitCompilerOutputs(
       project,
       emit,
-      departed,
+      was,
       identities,
-    )) {
-      const key = WatchPaths.pathKey(output, identities);
-      if (!previous.fixedOutputFiles.has(key)) outputFiles.delete(key);
-    }
-  }
-  for (const [index, { emit, project }] of members.projects.entries()) {
-    if (emit === undefined) continue;
-    const was = new Set(previous.inputs[index]);
-    addPaths(
-      outputFiles,
-      inferPerSourceCompilerOutputs(
-        project,
-        emit,
-        inputs[index]!.filter(
-          (location) =>
-            !was.has(location) ||
-            (stems.size !== 0 && stems.has(stemOf(location))),
-        ),
-        identities,
-      ),
+      (file) => update(file, -1),
+      now,
+    );
+    visitCompilerOutputs(
+      project,
+      emit,
+      now,
       identities,
+      (file) => update(file, 1),
+      was,
     );
   }
   const holders = directoriesMoved
@@ -6917,7 +6907,7 @@ function reviseWatchTopology(
       : previous.directories,
     files,
     holders,
-    outputFiles,
+    products,
     members: { ...members, directories: counts, keys },
   };
 }
@@ -7051,20 +7041,68 @@ function resolveCompilerOutputs(
   };
 }
 
-function inferPerSourceCompilerOutputs(
+/** Only a destination with multiple producers needs counts by spelling. */
+type CompilerOutputFiles = {
+  files: Map<string, string>;
+  shared: Map<string, Map<string, number>>;
+};
+
+/**
+ * A fixed product and each distinct source in each project contribute once.
+ * Different stems can map to the same destination (#3187). Keep an actual
+ * surviving spelling for physical lookups after either producer leaves.
+ */
+function updateCompilerOutput(
+  products: CompilerOutputFiles,
+  file: string,
+  identities: ProjectInputPathIdentityContext,
+  step: 1 | -1,
+): void {
+  const location = path.resolve(file);
+  const key = WatchPaths.pathKey(location, identities);
+  if (step === 1) {
+    const held = products.files.get(key);
+    if (held !== undefined) {
+      let names = products.shared.get(key);
+      if (names === undefined) {
+        names = new Map([[held, 1]]);
+        products.shared.set(key, names);
+      }
+      names.set(location, (names.get(location) ?? 0) + 1);
+    }
+    products.files.set(key, location);
+    return;
+  }
+  const names = products.shared.get(key);
+  if (names === undefined) {
+    products.files.delete(key);
+    return;
+  }
+  const count = names.get(location)!;
+  if (count === 1) names.delete(location);
+  else names.set(location, count - 1);
+  if (count === 1 && products.files.get(key) === location)
+    products.files.set(key, names.keys().next().value!);
+  if (names.size === 1 && names.values().next().value === 1)
+    products.shared.delete(key);
+}
+
+/** Visit each product once per source, skipping unchanged members. */
+function visitCompilerOutputs(
   project: ITtscParsedProjectConfig,
   emit: EffectiveCompilerEmit,
-  inputs: readonly string[],
+  inputs: ReadonlySet<string>,
   identities: ProjectInputPathIdentityContext,
-): string[] {
-  if (!emit.javascript && !emit.declaration) return [];
-  const outputs = new Set<string>();
+  visit: (file: string) => void,
+  unchanged?: ReadonlySet<string>,
+): void {
   // TypeScript-Go 7 requires an explicit rootDir when output layout would
   // otherwise need inference. While reporting TS5011 it still emits relative
   // to the config directory, so the watch model must use that same recovery
   // layout rather than the legacy common-source-directory rule.
   const sourceRoot = emit.rootDir ?? project.root;
   for (const input of inputs) {
+    if (unchanged?.has(input)) continue;
     const extension = path.extname(input).toLowerCase();
     if (/\.d\.(?:ts|mts|cts)$/i.test(input)) continue;
     const stem = input.slice(0, -extension.length);
@@ -7088,7 +7126,7 @@ function inferPerSourceCompilerOutputs(
           WatchPaths.pathKey(`${jsonStem}.json`, identities) !==
             WatchPaths.pathKey(input, identities)
         )
-          outputs.add(`${jsonStem}.json`);
+          visit(`${jsonStem}.json`);
       }
       continue;
     }
@@ -7112,8 +7150,8 @@ function inferPerSourceCompilerOutputs(
       const javascriptStem = mappedStem(emit.outDir, true);
       if (javascriptStem !== undefined) {
         const javascript = javascriptStem + javascriptExtension;
-        outputs.add(javascript);
-        if (emit.sourceMap) outputs.add(`${javascript}.map`);
+        visit(javascript);
+        if (emit.sourceMap) visit(`${javascript}.map`);
       }
     }
     if (emit.declaration) {
@@ -7129,12 +7167,11 @@ function inferPerSourceCompilerOutputs(
       );
       if (declarationStem !== undefined) {
         const declaration = declarationStem + declarationExtension;
-        outputs.add(declaration);
-        if (emit.declarationMap) outputs.add(`${declaration}.map`);
+        visit(declaration);
+        if (emit.declarationMap) visit(`${declaration}.map`);
       }
     }
   }
-  return [...outputs];
 }
 
 function isJavaScriptSourceExtension(extension: string): boolean {

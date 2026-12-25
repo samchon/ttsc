@@ -989,6 +989,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_every_case_equivalent_owner,watch_topology_keeps_an_unmoved_membership_after_a_build 2>&1 | tee "$RUNNER_TEMP/case_owner_after.log"
+      - name: Reproduce the loss of a case-equivalent output after a departure
+        id: output_owners_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=d4adb7619a589ad96f58877f32b5b66e2408b2ee --worktree -- "$file"
+          log="$RUNNER_TEMP/output_owners_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_keeps_what_remains_of_a_moved_membership >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'the remaining producer still owns the folded output' "$log"
+      - name: Check shared outputs across additions and departures
+        id: output_owners_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_keeps_what_remains_of_a_moved_membership,watch_topology_models_effective_adjacent_and_incremental_outputs,watch_topology_preserves_inherited_output_option_bases 2>&1 | tee "$RUNNER_TEMP/output_owners_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2636,6 +2656,8 @@ jobs:
           report metadata_suffix_after '${{ steps.metadata_suffix_after.outcome }}' metadata_suffix_after.log
           report case_owner_before '${{ steps.case_owner_before.outcome }}' case_owner_before.log
           report case_owner_after '${{ steps.case_owner_after.outcome }}' case_owner_after.log
+          report output_owners_before '${{ steps.output_owners_before.outcome }}' output_owners_before.log
+          report output_owners_after '${{ steps.output_owners_after.outcome }}' output_owners_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
