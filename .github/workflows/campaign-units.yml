@@ -1007,23 +1007,25 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/driver/session.go packages/lint/linthost/host.go)
+          files=(packages/ttsc/driver/session.go packages/lint/linthost/host.go packages/lint/linthost/program_membership.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/batch_copies_before.log"
-          if go test -count=1 -v -run '^Test(Session|CheckServe)BoundsBatchReplacements$' ./packages/ttsc/driver ./packages/lint/linthost >"$log" 2>&1; then
+          if go test -count=1 -v -run '^Test(Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)$' ./packages/ttsc/driver ./packages/lint/linthost >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
           cat "$log"
           grep -F 'driver burst loads=0, want 1' "$log"
           grep -F 'lint burst loads=1, want 2' "$log"
+          grep -F 'driver redirect member=true same=true accepted=true' "$log"
+          grep -F 'lint redirect deletion:' "$log"
       - name: Verify bounded bursts and continued incremental updates
         id: batch_copies_after
         if: always()
         shell: bash
         run: |
-          go test -count=1 -v -run '^Test((Session|CheckServe)BoundsBatchReplacements|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
+          go test -count=1 -v -run '^Test((Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|SessionFollowsOnlyTheEditsItCanApply|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles|CheckServeAnswersMembershipCandidates)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
