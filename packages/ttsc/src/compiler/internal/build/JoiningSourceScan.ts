@@ -78,7 +78,7 @@ export class JoiningSourceScan {
         if (joins) break;
         if (last?.has(specifier) === true) continue;
         index ??= SourceImports.index(members);
-        joins = !SourceImports.answered(index, specifier);
+        joins = !SourceImports.answered(index, specifier, file);
       }
     }
     return joins;

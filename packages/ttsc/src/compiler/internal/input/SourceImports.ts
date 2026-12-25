@@ -12,15 +12,15 @@ import { readJsonFile } from "../project/readJsonFile";
  *
  * A watch asks this only to decide whether the compiler has to be asked. An
  * import counts as unanswered unless a member stands at its own path or at the
- * entry its package's manifest names, and text that merely looks like an import
- * costs one question to the compiler.
+ * entry of a package on the importing file's ancestor chain. Text that merely
+ * looks like an import costs one question to the compiler.
  *
  * @evidence contracts/common.md#principled-implementation An import counts as answered only by a member at its own path or at the entry its package's manifest names; everything else is left to the compiler's resolution.
  * @evidence contracts/common.md#clear-and-simple-design Reading a text, indexing the members and comparing the two are one function each, for every watch question about imports.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose states what the answers decide and what a false match costs.
  * @evidence contracts/portability.md#os-neutral-implementation Relative specifiers are resolved by the native path functions; another spelling of a member only asks once more.
- * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members, and a fixed number of lookups per import.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members, and at most one map lookup per ancestor for a known package.
  * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps the member index across edits. Package entries in one scan share successful manifest readings.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is kept here.
  */
@@ -149,7 +149,7 @@ export namespace SourceImports {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the index, which holds the members' own texts instead of others made of them.
    */
   export function index(files: Iterable<string>): Answers {
-    const packages = new Map<string, Set<string>>();
+    const packages = new Map<string, Map<string, Set<string>>>();
     const members = new Set<string>();
     for (const member of files) {
       const normalized = path.normalize(member);
@@ -170,8 +170,11 @@ export namespace SourceImports {
           : scoped
             ? `${name}/${entry}`
             : name;
-      let folders = packages.get(imported);
-      if (folders === undefined) packages.set(imported, (folders = new Set()));
+      let scopes = packages.get(imported);
+      if (!scopes) packages.set(imported, (scopes = new Map()));
+      const parent = path.dirname(parts.slice(0, at + 1).join(path.sep));
+      let folders = scopes.get(parent);
+      if (!folders) scopes.set(parent, (folders = new Set()));
       folders.add(parts.slice(0, at + (scoped ? 3 : 2)).join(path.sep));
     }
     return { members, packages };
@@ -182,19 +185,24 @@ export namespace SourceImports {
    * supplies it.
    *
    * @param specifier A module's name, or the absolute path `read` gave.
+   * @param file The importing file, which determines package visibility.
    * @evidence contracts/common.md#principled-implementation A member of another entry of the package says nothing about this one (samchon/ttsc#2517).
    * @evidence contracts/common.md#clear-and-simple-design One predicate decides for paths, packages and builtin modules.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What the manifest does not plainly name stays unanswered.
    * @evidence contracts/common.md#meaningful-documentation The parameter states both forms.
    * @evidence contracts/portability.md#os-neutral-implementation Entries are resolved against native folders.
    * @evidence contracts/performance.md#efficient-algorithms One lookup per ending a member can have, the usual ones first, and one manifest per folder of a package.
-   * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per scan. Subpaths share the same parsed manifest.
+   * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per installation scope and scan. Subpaths share the same parsed manifest.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller drops the readings or the entire index after each scan.
    */
-  export function answered(answers: Answers, specifier: string): boolean {
+  export function answered(
+    answers: Answers,
+    specifier: string,
+    file: string,
+  ): boolean {
     if (path.isAbsolute(specifier))
       return stands(answers, stemOf(path.normalize(specifier)));
-    return isBuiltin(specifier) || entryStands(answers, specifier);
+    return isBuiltin(specifier) || entryStands(answers, specifier, file);
   }
 }
 
@@ -216,13 +224,13 @@ type Imports = {
 type Answers = {
   /** Only these answers depend on manifests and the imports of one scan. */
   readings?: {
-    entries: Map<string, boolean>;
+    entries: Map<ReadonlySet<string>, Map<string, boolean>>;
     texts: ParsedTexts;
   };
   /** The members' native paths. */
   members: ReadonlySet<string>;
-  /** The folders of each package with a member, by the name it is imported by. */
-  packages: ReadonlyMap<string, ReadonlySet<string>>;
+  /** Package folders by import name and the parent of node_modules. */
+  packages: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 };
 
 // A comment ends at its first `*/` and white space is read by one quantifier at
@@ -263,21 +271,39 @@ function mayBeginName(byte: number): boolean {
   );
 }
 
-function entryStands(answers: Answers, specifier: string): boolean {
+/** A sibling installation cannot answer this file's import (#3073). */
+function entryStands(
+  answers: Answers,
+  specifier: string,
+  file: string,
+): boolean {
+  const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/.exec(specifier)!;
+  const scopes = answers.packages.get(name!);
+  if (!scopes) return false;
+  // A nearer installation with another entry leaves the question open.
+  let directory = path.dirname(path.normalize(file));
+  let folders = scopes.get(directory);
+  while (!folders) {
+    const parent = path.dirname(directory);
+    if (parent === directory) return false;
+    directory = parent;
+    folders = scopes.get(directory);
+  }
   const { entries, texts } = (answers.readings ??= {
-    entries: new Map<string, boolean>(),
+    entries: new Map<ReadonlySet<string>, Map<string, boolean>>(),
     texts: new ParsedTexts(),
   });
-  let answer = entries.get(specifier);
+  let known = entries.get(folders);
+  if (!known) entries.set(folders, (known = new Map()));
+  let answer = known.get(specifier);
   if (answer === undefined) {
-    const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/.exec(specifier)!;
-    answer = [...(answers.packages.get(name!) ?? [])].some((folder) =>
+    answer = [...folders].some((folder) =>
       entriesOf(folder, `.${subpath ?? ""}`, texts).some((entry) => {
         const location = path.resolve(folder, entry);
         return stands(answers, location) || stands(answers, stemOf(location));
       }),
     );
-    entries.set(specifier, answer);
+    known.set(specifier, answer);
   }
   return answer;
 }

@@ -103,12 +103,16 @@ export class SilentImportScan {
     jsx?: string,
   ): string {
     if (this.files !== files) this.admit(files);
-    if (this.revisit || this.jsx !== jsx) this.text = undefined;
+    const runtimeChanged = this.jsx !== jsx;
+    if (this.revisit || runtimeChanged) this.text = undefined;
     this.jsx = jsx;
     try {
       // Every source is visited for every edit, so a visit creates no object.
       this.sources.forEach((source) => {
-        if (this.revisit && source.imports !== undefined)
+        if (
+          (this.revisit && source.imports !== undefined) ||
+          (runtimeChanged && source.silent && MARKUP.test(source.file))
+        )
           source.names = undefined;
         if (this.renamed(source, fingerprintOf(source.key), unchecked))
           this.text = undefined;
@@ -152,14 +156,12 @@ export class SilentImportScan {
       source.plain = true;
       source.imports = undefined;
     }
-    source.names =
-      source.plain || imports === undefined
-        ? NOTHING
-        : this.unanswered(
-            source.silent
-              ? [...imports.effects, ...imports.bindings]
-              : imports.effects,
-          );
+    if (source.plain || imports === undefined) source.names = NOTHING;
+    else if (source.silent) {
+      const all = [...imports.effects, ...imports.bindings];
+      if (this.jsx !== undefined && MARKUP.test(file)) all.push(this.jsx);
+      source.names = this.unanswered(file, all);
+    } else source.names = this.unanswered(file, imports.effects);
     return (
       silent !== source.silent ||
       names?.length !== source.names.length ||
@@ -171,13 +173,8 @@ export class SilentImportScan {
   private compose(): string {
     const names = new Set<string>();
     const groups: string[] = [];
-    let runtime: readonly string[] | undefined;
     for (const source of this.sources.values()) {
-      let imports = source.names!;
-      if (this.jsx !== undefined && source.silent && MARKUP.test(source.file)) {
-        runtime ??= this.unanswered([this.jsx]);
-        if (runtime.length !== 0) imports = [...imports, ...runtime];
-      }
+      const imports = source.names!;
       if (imports.length === 0) continue;
       for (const name of imports) names.add(name);
       const unique =
@@ -214,11 +211,14 @@ export class SilentImportScan {
   }
 
   /** Those no member answers. */
-  private unanswered(specifiers: readonly string[]): readonly string[] {
+  private unanswered(
+    file: string,
+    specifiers: readonly string[],
+  ): readonly string[] {
     if (specifiers.length === 0) return specifiers;
     const index = (this.index ??= SourceImports.index(this.files!.values()));
     return specifiers.filter(
-      (specifier) => !SourceImports.answered(index, specifier),
+      (specifier) => !SourceImports.answered(index, specifier, file),
     );
   }
 }

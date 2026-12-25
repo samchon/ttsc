@@ -60,9 +60,9 @@ export function test_watch_import_answers_follow_manifest_changes(): void {
 
   target("./api.d.ts");
   const batch = SourceImports.index(files.values());
-  assert.equal(SourceImports.answered(batch, "dep/a"), true);
+  assert.equal(SourceImports.answered(batch, "dep/a", source), true);
   target("./other.d.ts");
-  assert.equal(SourceImports.answered(batch, "dep/b"), true);
+  assert.equal(SourceImports.answered(batch, "dep/b", source), true);
   const next = SourceImports.index(files.values());
-  assert.equal(SourceImports.answered(next, "dep/b"), false);
+  assert.equal(SourceImports.answered(next, "dep/b", source), false);
 }
