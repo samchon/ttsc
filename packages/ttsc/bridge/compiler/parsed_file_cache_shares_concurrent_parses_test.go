@@ -29,6 +29,7 @@ type pausedParser struct {
   disk    parseInput
   release chan struct{}
   parses  atomic.Int32
+  fail    bool
 }
 
 func (p *pausedParser) FS() vfs.FS { return &p.disk }
@@ -43,6 +44,9 @@ func (p *pausedParser) parse(opts ast.SourceFileParseOptions, text string) *ast.
   if p.release != nil {
     <-p.release
   }
+  if p.fail {
+    panic("interrupted parse")
+  }
   return parser.ParseSourceFile(opts, text, core.ScriptKindTS)
 }
 
@@ -52,6 +56,7 @@ func (p *pausedParser) parse(opts ast.SourceFileParseOptions, text string) *ast.
 //  1. Block eight requests on a cold file, then on a changed file.
 //  2. Request a different text at that path and a source at another path.
 //  3. Require independent progress, one tree per text and one read per request.
+//  4. Interrupt a parser and require a waiting host to finish the same source.
 //
 // @evidence contracts/testing.md#behavioral-verification ShareParsedFiles wraps parsers counting both reads and actual parses while callers overlap.
 // @evidence contracts/testing.md#independent-expectations Eight requests observe identical bytes. An independent source and a different version each require their own parse.
@@ -107,4 +112,27 @@ func TestParsedFileCacheSharesConcurrentParses(t *testing.T) {
       runtime.KeepAlive(original)
     })
   }
+  synctest.Test(t, func(t *testing.T) {
+    cache := NewParsedFileCache()
+    opts := ast.SourceFileParseOptions{FileName: tspath.RootedFilePathFromAbsolute("/a.ts"), PathKey: "/a.ts"}
+    const text = "export const a = 1;"
+    failed := &pausedParser{disk: parseInput{text: text}, release: make(chan struct{}), fail: true}
+    recovered := make(chan any, 1)
+    go func() {
+      defer func() { recovered <- recover() }()
+      ShareParsedFiles(cache, failed).GetSourceFile(opts)
+    }()
+    synctest.Wait()
+    retry := &pausedParser{disk: parseInput{text: text}}
+    answer := make(chan *ast.SourceFile, 1)
+    go func() { answer <- ShareParsedFiles(cache, retry).GetSourceFile(opts) }()
+    synctest.Wait()
+    close(failed.release)
+    if fault := <-recovered; fault != "interrupted parse" {
+      t.Errorf("unexpected parser failure %v", fault)
+    }
+    if file := <-answer; file == nil || file.Text() != text || retry.parses.Load() != 1 {
+      t.Error("failed parser prevented retry")
+    }
+  })
 }

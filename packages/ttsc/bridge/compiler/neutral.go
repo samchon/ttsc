@@ -242,6 +242,10 @@ func LendParsedFiles(program *innercompiler.Program, host innercompiler.Compiler
 // text already read. Mapped files use GetContentMappedSourceFiles instead.
 type sourceHost struct{ innercompiler.CompilerHost }
 
+type sourceParser interface {
+  parse(innerast.SourceFileParseOptions, string) *innerast.SourceFile
+}
+
 func (*sourceHost) parse(opts innerast.SourceFileParseOptions, text string) *innerast.SourceFile {
   return innerparser.ParseSourceFile(opts, text, innercore.EnsureScriptKindFromFileName(opts.FileName))
 }
@@ -267,9 +271,7 @@ func (r sourceRead) load(host innercompiler.CompilerHost, opts innerast.SourceFi
       source(innerast.SourceFileParseOptions, sourceRead) *innerast.SourceFile
     }:
       return h.source(opts, r)
-    case interface {
-      parse(innerast.SourceFileParseOptions, string) *innerast.SourceFile
-    }:
+    case sourceParser:
       if !r.exists {
         return nil
       }
@@ -316,13 +318,15 @@ func (h *lendingHost) source(opts innerast.SourceFileParseOptions, read sourceRe
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is shared on a path match alone; every hit is proven by its current text.
 // @evidence contracts/common.md#meaningful-documentation Native prose states what is shared, why it is equivalent, the mapped-file exclusion, the weak retention and the constructor requirement.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The type performs no filesystem, path or process operation.
-// @evidence contracts/performance.md#efficient-algorithms Lookup takes one lock and inspects live versions of one parse key. Insertion prunes prior versions of that key. A sweep runs when the map doubles past its last live count.
-// @evidence contracts/performance.md#reuse-equivalent-work Every file parsed under the same options and text is parsed and bound once while any Program keeps it.
+// @evidence contracts/performance.md#efficient-algorithms A hit takes one lock and compares one key's live versions outside it. Only concurrent misses on that key allocate a wait channel. A sweep runs when the map doubles past its last live count.
+// @evidence contracts/performance.md#reuse-equivalent-work Ordinary parsers share concurrent work by parse options and compare each caller's own text. Custom loaders keep their own miss behavior.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Entries hold weak pointers, so the cache never keeps a file alive; a sweep removes entries whose file was collected, so growth periodically removes keys with no live tree.
 type ParsedFileCache struct {
   mu    sync.Mutex
   files map[innerast.SourceFileParseOptions]parsedFileVersions
   live  int
+  // A present key has one active parser. The first waiter adds the channel.
+  parsing map[innerast.SourceFileParseOptions]chan struct{}
 }
 
 // NewParsedFileCache returns an empty cache for the Programs of one process.
@@ -369,18 +373,19 @@ func (h *sharingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *inner
 }
 
 func (h *sharingHost) source(opts innerast.SourceFileParseOptions, read sourceRead) *innerast.SourceFile {
+  if parser, ok := h.CompilerHost.(sourceParser); ok {
+    read.observe(h.CompilerHost, opts)
+    if !read.exists {
+      return nil
+    }
+    return h.cache.parse(opts, read.text, parser)
+  }
   versions := h.cache.lookup(opts)
-  latest := versions.latest.Value()
-  if latest != nil || len(versions.older) != 0 {
+  if versions.latest.Value() != nil || len(versions.older) != 0 {
     read.observe(h.CompilerHost, opts)
     if read.exists {
-      if latest != nil && read.text == latest.Text() {
-        return latest
-      }
-      for _, entry := range versions.older {
-        if file := entry.Value(); file != nil && read.text == file.Text() {
-          return file
-        }
+      if file := versions.match(read.text); file != nil {
+        return file
       }
     }
   }
@@ -398,6 +403,65 @@ type parsedFileVersions struct {
   older  []weak.Pointer[innerast.SourceFile]
 }
 
+func (v parsedFileVersions) match(text string) *innerast.SourceFile {
+  if file := v.latest.Value(); file != nil && text == file.Text() {
+    return file
+  }
+  for _, entry := range v.older {
+    if file := entry.Value(); file != nil && text == file.Text() {
+      return file
+    }
+  }
+  return nil
+}
+
+// parse shares ordinary parser work without holding the cache lock during
+// file reads, text comparisons or parsing. A waiter may have read a different
+// version, so it checks its own bytes again after publication (#3157).
+func (c *ParsedFileCache) parse(opts innerast.SourceFileParseOptions, text string, parser sourceParser) (file *innerast.SourceFile) {
+  for {
+    c.mu.Lock()
+    if versions, found := c.files[opts]; found {
+      c.mu.Unlock()
+      if hit := versions.match(text); hit != nil {
+        return hit
+      }
+      c.mu.Lock()
+      if c.files[opts].latest != versions.latest {
+        c.mu.Unlock()
+        continue
+      }
+    }
+    if done, busy := c.parsing[opts]; busy {
+      if done == nil {
+        done = make(chan struct{})
+        c.parsing[opts] = done
+      }
+      c.mu.Unlock()
+      <-done
+      continue
+    }
+    if c.parsing == nil {
+      c.parsing = make(map[innerast.SourceFileParseOptions]chan struct{})
+    }
+    c.parsing[opts] = nil
+    c.mu.Unlock()
+    break
+  }
+  defer func() {
+    c.mu.Lock()
+    defer c.mu.Unlock()
+    if done := c.parsing[opts]; done != nil {
+      close(done)
+    }
+    delete(c.parsing, opts)
+    if file != nil && file.ContentMapper() == "" && file.ParseOptions() == opts {
+      c.storeLocked(opts, file)
+    }
+  }()
+  return parser.parse(opts, text)
+}
+
 func (c *ParsedFileCache) lookup(opts innerast.SourceFileParseOptions) parsedFileVersions {
   c.mu.Lock()
   defer c.mu.Unlock()
@@ -407,6 +471,10 @@ func (c *ParsedFileCache) lookup(opts innerast.SourceFileParseOptions) parsedFil
 func (c *ParsedFileCache) store(opts innerast.SourceFileParseOptions, file *innerast.SourceFile) {
   c.mu.Lock()
   defer c.mu.Unlock()
+  c.storeLocked(opts, file)
+}
+
+func (c *ParsedFileCache) storeLocked(opts innerast.SourceFileParseOptions, file *innerast.SourceFile) {
   previous := c.files[opts]
   next := parsedFileVersions{latest: weak.Make(file)}
   if previous.latest == next.latest {
