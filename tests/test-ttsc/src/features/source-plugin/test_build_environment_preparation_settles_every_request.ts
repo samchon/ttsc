@@ -222,6 +222,32 @@ export async function test_build_environment_preparation_settles_every_request()
   workers[4]!.emit("message", { environment: "clocked", witness: executable });
   assert.equal(await clocked, "clocked");
   assert.equal(fs.existsSync(clocks), true);
+
+  // One initial reading and one publication check on a miss (#3096).
+  let snapshots = 0;
+  const counted = {
+    ...scope,
+    env: {
+      get GOFLAGS() {
+        snapshots++;
+        return "-tags=counted";
+      },
+    },
+  };
+  const pending = prepare("counted", false, undefined, counted);
+  await turn();
+  const beforeReply = snapshots;
+  answer(workers[4]!, "counted");
+  assert.equal(await pending, "counted");
+  assert.equal(beforeReply, 1, "repeated worker snapshot");
+  assert.equal(snapshots, 2, "publication must recheck variables");
+  snapshots = 0;
+  assert.equal(await prepare("counted", false, undefined, counted), "counted");
+  assert.equal(snapshots, 1, "worker cache hit");
+  snapshots = 0;
+  const batch = cachedAll(["counted", "absent"], counted);
+  assert.equal(batch.get("counted"), "counted");
+  assert.equal(snapshots, 1, "batch lookup");
 }
 
 /** The side of a worker its owner sees. */
