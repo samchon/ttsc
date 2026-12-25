@@ -472,9 +472,10 @@ func (s *ResidentDiagnostics) replaceProgram(program, next *Program) {
 }
 
 // begin makes program the current generation and releases the previous one, so
-// that semantic and settleChanges answer for program.
-func (s *ResidentDiagnostics) begin(ctx context.Context, program *Program) {
-  s.advance(ctx, program)
+// that semantic and settleChanges answer for program. A nonempty replaced
+// list names every old source replaced without changing graph membership.
+func (s *ResidentDiagnostics) begin(ctx context.Context, program *Program, replaced ...*innerast.SourceFile) {
+  s.advance(ctx, program, replaced)
   s.checked, s.whole, s.checkedPaths = 0, false, nil
   if s.BeforeQuery != nil {
     s.BeforeQuery()
@@ -620,7 +621,7 @@ func (s *ResidentDiagnostics) settleUnlocated(program *Program) bool {
 }
 
 // advance wraps program over the current generation and replaces it.
-func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
+func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, replaced []*innerast.SourceFile) {
   previous := s.wrapper
   fromBuildInfo := s.fromBuildInfo
   if previous != nil && !fromBuildInfo && previous.GetProgram() == program {
@@ -631,7 +632,7 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
   } else if innertsoptions.CompilerOptionsAffectSemanticDiagnostics(previous.Options(), program.Options()) {
     s.restart = true
   } else if !fromBuildInfo {
-    s.recordDeclarationSignatures(ctx, program, previous)
+    s.recordDeclarationSignatures(ctx, program, previous, replaced)
   }
   s.wrapper = incremental.NewProgram(program, previous, incremental.CreateHost(program.Host()), time.Now, false)
   s.initial = previous == nil && !program.Options().Build.IsTrue()
@@ -658,7 +659,7 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
     }
   }
   next.withdrawMovedSignatures(program, old, prior)
-  s.trackGlobals(old, next)
+  s.trackGlobals(old, next, len(replaced) != 0)
 }
 
 // usesDeclarationSignature follows upstream's updateShapeSignature. JSON and
@@ -675,13 +676,13 @@ func usesDeclarationSignature(file *innerast.SourceFile) bool {
 // were checked against. While changes are pending, a file that depends on one
 // may already read differently, so it keeps its text hash and upstream checks
 // its importers.
-func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, program *Program, previous *incremental.Program) {
+func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, program *Program, previous *incremental.Program, edits []*innerast.SourceFile) {
   old := snapshotOf(previous)
   prior := previous.GetProgram()
   var unsettled map[tspath.PathKey]struct{}
   settled := s.globals == nil && !s.restart
   var pending []pendingSignature
-  for replaced := range replacedSources(program, prior, nil) {
+  for replaced := range replacedSources(program, prior, edits) {
     if !usesDeclarationSignature(replaced) {
       continue
     }
@@ -812,15 +813,19 @@ func completeSerializedDeclarationSignatures(ctx context.Context, program *Progr
 // trackGlobals records the changes of next over previous that can move the
 // global scope. A removed global file has no signature to compare, so it
 // restarts; a new one is recorded without a signature, which nothing equals.
-func (s *ResidentDiagnostics) trackGlobals(previous, next incrementalSnapshot) {
-  previous.fileInfos.Range(func(path tspath.PathKey, info *incremental.FileInfo) bool {
-    if info.AffectsGlobalScope() {
-      if _, kept := next.fileInfos.Load(path); !kept {
-        s.restart = true
+func (s *ResidentDiagnostics) trackGlobals(previous, next incrementalSnapshot, sameMembers bool) {
+  // ReuseProgram can change a global declaration but cannot remove its file.
+  if !sameMembers && !s.restart {
+    previous.fileInfos.Range(func(path tspath.PathKey, info *incremental.FileInfo) bool {
+      if info.AffectsGlobalScope() {
+        if _, kept := next.fileInfos.Load(path); !kept {
+          s.restart = true
+          return false
+        }
       }
-    }
-    return true
-  })
+      return true
+    })
+  }
   next.changedFiles.Range(func(path tspath.PathKey) bool {
     old, existed := previous.fileInfos.Load(path)
     current, exists := next.fileInfos.Load(path)

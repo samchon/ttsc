@@ -275,7 +275,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
 // @evidence contracts/performance.md#efficient-algorithms Each distinct member costs one read. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. Both paths compare incremental state and check and emit the files the edits reach.
-// @evidence contracts/performance.md#reuse-equivalent-work A file that no change reaches is neither parsed nor checked nor written again, and one that only a moved declaration reaches is not parsed.
+// @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply the old sources for signature comparison without another program scan. A reload, a content mapper or restored build information requires independent comparison.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
@@ -290,7 +290,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   // config and prints none for it.
   emit, started := ResidentEmit{}, process.Now()
   since := func() time.Duration { return process.Now().Sub(started) }
-  program, loaded := c.follow(ctx, change, host)
+  program, loaded, replaced := c.follow(ctx, change, host)
   if program == nil {
     started = process.Now()
     if !c.configure(disk, process.ExtendedConfigs()) {
@@ -309,13 +309,14 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   started = process.Now()
   restored := c.restoreRequired(program, change, loaded)
   if restored {
+    replaced = nil
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
   }
   read := since()
   c.program = program
   started = process.Now()
-  c.state.begin(ctx, program)
+  c.state.begin(ctx, program, replaced...)
   if restored {
     c.state.forgetStrippedSignatures()
   }
@@ -458,29 +459,30 @@ func withoutCheckers(program *Program) *Program {
 const maxFileReplacements = 32
 
 // follow moves the held Program to change, or returns nil when only the config
-// can say what the Program is now. loaded reports a new graph construction.
-func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange, host *parsingHost) (next *Program, loaded bool) {
+// can say what the Program is now. Only a successful series of plain
+// file replacements supplies the old files to the signature comparison.
+func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange, host *parsingHost) (next *Program, loaded bool, replaced []*innerast.SourceFile) {
   if c.program == nil || c.broken || change.Invalidate || !change.Complete {
-    return nil, false
+    return nil, false, nil
   }
   external := make(map[string]struct{}, len(change.External))
   for _, path := range change.External {
     external[path] = struct{}{}
   }
   readings := make(map[tspath.PathKey]sourceReading)
-  var edited []tspath.PathKey
+  mapped := false
   var members []tspath.PathKey
   for _, path := range change.Paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
     if !ok {
-      return nil, false
+      return nil, false, nil
     }
     key := c.program.PathKeyForFileName(name)
     // Coalesce exact repeats. Two spellings of one key need a new listing
     // even when the first notification still named the held file.
     if reading, read := readings[key]; read {
       if reading.file.FileName() != name {
-        return nil, false
+        return nil, false, nil
       }
       continue
     }
@@ -489,30 +491,33 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       if _, foreign := external[path]; foreign && !tspath.FileExtensionIs(name.AsString(), ".json") {
         continue
       }
-      return nil, false
+      return nil, false, nil
     }
     if !c.canFollow(key, file) || c.respelled(file, name) {
-      return nil, false
+      return nil, false, nil
     }
     members = append(members, key)
     text, ok := host.FS().ReadFile(file.FileName())
     if !ok {
-      return nil, false
+      return nil, false, nil
     }
     readings[key] = sourceReading{file, text}
-    if text != file.Text() {
-      edited = append(edited, key)
+    // Once the batch needs a load, only the readings matter (#3106).
+    if len(replaced) <= maxFileReplacements && text != file.Text() {
+      replaced = append(replaced, file)
+      mapped = mapped || file.ContentMapper() != ""
     }
   }
   // An update keeps the resolutions that missed a file, whatever its text.
   if c.missed.Has(c.options.FS, members...) {
-    return nil, false
+    return nil, false, nil
   }
-  if len(edited) > maxFileReplacements {
-    return loadOver(ctx, c.config, c.program, host, readings), true
+  if len(replaced) > maxFileReplacements {
+    return loadOver(ctx, c.config, c.program, host, readings), true, nil
   }
   next = c.program
-  for _, key := range edited {
+  for _, file := range replaced {
+    key := file.PathKey()
     // The next Program takes this parse instead of reading the file again.
     reading := readings[key]
     reading.file = host.parse(reading.file.ParseOptions(), reading.text)
@@ -522,9 +527,13 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
       next = reused
       continue
     }
-    return loadOver(ctx, c.config, next, host, readings), true
+    return loadOver(ctx, c.config, next, host, readings), true, nil
   }
-  return next, false
+  // A content mapper can replace supplemental files as well.
+  if mapped {
+    replaced = nil
+  }
+  return next, false, replaced
 }
 
 // respelled compares the whole path because a parent rename also changes the
