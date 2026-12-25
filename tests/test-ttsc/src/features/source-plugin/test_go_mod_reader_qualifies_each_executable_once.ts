@@ -23,7 +23,9 @@ export function test_go_mod_reader_qualifies_each_executable_once(): void {
   const go = new AuthoredGoTool(path.join(root, "launcher"));
   const other = path.join(root, "other");
   AuthoredGoTool.install(other);
-  TestProject.writeFiles(root, { "plugin/go.mod": "module example.com/unit\n" });
+  TestProject.writeFiles(root, {
+    "plugin/go.mod": "module example.com/unit\n",
+  });
   AuthoredGoTool.settle();
   const read = (sdk: string) => {
     const env = { GOENV: "off", GOROOT: sdk, GOTOOLCHAIN: "local" };

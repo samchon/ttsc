@@ -35,7 +35,10 @@ export function test_plugin_load_answers_reject_displaced_records(): void {
   PluginLoadAnswers.write(store, "unit", "b", "two");
   assert.deepEqual(read(), ["one", "two"]);
 
-  const dir = path.join(store.root, SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME);
+  const dir = path.join(
+    store.root,
+    SourceBuildCacheLayout.ANSWER_CACHE_DIRNAME,
+  );
   const files = fs.readdirSync(dir).map((name) => path.join(dir, name));
   assert.equal(files.length, 2);
   const first = fs.readFileSync(files[0]!);
