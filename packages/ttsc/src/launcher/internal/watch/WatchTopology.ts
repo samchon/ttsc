@@ -82,6 +82,7 @@ import { registeredDirectoriesMayHoldInputs } from "./registeredDirectoriesMayHo
 import { reloadDirectoryEntryCounts } from "./reloadDirectoryEntryCounts";
 import { reloadInputsForFailedTopologyRefresh } from "./reloadInputsForFailedTopologyRefresh";
 import { reportedLookups } from "./reportedLookups";
+import { retainWatchRetries } from "./retainWatchRetries";
 import { secondSourceMembers } from "./secondSourceMembers";
 import { syncWatchers } from "./syncWatchers";
 import { unresolvedImportPlaces } from "./unresolvedImportPlaces";
@@ -268,9 +269,14 @@ export class WatchTopology {
 
   /**
    * The watches the system ended and this topology opened again, by lane and
-   * location, until one brings an event or a build reports (`reopensEnded`).
+   * location, until an event, a build or withdrawal (`reopensEnded`).
    */
-  private readonly endedWatches = new Set<string>();
+  private readonly endedWatches = {
+    compiler: new Set<string>(),
+    file: new Set<string>(),
+    plugin: new Set<string>(),
+    "project-input": new Set<string>(),
+  };
 
   /**
    * Directory events whose effect on membership is still to be settled, with
@@ -1645,9 +1651,9 @@ export class WatchTopology {
     // follow from its end, and would open it again without a pause. A place that
     // is gone was told already, though this build may have read it before.
     if (built)
-      for (const key of this.endedWatches)
-        if (fs.existsSync(key.slice(key.indexOf("\0") + 1)))
-          this.endedWatches.delete(key);
+      for (const ended of Object.values(this.endedWatches))
+        for (const location of ended)
+          if (fs.existsSync(location)) ended.delete(location);
     const watchedBefore = new Map(this.directoryWatchers);
     const registeredFiles = this.syncFileWatchers();
     // A report of the same Program finds every watch as the last sync left it
@@ -2271,7 +2277,7 @@ export class WatchTopology {
     const cancel = this.cancelWorkspacePoll;
     this.cancelWorkspacePoll = undefined;
     this.workspaceEntries = [];
-    this.endedWatches.clear();
+    for (const ended of Object.values(this.endedWatches)) ended.clear();
     if (this.pluginAliasRetry !== undefined) {
       clearImmediate(this.pluginAliasRetry.immediate);
       this.pluginAliasRetry = undefined;
@@ -2671,6 +2677,7 @@ export class WatchTopology {
   private syncFileWatchers(rearm?: ReadonlyMap<string, string>): string[] {
     const created: string[] = [];
     let files = this.watchedFiles();
+    retainWatchRetries(this.endedWatches.file, files);
     if (files.size === 0 && this.fileWatchers.size === 0) return created;
     if (rearm !== undefined) {
       // A rearm opens the watchers of the files it names and leaves every
@@ -2708,7 +2715,7 @@ export class WatchTopology {
           registration,
           { persistent: true },
           () => {
-            this.endedWatches.delete(endedWatchKey("file", location));
+            this.endedWatches.file.delete(location);
             this.beginLexicalTransaction();
             // A per-file watcher fires on any filesystem attention its target
             // receives, and it carries no filename to distinguish an edit from
@@ -2724,7 +2731,7 @@ export class WatchTopology {
         if (opening) {
           // Still wanted until a build reports the members without it.
           if (
-            this.endedWatches.has(endedWatchKey("file", location)) &&
+            this.endedWatches.file.has(location) &&
             !fs.existsSync(location)
           )
             return;
@@ -2977,6 +2984,7 @@ export class WatchTopology {
       }
       desired = next;
     }
+    retainWatchRetries(this.endedWatches.compiler, desired);
     return this.syncInputDirectories(
       this.directoryWatchers,
       desired,
@@ -3009,9 +3017,9 @@ export class WatchTopology {
     lane: "file" | "plugin" | PendingNotification["lane"],
     location: string,
   ): boolean {
-    const key = endedWatchKey(lane, location);
-    if (this.closed || this.endedWatches.has(key)) return false;
-    this.endedWatches.add(key);
+    const ended = this.endedWatches[lane];
+    if (this.closed || ended.has(location)) return false;
+    ended.add(location);
     return true;
   }
 
@@ -3066,7 +3074,7 @@ export class WatchTopology {
           registration,
           recursive,
           (event, filename, gap) => {
-            this.endedWatches.delete(endedWatchKey(lane, location));
+            this.endedWatches[lane].delete(location);
             this.deferNotification({
               gap: gap === true,
               lane,
@@ -3098,7 +3106,7 @@ export class WatchTopology {
           // Still wanted until a build reports the members without it.
           if (
             lane === "compiler" &&
-            this.endedWatches.has(endedWatchKey(lane, location)) &&
+            this.endedWatches[lane].has(location) &&
             !WatchPaths.isDirectory(location)
           )
             return;
@@ -3481,7 +3489,7 @@ export class WatchTopology {
     // Opened before the search below, so an edit is either found or announced.
     if (
       changed === undefined &&
-      this.endedWatches.has(endedWatchKey("compiler", location)) &&
+      this.endedWatches.compiler.has(location) &&
       WatchPaths.isDirectory(location)
     )
       this.syncDirectoryWatchers();
@@ -4660,6 +4668,7 @@ export class WatchTopology {
     }
     let opening = true;
     const opened: OpenedDirectories = new Map();
+    retainWatchRetries(this.endedWatches.plugin, directories);
     syncWatchers(
       this.extraWatchers,
       directories,
@@ -4672,7 +4681,7 @@ export class WatchTopology {
             byteWatch.directory,
             { encoding: "buffer", persistent: true },
             (_event, filename) => {
-              this.endedWatches.delete(endedWatchKey("plugin", location));
+              this.endedWatches.plugin.delete(location);
               this.beginLexicalTransaction();
               if (filename === null || byteWatch.name !== undefined) {
                 if (filename === null || byteWatch.name?.equals(filename))
@@ -4700,7 +4709,7 @@ export class WatchTopology {
           registration,
           false,
           (_event, filename) => {
-            this.endedWatches.delete(endedWatchKey("plugin", location));
+            this.endedWatches.plugin.delete(location);
             this.beginLexicalTransaction();
             if (topologyEntry !== undefined) {
               if (
@@ -4879,7 +4888,10 @@ export class WatchTopology {
     if (!this.projectInputRecoveryScheduled) {
       this.reportUnobservedProjectInputWatchRoots(required);
     }
-    const linkRegistered = this.syncProjectInputLinkWatchers(identities);
+    const linkRegistered = this.syncProjectInputLinkWatchers(
+      identities,
+      entries.directories,
+    );
     if (this.projectInputUnobservedWatchRoots.size !== 0)
       this.projectInputWatchersReady = false;
     const watcherRegistered =
@@ -4938,6 +4950,7 @@ export class WatchTopology {
    */
   private syncProjectInputLinkWatchers(
     identities: ProjectInputPathIdentityContext,
+    entries: ReadonlyMap<string, string>,
   ): boolean {
     const desired = new Map<string, string>();
     for (const kind of ["file", "reload"] as const) {
@@ -4961,6 +4974,7 @@ export class WatchTopology {
         desired.set(identities.resolve(parent).key, parent);
       }
     }
+    retainWatchRetries(this.endedWatches["project-input"], desired, entries);
     return this.syncInputDirectories(
       this.projectInputLinkWatchers,
       desired,
@@ -7336,11 +7350,6 @@ function pluginWatchBytePath(input: string): Buffer | undefined {
     // The target disappeared between the link walk and canonical lookup.
   }
   return undefined;
-}
-
-/** What tells one ended watch from the others. */
-function endedWatchKey(lane: string, location: string): string {
-  return `${lane}\0${location}`;
 }
 
 /** The identity of each directory the watches of a location stood on. */

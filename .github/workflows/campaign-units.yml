@@ -1204,6 +1204,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_releases_keys_of_departed_directories,watch_topology_updates_only_what_a_membership_change_names,watch_topology_keeps_an_unmoved_membership_after_a_build,watch_topology_keeps_what_remains_of_a_moved_membership 2>&1 | tee "$RUNNER_TEMP/departed_keys_after.log"
+      - name: Reproduce loss of a retry after withdrawing a plugin watch
+        id: retry_retired_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=2ca0ed3875c6721ec92e7e78b8aebef7fae6f0ae --worktree -- "$file"
+          log="$RUNNER_TEMP/retry_retired_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_follows_links_and_replaced_directories >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a retired watch consumed the next registration' "$log"
+      - name: Verify retry retirement and watcher recovery
+        id: retry_retired_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_follows_links_and_replaced_directories,watch_retries_follow_current_registrations,watch_topology_follows_links_after_it_applied_the_report 2>&1 | tee "$RUNNER_TEMP/retry_retired_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2916,6 +2936,8 @@ jobs:
           report registered_output_after '${{ steps.registered_output_after.outcome }}' registered_output_after.log
           report departed_keys_before '${{ steps.departed_keys_before.outcome }}' departed_keys_before.log
           report departed_keys_after '${{ steps.departed_keys_after.outcome }}' departed_keys_after.log
+          report retry_retired_before '${{ steps.retry_retired_before.outcome }}' retry_retired_before.log
+          report retry_retired_after '${{ steps.retry_retired_after.outcome }}' retry_retired_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
