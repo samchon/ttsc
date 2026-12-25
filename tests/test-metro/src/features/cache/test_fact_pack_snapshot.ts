@@ -9,6 +9,7 @@ import { FactPackFixture } from "../../internal/FactPackFixture";
  * 1. Change the producer's evidence before the queued pack reaches its store.
  * 2. Compare the warm and cold answers with independently constructed facts.
  * 3. Change the backing value and try to edit the shared answer.
+ * 4. Remove the references and environment from an entry during a cold read.
  *
  * @evidence contracts/testing.md#behavioral-verification The real pack writer and two readers share only a memory store.
  * @evidence contracts/testing.md#independent-expectations The original file, input identity and variable digest must survive each mutation.
@@ -40,5 +41,11 @@ export async function test_fact_pack_snapshot(): Promise<void> {
   const warm = await reader.read(stored);
   assert.deepEqual(warm, original);
   assert.equal(warm!.inputs[0], fact);
-  assert.deepEqual(await new TransformFactStore(raw).read(stored), original);
+  const wholeEnvironment = "c".repeat(64);
+  const entry = { ...stored, wholeEnvironment };
+  const reading = new TransformFactStore(raw).read(entry);
+  entry.facts[key]!.length = 0;
+  Reflect.deleteProperty(entry.environment, "MODE");
+  Reflect.set(entry, "wholeEnvironment", null);
+  assert.deepEqual(await reading, { ...original, wholeEnvironment });
 }

@@ -133,7 +133,8 @@ export class TransformFactStore {
   public async read(stored: unknown): Promise<TransformEvidence | undefined> {
     if (!isStoredEvidence(stored)) return undefined;
     const references = Object.entries(stored.facts);
-    for (const [digest, indexes] of references) {
+    for (const reference of references) {
+      const [digest, indexes] = reference;
       if (
         !/^[0-9a-f]{64}$/.test(digest) ||
         !Array.isArray(indexes) ||
@@ -144,7 +145,11 @@ export class TransformFactStore {
       for (const index of indexes)
         if (!Number.isInteger(index) || index < 0 || index >= 2 ** 32 - 1)
           return undefined;
+      // A store may reuse its entry while the referenced packs are loading.
+      reference[1] = indexes.slice();
     }
+    const environment = { ...stored.environment };
+    const wholeEnvironment = stored.wholeEnvironment;
     const inputs: TransformEvidenceInput[] = [];
     const packs = references.map(
       async ([digest, indexes]) => [await this.pack(digest), indexes] as const,
@@ -161,10 +166,8 @@ export class TransformFactStore {
     return {
       version: 1,
       inputs,
-      environment: { ...stored.environment },
-      ...(stored.wholeEnvironment === null
-        ? {}
-        : { wholeEnvironment: stored.wholeEnvironment }),
+      environment,
+      ...(wholeEnvironment === null ? {} : { wholeEnvironment }),
     };
   }
 
