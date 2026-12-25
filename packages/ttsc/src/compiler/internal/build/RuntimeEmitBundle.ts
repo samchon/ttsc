@@ -195,7 +195,7 @@ export class RuntimeEmitBundle {
       throw new Error("invalid runtime output bundle file");
     const fd = fs.openSync(file, "r");
     try {
-      const { annex, bundleable, rows, start } = this.readIndex(
+      const { annex, bundleable, rows, start, hash } = this.readIndex(
         fd,
         Number(stat.size),
       );
@@ -204,7 +204,7 @@ export class RuntimeEmitBundle {
         annex,
         bundleable,
         names: rows.map(([name]) => name),
-        index: { dev, ino, rows, size, mtimeNs, start },
+        index: { dev, ino, rows, size, mtimeNs, start, hash },
       };
     } finally {
       fs.closeSync(fd);
@@ -292,7 +292,7 @@ export class RuntimeEmitBundle {
    * @param file A document written by {@link archive}.
    * @param root The run's private output directory.
    * @param restored Receives each created path, in order.
-   * @param expectedAnnex Record digest that must match before any write.
+   * @param expected Record digest or full inspection to match before writing.
    * @param seed Require build information before writing and collect the
    *   original relative names for incremental reuse.
    * @evidence contracts/common.md#principled-implementation Each range is read, hashed and compared with the index before it is written exclusively, so a damaged body never becomes an output.
@@ -301,31 +301,35 @@ export class RuntimeEmitBundle {
    * @evidence contracts/common.md#meaningful-documentation The prose states verification, exclusivity and the cleanup ledger.
    * @evidence contracts/portability.md#os-neutral-implementation Native joins place validated relative coordinates; directory creation is recursive and exclusive file creation refuses aliases.
    * @evidence contracts/performance.md#efficient-algorithms One read, hash and write per output; one output's bytes are held at a time.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each run needs its own files.
+   * @evidence contracts/performance.md#reuse-equivalent-work Extraction shares a proven index with inspection while its native file identity holds.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; created files are the caller's from the moment they are listed.
    */
   public static extract(
     file: string,
     root: string,
     restored: string[],
-    expectedAnnex?: string,
+    expected?: string | InspectedDocument,
     seed?: { required: string; relativeNames: string[] },
   ): void {
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > this.maxBytes)
+    const stat = fs.lstatSync(file, { bigint: true });
+    if (
+      !stat.isFile() ||
+      stat.isSymbolicLink() ||
+      stat.size > BigInt(this.maxBytes)
+    )
       throw new Error("invalid runtime output bundle file");
     const fd = fs.openSync(file, "r");
     try {
-      const index = this.readIndex(fd, stat.size, expectedAnnex);
+      const index = this.deliveryIndex(fd, stat, expected);
       if (
         seed !== undefined &&
         !index.rows.some(([name]) => name === seed.required)
       )
         throw new Error("missing required runtime output");
-      for (const [name, offset, size, expected] of index.rows) {
+      for (const [name, offset, size, digest] of index.rows) {
         const bytes = Buffer.alloc(size);
         this.readAll(fd, bytes, index.start + offset);
-        if (this.digest(bytes) !== expected)
+        if (this.digest(bytes) !== digest)
           throw new Error("invalid runtime output bundle body");
         const target = path.join(root, name);
         fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -380,6 +384,7 @@ export class RuntimeEmitBundle {
   ): {
     rows: OutputRange[];
     start: number;
+    hash: string;
     annex: string;
     bundleable: boolean;
   } {
@@ -424,9 +429,32 @@ export class RuntimeEmitBundle {
     return {
       rows,
       start,
+      hash: document.hash,
       annex: document.annex,
       bundleable: document.bundleable === true,
     };
+  }
+
+  /**
+   * Reuse the inspected ranges for the same file. A copy or replacement
+   * must agree with every output and the map policy used during admission.
+   */
+  private static deliveryIndex(
+    fd: number,
+    stat: fs.BigIntStats,
+    expected?: string | InspectedDocument,
+  ): { rows: OutputRange[]; start: number } {
+    if (typeof expected !== "object")
+      return this.readIndex(fd, Number(stat.size), expected);
+    this.checkedFile(fd, stat);
+    if (this.sameFile(expected.index, stat)) return expected.index;
+    const current = this.readIndex(fd, Number(stat.size), expected.annex);
+    if (
+      current.hash !== expected.index.hash ||
+      current.bundleable !== expected.bundleable
+    )
+      throw new Error("runtime cache outputs belong to another output index");
+    return current;
   }
 
   /**
@@ -450,7 +478,7 @@ export class RuntimeEmitBundle {
    * the checksummed index and its ranges over exactly the body are still
    * validated.
    *
-   * With `inspected`, the artifact must carry that document's annex. The index
+   * With `inspected`, the artifact must match its owner and outputs. The index
    * already read from the document serves while the artifact is the same native
    * file with an unchanged modification stamp. Linking can change ctime. A
    * copy, rewrite or cache age update requires reading the index again.
@@ -486,14 +514,9 @@ export class RuntimeEmitBundle {
       if (known?.signature === signature && (!whole || known.whole))
         return known.bundle;
     }
-    const size = Number(stat.size);
     const fd = fs.openSync(file, "r");
     try {
-      if (inspected !== undefined) this.checkedFile(fd, stat);
-      const { rows, start } =
-        inspected !== undefined && this.sameFile(inspected.index, stat)
-          ? inspected.index
-          : this.readIndex(fd, size, inspected?.annex);
+      const { rows, start } = this.deliveryIndex(fd, stat, inspected);
       if (whole && rows.length !== 0) {
         const buffer = Buffer.alloc(64 * 1024);
         for (const [, offset, size, expected] of rows) {
@@ -787,5 +810,6 @@ interface InspectedDocument {
     size: bigint;
     mtimeNs: bigint;
     start: number;
+    hash: string;
   };
 }

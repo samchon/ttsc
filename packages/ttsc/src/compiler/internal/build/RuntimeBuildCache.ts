@@ -542,12 +542,7 @@ export namespace RuntimeBuildCache {
           document.bundleable &&
           RuntimeEmitBundle.restore(bodies, props.emitDir, document);
         if (!bundled)
-          RuntimeEmitBundle.extract(
-            bodies,
-            props.emitDir,
-            restored,
-            record.hash,
-          );
+          RuntimeEmitBundle.extract(bodies, props.emitDir, restored, document);
         // The document's bytes are immutable and checksummed, and the proof
         // above held at one instant. Restoring reads no input, so a second
         // proof could only move that instant: the run would be as old as its

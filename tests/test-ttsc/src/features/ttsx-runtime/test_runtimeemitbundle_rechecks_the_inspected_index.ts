@@ -49,6 +49,14 @@ export function test_runtimeemitbundle_rechecks_the_inspected_index(): void {
 
     const copy = path.join(root, "copy");
     fs.copyFileSync(original, copy);
+    assert.throws(
+      () =>
+        RuntimeEmitBundle.restore(copy, run, {
+          ...inspected,
+          bundleable: false,
+        }),
+      /another output index/,
+    );
     assert.equal(RuntimeEmitBundle.restore(copy, run, inspected), true);
     const script = path.join(run, "a.js");
     assert.equal(RuntimeEmitBundle.shared(run)?.read(script), "one");
