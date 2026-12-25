@@ -286,6 +286,25 @@ jobs:
         id: hint_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_keeps_independent_evidence
+      - name: Reproduce reuse of misplaced plugin answers
+        id: displaced_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/PluginLoadAnswers.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=67b65aa614611faf75834127bc085aa77da8d715 --worktree -- "$file"
+          log="$RUNNER_TEMP/plugin_load_answers_reject_displaced_records.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=plugin_load_answers_reject_displaced_records >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'displaced plugin answers' "$log"
+      - name: Verify plugin_load_answers_reject_displaced_records
+        id: displaced_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=plugin_load_answers_,witnessed_load_answers_
       - name: Verify formatting
         id: formatting
         if: always()
@@ -319,4 +338,6 @@ jobs:
           echo 'discovery_after = ${{ steps.discovery_after.outcome }}'
           echo 'hint_before = ${{ steps.hint_before.outcome }}'
           echo 'hint_after = ${{ steps.hint_after.outcome }}'
+          echo 'displaced_before = ${{ steps.displaced_before.outcome }}'
+          echo 'displaced_after = ${{ steps.displaced_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
