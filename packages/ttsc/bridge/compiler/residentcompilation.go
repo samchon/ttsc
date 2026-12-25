@@ -290,7 +290,18 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   // config and prints none for it.
   emit, started := ResidentEmit{}, process.Now()
   since := func() time.Duration { return process.Now().Sub(started) }
-  program, loaded, replaced := c.follow(ctx, change, host)
+  // A late addition or removal can require fresh configuration after the
+  // first edits were read. Keep those observations for this compile (#3139).
+  var program *Program
+  var loaded bool
+  var replaced []*innerast.SourceFile
+  var readings map[tspath.PathKey]sourceReading
+  if c.program != nil && !c.broken && change.Complete && !change.Invalidate {
+    if len(change.Paths) != 0 {
+      readings = make(map[tspath.PathKey]sourceReading)
+    }
+    program, loaded, replaced = c.follow(ctx, change, host, readings)
+  }
   if program == nil {
     started = process.Now()
     if !c.configure(disk, process.ExtendedConfigs()) {
@@ -298,7 +309,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     }
     emit.ConfigTime = since()
     started = process.Now()
-    program, loaded = loadOver(ctx, c.config, c.program, host, nil), true
+    program, loaded = loadOver(ctx, c.config, c.program, host, readings), true
   }
   emit.ParseTime = since()
   // An update keeps every resolution, and so what they missed.
@@ -529,15 +540,11 @@ const maxFileReplacements = 32
 // follow moves the held Program to change, or returns nil when only the config
 // can say what the Program is now. Only a successful series of plain
 // file replacements supplies the old files to the signature comparison.
-func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange, host *parsingHost) (next *Program, loaded bool, replaced []*innerast.SourceFile) {
-  if c.program == nil || c.broken || change.Invalidate || !change.Complete {
-    return nil, false, nil
-  }
+func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange, host *parsingHost, readings map[tspath.PathKey]sourceReading) (next *Program, loaded bool, replaced []*innerast.SourceFile) {
   external := make(map[string]struct{}, len(change.External))
   for _, path := range change.External {
     external[path] = struct{}{}
   }
-  readings := make(map[tspath.PathKey]sourceReading)
   mapped := false
   var members []tspath.PathKey
   for _, path := range change.Paths {
