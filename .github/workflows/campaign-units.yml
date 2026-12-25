@@ -263,6 +263,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce stranded rewrite waits after worker shutdown
+        id: rewrite_idle_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/AsyncWatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=359e581e8b18cd16fa27f2575ed842950d5728c9 --worktree -- "$file"
+          log="$RUNNER_TEMP/rewrite_idle_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_worker_carries_everything_until_it_ends >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'idle still waiting for a retired rewrite' "$log"
+      - name: Verify worker retirement and delayed rewrite answers
+        id: rewrite_idle_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_worker_carries_everything_until_it_ends,watch_topology_drops_a_late_notification_for_an_admitted_file 2>&1 | tee "$RUNNER_TEMP/rewrite_idle_after.log"
       - name: Reproduce formatting while watch debug is disabled
         id: debug_before
         if: always()
@@ -1615,6 +1635,8 @@ jobs:
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report rewrite_idle_before '${{ steps.rewrite_idle_before.outcome }}' rewrite_idle_before.log
+          report rewrite_idle_after '${{ steps.rewrite_idle_after.outcome }}' rewrite_idle_after.log
           report debug_before '${{ steps.debug_before.outcome }}' debug_before.log
           report debug_after '${{ steps.debug_after.outcome }}' debug_after.log
           report sole_before '${{ steps.sole_before.outcome }}' sole_before.log
