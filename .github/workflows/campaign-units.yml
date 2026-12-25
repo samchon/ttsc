@@ -877,6 +877,22 @@ jobs:
           fi
           cat "$log"
           grep -F 'skipped replacement at ' "$log"
+      - name: Reproduce stale parent spellings and redundant path probes
+        id: spelling_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentcompilation.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=39990607920af92ad22fe1d089305033fa1356a4 --worktree -- "$file"
+          log="$RUNNER_TEMP/spelling_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(FollowsPathSpelling|CostsWhatTheEditMoved)$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'missing new spelling /project/src/Group/item.ts' "$log"
+          grep -F 'resolve /project/src/value.ts' "$log"
       - name: Reproduce declaration signatures replacing JSON versions
         id: json_versions_before
         if: always()
@@ -1183,6 +1199,7 @@ jobs:
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
+          report spelling_before '${{ steps.spelling_before.outcome }}' spelling_before.log
           report json_versions_before '${{ steps.json_versions_before.outcome }}' json_versions_before.log
           report signatures_before '${{ steps.signatures_before.outcome }}' signatures_before.log
           report information_before '${{ steps.information_before.outcome }}' information_before.log

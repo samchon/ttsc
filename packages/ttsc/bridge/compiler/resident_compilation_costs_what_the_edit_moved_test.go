@@ -14,8 +14,8 @@ import (
 //
 //  1. Emit a project of four files. Then change nothing, save a file as it is,
 //     and edit its comment, its body and its declaration. Each compile reads that
-//     file once, resolves its name once and lists no directory. Only the
-//     declaration has the importer checked and written.
+//     file once, resolves no spelling on this case-sensitive disk and lists
+//     no directory. Only the declaration has the importer checked and written.
 //  2. Edit the config: every file is read once and none is parsed.
 //  3. Repeat without outputs, with build information, which is asked for before
 //     and after each compile, and as a composite project, which writes no
@@ -66,7 +66,7 @@ func TestResidentCompilationCostsWhatTheEditMoved(t *testing.T) {
       if s.text != "" {
         project.disk.write(source, s.text)
         change.Paths = []string{source}
-        want = append(want, "read "+source, "resolve "+source)
+        want = append(want, "read "+source)
       }
       if c.writes && s.checked != 0 {
         want = append(want, "write /project/dist/value.js")
