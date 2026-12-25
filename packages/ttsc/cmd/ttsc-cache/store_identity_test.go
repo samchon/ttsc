@@ -91,7 +91,7 @@ func TestPutVerification(t *testing.T) {
         if err != nil {
           t.Fatal(err)
         }
-        store.verifyBody = func(body io.Reader, value mapping) bool {
+        store.verifyBody = func(body io.Reader, value mapping) error {
           checks++
           return verifyBody(body, value)
         }

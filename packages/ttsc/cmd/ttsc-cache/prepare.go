@@ -215,6 +215,45 @@ func downloadAndAdmitPack(ctx context.Context, store *artifactStore, pack packag
   return nil
 }
 
+// retireDamagedPack lets the next preparation repair a body whose length
+// still matches. The open file identifies the failed generation. A repair
+// already in progress owns the marker and may have replaced that file.
+func (store *artifactStore) retireDamagedPack(name, relative string, failed os.FileInfo) {
+  guard, err := holdPreparation(store, name)
+  if err != nil {
+    return
+  }
+  defer guard.Close()
+  if current, err := store.root.Lstat(relative); err == nil && current.Mode().IsRegular() && sameBodyFile(failed, current) {
+    _ = store.root.Remove("base/packs/" + name + "/.complete")
+  }
+}
+
+// intactBody verifies an existing candidate only during repair. Routine
+// preparation checks metadata and leaves digest verification to lookup.
+func (store *artifactStore) intactBody(relative string, value mapping) (bool, error) {
+  info, err := store.root.Lstat(relative)
+  if errors.Is(err, os.ErrNotExist) {
+    return false, nil
+  }
+  if err != nil {
+    return false, err
+  }
+  if !info.Mode().IsRegular() || info.Size() != value.Size {
+    return false, nil
+  }
+  file, err := store.root.Open(relative)
+  if err != nil {
+    return false, err
+  }
+  defer file.Close()
+  err = store.verifyBody(file, value)
+  if errors.Is(err, errBodyDigest) {
+    return false, nil
+  }
+  return err == nil, err
+}
+
 // repairPack moves the verified files of stage into the folder of a pack that
 // was damaged after its admission. Another build may be reading the bodies that
 // are intact, so they keep their place. The marker comes last: a repair that is
@@ -239,12 +278,18 @@ func repairPack(store *artifactStore, pack packageartifacts.Pack, actions []pack
     }
     return store.root.Rename(stage+"/"+name, target)
   }
+  seen := make(map[string]bool)
   for _, action := range actions {
-    if action.Pack != pack.Name {
+    if action.Pack != pack.Name || seen[action.OutputID] {
       continue
     }
+    seen[action.OutputID] = true
     name := "bodies/" + action.OutputID
-    if info, err := store.root.Lstat(final + "/" + name); err == nil && info.Mode().IsRegular() && info.Size() == action.BodyLength {
+    intact, err := store.intactBody(final+"/"+name, mapping{OutputID: action.OutputID, Size: action.BodyLength})
+    if err != nil {
+      return err
+    }
+    if intact {
       continue
     }
     if err := place(name); err != nil {

@@ -37,7 +37,7 @@ type artifactStore struct {
   receiptName string
 
   // verifyBody checks a file whose contents have no reusable proof.
-  verifyBody func(io.Reader, mapping) bool
+  verifyBody func(io.Reader, mapping) error
 
   // maxEntries is how many entries accounting accepts.
   maxEntries int
@@ -298,10 +298,18 @@ func (store *artifactStore) bodyInfo(relative string, value mapping) (os.FileInf
   return info, nil
 }
 
-func verifyBody(body io.Reader, value mapping) bool {
+var errBodyDigest = errors.New("artifact body differs from its recorded digest")
+
+func verifyBody(body io.Reader, value mapping) error {
   hash := sha256.New()
   count, err := io.Copy(hash, io.LimitReader(body, value.Size+1))
-  return err == nil && count == value.Size && hex.EncodeToString(hash.Sum(nil)) == value.OutputID
+  if err != nil {
+    return err
+  }
+  if count != value.Size || hex.EncodeToString(hash.Sum(nil)) != value.OutputID {
+    return errBodyDigest
+  }
+  return nil
 }
 
 // sameBodyFile binds an immutable body's digest to the file that supplied it.
@@ -332,9 +340,15 @@ func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileI
   if err != nil {
     return "", err
   }
-  valid := staged != nil && sameBodyFile(staged, info) || store.verifyBody(file, value)
+  if staged == nil || !sameBodyFile(staged, info) {
+    err = store.verifyBody(file, value)
+  }
   after, statErr := file.Stat()
-  if !valid || statErr != nil || !sameBodyFile(info, after) {
+  stable := statErr == nil && sameBodyFile(info, after)
+  if err != nil || !stable {
+    if name, base := strings.CutPrefix(owner, "base/packs/"); base && stable && errors.Is(err, errBodyDigest) {
+      store.retireDamagedPack(name, relative, after)
+    }
     file.Close()
     return "", fmt.Errorf("artifact body failed validation: %s", relative)
   }

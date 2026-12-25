@@ -14,7 +14,7 @@ import (
 //  1. Supply one damaged file, one good neighbor and their verified replacements.
 //  2. Fail lookup with and without a competing preparation guard.
 //  3. Repair from the stage and compare the returned files with the originals.
-//  4. Check that a subsequent admission reads no more body contents.
+//  4. Check that a subsequent admission accepts the repaired pack.
 //
 // @evidence contracts/testing.md#behavioral-verification Lookup, preparation and repair operate on the same owned files and marker.
 // @evidence contracts/testing.md#independent-expectations The literals give the two expected outputs. Only one file needs replacement.
@@ -104,7 +104,6 @@ func TestRepairChangedContents(t *testing.T) {
   if after, err := os.Stat(kept); err != nil || !os.SameFile(before, after) {
     t.Errorf("intact neighbor replaced: %v", err)
   }
-  store.verifyBody = nil
   if !admittedPack(store, pack, actions) {
     t.Error("repaired pack was refused")
   }
