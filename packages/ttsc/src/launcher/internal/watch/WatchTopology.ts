@@ -791,7 +791,7 @@ export class WatchTopology {
           ? ""
           : [
               imports,
-              silent,
+              this.silentImports.lookupKey,
               this.compilerListings.values().next().value?.selection ?? "",
             ].join("\0"),
       );

@@ -43,6 +43,23 @@ export class SilentImportScan {
   private sources = new Map<string, Source>();
   /** The last answer, while no source stands for other imports. */
   private text: string | undefined;
+  private lookups = "";
+
+  /**
+   * The last scan's unanswered names grouped by importing file (#3072).
+   *
+   * @evidence contracts/common.md#principled-implementation Each file can reach different package directories for the same name.
+   * @evidence contracts/common.md#clear-and-simple-design The same pass produces the name list and the lookup key.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts JSON preserves the boundary between paths and names.
+   * @evidence contracts/common.md#meaningful-documentation The summary identifies the source of each group.
+   * @evidence contracts/portability.md#os-neutral-implementation The key uses each native path as given.
+   * @evidence contracts/performance.md#efficient-algorithms Reading the cached key costs one field access.
+   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged imports keep the same key.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One key covers the current unanswered imports.
+   */
+  public get lookupKey(): string {
+    return this.lookups;
+  }
 
   /**
    * Recheck package entries on the next scan even if the Program kept the same
@@ -153,13 +170,21 @@ export class SilentImportScan {
   /** What all sources leave unanswered, as one text. */
   private compose(): string {
     const names = new Set<string>();
-    let markup = false;
+    const groups: string[] = [];
+    let runtime: readonly string[] | undefined;
     for (const source of this.sources.values()) {
-      for (const name of source.names!) names.add(name);
-      markup ||= source.silent! && MARKUP.test(source.file);
+      let imports = source.names!;
+      if (this.jsx !== undefined && source.silent && MARKUP.test(source.file)) {
+        runtime ??= this.unanswered([this.jsx]);
+        if (runtime.length !== 0) imports = [...imports, ...runtime];
+      }
+      if (imports.length === 0) continue;
+      for (const name of imports) names.add(name);
+      const unique =
+        imports.length === 1 ? imports : [...new Set(imports)].sort();
+      groups.push(JSON.stringify([source.file, unique]));
     }
-    if (markup && this.jsx !== undefined)
-      for (const name of this.unanswered([this.jsx])) names.add(name);
+    this.lookups = groups.sort().join("\n");
     return [...names].sort().join("\n");
   }
 
