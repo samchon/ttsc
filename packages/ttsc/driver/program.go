@@ -1349,20 +1349,23 @@ func ApplySourcePreamble(text string, preamble string) string {
 // present; consumers that need project-owned files must apply their own root
 // predicate.
 // First use outside a linked analysis callback can dispatch linked program
-// hooks. This accessor returns the resident AST references and ignores any
-// hook error. A nil or unloaded Program yields an empty slice.
+// hooks. The caller owns the list and borrows its resident AST references.
+// A hook error is ignored. A nil or unloaded Program yields an empty slice.
 //
 // @evidence contracts/common.md#principled-implementation Resident dependency sources remain distinct from project-owned files.
 // @evidence contracts/common.md#clear-and-simple-design One hook owner runs before one declaration-file filter.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Compiler files replace guessed directory exclusions or fabricated entries.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains declaration filtering and caller ownership following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This accessor filters resident AST flags without interpreting native paths or platform capabilities; any effects of initial plugin dispatch belong to the hooks rather than to an encoded filesystem policy in this filter.
-// @evidence contracts/performance.md#efficient-algorithms After any initial delegated hook work, one resident-file pass filters declarations into a new reference slice, with storage proportional to returned files. AST nodes are not traversed or cloned, and hook callback work remains part of first-use cost rather than constant enumeration overhead.
-// @evidence contracts/performance.md#reuse-equivalent-work The Program's serial hook latch prevents repeated dispatch; resident filtering and reference-slice allocation repeat on each call rather than sharing a cached list or claiming equivalence across generations.
+// @evidence contracts/performance.md#efficient-algorithms After initial hook work, one pass copies the projected list or filters declarations from the resident files. Only the returned references need storage.
+// @evidence contracts/performance.md#reuse-equivalent-work Serial calls share the hook result and projected trees. Each caller receives independent list storage.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The new slice transfers to its caller and retains borrowed mutable AST references while reachable. It owns no historical result cache or native handle; discarding the Program reference does not release trees still held by the caller, and this accessor supplies no file/AST-byte cap or explicit disposal operation.
 func (p *Program) SourceFiles() []*ast.SourceFile {
   // Discarded on purpose; see SourceFile. `Diagnostics` carries the failure.
   _ = p.ApplyLinkedPlugins()
+  if p != nil && p.projectedSources != nil {
+    return slices.Clone(p.projectedSources)
+  }
   return p.sourceFilesRaw()
 }
 
