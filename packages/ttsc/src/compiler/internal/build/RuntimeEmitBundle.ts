@@ -313,9 +313,8 @@ export class RuntimeEmitBundle {
 
   /**
    * Read and validate the prefix and metadata of an open artifact of `size`
-   * bytes. The checksums prove the index as {@link archive} wrote it, so what
-   * remains to ask is whether each name stays below its root and whether the
-   * ranges cover the body exactly, which a truncated or extended file fails.
+   * bytes. Even a checksummed index must describe one contiguous sequence
+   * of outputs. Each name has one range, including zero-length outputs.
    */
   private static readIndex(
     fd: number,
@@ -348,10 +347,22 @@ export class RuntimeEmitBundle {
     if (expectedAnnex !== undefined && document.annex !== expectedAnnex)
       throw new Error("runtime cache outputs belong to another record");
     const rows: OutputRange[] = JSON.parse(document.payload);
-    if (
-      !rows.every(([name]) => this.safeRelative(name)) ||
-      rows.reduce((end, [, , length]) => end + length, start) !== size
-    )
+    const names = new Set<string>();
+    let end = 0;
+    for (const [name, offset, length] of rows) {
+      if (
+        !this.safeRelative(name) ||
+        names.has(name) ||
+        offset !== end ||
+        !Number.isSafeInteger(length) ||
+        length < 0 ||
+        length > size - start - end
+      )
+        throw new Error("invalid runtime output bundle population");
+      names.add(name);
+      end += length;
+    }
+    if (start + end !== size)
       throw new Error("invalid runtime output bundle population");
     return {
       rows,
