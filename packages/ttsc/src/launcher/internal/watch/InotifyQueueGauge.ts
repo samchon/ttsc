@@ -3,6 +3,7 @@ import fs from "node:fs";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { isWatchLimit } from "./isWatchLimit";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Tells the watches of one inotify queue when that queue may have dropped
@@ -88,8 +89,13 @@ export class InotifyQueueGauge {
       watcher = open();
     } catch (error) {
       if (this.retired.length === 0 || !isWatchLimit(error)) throw error;
-      this.release();
-      this.afterRead(() => this.announce());
+      try {
+        this.release();
+      } catch (failure) {
+        throw new AggregateError([error, failure], "ttsc: watch limit");
+      } finally {
+        this.afterRead(() => this.announce());
+      }
       watcher = open();
     }
     const notice = (): void => {
@@ -119,11 +125,13 @@ export class InotifyQueueGauge {
   }
 
   private announce(): void {
-    for (const notice of [...this.notices]) notice();
+    visitWatchGroup([...this.notices], (notice) => notice());
   }
 
   private release(): void {
-    for (const watcher of this.retired.splice(0)) watcher.close();
+    const retired = this.retired;
+    this.retired = [];
+    visitWatchGroup(retired, (watcher) => watcher.close());
   }
 }
 

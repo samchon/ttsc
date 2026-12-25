@@ -4,6 +4,8 @@ import path from "node:path";
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { ParentWatches } from "./ParentWatches";
+import { abortWatch } from "./abortWatch";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Let a Windows watch end with an error when its directory is removed or moved
@@ -44,8 +46,7 @@ export function endWatchWithDirectory(
     const close = (): void => {
       if (closed) return;
       closed = true;
-      release();
-      watcher.close();
+      visitWatchGroup([watcher], (handle) => handle.close(), release);
     };
     const end = (
       error: Error = Object.assign(
@@ -56,8 +57,7 @@ export function endWatchWithDirectory(
       ),
     ): void => {
       if (closed) return;
-      close();
-      for (const report of owners) report(error);
+      visitWatchGroup(owners, (report) => report(error), close);
     };
     // Opened first, so no move falls between the two.
     const release = parents.follow(String(location), end);
@@ -69,10 +69,13 @@ export function endWatchWithDirectory(
         else listener(event, name);
       });
     } catch (error) {
-      release();
-      throw error;
+      abortWatch(error, release);
     }
-    watcher.on("error", end);
+    try {
+      watcher.on("error", end);
+    } catch (error) {
+      abortWatch(error, close);
+    }
     return {
       close,
       on: (_event, report) => owners.push(report),

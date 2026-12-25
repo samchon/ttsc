@@ -2,7 +2,9 @@ import path from "node:path";
 
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
+import { abortWatch } from "./abortWatch";
 import { directoryIdentity } from "./directoryIdentity";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Tells the owner of a Windows watch when its directory left its place.
@@ -80,8 +82,12 @@ export class ParentWatches {
     const all = (): Child[] =>
       [...children.values()].flatMap((named) => [...named]);
     const end = (error?: Error): void => {
-      if (!this.retire(place, parent)) return;
-      for (const child of all()) child.leave(error);
+      if (this.parents.get(place) !== parent) return;
+      visitWatchGroup(
+        all(),
+        (child) => child.leave(error),
+        () => this.retire(place, parent),
+      );
     };
     let watcher: DirectoryWatcher;
     try {
@@ -93,25 +99,29 @@ export class ParentWatches {
         if (name !== null && event === "change") return;
         const asked =
           name === null ? all() : [...(children.get(name.toLowerCase()) ?? [])];
-        for (const child of asked)
+        visitWatchGroup(asked, (child) => {
           if (directoryIdentity(child.directory) !== child.identity)
             child.leave();
+        });
       });
     } catch {
       return undefined;
     }
     const parent: Parent = { children, watcher };
     this.parents.set(place, parent);
-    watcher.on("error", end);
+    try {
+      watcher.on("error", end);
+    } catch (error) {
+      abortWatch(error, () => this.retire(place, parent));
+    }
     return parent;
   }
 
-  /** Close a parent once, and answer whether it was open. */
-  private retire(place: string, parent: Parent): boolean {
-    if (this.parents.get(place) !== parent) return false;
+  /** Close a parent once. */
+  private retire(place: string, parent: Parent): void {
+    if (this.parents.get(place) !== parent) return;
     this.parents.delete(place);
     parent.watcher.close();
-    return true;
   }
 }
 

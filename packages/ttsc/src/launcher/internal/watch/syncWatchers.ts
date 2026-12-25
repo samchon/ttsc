@@ -1,4 +1,6 @@
+import { abortWatch } from "./abortWatch";
 import { isWatchLimit } from "./isWatchLimit";
+import { visitWatchGroup } from "./visitWatchGroup";
 
 /**
  * Reconcile the live watchers with the desired set.
@@ -43,30 +45,30 @@ export function syncWatchers<T extends SynchronizedWatcher>(
 ): boolean {
   const failed: string[] = [];
   const open = (key: string, location: string): void => {
-    let watcher: T | undefined;
+    const watcher = create(location, key);
     try {
-      watcher = create(location, key);
-      const registered = watcher;
       watcher.on("error", (error) => {
-        if (watchers.get(key) !== registered) return;
+        if (watchers.get(key) !== watcher) return;
         watchers.delete(key);
-        registered.close();
-        onError(location, error);
+        visitWatchGroup(
+          [onError],
+          (report) => report(location, error),
+          () => watcher.close(),
+        );
       });
       watchers.set(key, watcher);
     } catch (error) {
-      watcher?.close();
-      throw error;
+      abortWatch(error, () => watcher.close());
     }
   };
   const retire = (kept: (key: string) => boolean): boolean => {
     let closed = false;
-    for (const [key, watcher] of watchers) {
-      if (desired.has(key) || kept(key)) continue;
+    visitWatchGroup(watchers, ([key, watcher]) => {
+      if (desired.has(key) || kept(key)) return;
       watchers.delete(key);
       watcher.close();
       closed = true;
-    }
+    });
     return closed;
   };
   for (const [key, location] of desired) {
@@ -76,7 +78,14 @@ export function syncWatchers<T extends SynchronizedWatcher>(
       try {
         open(key, location);
       } catch (error) {
-        if (!isWatchLimit(error) || !retire(() => false)) throw error;
+        if (!isWatchLimit(error)) throw error;
+        let released: boolean;
+        try {
+          released = retire(() => false);
+        } catch (failure) {
+          throw new AggregateError([error, failure], "ttsc: watch limit");
+        }
+        if (!released) throw error;
         open(key, location);
       }
     } catch (error) {
