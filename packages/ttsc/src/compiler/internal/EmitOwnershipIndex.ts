@@ -44,7 +44,8 @@ export class EmitOwnershipIndex {
   /** Source root retained as build context, without inferring output ownership. */
   public readonly rootDir: string;
 
-  private readonly bySource = new Map<string, Set<string>>();
+  /** A second distinct output makes this source ambiguous (#3118). */
+  private readonly bySource = new Map<string, string | Set<string>>();
   /** Output ranges retained only by this immutable runtime generation's index. */
   private readonly bundle: RuntimeEmitBundle | undefined;
   /** Concrete proof gaps retained for actionable lookup failures. */
@@ -144,15 +145,14 @@ export class EmitOwnershipIndex {
         ? ["the emitting producer supplied no provenance record"]
         : [];
     const outputNames = props.outputs ?? this.bundle?.outputs();
-    const recorded =
-      outputNames === undefined
-        ? undefined
-        : new Set(
-            outputNames.map(
-              (file) => resolveOutput(path.resolve(inputRoot, file)).key,
-            ),
-          );
-    const accounted = new Set<string>();
+    let recorded: Set<string> | undefined;
+    if (outputNames !== undefined) {
+      recorded = new Set();
+      for (const file of outputNames)
+        recorded.add(resolveOutput(path.resolve(inputRoot, file)).key);
+    }
+    // Even an ownerless row accounts for its output. Its own proof gap
+    // explains the refusal, so coverage uses the same keys as alias checks.
     const ownersByOutput = new Map<string, Set<string>>();
     for (const [output, sources] of Object.entries(
       props.emittedSources ?? {},
@@ -174,7 +174,6 @@ export class EmitOwnershipIndex {
           "ttsc: emitted-source provenance names an unrecorded output",
         );
       }
-      accounted.add(identity.key);
       const keys = new Set<string>();
       for (const source of sources) {
         if (typeof source !== "string" || !path.isAbsolute(source)) {
@@ -186,7 +185,7 @@ export class EmitOwnershipIndex {
       }
       const previousOwners = ownersByOutput.get(identity.key);
       if (previousOwners === undefined) {
-        ownersByOutput.set(identity.key, new Set(keys));
+        ownersByOutput.set(identity.key, keys);
       } else {
         const previousSize = previousOwners.size;
         for (const key of keys) previousOwners.add(key);
@@ -206,16 +205,16 @@ export class EmitOwnershipIndex {
         continue;
       }
       const key = keys.values().next().value!;
-      let outputs = this.bySource.get(key);
-      if (outputs === undefined) {
-        outputs = new Set();
-        this.bySource.set(key, outputs);
-      }
-      outputs.add(location);
+      const outputs = this.bySource.get(key);
+      if (outputs === undefined) this.bySource.set(key, location);
+      else if (typeof outputs === "string") {
+        if (outputs !== location)
+          this.bySource.set(key, new Set([outputs, location]));
+      } else outputs.add(location);
     }
     if (recorded !== undefined) {
       for (const output of recorded) {
-        if (isJavaScriptOutput(output) && !accounted.has(output))
+        if (isJavaScriptOutput(output) && !ownersByOutput.has(output))
           unavailableReasons.push(
             `written output has no provenance entry: ${JSON.stringify(output)}`,
           );
@@ -331,12 +330,10 @@ export class EmitOwnershipIndex {
       filesystemPathIdentityKey(path.normalize(physical)),
     );
     if (outputs === undefined) return null;
-    if (outputs.size !== 1) {
-      throw new Error(
-        `ttsc: emitted-source ownership is ambiguous for ${JSON.stringify(physical)}: ${JSON.stringify([...outputs])}`,
-      );
-    }
-    return outputs.values().next().value!;
+    if (typeof outputs === "string") return outputs;
+    throw new Error(
+      `ttsc: emitted-source ownership is ambiguous for ${JSON.stringify(physical)}: ${JSON.stringify([...outputs])}`,
+    );
   }
 
   /** Refuse every lookup while this build's provenance has a proof gap. */
