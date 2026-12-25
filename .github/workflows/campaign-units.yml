@@ -2134,11 +2134,11 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/lint/linthost/host.go packages/ttsc/driver/session.go packages/ttsc/driver/session_content.go packages/ttsc/driver/program.go packages/ttsc/driver/source_transform.go)
+          files=(packages/lint/linthost/host.go packages/lint/linthost/lsp_editor.go packages/lint/linthost/serve.go packages/ttsc/driver/session.go packages/ttsc/driver/session_content.go packages/ttsc/driver/program.go packages/ttsc/driver/source_transform.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/lint_batch_reads_before.log"
-          if go test -count=1 -v -run '^Test(ChangedSourcesShareBatchReads|ChangedSourcesRespectReferencedConfigs|ChangedSourcesReselectDeletedRoots|SessionPlansLargeBatches|SessionComparesCertifiedEditsOnce|ProjectedSourcesFollowSessionGeneration|SourceProjectionReleasesSpentCallbacks)$' ./packages/lint/linthost ./packages/ttsc/driver >"$log" 2>&1; then
+          if go test -count=1 -v -run '^Test(ChangedSourcesShareBatchReads|ChangedSourcesRespectReferencedConfigs|EditorReleasesRetiredSpellings|ChangedSourcesReselectDeletedRoots|SessionPlansLargeBatches|SessionComparesCertifiedEditsOnce|ProjectedSourcesFollowSessionGeneration|SourceProjectionReleasesSpentCallbacks)$' ./packages/lint/linthost ./packages/ttsc/driver >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
@@ -2146,6 +2146,8 @@ jobs:
           grep -F 'edit read member 0 2 times, want 1' "$log"
           grep -F 'admitted config edit lib/tsconfig.json' "$log"
           grep -F 'accepted removed wildcard root' "$log"
+          grep -F 'retired spelling shadowed the saved source' "$log"
+          grep -F 'discarding an alias cleared a directly held buffer' "$log"
           grep -F 'burst created 65 hosts, want 1' "$log"
           grep -F 'burst created 65 driver hosts, want 1' "$log"
           grep -F 'unchanged batch size=1 extra compiler reads=1' "$log"
@@ -2159,7 +2161,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          go test -count=1 -v -run '^Test((Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)|SessionKeepsOneRecordPerOverlayKey|SessionAdvanceKeepsTheProofOfARebuiltProgram|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|SessionFollowsOnlyTheEditsItCanApply|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles|CheckServeAnswersMembershipCandidates|ChangedSourcesShareBatchReads|ChangedSourcesRespectReferencedConfigs|ChangedSourcesReselectDeletedRoots|ResidentManifestEditResolvesModulesAgain|SessionPlansLargeBatches|SessionComparesCertifiedEditsOnce|ProjectedSourcesFollowSessionGeneration|SourceProjectionKeepsOnlyWhatTheNextOneTakes|SourceProjectionReleasesSpentCallbacks)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
+          go test -count=1 -v -run '^Test((Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)|SessionKeepsOneRecordPerOverlayKey|SessionAdvanceKeepsTheProofOfARebuiltProgram|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|SessionFollowsOnlyTheEditsItCanApply|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles|CheckServeAnswersMembershipCandidates|ChangedSourcesShareBatchReads|ChangedSourcesRespectReferencedConfigs|EditorReleasesRetiredSpellings|ChangedSourcesReselectDeletedRoots|ResidentManifestEditResolvesModulesAgain|SessionPlansLargeBatches|SessionComparesCertifiedEditsOnce|ProjectedSourcesFollowSessionGeneration|SourceProjectionKeepsOnlyWhatTheNextOneTakes|SourceProjectionReleasesSpentCallbacks)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
       - name: Reproduce conflicting snapshot metadata and borrowed listings
         id: snapshot_metadata_before
         if: always()
