@@ -714,18 +714,24 @@ func storeDeclarationSignatures(ctx context.Context, program *Program, snapshot 
   }
   var stored atomic.Bool
   WithInternalDeclarations(program, func() {
-    group := innercore.NewWorkGroup(innercore.WorkGroupConcurrency(program.SingleThreaded()))
-    for _, entry := range pending {
-      group.Queue(func() {
-        if signature := declarationSignature(ctx, program, snapshot, entry.file); signature != "" {
-          *snapshot.signature(entry.info) = signature
-          stored.Store(true)
-        }
-      })
-    }
-    group.RunAndWait()
+    forEachSignature(len(pending), program.SingleThreaded(), func(index int) {
+      entry := pending[index]
+      if signature := declarationSignature(ctx, program, snapshot, entry.file); signature != "" {
+        *snapshot.signature(entry.info) = signature
+        stored.Store(true)
+      }
+    })
   })
   return stored.Load()
+}
+
+// forEachSignature visits each pending file once and waits for every emit.
+func forEachSignature(count int, singleThreaded bool, emit func(int)) {
+  group := innercore.NewWorkGroup(innercore.WorkGroupConcurrency(singleThreaded))
+  for index := range count {
+    group.Queue(func() { emit(index) })
+  }
+  group.RunAndWait()
 }
 
 // declarationSignature is the signature upstream's affected-file walk computes
