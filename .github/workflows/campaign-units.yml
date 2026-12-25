@@ -431,7 +431,23 @@ jobs:
           grep -F 'plugin workspace changed' "$log"
           grep -F 'plugin workspace cleared' "$log"
           grep -F 'plugin workspace repaired' "$log"
-      - name: Verify workspace diagnostic refresh, plugin metadata and replay
+      - name: Reproduce premature shutdown during project eviction
+        id: evicted_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=685fe14bc95e65c81e4678dfeeee321a7b029281 --worktree -- "$file"
+          log="$RUNNER_TEMP/evicted_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=workspace_project_watch_answers_for_every_part_it_joins >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'shutdown joins the evicted session' "$log"
+          grep -F 'shutdown joins thrown and rejected closes' "$log"
+      - name: Verify workspace diagnostic refresh, plugin metadata and shutdown
         id: verified_after
         if: always()
         shell: bash
@@ -1871,6 +1887,7 @@ jobs:
           report transfer_after '${{ steps.transfer_after.outcome }}' transfer_after.log
           report verified_before '${{ steps.verified_before.outcome }}' verified_before.log
           report plugin_workspace_before '${{ steps.plugin_workspace_before.outcome }}' plugin_workspace_before.log
+          report evicted_before '${{ steps.evicted_before.outcome }}' evicted_before.log
           report verified_after '${{ steps.verified_after.outcome }}' verified_after.log
           report disconnected_before '${{ steps.disconnected_before.outcome }}' disconnected_before.log
           report roots_before '${{ steps.roots_before.outcome }}' roots_before.log

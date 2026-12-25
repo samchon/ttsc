@@ -518,6 +518,54 @@ function certainty(root: string): Rows {
 function owners(root: string): Rows {
   return [
     [
+      "shutdown joins the evicted session",
+      async () => {
+        const watch = open(root, "resident");
+        await watch.cycle(["a"]);
+        await watch.watch.settle();
+        watch.take();
+        const release = watch.hold("a");
+        const evicting = watch.watch.settle();
+        const first = watch.watch.close();
+        const second = watch.watch.close();
+        let finished = 0;
+        const answers = [first, second].map((answer) =>
+          answer.then(() => ++finished),
+        );
+        await new Promise((resolve) => setImmediate(resolve));
+        const before = [finished, watch.take()];
+        release();
+        await Promise.all([evicting, ...answers]);
+        assert.deepEqual(before, [0, ["a close"]]);
+        assert.deepEqual(watch.take(), ["a leave"]);
+        assert.equal(finished, 2);
+      },
+    ],
+    [
+      "shutdown joins thrown and rejected closes",
+      async () => {
+        const watch = open(root, "resident", {}, {}, ["a close", "b leave"]);
+        await watch.cycle(["a", "b"]);
+        await watch.watch.settle();
+        watch.take();
+        const first = watch.watch.close();
+        const again = watch.watch.close();
+        const results = await Promise.allSettled([first, again]);
+        for (const result of results) {
+          assert.equal(result.status, "rejected");
+          assert.ok(result.reason instanceof AggregateError);
+          assert.equal(result.reason.errors.length, 2);
+        }
+        assert.equal(first, again);
+        assert.deepEqual(watch.take(), [
+          "a close",
+          "a leave",
+          "b close",
+          "b leave",
+        ]);
+      },
+    ],
+    [
       "a project nobody reaches any more",
       async () => {
         const watch = open(root, "resident", {}, {}, ["a close", "a leave"]);
@@ -724,9 +772,10 @@ function open(
         log.push(`${name} begin`);
         return 7;
       },
-      close: async () => {
+      close: () => {
         log.push(`${name} close`);
         refuse(`${name} close`);
+        return held.get(name) ?? Promise.resolve();
       },
       endBuild: () => void log.push(`${name} end`),
       followUnresolvedImports: async (diagnostics) => {
