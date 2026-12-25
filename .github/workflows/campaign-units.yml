@@ -1915,6 +1915,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=source_imports_are_read,source_imports_follow_comments,comments_are_skipped_in_one_step,names_read_from_a_text_do_not_keep_the_text 2>&1 | tee "$RUNNER_TEMP/trivia_after.log"
+      - name: Count repeated driver membership probes before batching
+        id: driver_members_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/driver/{session,session_membership}.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=9d929de91ac5485ddb1c2a65d1c06cf211800472 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/driver_members_before.log"
+          if go test -count=1 -v -run '^TestSessionMembershipSharesProbes$' ./packages/ttsc/driver >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'session membership work: 6 probes' "$log"
+      - name: Verify driver membership and utility answers
+        id: driver_members_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^Test(SessionMembershipSharesProbes|SessionDistinguishesRedirectedPackages|CheckServeTellsWhenTheDiskDiffersFromItsProgram)$' ./packages/ttsc/driver ./packages/ttsc/utility 2>&1 | tee "$RUNNER_TEMP/driver_members_after.log"
       - name: Count duplicate path resolution during edit admission
         id: admission_before
         if: always()
@@ -1956,7 +1976,9 @@ jobs:
         shell: bash
         run: |
           files=(packages/ttsc/driver/session.go packages/ttsc/driver/session_content.go packages/lint/linthost/host.go packages/lint/linthost/program_membership.go)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          membership=packages/ttsc/driver/session_membership.go
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}" "$membership"' EXIT
+          git restore --source=9d929de91ac5485ddb1c2a65d1c06cf211800472 --worktree -- "$membership"
           git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/batch_copies_before.log"
           if go test -count=1 -v -run '^Test(Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)$' ./packages/ttsc/driver ./packages/lint/linthost >"$log" 2>&1; then
@@ -2148,6 +2170,8 @@ jobs:
           report trivia_after '${{ steps.trivia_after.outcome }}' trivia_after.log
           report batch_copies_before '${{ steps.batch_copies_before.outcome }}' batch_copies_before.log
           report overlay_keys_before '${{ steps.overlay_keys_before.outcome }}' overlay_keys_before.log
+          report driver_members_before '${{ steps.driver_members_before.outcome }}' driver_members_before.log
+          report driver_members_after '${{ steps.driver_members_after.outcome }}' driver_members_after.log
           report admission_before '${{ steps.admission_before.outcome }}' admission_before.log
           report admission_after '${{ steps.admission_after.outcome }}' admission_after.log
           report batch_copies_after '${{ steps.batch_copies_after.outcome }}' batch_copies_after.log
