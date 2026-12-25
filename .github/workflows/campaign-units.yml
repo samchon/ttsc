@@ -543,6 +543,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=source_map_line_terminators,comments_are_skipped,long_blank_runs_in_compiler_texts,a_descriptor_answer_rests,ttsx_inline_source_map,runtimeemitbundle 2>&1 | tee "$RUNNER_TEMP/endings_after.log"
+      - name: Reproduce permission changes outside secondary SDK paths
+        id: permissions_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/ensureExecutableGoToolchain.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=03fcd3bf2b2e35d1272f7399d0096f0f70db2f41 --worktree -- "$file"
+          log="$RUNNER_TEMP/permissions_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=source_toolchain_permissions >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'secondary SDK links changed permissions' "$log"
+      - name: Verify tool permissions and stable SDK cache readings
+        id: permissions_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=source_toolchain_permissions,computecachekey_reuses_goroot_reads 2>&1 | tee "$RUNNER_TEMP/permissions_after.log"
       - name: Identify failed steps in the Windows job on b1dae1667
         id: windows_log
         if: always()
@@ -633,6 +653,8 @@ jobs:
           report ownership_after '${{ steps.ownership_after.outcome }}' ownership_after.log
           report endings_before '${{ steps.endings_before.outcome }}' endings_before.log
           report endings_after '${{ steps.endings_after.outcome }}' endings_after.log
+          report permissions_before '${{ steps.permissions_before.outcome }}' permissions_before.log
+          report permissions_after '${{ steps.permissions_after.outcome }}' permissions_after.log
           report windows_log '${{ steps.windows_log.outcome }}'
       - name: Verify formatting
         if: always()
