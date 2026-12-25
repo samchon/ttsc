@@ -263,6 +263,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce stale physical cache roots
+        id: cache_link_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=a1fe6646696d7be384515155cb138b7d69a7961e --worktree -- "$file"
+          log="$RUNNER_TEMP/cache_link_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_passes_over_its_own_build_writes >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'stale physical cache roots' "$log"
+      - name: Verify ownership after cache link replacement and removal
+        id: cache_link_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_passes_over_its_own_build_writes 2>&1 | tee "$RUNNER_TEMP/cache_link_after.log"
       - name: Reproduce eager loading of optional commands
         id: dispatch_before
         if: always()
@@ -1515,6 +1535,8 @@ jobs:
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report cache_link_before '${{ steps.cache_link_before.outcome }}' cache_link_before.log
+          report cache_link_after '${{ steps.cache_link_after.outcome }}' cache_link_after.log
           report dispatch_before '${{ steps.dispatch_before.outcome }}' dispatch_before.log
           report dispatch_after '${{ steps.dispatch_after.outcome }}' dispatch_after.log
           report budget_before '${{ steps.budget_before.outcome }}' budget-before.log
