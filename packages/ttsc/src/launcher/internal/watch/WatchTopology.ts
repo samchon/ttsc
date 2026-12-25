@@ -399,9 +399,7 @@ export class WatchTopology {
       }
     | undefined;
   private outputFiles = new Map<string, string>();
-  private ownWrites:
-    | { lexical: readonly string[]; root: string }
-    | undefined;
+  private ownWrites: { lexical: readonly string[]; root: string } | undefined;
   private outputs = new Map<string, string>();
   private memberAncestorKeys:
     | { files: ReadonlyMap<string, string>; keys: ReadonlySet<string> }
@@ -3108,9 +3106,8 @@ export class WatchTopology {
    * refresh therefore starts after every notification it absorbs, and one
    * delivered later schedules another batch.
    *
-   * A repeated notification ends here. The configured cache paths can also
-   * reject writes here. Their physical targets are checked once for the
-   * batch because a link outside the watch may have moved (#2308, #3110).
+   * Configured cache paths can reject writes here. Resolve their physical
+   * targets once per batch because an unwatched link may move (#2308, #3110).
    */
   private deferNotification(notification: PendingNotification): void {
     if (this.closed) return;
@@ -3195,9 +3192,8 @@ export class WatchTopology {
    * The directories ttsc owns in this project's build cache, in each spelling
    * an event can name them by: the cache root and a ttsc-dedicated Go build
    * cache. They are resolved for the root the build reports
-   * (`setProjectInputs`), or the configured one before that. Only the
-   * configured paths survive a batch. A link can change or disappear
-   * independently of the project root.
+   * (`setProjectInputs`), or the configured one before that. A link can move
+   * even when the project root stays the same.
    *
    * @param lookUp Whether to include the current physical targets.
    */
@@ -4394,8 +4390,10 @@ export class WatchTopology {
         owned = true;
       }
     }
-    if (!owned)
-      for (const listing of this.compilerListings.values()) listing.stale = true;
+    if (!owned) {
+      for (const listing of this.compilerListings.values())
+        listing.stale = true;
+    }
     if (this.classifyCompilerInput(location) === "compiler") {
       if (fs.existsSync(location)) {
         if (this.projectInputMatches.size !== 0) {
