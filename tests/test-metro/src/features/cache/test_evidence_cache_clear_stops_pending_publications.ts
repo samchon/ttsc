@@ -15,6 +15,7 @@ import { FactPackFixture } from "../../internal/FactPackFixture";
  * 2. Clear through another wrapper while the raw store holds a pack
  *    acknowledgement.
  * 3. Publish a replacement and settle the earlier request.
+ * 4. Clear through a separate wrapper of the raw store and reuse a prior fact.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual wrappers write to a memory store that records bytes before returning a deferred acknowledgement.
  * @evidence contracts/testing.md#independent-expectations A clear leaves no bytes until the new module is written. Its payload is the only current one.
@@ -40,6 +41,27 @@ export async function test_evidence_cache_clear_stops_pending_publications(): Pr
       await previous;
       assert.equal(raw.entries.size, 0);
     });
+  for (const files of [[], ["queued"]])
+    await ledger.rowAsync("independent " + (files[0] ?? "empty"), async () => {
+      const raw = FactPackFixture.createMemoryStore();
+      const other = FactPackFixture.createMemoryStore();
+      const before = wrap(raw).set(key, moduleValue("old", ...files));
+      const unaffected = wrap(other).set(key, moduleValue("unrelated"));
+      await wrap(raw).clear!();
+      await Promise.all([before, unaffected]);
+      assert.equal(raw.entries.size, 0, "independent clear");
+      assert.deepEqual(await wrap(other).get(key), moduleValue("unrelated"));
+    });
+  await ledger.rowAsync("retired proof", async () => {
+    const raw = FactPackFixture.createMemoryStore();
+    const writer = wrap(raw);
+    await writer.set(key, moduleValue("old", "file"));
+    const oldKeys = [...raw.entries.keys()].sort();
+    assert.equal(oldKeys.length, 2);
+    await wrap(raw).clear!();
+    await writer.set(key, moduleValue("current", "file"));
+    assert.deepEqual([...raw.entries.keys()].sort(), oldKeys);
+  });
   await ledger.rowAsync("accepted", async () => {
     const raw = FactPackFixture.createMemoryStore();
     const accepted = Promise.withResolvers<void>();
