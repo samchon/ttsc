@@ -25,7 +25,7 @@ jobs:
       - name: Reproduce inconsistent overlay readers before the repair
         shell: bash
         run: |
-          files=(packages/ttsc/cmd/ttsc-cache/{main,store,seal}.go)
+          files=(packages/ttsc/cmd/ttsc-cache/{main,store,seal,prepare}.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=a5eb89116f9ddc76e7e7a5653c0bb8b854e0095f --worktree -- "${files[@]}"
           files+=(packages/ttsc/cmd/ttsc-cache/store_identity_test.go)
@@ -43,9 +43,9 @@ jobs:
         if: always()
         shell: bash
         run: |
-          file=packages/ttsc/cmd/ttsc-cache/store.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
-          git restore --source=65f3de1f1d3a11223d68c659e4c1af4f3b93d2f2 --worktree -- "$file"
+          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare}.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=65f3de1f1d3a11223d68c659e4c1af4f3b93d2f2 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/put-before.log"
           if go test -count=1 -v -run '^TestPutVerification$' ./packages/ttsc/cmd/ttsc-cache >"$log" 2>&1; then
             cat "$log"
@@ -53,9 +53,24 @@ jobs:
           fi
           cat "$log"
           grep -F 'body checks after put and lookup = 1, want 0' "$log"
+      - name: Reproduce the linked directory and leaked pins before the repairs
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare}.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=5d5c6a3d2fc795a4d5483e6b056b67c108627cee --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/pins-before.log"
+          if go test -count=1 -v -run '^(TestUnpublishedPins|TestArtifactStoreMarker)$' ./packages/ttsc/cmd/ttsc-cache >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'linked directory: admitted=true hit=true' "$log"
+          grep -F 'pinned bytes after refusing new = 7, want 4' "$log"
       - name: Exercise the store and request loop with temporary files and memory streams
         if: always()
-        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache
+        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestUnpublishedPins|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache
       - name: Reproduce both formatter defects before the repair
         if: always()
         shell: bash
