@@ -459,13 +459,19 @@ export class ResidentCheckWatchSession {
       path.dirname(execution.tsconfig),
       ...systemTempOutsideProject.invocationRoot(options.cwd ?? process.cwd()),
     ];
+    // Each host reads the same paths relative to this cycle's project root.
+    // A one-shot check without a resident consumer needs no wire paths.
+    const { projectRoot } = execution;
+    let normalized: ResidentCheckRequest | undefined;
+    const request = () =>
+      (normalized ??= residentCheckRequest(change, projectRoot));
     // A cycle whose checks fail asks the compiler nothing, and its host still
     // has to hear of the changes. A host that starts later loads the disk.
     if (this.compilerHostKey !== undefined)
       bufferResidentCheckEntryRequests(
         this.pendingChanges,
         [{ entryIndex: COMPILER_HOST_ENTRY, key: this.compilerHostKey }],
-        residentCheckRequest(change, execution.projectRoot),
+        request(),
       );
     const residentCompile: RunBuildOptions["residentCompile"] = (
       command,
@@ -491,13 +497,13 @@ export class ResidentCheckWatchSession {
       bufferResidentCheckEntryRequests(
         this.pendingChanges,
         [{ entryIndex: EMIT_HOST_ENTRY, key: "emit" }],
-        residentCheckRequest(change, execution.projectRoot),
+        request(),
       );
       const checked = await this.runCheckPlugins(
         buildOptions,
         execution,
         timing,
-        change,
+        request,
         generation,
         undefined,
       );
@@ -639,7 +645,7 @@ export class ResidentCheckWatchSession {
             buildOptions,
             execution,
             timing,
-            change,
+            request,
             generation,
             transformHost,
           )
@@ -647,7 +653,7 @@ export class ResidentCheckWatchSession {
             sharedCheck,
             execution,
             timing,
-            change,
+            request,
             generation,
           );
     this.assertOpen(generation);
@@ -1088,7 +1094,7 @@ export class ResidentCheckWatchSession {
     options: RunBuildOptions,
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
     timing: BuildTiming.BuildTiming,
-    change: ResidentCheckWatchChange,
+    request: () => ResidentCheckRequest,
     generation: number,
     transformHost: TransformHostPlan | undefined,
   ): Promise<TtscBuildResult> {
@@ -1117,16 +1123,16 @@ export class ResidentCheckWatchSession {
       tsgoArgs,
       execution.compilerSelection.compilerArgsCwd,
     );
-    const request = residentCheckRequest(change, execution.projectRoot);
     // Buffer the cycle for every resident plugin before running any of them.
     // An earlier plugin may fail and short-circuit diagnostics, but a later
     // sidecar must still receive every filesystem transition when it resumes.
-    bufferResidentCheckEntryRequests(this.pendingChanges, checks, request);
+    if (checks.some((check) => check.key !== undefined))
+      bufferResidentCheckEntryRequests(this.pendingChanges, checks, request());
     if (transformHost !== undefined)
       bufferResidentCheckEntryRequests(
         this.pendingChanges,
         [{ entryIndex: TRANSFORM_HOST_ENTRY, key: transformHost.key }],
-        request,
+        request(),
       );
 
     const workspace = new WorkspaceCheckReports();
@@ -1205,7 +1211,7 @@ export class ResidentCheckWatchSession {
     plan: NonNullable<ReturnType<typeof BuildExecution.planSharedNativeCheck>>,
     execution: ReturnType<typeof BuildExecution.resolveExecutionContext>,
     timing: BuildTiming.BuildTiming,
-    change: ResidentCheckWatchChange,
+    request: () => ResidentCheckRequest,
     generation: number,
   ): Promise<TtscBuildResult> {
     if (plan.host.capabilities?.residentCheck !== true)
@@ -1233,7 +1239,7 @@ export class ResidentCheckWatchSession {
       generation,
       key,
       plugin: plan.host,
-      request: () => residentCheckRequest(change, execution.projectRoot),
+      request,
       timing,
       timingLabel: plan.timingLabel,
     });
