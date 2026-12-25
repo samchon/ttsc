@@ -339,7 +339,24 @@ jobs:
           cat "$log"
           grep -F 'verified diagnostics added' "$log"
           grep -F 'verified diagnostics moved' "$log"
-      - name: Verify workspace diagnostic refresh and replay
+      - name: Reproduce stale metadata under unchanged plugin roots
+        id: plugin_workspace_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=204a59d5b74e7a76232836c0ab99ec2e8228ab3e --worktree -- "$file"
+          log="$RUNNER_TEMP/plugin_workspace_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=workspace_project_watch_answers_for_every_part_it_joins >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'plugin workspace changed' "$log"
+          grep -F 'plugin workspace cleared' "$log"
+          grep -F 'plugin workspace repaired' "$log"
+      - name: Verify workspace diagnostic refresh, plugin metadata and replay
         id: verified_after
         if: always()
         shell: bash
@@ -1755,6 +1772,7 @@ jobs:
           report leaf_before '${{ steps.leaf_before.outcome }}' leaf_before.log
           report leaf_after '${{ steps.leaf_after.outcome }}' leaf_after.log
           report verified_before '${{ steps.verified_before.outcome }}' verified_before.log
+          report plugin_workspace_before '${{ steps.plugin_workspace_before.outcome }}' plugin_workspace_before.log
           report verified_after '${{ steps.verified_after.outcome }}' verified_after.log
           report roots_before '${{ steps.roots_before.outcome }}' roots_before.log
           report rewrite_idle_before '${{ steps.rewrite_idle_before.outcome }}' rewrite_idle_before.log

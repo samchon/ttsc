@@ -45,6 +45,7 @@ export async function test_workspace_project_watch_answers_for_every_part_it_joi
     ...questions(root),
     ...cycles(root),
     ...publications(root),
+    ...pluginWorkspaces(root),
     ...seconds(root),
     ...verifiedDiagnostics(root),
     ...certainty(root),
@@ -73,6 +74,10 @@ interface Report extends Partial<TtscBuildResult> {
   /** Files its project rules read; none when it failed before it knew them. */
   inputs?: string[];
   plugins?: string[];
+  pluginWorkspace?: Parameters<
+    NonNullable<RunBuildOptions["onWatchInputs"]>
+  >[2];
+  repaired?: string[];
   throws?: boolean;
   /** Paths its workspace ownership consulted, by the lane that did. */
   workspace?: string[][];
@@ -283,6 +288,51 @@ function publications(root: string): Rows {
         ...(published.length === 0 ? [] : ["a begin", "a check", "a end"]),
         "a follow 0",
       ]);
+    },
+  ]);
+}
+
+/** Root equality alone cannot settle a native workspace (#3121). */
+function pluginWorkspaces(root: string): Rows {
+  const baseline = (): Report => ({
+    plugins: ["plugin"],
+    pluginWorkspace: { anchor: { entries: [["go.mod", "old"]] } },
+  });
+  return (
+    [
+      ["equal", baseline(), false],
+      ["omitted", { plugins: ["plugin"] }, false],
+      [
+        "changed",
+        {
+          plugins: ["plugin"],
+          pluginWorkspace: { anchor: { entries: [["go.mod", "new"]] } },
+        },
+        true,
+      ],
+      ["cleared", { plugins: ["plugin"], pluginWorkspace: {} }, true],
+      ["repaired", { ...baseline(), repaired: ["anchor"] }, true],
+    ] as [string, Report, boolean][]
+  ).map(([name, report, publish]) => [
+    `plugin workspace ${name}`,
+    async () => {
+      const watch = open(root, "one-shot", {
+        a: [baseline(), baseline(), report, { ...report, repaired: undefined }],
+      });
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+      assert.deepEqual(watch.workspaces.splice(0), [
+        [baseline().pluginWorkspace, undefined],
+      ]);
+      watch.edit("a");
+      await watch.cycle(["a"]);
+      await watch.watch.settle();
+      assert.deepEqual(
+        watch.workspaces,
+        publish ? [[report.pluginWorkspace, report.repaired]] : [],
+      );
+      assert.equal(watch.asked.length, publish ? 4 : 3);
+      await watch.watch.close();
     },
   ]);
 }
@@ -623,7 +673,12 @@ function open(
     () =>
       report.plugins === undefined
         ? undefined
-        : given.onWatchInputs?.(report.plugins),
+        : given.onWatchInputs?.(
+            report.plugins,
+            undefined,
+            report.pluginWorkspace,
+            report.repaired,
+          ),
     () =>
       report.inputs === undefined
         ? undefined
@@ -633,6 +688,8 @@ function open(
     delegates: _delegates,
     inputs: _inputs,
     plugins: _plugins,
+    pluginWorkspace: _pluginWorkspace,
+    repaired: _repaired,
     throws: _throws,
     workspace: _workspace,
     ...result
@@ -652,6 +709,7 @@ function open(
 
   // The watches.
   const opened: WatchTopologyWorkerProtocol.Options[] = [];
+  const workspaces: unknown[][] = [];
   const hearings = new Map<string, WatchTopologyWorkerProtocol.Callbacks>();
   const held = new Map<string, Promise<void>>();
   const createTopology: WorkspaceProjectWatch.Operations["createTopology"] = (
@@ -682,8 +740,10 @@ function open(
         log.push(`${name} refresh ${JSON.stringify(given)}`);
         refuse(`${name} refresh ${args[0]}`);
       },
-      setExtraInputs: async (inputs) =>
-        void log.push(`${name} plugins ${JSON.stringify(inputs)}`),
+      setExtraInputs: async (inputs, _identities, workspace, repaired) => {
+        workspaces.push([workspace, repaired]);
+        log.push(`${name} plugins ${JSON.stringify(inputs)}`);
+      },
       setProjectInputs: async ({ files }) =>
         void log.push(`${name} inputs ${JSON.stringify(files)}`),
       whenIdle: async () => held.get(name),
@@ -757,6 +817,7 @@ function open(
       return release;
     },
     opened,
+    workspaces,
     take: () => log.splice(0),
     watch,
   };
