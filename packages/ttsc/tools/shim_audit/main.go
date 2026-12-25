@@ -229,14 +229,11 @@ func scanShimReachable(shimRoot string) (shimSurface, error) {
   r := shimSurface{reachable: reachable{}, functions: reachable{}}
   fset := token.NewFileSet()
   scanDir := func(dir, owner string) error {
-    paths, err := filepath.Glob(filepath.Join(shimRoot, dir, "*.go"))
+    paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
     if err != nil {
       return err
     }
     for _, p := range paths {
-      if strings.HasSuffix(p, "_test.go") {
-        continue
-      }
       f, err := parser.ParseFile(fset, p, nil, parser.SkipObjectResolution|parser.ParseComments)
       if err != nil {
         return fmt.Errorf("%s: %w", p, err)
@@ -347,7 +344,7 @@ func scanShimEnumExports(shimRoot string, includeGenerated bool) (reachable, err
   exports := reachable{}
   fset := token.NewFileSet()
   for dir, suffix := range shimDirs {
-    paths, err := filepath.Glob(filepath.Join(shimRoot, dir, "*.go"))
+    paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
     if err != nil {
       return nil, err
     }
@@ -408,11 +405,11 @@ func scanShimProducerSurface(shimRoot string, inner map[string]*packages.Package
   localTypes := map[string]map[string]localFlowDefinition{}
   sources := map[string]map[string][]byte{}
   for dir, suffix := range shimDirs {
-    paths, _ := filepath.Glob(filepath.Join(shimRoot, dir, "*.go"))
+    paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
+    if err != nil {
+      return producerSurface{}, err
+    }
     for _, path := range paths {
-      if strings.HasSuffix(path, "_test.go") {
-        continue
-      }
       src, err := os.ReadFile(path)
       if err != nil {
         return producerSurface{}, err
@@ -655,17 +652,31 @@ func collectTypeFlowSeen(expr ast.Expr, aliases map[string]string, localTypes ma
   }
 }
 
-// hasShimSource reports whether dir holds non-test Go source — i.e. an actual
-// shim re-export package, not a test-only directory like ast/test (whose only
-// *.go are *_test.go and which is not part of the re-export surface).
-func hasShimSource(dir string) bool {
-  goFiles, _ := filepath.Glob(filepath.Join(dir, "*.go"))
-  for _, f := range goFiles {
-    if !strings.HasSuffix(f, "_test.go") {
-      return true
+// isShimSource selects production Go files across all target platforms.
+// Tests and names ignored by Go cannot define the public bridge (#3080).
+func isShimSource(entry os.DirEntry) bool {
+  name := entry.Name()
+  return !entry.IsDir() && !strings.HasPrefix(name, ".") && !strings.HasPrefix(name, "_") &&
+    strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
+}
+
+// shimSourceFiles returns production files in name order. A partial tree may
+// omit registered directories. A directory that exists must be readable.
+func shimSourceFiles(dir string) ([]string, error) {
+  entries, err := os.ReadDir(dir)
+  if os.IsNotExist(err) {
+    return nil, nil
+  }
+  if err != nil {
+    return nil, err
+  }
+  var paths []string
+  for _, entry := range entries {
+    if isShimSource(entry) {
+      paths = append(paths, filepath.Join(dir, entry.Name()))
     }
   }
-  return false
+  return paths, nil
 }
 
 // checkShimDirCoverage fails if any sub-directory of the shim root (at ANY
@@ -682,6 +693,14 @@ func checkShimDirCoverage(shimRoot string) error {
     if err != nil {
       return err
     }
+    if rel != "" && !isRegisteredShimDir(rel) {
+      for _, entry := range entries {
+        if isShimSource(entry) {
+          unmapped = append(unmapped, rel)
+          break
+        }
+      }
+    }
     for _, e := range entries {
       if !e.IsDir() {
         continue
@@ -689,9 +708,6 @@ func checkShimDirCoverage(shimRoot string) error {
       childRel := e.Name()
       if rel != "" {
         childRel = rel + "/" + e.Name()
-      }
-      if !isRegisteredShimDir(childRel) && hasShimSource(filepath.Join(dir, e.Name())) {
-        unmapped = append(unmapped, childRel)
       }
       if err := walk(filepath.Join(dir, e.Name()), childRel); err != nil {
         return err
@@ -1773,16 +1789,25 @@ func evaluateBaseline(findings []finding, baseline baselineFile, usedProducerRoo
   return evaluation
 }
 
-// shimPackageName reads the `package` clause from a .go file in dir.
-func shimPackageName(dir string) string {
-  paths, _ := filepath.Glob(filepath.Join(dir, "*.go"))
+// shimPackageName reads the package clause independently of the previous
+// enum output so an incorrect generated package can be repaired.
+func shimPackageName(dir string) (string, error) {
+  paths, err := shimSourceFiles(dir)
+  if err != nil {
+    return "", err
+  }
   fset := token.NewFileSet()
   for _, p := range paths {
-    if f, err := parser.ParseFile(fset, p, nil, parser.PackageClauseOnly); err == nil {
-      return f.Name.Name
+    if filepath.Base(p) == "enums_gen.go" {
+      continue
     }
+    f, err := parser.ParseFile(fset, p, nil, parser.PackageClauseOnly)
+    if err != nil {
+      return "", err
+    }
+    return f.Name.Name, nil
   }
-  return filepath.Base(dir)
+  return filepath.Base(dir), nil
 }
 
 // runFix writes shim/<pkg>/enums_gen.go for every package carrying TIER-1 enum
@@ -1855,7 +1880,10 @@ func runFix(findings []finding, shimRoot string) error {
     names := byPkg[pkg]
     sort.Strings(names)
     dir := filepath.Join(shimRoot, pkg)
-    pkgName := shimPackageName(dir)
+    pkgName, err := shimPackageName(dir)
+    if err != nil {
+      return err
+    }
     alias := "inner" + pkgName
     var b strings.Builder
     b.WriteString("// Code generated by packages/ttsc/tools/shim_audit -fix. DO NOT EDIT.\n//\n")
