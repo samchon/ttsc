@@ -43,6 +43,7 @@ import { ProjectInputWatchRules } from "./ProjectInputWatchRules";
 import { SilentImportScan } from "./SilentImportScan";
 import { UnresolvedImportWatch } from "./UnresolvedImportWatch";
 import { WatchFileSnapshot } from "./WatchFileSnapshot";
+import { WatchIdle } from "./WatchIdle";
 import type { WatchInputChange } from "./WatchInputChange";
 import { WatchLinkIndex } from "./WatchLinkIndex";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
@@ -124,11 +125,7 @@ import { watchFilesystem } from "./watchFilesystem";
 export class WatchTopology {
   private analysisOnly = false;
   private closed = false;
-  private announceClose!: () => void;
-  /** Settles on close, so an idle barrier does not outlive an unanswered wait. */
-  private readonly closing = new Promise<void>((resolve) => {
-    this.announceClose = resolve;
-  });
+  private readonly idle = new WatchIdle();
   /**
    * Directories a registration newly covered, by key, whose entries the next
    * post-registration reconciliation inspects (#2016).
@@ -1290,13 +1287,10 @@ export class WatchTopology {
   public async whenIdle(): Promise<void> {
     do {
       await new Promise<void>((resolve) => setImmediate(resolve));
-      await Promise.race([
-        this.closing,
-        Promise.all([
-          this.lostNamesScan,
-          this.membershipSettlement,
-          this.unresolvedImports.pending,
-        ]),
+      await this.idle.wait([
+        this.lostNamesScan,
+        this.membershipSettlement,
+        this.unresolvedImports.pending,
       ]);
     } while (
       !this.closed &&
@@ -2251,7 +2245,7 @@ export class WatchTopology {
    */
   public close(): void {
     this.closed = true;
-    this.announceClose();
+    this.idle.close();
     this.cancelWorkspacePoll?.();
     this.cancelWorkspacePoll = undefined;
     this.workspaceEntries = [];
