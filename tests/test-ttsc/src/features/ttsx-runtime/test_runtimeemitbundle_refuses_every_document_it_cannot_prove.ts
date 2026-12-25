@@ -14,7 +14,7 @@ import { placeRunBundle } from "../../internal/placeRunBundle";
  *
  * 1. Name one output outside the root, or by a second spelling of its name.
  * 2. Change the owner text, drop it, and add or cut one byte of the file.
- * 3. Name inline, sibling and external maps with short and long directives.
+ * 3. Name inline, sibling and external maps. Alter only the ownership flag.
  * 4. Change an opened artifact, and release one that was read.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained archive, inspection, extraction, openers and release run over real files, and each refusal is read from their answer.
@@ -120,8 +120,15 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
     store(["main.js", "body;\r//@ sourceMappingURL=other.map\r"]);
     assert.equal(RuntimeEmitBundle.inspect(document).bundleable, false);
 
-    edited(replaced('"selfMapped":', '"bundleable":'));
-    assert.equal(RuntimeEmitBundle.inspect(document).bundleable, false);
+    const changedFlag = replaced("false", "true ")(fs.readFileSync(document));
+    fs.writeFileSync(document, changedFlag);
+    assert.throws(
+      () => RuntimeEmitBundle.inspect(document),
+      /checksum/,
+      "changed source map ownership",
+    );
+    assert.throws(() => RuntimeEmitBundle.extract(document, run, []), /checksum/);
+    assert.deepEqual(fs.readdirSync(run), []);
 
     const changed = path.join(root, "changed");
     fs.mkdirSync(changed);

@@ -12,7 +12,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Write a checksummed index for two identical bytes and one empty output.
  * 2. Change coordinates, names or row fields while keeping the body length.
- * 3. Require both inspection and extraction to refuse before writing anything.
+ * 3. Require both readers to refuse damaged rows before writing anything.
+ * 4. Extract a legacy index without trusting its unchecked source map flag.
  *
  * @evidence contracts/testing.md#behavioral-verification The real index reader serves both the inspector and the extractor.
  * @evidence contracts/testing.md#independent-expectations The authored body contains two bytes. A byte at offset zero cannot also cover offset one.
@@ -115,4 +116,10 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
     );
   }
   ledger.throwIfFailed("malformed output rows reached inspection");
+
+  write([["old.js", 0, 2]]);
+  assert.equal(RuntimeEmitBundle.inspect(file).bundleable, false);
+  const legacy = path.join(root, "legacy");
+  RuntimeEmitBundle.extract(file, legacy, []);
+  assert.equal(fs.readFileSync(path.join(legacy, "old.js"), "utf8"), "xx");
 }
