@@ -13,7 +13,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Separate keywords, parentheses and names with both kinds of comment.
  * 2. Check the watch decision with and without source diagnostics.
  * 3. Ask whether the first edit can add a file and repeat it unchanged.
- * 4. Follow a long comment sequence with a miss and another import.
+ * 4. Read past prose and a long run of comments to the next binding.
  *
  * @evidence contracts/testing.md#behavioral-verification The source reader and both scans consume the same written text.
  * @evidence contracts/testing.md#independent-expectations Each row names one absent package. Only the side-effect import is silent when checked.
@@ -27,6 +27,7 @@ export function test_source_imports_follow_comments(): void {
   for (const [text, effect] of [
     ['import // "other"\r\n "dep";', true],
     ['import /**/// next\n/* a */"dep";', true],
+    ['// taken from /*\nimport "dep";\n// */', true],
     ['export * from // next\u2028"dep";', false],
     ['import /* next */ (// a\u2029"dep");', false],
     ['const x = require // next\r(/**/"dep");', false],
@@ -49,8 +50,9 @@ export function test_source_imports_follow_comments(): void {
     assert.equal(joining.joins(change, [file]), false);
   }
   const comments = "// from //\n".repeat(10_000);
-  fs.writeFileSync(file, `// from \n${comments}import "last";`);
+  const prose = "const note = 'from /*';\n";
+  fs.writeFileSync(file, `${prose}import ${comments}x from "last";`);
   const last = SourceImports.read(file);
-  assert.deepEqual(last.effects, ["last"]);
-  assert.deepEqual(last.bindings, []);
+  assert.deepEqual(last.effects, []);
+  assert.deepEqual(last.bindings, ["last"]);
 }

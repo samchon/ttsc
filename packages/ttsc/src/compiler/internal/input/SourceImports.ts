@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { ParsedTexts } from "../../../internal/ParsedTexts";
 import { detachText } from "../../../internal/detachText";
+import { skipComments } from "../../../launcher/internal/skipComments";
 import { readJsonFile } from "../project/readJsonFile";
 
 /**
@@ -33,7 +34,7 @@ export namespace SourceImports {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing and is told as missing.
    * @evidence contracts/common.md#meaningful-documentation The returned fields state what each kind means.
    * @evidence contracts/portability.md#os-neutral-implementation Native path functions resolve a relative specifier from the source's directory.
-   * @evidence contracts/performance.md#efficient-algorithms One reading and one pass per pattern.
+   * @evidence contracts/performance.md#efficient-algorithms The word search resumes after the comments it inspected. A failed search for a block terminator rules out later closers.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy, which refers neither to the text nor to the folders a path was joined of.
    */
@@ -60,10 +61,27 @@ export namespace SourceImports {
       );
     const bindings = new Set<string>();
     const effects = new Set<string>();
-    for (const [, keyword, call, , specifier] of text.matchAll(IMPORT))
-      (keyword === "import" && call === undefined ? effects : bindings).add(
-        located(specifier!),
-      );
+    // Comments can precede the parenthesis as well as the name (#3074).
+    // Never try every partition of a run of comments on a miss (#2619).
+    // A word in a comment line cannot start a block over the next import.
+    const word = /^[^\S\r\n\u2028\u2029]*\/\/.*|\b(import|from|require)\b\s*/gm;
+    const quoted = /(["'`])([^"'`\r\n]+)\1/y;
+    let blocks = true;
+    for (let match; (match = word.exec(text)) !== null; ) {
+      if (!match[1]) continue;
+      let at = word.lastIndex;
+      if (text[at] === "/") at = skipComments(text, at, blocks);
+      const call = text[at] === "(";
+      if (call) at = skipComments(text, at + 1, blocks);
+      if (blocks && text.startsWith("/*", at)) blocks = false;
+      quoted.lastIndex = at;
+      const name = quoted.exec(text);
+      word.lastIndex = name ? quoted.lastIndex : at;
+      if (name) {
+        const names = match[1] === "import" && !call ? effects : bindings;
+        names.add(located(name[2]!));
+      }
+    }
     const references = new Set<string>();
     for (const [, kind, , name] of text.matchAll(REFERENCE))
       references.add(
@@ -233,13 +251,6 @@ type Answers = {
   packages: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>>;
 };
 
-// A comment ends at its first `*/` and white space is read by one quantifier at
-// a time. A pattern that can divide a run of comments or blanks in several ways
-// tries each of them where no name follows, and their number doubles with every
-// comment.
-const IMPORT =
-  /\b(import|from|require)\s*(?:(\()\s*)?(?:\/\*[^*]*\*+(?:[^/*][^*]*\*+)*\/\s*)*(["'`])([^"'`\r\n]+)\3/g;
-
 const REFERENCE =
   /^[^\S\r\n]*\/\/\/\s*<reference\s[^>\r\n]*?\b(path|types)\s*=\s*(["'])([^"'\r\n]+)\2/gm;
 
@@ -251,7 +262,7 @@ const SUPPRESSION_START = Buffer.from("@ts-");
 
 const IMPORT_WORD = Buffer.from("import");
 
-/** White space of one byte, as `\s` of `IMPORT` has it. */
+/** Single-byte white space matched by the import word search. */
 function isBlank(byte: number): boolean {
   return byte === 0x20 || (byte >= 0x09 && byte <= 0x0d);
 }

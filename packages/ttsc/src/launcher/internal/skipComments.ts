@@ -8,6 +8,7 @@
  *
  * @param text JavaScript text.
  * @param from An index outside any token.
+ * @param blocks False if a prior search found no more block terminators.
  * @returns The index, or the text's length. A block comment without an end is
  *   not skipped.
  * @evidence contracts/common.md#principled-implementation White space, a line comment up to a line terminator and a closed block comment are JavaScript's trivia, taken one after another.
@@ -19,12 +20,16 @@
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure scan of its argument.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
  */
-export function skipComments(text: string, from: number): number {
+export function skipComments(
+  text: string,
+  from: number,
+  blocks = true,
+): number {
   for (let at = from; ; ) {
     at = endOf(/\s*/y, text, at);
     if (text.startsWith("//", at))
       at = endOf(/[^\r\n\u2028\u2029]*/y, text, at);
-    else if (text.startsWith("/*", at)) {
+    else if (blocks && text.startsWith("/*", at)) {
       const end = text.indexOf("*/", at + 2);
       if (end < 0) return at;
       at = end + 2;
