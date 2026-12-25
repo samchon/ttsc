@@ -26,7 +26,7 @@ import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheF
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable, unseparable or moved observations read real content, a file that moves during its read fails the capture, and compiler selection is never inferred from recorded paths.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes content reuse from source selection, states the regression this shape prevents and the metadata authority and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Native lstat, realpath and bigint metadata retain physical targets and device-specific stamp authority, without platform case guesses.
- * @evidence contracts/performance.md#efficient-algorithms A capture reads one record and performs one native metadata request per selected path plus one physical resolution per distinct directory; it reads the bytes only of files whose row no longer holds.
+ * @evidence contracts/performance.md#efficient-algorithms A capture opens at most two records. It resolves each non-link parent once and checks each spelling before reusing a proven physical library row. Only a miss needs a byte read and a second metadata check.
  * @evidence contracts/performance.md#reuse-equivalent-work Captures in any process share a file's hash while that file's separable metadata and physical path equal the row's; an edit, replacement, retarget or fresh stamp withdraws that row alone.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The collected identity store owns one record per subject, rewritten to the rows of the latest population only when a row changed, and one per shared directory, bounded by its files; a session's maps live until it closes, and no handle is retained.
  */
@@ -196,9 +196,9 @@ export namespace RuntimeInputContents {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing, foreign or malformed records and rows mean a real read, never an empty or guessed hash; a non-missing native error never becomes absence.
    * @evidence contracts/common.md#meaningful-documentation The prose states the witness method per entry kind, the absence rule and each failure effect.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat identifies links, including Windows junctions; realpath.native resolves directories and links, and device references stay per native device.
-   * @evidence contracts/performance.md#efficient-algorithms N selected paths cost N metadata requests and D directory resolutions for D distinct directories, one record parse, and B bytes only for the files whose row does not hold. The record is serialized once, only when a row changed.
+   * @evidence contracts/performance.md#efficient-algorithms Each distinct path needs a metadata check. Only a miss reads bytes and checks metadata again. Each project and shared record is parsed at most once and serialized only when changed.
    * @evidence contracts/performance.md#reuse-equivalent-work A row is reused across captures and processes under equal physical path and separable signature; rows are independent, so one file's change leaves every other row valid.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Directory and row maps are session-local; the published record keeps only this population's rows, and synchronous reads retain no handle.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources A complete capture drops unselected project rows. Partial captures and shared library records preserve other rows. The maps last one session and no handle is retained.
    */
   export function open(
     subject: string,
@@ -320,7 +320,7 @@ export namespace RuntimeInputContents {
         row[1] === state.signature
       ) {
         record.reused = true;
-        record.current.set(name, row);
+        if (!isShared) record.current.set(name, row);
         return [file, before.physical, row[2]];
       }
       const hash = codec.digest(fs.readFileSync(file));
@@ -333,7 +333,10 @@ export namespace RuntimeInputContents {
       )
         throw new Error("Compiler input changed during observation.");
       if (state.separable) {
-        record.current.set(name, [before.physical, state.signature, hash]);
+        // A shared record keeps every project's rows. Update it directly
+        // so another spelling in this capture can reuse the same proof.
+        const rows = isShared ? record.known : record.current;
+        rows.set(name, [before.physical, state.signature, hash]);
         record.changed = true;
       }
       return [file, before.physical, hash];
@@ -667,7 +670,9 @@ export namespace RuntimeInputContents {
       if (ledger.reused) recordCacheFileUse(location);
       return;
     }
-    const rows = complete ? current : new Map([...known, ...current]);
+    if (!complete)
+      for (const [file, row] of current) known.set(file, row);
+    const rows = complete ? current : known;
     try {
       fs.mkdirSync(path.dirname(location), { recursive: true });
       SourceBuildCacheLayout.replaceCacheMetadataFile(
