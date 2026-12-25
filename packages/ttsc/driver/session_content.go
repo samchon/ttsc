@@ -47,18 +47,18 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   }
   // Two spellings of one member, as a client path and the Program's name for
   // it, advance it once.
-  files := make([]tspath.RootedFilePath, 0, len(paths))
-  seen := make(map[tspath.RootedFilePath]struct{}, len(paths))
-  if slices.ContainsFunc(paths, func(path string) bool { return !filepath.IsAbs(path) }) || !s.Accepts(paths...) {
+  if slices.ContainsFunc(paths, func(path string) bool { return !filepath.IsAbs(path) }) {
     return nil, 0, 0, 0, false
   }
-  for _, path := range paths {
-    member := s.sourceFile(path)
-    if _, ok := seen[member.FileName()]; ok {
-      continue
+  files := make([]tspath.RootedFilePath, 0, len(paths))
+  seen := make(map[tspath.RootedFilePath]struct{}, len(paths))
+  if !s.accepts(paths, func(name tspath.RootedFilePath) {
+    if _, ok := seen[name]; !ok {
+      seen[name] = struct{}{}
+      files = append(files, name)
     }
-    seen[member.FileName()] = struct{}{}
-    files = append(files, member.FileName())
+  }) {
+    return nil, 0, 0, 0, false
   }
   disk := DefaultFS()
   var texts []string

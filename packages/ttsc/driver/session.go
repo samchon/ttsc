@@ -323,19 +323,8 @@ func (s *Session) Holds(absPath, content string) (member, same bool) {
   if redirected {
     return true, false
   }
-  return true, parsedFrom(file, ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble)) && !s.misses(absPath)
-}
-
-// misses reports whether a lookup of the resident Program that did not find one
-// of its members absPaths finds it by now.
-func (s *Session) misses(absPaths ...string) bool {
-  members := make([]shimtspath.PathKey, 0, len(absPaths))
-  for _, path := range absPaths {
-    if file := s.sourceFile(path); file != nil {
-      members = append(members, file.PathKey())
-    }
-  }
-  return s.missed.Has(s.overlay.disk(), members...)
+  text := ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble)
+  return true, parsedFrom(file, text) && !s.missed.Has(s.overlay.disk(), file.PathKey())
 }
 
 // update replaces the resident generation after the file called name changed.
@@ -459,16 +448,28 @@ func (s *Session) Contains(absPath string) bool {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
 // @evidence contracts/portability.md#os-neutral-implementation Configs are compared by the physical path the session's filesystem reports, under the Program's case policy.
-// @evidence contracts/performance.md#efficient-algorithms Two indexed lookups for each file, and one existence question for each package directory the load lacked, however many files are asked about; only a JSON member is compared with the configs.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work A membership query coordinates no shared computation.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. Only JSON members need config comparisons.
+// @evidence contracts/performance.md#reuse-equivalent-work A member supplies its key for lookup probes and its file name for a certified advance without another lookup.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
 func (s *Session) Accepts(absPaths ...string) bool {
+  return s.accepts(absPaths, nil)
+}
+
+// collect gathers the Program's spellings during admission (#3108). Only a
+// successful batch authorizes its caller to use the collected names.
+func (s *Session) accepts(absPaths []string, collect func(shimtspath.RootedFilePath)) bool {
+  members := make([]shimtspath.PathKey, 0, len(absPaths))
   for _, path := range absPaths {
-    if file, redirected := s.indexedSource(path); file == nil || redirected || s.configures(file) {
+    file, redirected := s.indexedSource(path)
+    if file == nil || redirected || s.configures(file) {
       return false
     }
+    members = append(members, file.PathKey())
+    if collect != nil {
+      collect(file.FileName())
+    }
   }
-  return !s.misses(absPaths...)
+  return !s.missed.Has(s.overlay.disk(), members...)
 }
 
 // configures reports whether file, a member of the Program, also decides what
