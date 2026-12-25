@@ -78,7 +78,10 @@ export function openWatchTopology(
         lookups.set(question, resolve);
         send({ event: "lookups", question });
       }),
-    onProjectInputWatchRoots: (roots) => send({ event: "roots", roots }),
+    // The topology gathers and sorts the roots only for a listener (#3119).
+    onProjectInputWatchRoots: options.reportRoots
+      ? (roots) => send({ event: "roots", roots })
+      : undefined,
     onProjectInputWatchUnavailable: (roots) =>
       send({ event: "unavailable", roots }),
     onRewrite: (change, changedAt) =>

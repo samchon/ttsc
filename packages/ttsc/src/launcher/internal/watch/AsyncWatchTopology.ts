@@ -145,6 +145,7 @@ export class AsyncWatchTopology {
       passthrough,
       pinCompilerProject,
       projectRoot,
+      reportRoots: callbacks.onProjectInputWatchRoots !== undefined,
       tsconfig,
     });
     this.worker.on("message", (reply: WatchTopologyWorkerProtocol.Reply) => {

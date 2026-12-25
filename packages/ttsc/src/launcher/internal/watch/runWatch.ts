@@ -595,13 +595,13 @@ export function runWatch(
         );
       return answer;
     },
-    onProjectInputWatchRoots: (roots) => {
-      if (host.env.TTSC_WATCH_DEBUG_INPUTS)
-        debugWatchInputs(
-          host,
-          `roots ${JSON.stringify(roots.map((root) => watchMessagePath(cwd, root)))}`,
-        );
-    },
+    onProjectInputWatchRoots: host.env.TTSC_WATCH_DEBUG_INPUTS
+      ? (roots) =>
+          debugWatchInputs(
+            host,
+            `roots ${JSON.stringify(roots.map((root) => watchMessagePath(cwd, root)))}`,
+          )
+      : undefined,
     onRepeatedRewrite: async (file) =>
       (await resident?.judgeRewrite(file)) ?? "unknown",
     onTopologyChange: () => trigger(undefined, true),
