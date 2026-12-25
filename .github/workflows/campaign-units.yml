@@ -503,11 +503,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'idle still waiting for a retired rewrite' "$log"
+      - name: Reproduce idle requests stranded by refused answers
+        id: answer_delivery_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/AsyncWatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "$file"
+          log="$RUNNER_TEMP/answer_delivery_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_worker_carries_everything_until_it_ends >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'undelivered answer stranded idle' "$log"
       - name: Verify worker retirement and delayed rewrite answers
         id: rewrite_idle_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_worker_carries_everything_until_it_ends,watch_topology_drops_a_late_notification_for_an_admitted_file 2>&1 | tee "$RUNNER_TEMP/rewrite_idle_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_worker_carries,watch_topology_drops_a_late_notification_for_an_admitted_file 2>&1 | tee "$RUNNER_TEMP/rewrite_idle_after.log"
       - name: Reproduce formatting while watch debug is disabled
         id: debug_before
         if: always()
@@ -1896,6 +1911,7 @@ jobs:
           report disconnected_before '${{ steps.disconnected_before.outcome }}' disconnected_before.log
           report worker_roots_before '${{ steps.worker_roots_before.outcome }}' worker_roots_before.log
           report rewrite_idle_before '${{ steps.rewrite_idle_before.outcome }}' rewrite_idle_before.log
+          report answer_delivery_before '${{ steps.answer_delivery_before.outcome }}' answer_delivery_before.log
           report rewrite_idle_after '${{ steps.rewrite_idle_after.outcome }}' rewrite_idle_after.log
           report debug_before '${{ steps.debug_before.outcome }}' debug_before.log
           report debug_after '${{ steps.debug_after.outcome }}' debug_after.log
