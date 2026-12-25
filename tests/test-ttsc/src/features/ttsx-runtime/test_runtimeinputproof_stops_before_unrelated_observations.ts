@@ -51,6 +51,16 @@ export function test_runtimeinputproof_stops_before_unrelated_observations(): vo
     assert.equal(seen.length, 1, "eager observation reads");
     assert.equal(seen[0], a);
     seen.length = 0;
+    let listings = 0;
+    const counted = new Proxy(observations, {
+      ownKeys: (target) => {
+        listings++;
+        return Reflect.ownKeys(target);
+      },
+    });
+    assert.equal(RuntimeInputProof.replay(counted, emit, contents, [b]), b);
+    assert.equal(listings, 0);
+    assert.deepEqual(seen.splice(0), [b]);
     const steps = RuntimeInputProof.replaySteps(observations, emit, contents);
     assert.equal(steps.next().done, false);
     assert.ok(seen.length <= 256);

@@ -251,18 +251,17 @@ export namespace RuntimeInputProof {
   }
 
   /**
-   * {@link replay} in bounded steps: it yields after every 256 predicates, so a
-   * launcher that proves a build while its program runs can stop between them
-   * when the program ends (samchon/ttsc#1859).
+   * Yield every 256 steps while grouping and checking inputs. A launcher can
+   * stop the proof when its program ends (samchon/ttsc#1859).
    *
    * @evidence contracts/common.md#principled-implementation The same predicates in the same order as replay; batching changes when they are asked, not their answers.
    * @evidence contracts/common.md#clear-and-simple-design replay drains this generator, so one body serves both.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The answer exists only when the generator completes; a stopped replay proves nothing.
    * @evidence contracts/common.md#meaningful-documentation The prose states the batch size and why it exists.
    * @evidence contracts/portability.md#os-neutral-implementation As replay.
-   * @evidence contracts/performance.md#efficient-algorithms As replay, with one yield per batch.
+   * @evidence contracts/performance.md#efficient-algorithms Enumerate names once. Only installed reads and lower priority predicates need a second visit. Classification and replay both count toward each batch.
    * @evidence contracts/performance.md#reuse-equivalent-work As replay.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The generator holds the ordered predicates until it completes or is dropped. The caller owns the content session and its directory memo.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Keep path and value references for deferred predicates without allocating an entry tuple for each input. The caller owns the content session.
    */
   export function* replaySteps(
     observations: Readonly<
@@ -280,26 +279,50 @@ export namespace RuntimeInputProof {
     // files it read, and last the candidates it found absent. The order
     // changes no answer, only how soon a moved one is found.
     const hinted = new Set(first);
-    const rank = (
-      file: string,
-      observed: ITtscCompilerTransformation.IInputObservation,
-    ): number =>
-      hinted.has(file)
-        ? 0
-        : observed.readFile?.ok !== true
-          ? 3
-          : /[\\/]node_modules[\\/]/.test(file)
-            ? 2
-            : 1;
-    const ordered: [string, ITtscCompilerTransformation.IInputObservation][][] =
-      [[], [], [], []];
-    for (const entry of Object.entries(observations))
-      ordered[rank(...entry)]!.push(entry);
+    const queue = () => ({
+      names: [] as string[],
+      values: [] as ITtscCompilerTransformation.IInputObservation[],
+    });
+    const priority = queue();
+    const all = queue();
+    const installed = queue();
+    const remaining = queue();
     let visited = 0;
     try {
-      for (const bucket of ordered)
-        for (const [file, observed] of bucket) {
+      // One repeated edit needs no enumeration. Multiple hints retain the
+      // original observation order, independently of their recency (#3142).
+      if (hinted.size === 1) {
+        const file = first[0]!;
+        if (Object.prototype.propertyIsEnumerable.call(observations, file))
+          priority.names.push(file);
+      } else if (hinted.size > 1) {
+        all.names = Object.keys(observations);
+        for (const file of all.names) {
           if (++visited % 256 === 0) yield;
+          if (hinted.has(file)) priority.names.push(file);
+        }
+      }
+      for (const group of [priority, all, installed, remaining]) {
+        if (group === all && hinted.size <= 1)
+          all.names = Object.keys(observations);
+        for (let index = 0; index < group.names.length; index++) {
+          const file = group.names[index]!;
+          if (group === all && hinted.size && hinted.has(file)) continue;
+          if (++visited % 256 === 0) yield;
+          const observed = group.values[index] ?? observations[file]!;
+          if (group === all) {
+            const later =
+              observed.readFile?.ok !== true
+                ? remaining
+                : /[\\/]node_modules[\\/]/.test(file)
+                  ? installed
+                  : undefined;
+            if (later !== undefined) {
+              later.names.push(file);
+              later.values.push(observed);
+              continue;
+            }
+          }
           if (!isOutsideRelativePath(path.relative(excluded, file))) continue;
           if (observed.nativePredicates !== undefined) return file;
           let kind: "file" | "directory" | "missing" = "missing";
@@ -368,6 +391,7 @@ export namespace RuntimeInputProof {
           )
             return file;
         }
+      }
       return undefined;
     } catch {
       return "";
