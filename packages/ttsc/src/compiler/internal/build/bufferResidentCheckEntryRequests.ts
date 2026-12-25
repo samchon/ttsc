@@ -13,8 +13,8 @@ import type { ResidentCheckEntryPlan } from "./ResidentCheckEntryPlan";
  * makes a host read every file (samchon/ttsc#2877). The change of one cycle
  * alone is delivered as reported, whatever its size.
  *
- * @param request The cycle's normalized change from `residentCheckRequest`.
- *   Its sorted, distinct path lists are read-only across deliveries.
+ * @param request The cycle's normalized change from `residentCheckRequest`. Its
+ *   sorted, distinct path lists are read-only across deliveries.
  * @evidence contracts/common.md#principled-implementation Entry-indexed buffers preserve delivery to every configured check even when process keys coincide; set union and boolean OR retain all pending changes.
  * @evidence contracts/common.md#clear-and-simple-design The outer loop selects resident entries and one private merger owns canonical request construction; process sharing remains separate from delivery ownership.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Buffering follows configured positions rather than deduplicating plugin executions to hide failures; inputs are not patched or mutated.

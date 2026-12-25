@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 
 import { shouldRefreshProjectInputTopology } from "../../../../../packages/ttsc/src/compiler/internal/build/shouldRefreshProjectInputTopology";
-import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 import { PendingResidentCheckWatchChanges } from "../../../../../packages/ttsc/src/launcher/internal/PendingResidentCheckWatchChanges";
+import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
 
 /**
  * Verifies warm watch cycles skip native project-input discovery on pure
@@ -16,8 +16,8 @@ import { PendingResidentCheckWatchChanges } from "../../../../../packages/ttsc/s
  *
  * 1. Check that selections without a `projectInputs`-capable check plugin never
  *    refresh regardless of snapshot or change state.
- * 2. Mix a source edit with an unnamed event in either order. Check that only
- *    the next complete source batch can reuse the baseline.
+ * 2. Mix a source edit with an unnamed event in either order. Check that only the
+ *    next complete source batch can reuse the baseline.
  * 3. Check that missing snapshots, external project inputs, membership
  *    invalidation, reloads and unclassified empty changes all force refresh.
  * 4. Check that a delegated project's change alone skips it once a baseline is

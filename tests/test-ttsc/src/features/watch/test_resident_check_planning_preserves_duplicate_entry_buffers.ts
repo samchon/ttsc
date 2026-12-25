@@ -12,8 +12,8 @@ import { takeResidentCheckEntryRequest } from "../../../../../packages/ttsc/src/
  * each entry still needs its own complete filesystem-change stream.
  *
  * 1. Plan two identical synthetic check entries and require one shared key.
- * 2. Count path reads when buffering an already normalized request. Consume
- *    one entry and require only the deferred entry to retain both cycles.
+ * 2. Count path reads when buffering an already normalized request. Consume one
+ *    entry and require only the deferred entry to retain both cycles.
  * 3. Gather names up to the limit and past it, and require an invalidation only
  *    for the latter (samchon/ttsc#2877).
  * 4. Contrast nonresident and transform entries with empty/singleton plans.
