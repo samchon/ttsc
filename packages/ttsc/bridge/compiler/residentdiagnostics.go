@@ -681,9 +681,8 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
   var unsettled map[tspath.PathKey]struct{}
   settled := s.globals == nil && !s.restart
   var pending []pendingSignature
-  for _, file := range program.GetSourceFiles() {
-    replaced := prior.GetSourceFileByPath(file.PathKey())
-    if replaced == file || !usesDeclarationSignature(replaced) || replaced.Text() == file.Text() {
+  for replaced := range replacedSources(program, prior, nil) {
+    if !usesDeclarationSignature(replaced) {
       continue
     }
     info, ok := old.fileInfos.Load(replaced.PathKey())
