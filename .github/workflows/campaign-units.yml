@@ -144,6 +144,23 @@ jobs:
       - name: Verify Metro cache units
         if: always()
         run: pnpm --filter @ttsc/test-metro start --include=fact_pack,evidence_cache
+      - name: Reproduce duplicate library hashing before the repair
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeInputContents.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=3edc3038b4846397dd0a980b9081da9a10a3b7b2 --worktree -- "$file"
+          log="$RUNNER_TEMP/library-before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_reads_only_the_files_that_changed >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'one: lib/one.d.ts linked/one.d.ts' "$log"
+      - name: Verify library proofs and compiler input observations
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_,runtimeinputproof_replays_every_compiler_observation
       - name: Verify formatting
         if: always()
         run: |
