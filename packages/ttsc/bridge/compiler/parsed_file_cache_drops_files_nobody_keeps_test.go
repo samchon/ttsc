@@ -37,6 +37,12 @@ func TestParsedFileCacheDropsFilesNobodyKeeps(t *testing.T) {
     cache.store(key, files[i])
   }
   oldest, newer := files[0], files[16]
+  gap, single := options("gap.ts"), options("single.ts")
+  cache.store(gap, oldest)
+  cache.store(gap, files[1])
+  cache.store(gap, newer)
+  cache.store(single, files[1])
+  cache.store(single, newer)
   reader := cache.lookup(key)
   saved := slices.Clone(reader.older)
   runtime.KeepAlive(files)
@@ -56,6 +62,12 @@ func TestParsedFileCacheDropsFilesNobodyKeeps(t *testing.T) {
   }
   if len(saved) != 31 || !slices.Equal(reader.older, saved) {
     t.Error("the sweep rewrote the list held by an earlier reader")
+  }
+  if current := cache.lookup(gap); current.latest.Value() != newer || len(current.older) != 1 || current.older[0].Value() != oldest {
+    t.Error("the sweep missed a gap behind a live latest tree")
+  }
+  if current := cache.lookup(single); current.latest.Value() != newer || len(current.older) != 0 {
+    t.Error("the sweep retained the only dead predecessor")
   }
   runtime.KeepAlive(oldest)
   runtime.KeepAlive(newer)

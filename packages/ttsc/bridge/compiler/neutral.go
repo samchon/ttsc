@@ -320,7 +320,7 @@ func (h *lendingHost) source(opts innerast.SourceFileParseOptions, read sourceRe
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The type performs no filesystem, path or process operation.
 // @evidence contracts/performance.md#efficient-algorithms A hit takes one lock and compares one key's live versions outside it. Only concurrent misses on that key allocate a wait channel. A sweep runs when the map doubles past its last live count.
 // @evidence contracts/performance.md#reuse-equivalent-work Ordinary parsers share concurrent work by parse options and compare each caller's own text. Custom loaders keep their own miss behavior.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Entries hold weak pointers, so the cache never keeps a file alive; a sweep removes entries whose file was collected, so growth periodically removes keys with no live tree.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Weak pointers leave lifetime to the Programs. Sweeps remove empty keys and collected versions under live keys without changing a reader's list.
 type ParsedFileCache struct {
   mu    sync.Mutex
   files map[innerast.SourceFileParseOptions]parsedFileVersions
@@ -493,11 +493,40 @@ func (c *ParsedFileCache) storeLocked(opts innerast.SourceFileParseOptions, file
     return
   }
   for key, versions := range c.files {
-    if versions.latest.Value() == nil && !slices.ContainsFunc(versions.older, func(entry weak.Pointer[innerast.SourceFile]) bool { return entry.Value() != nil }) {
-      delete(c.files, key)
+    if live, changed := versions.compact(); changed {
+      if live.latest == (weak.Pointer[innerast.SourceFile]{}) {
+        delete(c.files, key)
+      } else {
+        c.files[key] = live
+      }
     }
   }
   c.live = len(c.files)
+}
+
+// compact keeps the newest survivor inline. Allocate a fresh list only at
+// the first gap because a reader may still be comparing the old one (#3158).
+func (v parsedFileVersions) compact() (parsedFileVersions, bool) {
+  var live parsedFileVersions
+  if v.latest.Value() != nil {
+    gap := slices.IndexFunc(v.older, func(entry weak.Pointer[innerast.SourceFile]) bool { return entry.Value() == nil })
+    if gap < 0 {
+      return v, false
+    }
+    live.latest = v.latest
+    live.older = slices.Clone(v.older[:gap])
+    v.older = v.older[gap+1:]
+  }
+  for _, entry := range v.older {
+    if entry.Value() != nil {
+      if live.latest == (weak.Pointer[innerast.SourceFile]{}) {
+        live.latest = entry
+      } else {
+        live.older = append(live.older, entry)
+      }
+    }
+  }
+  return live, true
 }
 
 // ProgramCaseSensitivity reports the case policy the Program compares file
