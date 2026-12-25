@@ -405,7 +405,8 @@ export class RuntimeEmitBundle {
   /**
    * Read and validate the prefix and metadata of an open artifact of `size`
    * bytes. Even a checksummed index must describe one contiguous sequence of
-   * outputs. Each name has one range, including zero-length outputs.
+   * outputs. Each name has one range, including zero-length outputs. No
+   * output can be the parent directory of another.
    */
   private static readIndex(
     fd: number,
@@ -447,6 +448,7 @@ export class RuntimeEmitBundle {
     )
       throw new Error("invalid runtime output bundle population");
     const names = new Set<string>();
+    const lengths = new Set<number>();
     let end = 0;
     for (const row of rows) {
       if (!Array.isArray(row) || row.length !== 4)
@@ -465,10 +467,21 @@ export class RuntimeEmitBundle {
       )
         throw new Error("invalid runtime output bundle population");
       names.add(name);
+      lengths.add(name.length);
       end += length;
     }
     if (start + end !== size)
       throw new Error("invalid runtime output bundle population");
+    // The parent can come last (#3099). Only a prefix ending at a native
+    // separator and as long as an output can be a conflicting file.
+    for (const name of names)
+      for (
+        let i = name.indexOf(path.sep);
+        i !== -1;
+        i = name.indexOf(path.sep, i + 1)
+      )
+        if (lengths.has(i) && names.has(name.slice(0, i)))
+          throw new Error("invalid runtime output bundle population");
     return {
       rows,
       start,
