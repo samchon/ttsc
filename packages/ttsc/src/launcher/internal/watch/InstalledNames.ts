@@ -1,6 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { detachText } from "../../../internal/detachText";
+
 /**
  * Tell which packages the Program's installed members can look for
  * (samchon/ttsc#2595).
@@ -21,7 +23,7 @@ import path from "node:path";
  * @evidence contracts/portability.md#os-neutral-implementation Names are compared in lower case, which can only keep one package more.
  * @evidence contracts/performance.md#efficient-algorithms One pass over each text, then one lookup per member and asked name.
  * @evidence contracts/performance.md#reuse-equivalent-work A member is read again only when its fingerprint moved.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The names of present members are kept until `forget`, in lower case, which refers to no part of a text.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each distinct cached name is copied out of its declaration and leaves with its member or on forget.
  */
 export class InstalledNames {
   private readonly texts = new Map<string, Text>();
@@ -63,7 +65,7 @@ export class InstalledNames {
       const fingerprint = fingerprintOf(key);
       const prior = this.texts.get(key);
       const hit = prior !== undefined && prior.fingerprint === fingerprint;
-      const imports = hit ? prior.names : namesIn(file);
+      const imports = hit ? prior.names : namesIn(file, !!fingerprint);
       if (!hit) {
         if (fingerprint && imports !== undefined)
           this.texts.set(key, { fingerprint, names: imports });
@@ -116,7 +118,7 @@ const NONE: ReadonlySet<string> = new Set();
 const QUOTED =
   /(["'`])(#|(?:@[\w.~-]+\/)?[\w.~-]+(?![\w.~-]))[^"'`\r\n]*(?=\1)/g;
 
-function namesIn(file: string): ReadonlySet<string> | undefined {
+function namesIn(file: string, keep: boolean): ReadonlySet<string> | undefined {
   let text: string;
   try {
     text = fs.readFileSync(file, "utf8");
@@ -124,8 +126,11 @@ function namesIn(file: string): ReadonlySet<string> | undefined {
     return undefined;
   }
   const names = new Set<string>();
-  // A match refers to the whole text, its lower case is a string of its own.
-  for (const match of text.matchAll(QUOTED)) names.add(match[2]!.toLowerCase());
+  // Lowercasing an already lowercase match can keep its source (#3069).
+  for (const match of text.matchAll(QUOTED)) {
+    const name = match[2]!.toLowerCase();
+    if (!names.has(name)) names.add(keep ? detachText(name) : name);
+  }
   return names;
 }
 
@@ -133,7 +138,7 @@ function namesIn(file: string): ReadonlySet<string> | undefined {
 function manifestNames(file: string): ReadonlySet<string> | undefined {
   for (let directory = path.dirname(file); ; ) {
     const manifest = path.join(directory, "package.json");
-    if (fs.existsSync(manifest)) return namesIn(manifest);
+    if (fs.existsSync(manifest)) return namesIn(manifest, false);
     const parent = path.dirname(directory);
     if (parent === directory) return NONE;
     directory = parent;

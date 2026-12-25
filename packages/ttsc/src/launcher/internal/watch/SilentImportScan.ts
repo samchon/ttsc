@@ -20,7 +20,8 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * members are visited only when they moved, each source keeps which of its
  * imports no member answers, and the text stands until a source names others
  * (samchon/ttsc#2903). Of a checked source whose imports are all reported
- * nothing is kept, and its text is never made (samchon/ttsc#2895).
+ * nothing is kept. A byte scan can answer for it without decoding the text
+ * (samchon/ttsc#2895). Resuming checks releases its bindings (samchon/ttsc#3069).
  *
  * @evidence contracts/common.md#principled-implementation Whatever no member plainly answers is left to the compiler's resolution.
  * @evidence contracts/common.md#clear-and-simple-design The scan yields one comparable text; `UnresolvedImportWatch` owns the question and the places.
@@ -28,7 +29,7 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * @evidence contracts/common.md#meaningful-documentation The prose states which imports stay silent, who decides about them and what an edit costs.
  * @evidence contracts/portability.md#os-neutral-implementation Members are native paths, and `SourceImports` resolves the specifiers.
  * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned text and one answer per import of a moved source.
- * @evidence contracts/performance.md#reuse-equivalent-work A source is read again only when its fingerprint moved, and its imports are answered again only then or for other members.
+ * @evidence contracts/performance.md#reuse-equivalent-work Successful readings serve the same fingerprint until a policy change needs bindings that were released. A new membership reuses the readings and answers the imports again.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only the specifiers of present members that can have a silent import are kept, not their text, and one buffer.
  */
 export class SilentImportScan {
@@ -56,7 +57,7 @@ export class SilentImportScan {
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each answer decides.
    * @evidence contracts/portability.md#os-neutral-implementation Members are native paths.
    * @evidence contracts/performance.md#efficient-algorithms One visit per source, which reads and answers nothing for an unmoved one.
-   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged fingerprints keep their specifiers and the answers to them, and equal answers keep the text.
+   * @evidence contracts/performance.md#reuse-equivalent-work An unchanged fingerprint and check policy reuse successful readings. Equal answers keep the text.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Departed members are dropped with the former map.
    */
   public read(
@@ -100,8 +101,14 @@ export class SilentImportScan {
       : (source.imports ??= SourceImports.read(file));
     source.silent = asked || imports?.suppressed === true;
     if (!moved && names !== undefined && silent === source.silent) return false;
+    // A full read can prove the same thing as the byte scan, including after
+    // checking resumes. A failed read must still be retried.
+    if (!source.silent && imports?.effects.length === 0 && !imports.missing) {
+      source.plain = true;
+      source.imports = undefined;
+    }
     source.names =
-      imports === undefined
+      source.plain || imports === undefined
         ? NOTHING
         : this.unanswered(
             source.silent
