@@ -3168,23 +3168,24 @@ export class WatchTopology {
       this.isPluginInput(changed)
     )
       return false;
-    // Lowercase prefixes only narrow the exact containment test.
-    const resolved = resolveFilesystemPath(changed);
-    const folded = resolved.toLowerCase();
+    if (
+      CompilerTrackedFilesIndex.holdsCompilerInput(
+        this.trackedFilesIndex(),
+        this.files,
+        changed,
+        identities,
+      )
+    )
+      return false;
+    if (
+      this.projectInputs.files.length === 0 &&
+      !this.projectInputs.reloadFiles?.length
+    )
+      return true;
+    const folded = resolveFilesystemPath(changed).toLowerCase();
     const holds = (file: string): boolean =>
       resolveFilesystemPath(file).toLowerCase().startsWith(folded) &&
       WatchPaths.isPathWithin(changed, file, identities);
-    if (CompilerTrackedFilesIndex.isAscii(resolved)) {
-      const index = this.trackedFilesIndex();
-      if (index.ancestorLowers.has(folded)) {
-        for (const file of this.files.values()) if (holds(file)) return false;
-      } else {
-        for (const file of index.nonAscii)
-          if (WatchPaths.isPathWithin(changed, file, identities)) return false;
-      }
-    } else {
-      for (const file of this.files.values()) if (holds(file)) return false;
-    }
     for (const file of this.projectInputs.files) if (holds(file)) return false;
     for (const file of this.projectInputs.reloadFiles ?? [])
       if (holds(file)) return false;

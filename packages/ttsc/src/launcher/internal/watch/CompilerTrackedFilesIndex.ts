@@ -2,6 +2,7 @@ import path from "node:path";
 
 import type { ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
+import { WatchPaths } from "./WatchPaths";
 
 /**
  * Caller-owned lexical pre-filter index over an immutable tracked-file map.
@@ -134,6 +135,47 @@ export namespace CompilerTrackedFilesIndex {
     for (const file of removed) retire(owned, file);
     for (const file of added) admit(owned, file);
     return { ...owned };
+  }
+
+  /**
+   * Whether a cache write names a compiler member or one of its directories.
+   * Unlike event routing, this requires containment by lexical key (#3131).
+   *
+   * @evidence contracts/common.md#principled-implementation The transaction checks lexical containment at component boundaries.
+   * @evidence contracts/common.md#clear-and-simple-design One query owns the candidate selection and exact check.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A folded prefix alone never establishes membership.
+   * @evidence contracts/common.md#meaningful-documentation The summary distinguishes containment from alias routing.
+   * @evidence contracts/portability.md#os-neutral-implementation The identity context supplies the path grammar and case observations.
+   * @evidence contracts/performance.md#efficient-algorithms ASCII misses visit only non-ASCII entries. A possible hit can visit every member.
+   * @evidence contracts/performance.md#reuse-equivalent-work The query borrows the current tracked index.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query keeps no result.
+   */
+  export function holdsCompilerInput(
+    index: Index,
+    files: ReadonlyMap<string, string>,
+    changed: string,
+    identities: ProjectInputPathIdentityContext,
+  ): boolean {
+    const resolved = resolveFilesystemPath(changed, identities.platform);
+    const folded = resolved.toLowerCase();
+    if (
+      identities.platform === index.platform &&
+      isAscii(resolved) &&
+      !index.ancestorLowers.has(folded)
+    ) {
+      for (const file of index.nonAscii)
+        if (WatchPaths.isPathWithin(changed, file, identities)) return true;
+      return false;
+    }
+    for (const file of files.values())
+      if (
+        resolveFilesystemPath(file, identities.platform)
+          .toLowerCase()
+          .startsWith(folded) &&
+        WatchPaths.isPathWithin(changed, file, identities)
+      )
+        return true;
+    return false;
   }
 
   /**
