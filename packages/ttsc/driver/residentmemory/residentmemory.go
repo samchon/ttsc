@@ -68,8 +68,8 @@ type Releaser struct {
 
   // held reads the heap memory the process holds, live or not.
   held func() uint64
-  // answers counts the answers since the last release, and baseline is what
-  // that release left. releasing marks one that runs now.
+  // answers counts answers since the last release started. baseline is what
+  // the last completed release left. releasing marks one that runs now.
   answers   int
   baseline  uint64
   releasing bool
@@ -129,7 +129,7 @@ func (r *Releaser) AfterAnswer() {
   r.cancelLocked()
   r.answers++
   if r.answers >= busyAnswers && !r.releasing && r.outgrownLocked() {
-    r.releasing = true
+    r.beginLocked()
     r.done.Add(1)
     go func() {
       defer r.done.Done()
@@ -149,13 +149,20 @@ func (r *Releaser) outgrownLocked() bool {
   return held > r.baseline && held-r.baseline > max(busyGrowth, r.baseline/2)
 }
 
+// beginLocked claims the release and starts the next count together. Answers
+// that arrive while the collector runs can leave garbage it has already
+// passed, so they count toward the next busy check (samchon/ttsc#3084).
+func (r *Releaser) beginLocked() {
+  r.timer, r.answers, r.releasing = nil, 0, true
+}
+
 // run releases and records what stays held.
 func (r *Releaser) run() {
   r.release()
   held := r.held()
   r.mutex.Lock()
   defer r.mutex.Unlock()
-  r.answers, r.baseline, r.releasing = 0, held, false
+  r.baseline, r.releasing = held, false
 }
 
 // BeforeRequest cancels a scheduled release that has not started; call it
@@ -199,7 +206,7 @@ func (r *Releaser) fire(generation uint64) {
     r.timer = time.AfterFunc(r.idle, func() { r.fire(generation) })
   }
   if current {
-    r.timer, r.releasing = nil, true
+    r.beginLocked()
   }
   r.mutex.Unlock()
   if current {
