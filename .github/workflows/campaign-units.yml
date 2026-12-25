@@ -343,6 +343,25 @@ jobs:
         id: publish_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=go_workspace_environment_validates_once
+      - name: Reproduce repeated Go launcher qualification
+        id: launcher_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=193f8d2604aafe5886ba6c8081cbe0af051e654e --worktree -- "$file"
+          log="$RUNNER_TEMP/go_mod_reader_qualifies_each_executable_once.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_qualifies_each_executable_once >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'repeated Go proof' "$log"
+      - name: Verify go_mod_reader_qualifies_each_executable_once
+        id: launcher_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_qualifies_each_executable_once
       - name: Verify formatting
         id: formatting
         if: always()
@@ -382,4 +401,6 @@ jobs:
           echo 'rows_after = ${{ steps.rows_after.outcome }}'
           echo 'publish_before = ${{ steps.publish_before.outcome }}'
           echo 'publish_after = ${{ steps.publish_after.outcome }}'
+          echo 'launcher_before = ${{ steps.launcher_before.outcome }}'
+          echo 'launcher_after = ${{ steps.launcher_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
