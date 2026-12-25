@@ -22,6 +22,16 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
     processors: 4,
     release: "0.41.2",
     candidate: "abcdef123",
+    editPeaks: [
+      {
+        kind: "plain",
+        variant: "release",
+        phase: "first edit",
+        total: 9,
+        launcher: 9,
+        descendants: 0,
+      },
+    ],
     measures: [
       { name: "edit", unit: "ms", samples: { release: [2], candidate: [] } },
       { name: "peak", unit: "MiB", samples: { release: [9], candidate: [] } },
@@ -30,12 +40,27 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
   const after: Comparison = {
     ...before,
     variant: "candidate",
+    editPeaks: [
+      {
+        kind: "plain",
+        variant: "candidate",
+        phase: "repair",
+        total: 4,
+        launcher: 1,
+        descendants: 3,
+      },
+    ],
     measures: [
       { name: "peak", unit: "MiB", samples: { release: [], candidate: [4] } },
       { name: "edit", unit: "ms", samples: { release: [], candidate: [8] } },
     ],
   };
   const paired = Report.join(before, after);
+  assert.deepEqual(paired.editPeaks, [
+    ...before.editPeaks!,
+    ...after.editPeaks!,
+  ]);
+  assert.match(Report.render(paired), /candidate.*repair.*4\.0.*1\.0.*3\.0/);
   assert.equal(Report.verdict(paired.measures[0]!), "worse");
   assert.equal(Report.verdict(paired.measures[1]!), "better");
   assert.ok(Report.render(paired).includes("ttsc 0.41.2"));

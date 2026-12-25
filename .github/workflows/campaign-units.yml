@@ -737,7 +737,7 @@ jobs:
         id: benchmark_units
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=benchmark_pairs_only,benchmark_watch_bursts 2>&1 | tee "$RUNNER_TEMP/benchmark_units.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=benchmark_pairs_only,benchmark_watch_bursts,benchmark_memory 2>&1 | tee "$RUNNER_TEMP/benchmark_units.log"
       - name: Reproduce the missed project input refresh in a mixed batch
         id: mixed_before
         if: always()
