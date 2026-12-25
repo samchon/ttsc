@@ -40,7 +40,21 @@ export function serveWatchTopologyWorker(
 ): void {
   const active = new Set<Promise<void>>();
   let closing = false;
+  let disconnected = false;
   let reported: readonly string[] | undefined;
+  port.once("close", () => {
+    disconnected = true;
+    if (closing) return;
+    // Terminating a shared endpoint closes only its port. Its siblings
+    // still need the thread, so release this topology here (#3124).
+    closing = true;
+    try {
+      topology.close();
+    } catch (error) {
+      // No client remains to receive a failed close reply.
+      process.emitWarning(error instanceof Error ? error : String(error));
+    }
+  });
   port.on("message", (request: WatchTopologyWorkerProtocol.Request) => {
     // Kept even if a newer notification supersedes the report: the launcher
     // does not send the same list again.
@@ -61,13 +75,17 @@ export function serveWatchTopologyWorker(
             answerLookups,
           )
     ).then(
-      () => port.postMessage({ id: request.id, ok: true }),
-      (error: unknown) =>
+      () => {
+        if (!disconnected) port.postMessage({ id: request.id, ok: true });
+      },
+      (error: unknown) => {
+        if (disconnected) return;
         port.postMessage({
           id: request.id,
           ok: false,
           error: serializeCompilerError(error),
-        }),
+        });
+      },
     );
     active.add(answering);
     if (request.method === "close") closing = true;
