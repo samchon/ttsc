@@ -1144,6 +1144,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=plugin_copy_rejects_physical_source_aliases,source_copy_preserves_entry_kinds_and_keyed_bytes,materialize_preserves_lexical_compiler_source_alias,source_snapshot_rejects_lossy_descendant_names 2>&1 | tee "$RUNNER_TEMP/copy_alias_after.log"
+      - name: Reproduce cache admission under a linked source root
+        id: cache_alias_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/SourcePluginAdmission.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=a2418800f86fd4386c13d00c168a0ea16854e46a --worktree -- "$file"
+          log="$RUNNER_TEMP/cache_alias_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=plugin_cache_admission_checks_physical_source_coverage >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a cache alias entered a keyed source tree' "$log"
+      - name: Verify alias changes and source cache admission
+        id: cache_alias_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=plugin_cache_admission_checks_physical_source_coverage,descriptor_validation_preserves_source_and_contributor_rejections,plugincontentidentities_reuses_a_digest_only_while_its_metadata_holds,plugin_source_listing_replaces_enumeration_while_directory_stamps_hold 2>&1 | tee "$RUNNER_TEMP/cache_alias_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2806,6 +2826,8 @@ jobs:
           report plugin_file_after '${{ steps.plugin_file_after.outcome }}' plugin_file_after.log
           report copy_alias_before '${{ steps.copy_alias_before.outcome }}' copy_alias_before.log
           report copy_alias_after '${{ steps.copy_alias_after.outcome }}' copy_alias_after.log
+          report cache_alias_before '${{ steps.cache_alias_before.outcome }}' cache_alias_before.log
+          report cache_alias_after '${{ steps.cache_alias_after.outcome }}' cache_alias_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log

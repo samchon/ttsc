@@ -11,6 +11,7 @@ import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import type { SourceBuildCachePreparation } from "./SourceBuildCachePreparation";
 import { collectClockProbes } from "./collectClockProbes";
 import { collectPluginSourceFiles } from "./collectPluginSourceFiles";
+import { pluginSourceCacheConflict } from "./pluginSourceCacheConflict";
 import { pluginSourceCovers } from "./pluginSourceCovers";
 import { pluginSourceDirectoryEvidence } from "./pluginSourceDirectoryEvidence";
 import { pluginSourceFilesSignature } from "./pluginSourceFilesSignature";
@@ -292,13 +293,13 @@ export namespace PluginContentIdentities {
    *
    * @param store The opened store, if any.
    * @param sources Plugin source directories the root must lie outside.
-   * @evidence contracts/common.md#principled-implementation The build's own containment predicate (`pluginSourceCovers`) decides, so a root below a pruned directory is admitted exactly as the build admits it.
+   * @evidence contracts/common.md#principled-implementation The build and store check both spellings and current targets with the same source directory exclusions.
    * @evidence contracts/common.md#clear-and-simple-design One predicate shared by open and late narrowing.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A covered root withdraws persistence rather than writing into a source.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains the two-phase opening.
    * @evidence contracts/portability.md#os-neutral-implementation Containment uses native path grammar.
-   * @evidence contracts/performance.md#efficient-algorithms One relative-path check per source.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A predicate over current arguments.
+   * @evidence contracts/performance.md#efficient-algorithms Up to two containment checks per source plus native resolution of each distinct root or its existing prefix.
+   * @evidence contracts/performance.md#reuse-equivalent-work The cache target is shared across source checks in this call only.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
    */
   export function outside(
@@ -350,7 +351,9 @@ export namespace PluginContentIdentities {
   ): string {
     if (
       store === undefined ||
-      pluginSourceCovers(subject, store.root, "directory")
+      (kind === "plugin-source"
+        ? coversRoot(store.root, [subject])
+        : pluginSourceCovers(subject, store.root, "directory"))
     )
       return read();
     const file = recordFile(store, kind, subject);
@@ -956,10 +959,12 @@ export namespace PluginContentIdentities {
   }
 
   function coversRoot(root: string, sources: readonly string[]): boolean {
-    const resolved = path.resolve(root);
-    return sources.some((source) =>
-      pluginSourceCovers(path.resolve(source), resolved, "directory"),
-    );
+    try {
+      return pluginSourceCacheConflict([root], sources) !== undefined;
+    } catch {
+      // The optional store needs positive evidence that writes are safe.
+      return true;
+    }
   }
 
   function recordFile(store: Store, kind: string, subject: string): string {
