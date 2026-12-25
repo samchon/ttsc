@@ -174,8 +174,23 @@ export namespace WatchFileSnapshot {
   // Check the descriptor kind without first waiting for a writer (#3188).
   const readFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
 
+  /** The operations used on a single asynchronous snapshot descriptor. */
+  type SnapshotHandle = {
+    stat(options: { bigint: true }): Promise<fs.BigIntStats>;
+    read(
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: null,
+    ): Promise<{ bytesRead: number }>;
+    close(): Promise<void>;
+  };
+  type OpenSnapshot = (file: string, flags: number) => Promise<SnapshotHandle>;
+
   /**
-   * {@link read} without holding the thread while the disk answers.
+   * {@link read} without holding the thread while the disk answers. A
+   * positive observed size bounds the digest even if the file grows. A
+   * zero size can still describe a readable stream, so read it to EOF.
    *
    * @evidence contracts/common.md#principled-implementation One handle binds the metadata and the digest; non-files and failed reads yield an empty digest as the synchronous read does.
    * @evidence contracts/common.md#clear-and-simple-design The result has the synchronous read's shape, so one stamp serves both.
@@ -183,15 +198,12 @@ export namespace WatchFileSnapshot {
    * @evidence contracts/common.md#meaningful-documentation The comment states how it differs from the synchronous read.
    * @evidence contracts/portability.md#os-neutral-implementation Node opens the native path; a rejected directory open still receives a metadata probe.
    * @evidence contracts/performance.md#efficient-algorithms Linear in the file's bytes plus at most one fallback stat.
-   * @evidence contracts/performance.md#reuse-equivalent-work Callers read only files whose metadata moved.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The handle closes in finally; one file's bytes are held while they are hashed.
+   * @evidence contracts/performance.md#reuse-equivalent-work Each active read reuses its own buffer across short reads. One complete chunk needs no streaming hash.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The handle closes in finally. Each reader holds at most 64 KiB of file bytes, independent of the file size.
    */
   export async function readAsync(
     location: string,
-    open: (
-      file: string,
-      flags: number,
-    ) => Promise<fs.promises.FileHandle> = fs.promises.open,
+    open: OpenSnapshot = fs.promises.open,
   ): Promise<{
     fingerprint: string;
     stats: fs.BigIntStats | undefined;
@@ -201,13 +213,31 @@ export namespace WatchFileSnapshot {
       try {
         const stats = await handle.stat({ bigint: true });
         if (!stats.isFile()) return { fingerprint: "", stats };
-        return {
-          fingerprint: crypto
-            .createHash("sha256")
-            .update(await handle.readFile())
-            .digest("hex"),
-          stats,
-        };
+        let remaining = Number(stats.size) || Infinity;
+        const buffer = Buffer.allocUnsafe(
+          Math.min(remaining, WATCH_FILE_READ_BUFFER.length),
+        );
+        let hash: crypto.Hash | undefined;
+        for (;;) {
+          const { bytesRead } = await handle.read(
+            buffer,
+            0,
+            Math.min(remaining, buffer.length),
+            null,
+          );
+          const bytes = buffer.subarray(0, bytesRead);
+          if (
+            hash === undefined &&
+            (bytesRead === remaining || bytesRead === 0)
+          )
+            return { fingerprint: crypto.hash("sha256", bytes, "hex"), stats };
+          hash ??= crypto.createHash("sha256");
+          if (bytesRead === 0) break;
+          hash.update(bytes);
+          remaining -= bytesRead;
+          if (remaining === 0) break;
+        }
+        return { fingerprint: hash.digest("hex"), stats };
       } finally {
         await handle.close();
       }

@@ -1009,6 +1009,41 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_keeps_what_remains_of_a_moved_membership,watch_topology_models_effective_adjacent_and_incremental_outputs,watch_topology_preserves_inherited_output_option_bases 2>&1 | tee "$RUNNER_TEMP/output_owners_after.log"
+      - name: Reproduce the blocking open mode of both snapshot readers
+        id: snapshot_flags_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchFileSnapshot.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=48de153f3d6dc3fdc0ebeb0418578738099009c3 --worktree -- "$file"
+          log="$RUNNER_TEMP/snapshot_flags_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_file_snapshot_avoids_waiting_for_pipe_writers >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'both opens must avoid waiting for a pipe writer' "$log"
+      - name: Reproduce the whole-file recovery read
+        id: snapshot_bytes_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchFileSnapshot.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=4b3809b537a3acbbac4e0acbc38513d095d45967 --worktree -- "$file"
+          log="$RUNNER_TEMP/snapshot_bytes_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_file_snapshot_bounds_async_reads_to_the_observed_length >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a snapshot must not request all bytes at once' "$log"
+      - name: Check bounded snapshot reads and directory recovery
+        id: snapshot_bounds_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_file_snapshot_avoids_waiting_for_pipe_writers,watch_file_snapshot_bounds_async_reads_to_the_observed_length,watch_topology_publishes_only_current_gap_edits,watch_topology_reads_only_what_moved_after_a_directory_gap,watch_topology_stops_gap_recovery_on_close,watch_topology_recovers_a_member_replaced_after_losing_names 2>&1 | tee "$RUNNER_TEMP/snapshot_bounds_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2658,6 +2693,9 @@ jobs:
           report case_owner_after '${{ steps.case_owner_after.outcome }}' case_owner_after.log
           report output_owners_before '${{ steps.output_owners_before.outcome }}' output_owners_before.log
           report output_owners_after '${{ steps.output_owners_after.outcome }}' output_owners_after.log
+          report snapshot_flags_before '${{ steps.snapshot_flags_before.outcome }}' snapshot_flags_before.log
+          report snapshot_bytes_before '${{ steps.snapshot_bytes_before.outcome }}' snapshot_bytes_before.log
+          report snapshot_bounds_after '${{ steps.snapshot_bounds_after.outcome }}' snapshot_bounds_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
