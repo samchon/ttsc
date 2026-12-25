@@ -969,6 +969,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=host_input_metadata_signatures_share_formatted_ancestors,host_input_metadata_signatures_deduplicate_ancestors_within_batch,host_input_warm_descriptor_load_syscall_budget 2>&1 | tee "$RUNNER_TEMP/metadata_suffix_after.log"
+      - name: Reproduce the stale listing of a case-equivalent owner
+        id: case_owner_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=7df3c349c40612ffdfe05649b97558538d897ffc --worktree -- "$file"
+          log="$RUNNER_TEMP/case_owner_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_every_case_equivalent_owner >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'only the owners of the registered key must relist' "$log"
+      - name: Verify ownership under sensitive and insensitive directory policies
+        id: case_owner_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_every_case_equivalent_owner,watch_topology_keeps_an_unmoved_membership_after_a_build 2>&1 | tee "$RUNNER_TEMP/case_owner_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2614,6 +2634,8 @@ jobs:
           report text_policy_after '${{ steps.text_policy_after.outcome }}' text_policy_after.log
           report metadata_suffix_before '${{ steps.metadata_suffix_before.outcome }}' metadata_suffix_before.log
           report metadata_suffix_after '${{ steps.metadata_suffix_after.outcome }}' metadata_suffix_after.log
+          report case_owner_before '${{ steps.case_owner_before.outcome }}' case_owner_before.log
+          report case_owner_after '${{ steps.case_owner_after.outcome }}' case_owner_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log

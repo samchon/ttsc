@@ -1491,7 +1491,8 @@ export class WatchTopology {
         listings.set(project.path, {
           inputs,
           spellings,
-          inputSet: inputs === last?.inputs ? last.inputSet : undefined,
+          inputKeys:
+            !rekeyed && inputs === last?.inputs ? last.inputKeys : undefined,
           question,
           selection,
           ...(since === undefined ? {} : { since }),
@@ -1515,7 +1516,7 @@ export class WatchTopology {
     // registration, so no re-resolution waits any longer, unless the root
     // project still waits for its first report.
     const first = listings.values().next().value;
-    if (first !== undefined && listings.size === 1) first.inputSet = undefined;
+    if (first !== undefined && listings.size === 1) first.inputKeys = undefined;
     const rootPending = first?.pending === true;
     if (!rootPending) {
       this.heardWhilePending = false;
@@ -4453,10 +4454,18 @@ export class WatchTopology {
     // one project both outcomes are identical, so skip the index (#3113).
     let owned = false;
     if (this.compilerListings.size > 1) {
-      const changed = path.resolve(location);
+      // A watch can stand for multiple spellings. Its key must invalidate
+      // every owner even when one spelling matches the event exactly (#3186).
+      const keys = this.resolved!.members.keys;
+      const changed = keys.get(location) ?? this.pathKey(location);
       for (const listing of this.compilerListings.values()) {
-        listing.inputSet ??= new Set(listing.inputs);
-        if (!listing.inputSet.has(changed)) continue;
+        if (listing.inputKeys === undefined) {
+          const owners = new Set<string>();
+          for (const input of listing.inputs)
+            owners.add(keys.get(input) ?? this.pathKey(input));
+          listing.inputKeys = owners;
+        }
+        if (!listing.inputKeys.has(changed)) continue;
         listing.stale = true;
         owned = true;
       }
@@ -6553,8 +6562,8 @@ type CompilerListing = {
   inputs: string[];
   /** Fully rooted compiler spellings before native separator normalization. */
   spellings?: readonly string[];
-  /** Lazily built set of `inputs` for O(1) ownership checks. */
-  inputSet?: Set<string>;
+  /** Registered member keys, valid until the inputs or case policy change. */
+  inputKeys?: Set<string>;
   question: string;
   /** The parsed config the listing was asked under. */
   selection: string;
