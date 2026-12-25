@@ -115,9 +115,18 @@ func (store *artifactStore) close() error {
   return first
 }
 
-// checkMarker requires an ordinary file with exactly one digest line. Bound
-// the read even if the marker grows after the size check.
-func (store *artifactStore) checkMarker(owner string, pack packageartifacts.Pack) error {
+// checkPack checks the dynamic directories below base/packs and the bounded
+// admission marker. A link inside the root can still leave this pack.
+func (store *artifactStore) checkPack(owner string, pack packageartifacts.Pack) error {
+  for _, directory := range []string{owner, owner + "/bodies"} {
+    info, err := store.root.Lstat(directory)
+    if err != nil {
+      return err
+    }
+    if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+      return fmt.Errorf("invalid admitted pack directory %s", directory)
+    }
+  }
   name := owner + "/.complete"
   info, err := store.root.Lstat(name)
   if err != nil {
@@ -186,14 +195,7 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   value = mapping{OutputID: base.OutputID, Size: base.BodyLength}
   pack := store.packs[base.Pack]
   owner := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
-  info, err := store.root.Lstat(owner)
-  if errors.Is(err, os.ErrNotExist) {
-    return mapping{}, "", false, nil
-  }
-  if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-    return mapping{}, "", false, fmt.Errorf("invalid admitted pack %s", pack.Name)
-  }
-  err = store.checkMarker(owner, pack)
+  err = store.checkPack(owner, pack)
   if errors.Is(err, os.ErrNotExist) {
     return mapping{}, "", false, nil
   }

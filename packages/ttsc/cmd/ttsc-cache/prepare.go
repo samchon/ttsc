@@ -145,11 +145,7 @@ func prepareSelectedPack(ctx context.Context, store *artifactStore, pack package
 
 func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []packageartifacts.Action) bool {
   name := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
-  info, err := store.root.Lstat(name)
-  if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
-    return false
-  }
-  if err := store.checkMarker(name, pack); err != nil {
+  if err := store.checkPack(name, pack); err != nil {
     return false
   }
   seen := make(map[string]bool)
