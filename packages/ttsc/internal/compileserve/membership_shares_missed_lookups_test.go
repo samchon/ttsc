@@ -58,6 +58,7 @@ func TestMembershipSharesMissedLookups(t *testing.T) {
   if result := held.compilation.Compile(shimcompiler.ResidentChange{}); result.Declined || !result.Loaded {
     t.Fatal("the initial program was not loaded")
   }
+  other := filepath.Join(root, "other.ts")
   for _, linked := range []bool{false, true, false} {
     disk.linked.Store(linked)
     disk.reads.Store(0)
@@ -72,8 +73,10 @@ func TestMembershipSharesMissedLookups(t *testing.T) {
     if probes, reads := disk.probes.Load(), disk.reads.Load(); probes != 1 || reads != 2 {
       t.Errorf("membership work: %d package probes and %d reads, want 1 and 2", probes, reads)
     }
+    if linked && held.membership([]string{other, one}) != "moved" {
+      t.Error("an unknown path hid the package link")
+    }
   }
-  other := filepath.Join(root, "other.ts")
   if got := held.membership([]string{one, other}); got != "unknown" {
     t.Errorf("equal and unknown: %s", got)
   }

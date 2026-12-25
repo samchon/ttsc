@@ -277,15 +277,14 @@ func (s *state) membership(candidates []string) string {
   if s.compilation == nil {
     return "unknown"
   }
-  answer := "same"
-  for _, path := range candidates {
-    if member, same := s.compilation.Holds(path); !member {
-      answer = "unknown"
-    } else if !same {
-      return "moved"
-    }
+  known, same := s.compilation.Membership(candidates)
+  if !known {
+    return "unknown"
   }
-  return answer
+  if !same {
+    return "moved"
+  }
+  return "same"
 }
 
 // lookups asks the held compilation what its Program left unresolved, or

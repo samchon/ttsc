@@ -370,20 +370,63 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is about the disk as it is now, so none is kept.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
 func (c *ResidentCompilation) Holds(path string) (member, same bool) {
-  name, ok := tspath.TryRootedFilePathFromAbsolute(path)
-  if !ok || c.program == nil || c.broken {
+  return c.Membership([]string{path})
+}
+
+// Membership answers one question about several paths. A changed member
+// decides the answer even beside an unknown path. Otherwise the answer is
+// known only when the Program can answer for every path (#3133).
+//
+// @evidence contracts/common.md#principled-implementation The held spelling and text must still agree and a previously missed lookup must still fail.
+// @evidence contracts/common.md#clear-and-simple-design Holds and the compile server use the same decision for one path or many.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A known change outweighs an unknown candidate in either order.
+// @evidence contracts/common.md#meaningful-documentation The summary states which mixed batches have a known answer.
+// @evidence contracts/portability.md#os-neutral-implementation Distinct rooted spellings still reach the compiler's own case and redirect checks.
+// @evidence contracts/performance.md#efficient-algorithms One read per distinct eligible name and one batch of missed lookup probes.
+// @evidence contracts/performance.md#reuse-equivalent-work Equal names and shared missed directories are checked once per question.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The names and member keys live only for this question.
+func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
+  if c.program == nil || c.broken || len(paths) == 0 {
     return false, false
   }
-  key := c.program.PathKeyForFileName(name)
-  file := c.program.GetSourceFileByPath(key)
-  if file == nil || !c.canFollow(key, file) {
-    return false, false
+  known = true
+  var one [1]tspath.PathKey
+  members := one[:0]
+  var seen map[tspath.RootedFilePath]struct{}
+  if len(paths) > 1 {
+    members = make([]tspath.PathKey, 0, len(paths))
+    seen = make(map[tspath.RootedFilePath]struct{}, len(paths))
   }
-  if c.respelled(file, name) {
+  for _, path := range paths {
+    name, ok := tspath.TryRootedFilePathFromAbsolute(path)
+    if !ok {
+      known = false
+      continue
+    }
+    if seen != nil {
+      if _, found := seen[name]; found {
+        continue
+      }
+      seen[name] = struct{}{}
+    }
+    key := c.program.PathKeyForFileName(name)
+    file := c.program.GetSourceFileByPath(key)
+    if file == nil || !c.canFollow(key, file) {
+      known = false
+      continue
+    }
+    if c.respelled(file, name) {
+      return true, false
+    }
+    if text, ok := c.options.FS.ReadFile(file.FileName()); !ok || text != file.OriginalText() {
+      return true, false
+    }
+    members = append(members, key)
+  }
+  if c.missed.Has(c.options.FS, members...) {
     return true, false
   }
-  text, ok := c.options.FS.ReadFile(file.FileName())
-  return true, ok && text == file.OriginalText() && !c.missed.Has(c.options.FS, key)
+  return known, known
 }
 
 // UnresolvedLookups says where the compiler looks now for the imports the held
