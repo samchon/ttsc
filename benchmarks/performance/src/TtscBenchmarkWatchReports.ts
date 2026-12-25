@@ -43,7 +43,7 @@ export class TtscBenchmarkWatchReports {
     const actual = this.probes();
     const failed = this.output.includes("[ttsc] watch build failed");
     if (
-      failed !== (expected.length > 0) ||
+      failed !== expected.length > 0 ||
       actual.size !== expected.length ||
       expected.some((key) => !actual.has(key)) ||
       (this.output.match(/\berror TS\d+\b/g) ?? []).length !== expected.length

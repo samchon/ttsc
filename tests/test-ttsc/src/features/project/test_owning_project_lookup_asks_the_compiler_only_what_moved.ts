@@ -25,8 +25,8 @@ import { answerCommands } from "../../internal/answerCommands";
  *    reference is followed once its target exists, that a config the caller
  *    parsed is not read (samchon/ttsc#2456), and that a kept expansion answers
  *    for every spelling until a file appears after it.
- * 3. Fail a new lookup and a refresh. Recover without editing the file.
- *    Then change the references of a kept config.
+ * 3. Fail a new lookup and a refresh. Recover without editing the file. Then
+ *    change the references of a kept config.
  * 4. Look up a later module of the same process under a narrow and a wide solution
  *    whose found configs are gone, and count its filesystem requests: they do
  *    not depend on the width (samchon/ttsc#2499).

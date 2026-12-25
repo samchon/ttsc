@@ -55,8 +55,9 @@ export class TtscBenchmarkPerformanceRelease {
     private readonly turns: number,
     private readonly variant?: ITtscBenchmarkPerformanceRelease.Variant,
   ) {
-    this.installation =
-      new TtscBenchmarkPerformanceReleaseInstallation(variant);
+    this.installation = new TtscBenchmarkPerformanceReleaseInstallation(
+      variant,
+    );
   }
 
   /** Run both versions, a single matrix entry, or join completed samples. */

@@ -38,9 +38,10 @@ export async function test_benchmark_watch_bursts_require_the_final_revision(): 
     },
   );
   assert.deepEqual(writes, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
-  assert.deepEqual(times, [
-    0, 250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2250,
-  ]);
+  assert.deepEqual(
+    times,
+    [0, 250, 500, 750, 1000, 1250, 1500, 1750, 2000, 2250],
+  );
   writes.length = 0;
   await Burst.send(
     plan[3]!,

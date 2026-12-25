@@ -23,8 +23,8 @@ import { answerCommands } from "../../internal/answerCommands";
  * 1. Ask twice from one state: only the first question starts the compiler.
  * 2. Move each input of the list and one file that is none of them, and return to
  *    an earlier state.
- * 3. Reject partial lists, failures and edits during listing. Check reuse
- *    across changes to a package lookup and with unknown inputs.
+ * 3. Reject partial lists, failures and edits during listing. Check reuse across
+ *    changes to a package lookup and with unknown inputs.
  * 4. Prepare a solution three times through the launcher, whose entry project
  *    extends a package: only the first run starts anything. The second adopts
  *    the parked build and reads an ordinary project's config once more to

@@ -2,9 +2,9 @@ import path from "node:path";
 
 /**
  * Resolve a path from a config file, including an inherited input pattern.
- * TypeScript-Go accepts both separators on every host. A leading
- * `${configDir}` chooses the consuming project even when its case differs.
- * Only the exact spelling is substituted, as in tsoptions/tsconfigparsing.go.
+ * TypeScript-Go accepts both separators on every host. A leading `${configDir}`
+ * chooses the consuming project even when its case differs. Only the exact
+ * spelling is substituted, as in tsoptions/tsconfigparsing.go.
  *
  * @param declaringDir Directory of the config that supplied the path.
  * @param configDir Directory of the project consuming the merged options.
