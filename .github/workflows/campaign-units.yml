@@ -862,6 +862,21 @@ jobs:
           cat "$log"
           grep -F 'deleted redirect member=true same=true' "$log"
           grep -F 'TS2307' "$log"
+      - name: Reproduce unbounded signature work with the original scheduler
+        id: signatures_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentdiagnostics.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=f036caeffc40eb82ac206c80a55c687fc38c9355 --worktree -- "$file"
+          log="$RUNNER_TEMP/signatures_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationBoundsSignatureWork$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'concurrent declaration emits =' "$log"
       - name: Check resident compilation through bursts and repairs
         id: copies_after
         if: always()
@@ -1077,6 +1092,7 @@ jobs:
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
+          report signatures_before '${{ steps.signatures_before.outcome }}' signatures_before.log
           report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
           report imports_before '${{ steps.imports_before.outcome }}' imports_before.log
           report imports_after '${{ steps.imports_after.outcome }}' imports_after.log
@@ -1091,6 +1107,7 @@ jobs:
           report trivia_after '${{ steps.trivia_after.outcome }}' trivia_after.log
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
+          grep -hF 'processors=' "$RUNNER_TEMP"/{signatures_before,copies_after}.log || true
       - name: Verify formatting
         if: always()
         shell: bash
