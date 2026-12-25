@@ -177,20 +177,32 @@ func filterStatements(list *shimast.NodeList, strip *stripRewriter) {
   if list == nil || len(list.Nodes) == 0 {
     return
   }
-  for _, stmt := range list.Nodes {
+  // A later removal can still need the checker to see the original list.
+  // Remember decisions until then and leave untouched lists alone (#3145).
+  type span struct{ start, end int }
+  var local [8]span
+  removed := local[:0]
+  for index, stmt := range list.Nodes {
     if shouldStripStatement(stmt, strip) {
       strip.keepTypes(stmt)
+      if last := len(removed) - 1; last >= 0 && removed[last].end == index {
+        removed[last].end++
+      } else {
+        removed = append(removed, span{index, index + 1})
+      }
     }
   }
-  out := list.Nodes[:0]
-  for _, stmt := range list.Nodes {
-    if shouldStripStatement(stmt, strip) {
-      continue
-    }
-    out = append(out, stmt)
+  if len(removed) == 0 {
+    return
   }
-  clear(list.Nodes[len(out):])
-  list.Nodes = out
+  write, start := removed[0].start, removed[0].end
+  for _, gap := range removed[1:] {
+    write += copy(list.Nodes[write:], list.Nodes[start:gap.start])
+    start = gap.end
+  }
+  write += copy(list.Nodes[write:], list.Nodes[start:])
+  clear(list.Nodes[write:])
+  list.Nodes = list.Nodes[:write]
 }
 
 // filterChildStatements recurses into node's children, filtering embedded
@@ -335,6 +347,22 @@ func (s *stripRewriter) matchesCallExpression(expr *shimast.Node) bool {
     return false
   }
   callee := expr.AsCallExpression().Expression
+  // The syntax tree already presents the names in reverse order. A single
+  // exact pattern can reject a different tail without walking to the root.
+  if len(s.calls) == 1 && !s.calls[0].wildcard {
+    parts := s.calls[0].parts
+    for i := len(parts) - 1; i > 0; i-- {
+      if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
+        return false
+      }
+      prop := callee.AsPropertyAccessExpression()
+      if name := prop.Name(); name == nil || name.Text() != parts[i] {
+        return false
+      }
+      callee = prop.Expression
+    }
+    return callee != nil && callee.Kind == shimast.KindIdentifier && callee.Text() == parts[0]
+  }
   var buf [8]string
   parts := buf[:0]
   for callee != nil && callee.Kind == shimast.KindPropertyAccessExpression {

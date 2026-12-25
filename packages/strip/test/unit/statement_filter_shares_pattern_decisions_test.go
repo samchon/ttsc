@@ -66,6 +66,16 @@ func TestStatementFilterSharesPatternDecisions(t *testing.T) {
     t.Fatal("unrelated call disappeared")
   }
 
+  dense := slices.Repeat([]*shimast.Node{call("console.log")}, 512)
+  batch := factory.NewNodeList(slices.Clone(dense))
+  if n := testing.AllocsPerRun(20, func() {
+    batch.Nodes = batch.Nodes[:len(dense)]
+    copy(batch.Nodes, dense)
+    stripFilterStatements(batch, wildcard)
+  }); n != 0 || len(batch.Nodes) != 0 {
+    t.Errorf("dense removal left %d statements and allocated %.0f times", len(batch.Nodes), n)
+  }
+
   for _, count := range []int{1, 40} {
     first, last := call("keep"), call("console")
     original := []*shimast.Node{first}
