@@ -130,7 +130,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
    * Restoring the originals must yield a clean build.
    */
   public async stress(
-    record: (name: string, ms: number) => void,
+    record: (name: string, ms: number, writeSpan?: number) => void,
     phase: (label: string) => void,
   ): Promise<void> {
     const src = path.join(this.directory, "src");
@@ -174,7 +174,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
         await this.until(label, () => this.reports.count > count);
         await this.settle(0);
         this.reports.verify(expected);
-        record(`${label}, total`, this.reports.last - start);
+        record(`${label}, total`, this.reports.last - start, written - start);
         record(`${label}, after last write`, this.reports.last - written);
         if (wave.interval && errors)
           expected.forEach((id, i) =>
@@ -190,10 +190,15 @@ export class TtscBenchmarkPerformanceReleaseWatch {
       const count = this.reports.count;
       for (const file of targets)
         fs.writeFileSync(file, this.originals.get(file)!);
+      const restored = performance.now();
       await this.until("repair", () => this.reports.count > count);
       await this.settle(0);
       this.reports.verify([]);
-      record(`${name}, clean rebuild`, this.reports.last - repair);
+      record(
+        `${name}, clean rebuild`,
+        this.reports.last - repair,
+        restored - repair,
+      );
     }
   }
 

@@ -63,6 +63,8 @@ The watch session first edits one file. It then writes ten different files at 25
 
 Each group runs first with valid edits, then with a distinct type error per file and revision. The final diagnostic report must contain exactly the final revisions together. The benchmark restores the files after each group and requires a clean build. It reports time from the first write, time after the last write and the clean rebuild separately. For the ten timed writes it also records the delay from each write to its first diagnostic. The settlement count tells the reader how many build markers to drain. The reported duration ends at the last marker and excludes the wait for the settlement message.
 
+The report lists the CPU model of each runner. In each burst total and clean rebuild, `writes` gives the median elapsed time from the start of the group through the last file write. It includes scheduled pauses and any contention with the watcher. The report keeps each turn's write span alongside its total. Verdicts still compare the full durations.
+
 For each memory turn, `editPeaks` records the edit group active when the observed process tree first reached its maximum during edits. The launcher and descendant readings come from that same sample. The group includes the pause after the edit. Memory held from earlier work can contribute to the peak.
 
 - The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.

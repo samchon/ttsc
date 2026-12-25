@@ -109,6 +109,7 @@ export class TtscBenchmarkPerformanceRelease {
       )
         throw new Error(`Unexpected installed ttsc version ${release}`);
       await this.measure();
+      const model = os.cpus()[0]?.model.trim() || "unknown";
       this.report.write({
         variant: this.variant,
         ...(this.editPeaks.length ? { editPeaks: this.editPeaks } : {}),
@@ -119,6 +120,9 @@ export class TtscBenchmarkPerformanceRelease {
         lane: this.lane,
         platform: `${process.platform}-${process.arch}`,
         processors: os.availableParallelism(),
+        cpuModels: Object.fromEntries(
+          this.installation.variants.map((variant) => [variant, model]),
+        ),
         release,
       });
     } finally {
@@ -181,14 +185,15 @@ export class TtscBenchmarkPerformanceRelease {
           const said: string[] = [];
           await task(
             variant,
-            (name, unit, value) => {
+            (name, unit, value, writeSpan) => {
               if ((unit === "MiB") !== observed) return;
               if (value === undefined) {
                 said.push(`${name} not read`);
                 return;
               }
               said.push(`${name} ${value.toFixed(1)} ${unit}`);
-              if (turn >= 0) this.report.record(name, unit, variant, value);
+              if (turn >= 0)
+                this.report.record(name, unit, variant, value, writeSpan);
             },
             observed,
           );
@@ -319,8 +324,8 @@ export class TtscBenchmarkPerformanceRelease {
           const phase = (label: string) => {
             if (memory) memory.phase = label;
           };
-          const timing = (label: string, ms: number) =>
-            record(`${name}, ${label}`, "ms", ms);
+          const timing = (label: string, ms: number, writeSpan?: number) =>
+            record(`${name}, ${label}`, "ms", ms, writeSpan);
           for (let index = 0; index < 6; ++index) {
             for (const edit of round(index)) {
               phase(edit.name);
@@ -527,6 +532,7 @@ export namespace TtscBenchmarkPerformanceRelease {
     name: string,
     unit: ITtscBenchmarkPerformanceRelease.Unit,
     value: number | undefined,
+    writeSpan?: number,
   ) => void;
 
   /** One edit of a watch session. */

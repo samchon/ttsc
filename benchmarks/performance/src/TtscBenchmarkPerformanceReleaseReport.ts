@@ -17,6 +17,7 @@ export class TtscBenchmarkPerformanceReleaseReport {
     unit: ITtscBenchmarkPerformanceRelease.Unit,
     variant: ITtscBenchmarkPerformanceRelease.Variant,
     value: number,
+    writeSpan?: number,
   ): void {
     let measure: ITtscBenchmarkPerformanceRelease.IMeasure | undefined =
       this.measures.get(name);
@@ -25,6 +26,10 @@ export class TtscBenchmarkPerformanceReleaseReport {
       this.measures.set(name, measure);
     }
     measure.samples[variant].push(value);
+    if (writeSpan !== undefined) {
+      measure.writeSpans ??= {};
+      (measure.writeSpans[variant] ??= []).push(writeSpan);
+    }
   }
 
   /**
@@ -89,7 +94,7 @@ export class TtscBenchmarkPerformanceReleaseReport {
     const rows = new Map<string, Row>();
     for (const { variant, measures } of [before, after]) {
       if (variant === undefined) throw new Error("Missing benchmark variant");
-      for (const { name, unit, samples } of measures) {
+      for (const { name, unit, samples, writeSpans } of measures) {
         const row: Row = rows.get(name) ?? {
           name,
           unit,
@@ -102,6 +107,13 @@ export class TtscBenchmarkPerformanceReleaseReport {
         )
           throw new Error(`Inconsistent samples for ${name}`);
         row.samples[variant] = samples[variant];
+        const spans = writeSpans?.[variant];
+        if (spans !== undefined) {
+          if (unit !== "ms" || spans.length !== samples[variant].length)
+            throw new Error(`Inconsistent write spans for ${name}`);
+          row.writeSpans ??= {};
+          row.writeSpans[variant] = spans;
+        }
         rows.set(name, row);
       }
     }
@@ -109,6 +121,10 @@ export class TtscBenchmarkPerformanceReleaseReport {
     return {
       ...before,
       variant: undefined,
+      cpuModels: {
+        release: before.cpuModels?.release,
+        candidate: after.cpuModels?.candidate,
+      },
       measures: [...rows.values()],
       ...(editPeaks.length ? { editPeaks } : {}),
     };
@@ -143,10 +159,16 @@ export class TtscBenchmarkPerformanceReleaseReport {
       const values: number[] = measure.samples[variant];
       if (values.length === 0) return "none";
       const { low, median, high } = this.spread(values);
-      return `${median.toFixed(1)} [${low.toFixed(1)}, ${high.toFixed(1)}] n=${values.length}`;
+      const spans = measure.writeSpans?.[variant];
+      const writes = spans
+        ? ` (writes ${this.spread(spans).median.toFixed(1)} ms)`
+        : "";
+      return `${median.toFixed(1)} [${low.toFixed(1)}, ${high.toFixed(1)}] n=${values.length}${writes}`;
     };
     return [
       `### ${report.lane}, ${report.platform}, ${report.processors} processors`,
+      "",
+      `CPU models (release ${report.cpuModels?.release ?? "unknown"}, candidate ${report.cpuModels?.candidate ?? "unknown"}).`,
       "",
       "Median [first quartile, third quartile] and the number of samples.",
       "",

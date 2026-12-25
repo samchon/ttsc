@@ -107,7 +107,10 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
     );
   const text = Report.render(pair());
   assert.match(text, /release CPU A.*candidate CPU B/);
-  assert.match(text, /110\.0 .*writes 30\.0 ms.*160\.0 .*writes 6\.0 ms.*worse/);
+  assert.match(
+    text,
+    /110\.0 .*writes 30\.0 ms.*160\.0 .*writes 6\.0 ms.*worse/,
+  );
   slower.writeSpans = { candidate: [5, 6] };
   assert.throws(pair, /Inconsistent write spans/);
 }

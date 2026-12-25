@@ -12,6 +12,9 @@ export interface ITtscBenchmarkPerformanceRelease {
   /** Number of logical processors of the machine. */
   processors: number;
 
+  /** First reported CPU model per installation, absent in older reports. */
+  cpuModels?: Partial<Record<ITtscBenchmarkPerformanceRelease.Variant, string>>;
+
   /** Published version for the comparison, verified by the release job. */
   release: string;
 
@@ -100,6 +103,9 @@ export namespace ITtscBenchmarkPerformanceRelease {
 
     /** Samples of each variant, in the order in which they were taken. */
     samples: Record<Variant, number[]>;
+
+    /** Elapsed ms through the last write, in sample order for burst totals. */
+    writeSpans?: Partial<Record<Variant, number[]>>;
   }
 
   /** Middle half of a sample list. */
