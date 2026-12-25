@@ -7,19 +7,34 @@ import (
 )
 
 // FirstComparison prepares the initial snapshot outside the allocation
-// measurement. Every invocation compares the same untouched inputs.
+// measurement. Each invocation settles the same inputs, optionally collecting
+// and checking the ordered paths of all files to check.
 //
 // @evidence contracts/testing.md#behavioral-verification The closure runs the resident comparison over an upstream snapshot.
 // @evidence contracts/testing.md#independent-expectations A first generation must check every file with no extra output requests.
 // @evidenceExclude contracts/testing.md#distinguishing-cases The caller selects the project sizes.
 // @evidence contracts/testing.md#execution-ownership Only the calling test holds the snapshot.
-func FirstComparison(program *Program) func() bool {
+func FirstComparison(program *Program, collect bool) func() bool {
   ctx := context.Background()
   var initial ResidentDiagnostics
   initial.begin(ctx, program)
   return func() bool {
     state := initial
-    return state.settleChanges(ctx) && state.Settled() && state.CheckedWholeProgram() && len(state.reached) == 0
+    if collect {
+      state.compare(ctx)
+      files, paths := program.GetSourceFiles(), state.CheckedPaths()
+      if len(files) != len(paths) || state.Checked() != len(files) {
+        return false
+      }
+      for index, file := range files {
+        if paths[index] != file.PathKey() {
+          return false
+        }
+      }
+    } else if !state.settleChanges(ctx) {
+      return false
+    }
+    return state.Settled() && state.CheckedWholeProgram() && len(state.reached) == 0
   }
 }
 

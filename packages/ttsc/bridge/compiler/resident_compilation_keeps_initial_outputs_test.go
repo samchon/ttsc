@@ -12,7 +12,7 @@ import (
 // snapshot does not queue all files a second time (samchon/ttsc#3089).
 //
 //  1. Compile two projects and check their first outputs and next edit.
-//  2. Compare allocations in the initial comparison alone.
+//  2. Compare allocations before and after collecting paths (#3166).
 //  3. Stop a first query at a syntax error. Require a full check on repair.
 //
 // @evidence contracts/testing.md#behavioral-verification A real comparison runs on each initial snapshot. The unit inspects emitted files and diagnostics.
@@ -20,7 +20,7 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Successful and interrupted initial queries take different paths to their first full check.
 // @evidence contracts/testing.md#execution-ownership The Go unit owns both in-memory projects and measures allocations without timing a command.
 func TestResidentCompilationKeepsInitialOutputs(t *testing.T) {
-  measure := func(count int) float64 {
+  measure := func(count int) (float64, float64) {
     project := openResidentProject(t, nil, `"strict":true`)
     for i := range count {
       project.disk.write(fmt.Sprintf("/project/src/m%d.ts", i), "export const n = 1;\n")
@@ -37,22 +37,36 @@ func TestResidentCompilationKeepsInitialOutputs(t *testing.T) {
         }
       }
     }
-    compare := FirstComparison(project.program())
-    allocations := testing.AllocsPerRun(10, func() {
-      if !compare() {
-        t.Fatal("initial comparison did not settle the whole program with its original outputs")
-      }
-    })
+    measureComparison := func(collect bool) float64 {
+      compare := FirstComparison(project.program(), collect)
+      return testing.AllocsPerRun(10, func() {
+        if !compare() {
+          t.Fatalf("incorrect first comparison or path order, collect=%v", collect)
+        }
+      })
+    }
+    initial, collected := measureComparison(false), measureComparison(true)
+    var state ResidentDiagnostics
+    state.Diagnostics(context.Background(), project.program())
     result = project.host.Compile(ResidentChange{Complete: true, Paths: []string{project.edit("src/value.ts", 1)}})
     if result.Declined || result.Status != 0 || result.Checked != 1 {
       t.Fatalf("body edit: %+v", result)
     }
-    return allocations
+    state.Diagnostics(context.Background(), project.program())
+    if paths := state.CheckedPaths(); len(paths) != 1 || cap(paths) >= len(project.program().GetSourceFiles()) {
+      t.Fatalf("sparse check recorded %d paths with capacity %d", len(paths), cap(paths))
+    }
+    return initial, collected
   }
-  small, large := measure(1), measure(256)
+  small, smallPaths := measure(1)
+  large, largePaths := measure(256)
   t.Logf("first comparison allocations: %g and %g", small, large)
   if large > small {
     t.Errorf("first comparison allocations grew from %g to %g", small, large)
+  }
+  t.Logf("comparison with checked paths: %g and %g", smallPaths, largePaths)
+  if largePaths > smallPaths {
+    t.Errorf("checked path allocations grew from %g to %g", smallPaths, largePaths)
   }
 
   project := openResidentProject(t, []string{"--noEmit"}, `"strict":true`)
