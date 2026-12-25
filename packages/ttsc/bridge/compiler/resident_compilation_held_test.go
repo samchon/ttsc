@@ -63,6 +63,16 @@ func HeldFileInfo(s *ResidentDiagnostics, name string) *incremental.FileInfo {
   return nil
 }
 
+// CompilationFileInfo exposes the signature record of one resident source.
+//
+// @evidenceExclude contracts/testing.md#behavioral-verification This helper only reads a record for the caller.
+// @evidenceExclude contracts/testing.md#independent-expectations The calling test decides which text requires a declaration.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The caller supplies the project and generations.
+// @evidence contracts/testing.md#execution-ownership The returned record stays within the compiler unit.
+func CompilationFileInfo(c *ResidentCompilation, name string) *incremental.FileInfo {
+  return HeldFileInfo(&c.state, name)
+}
+
 // HeldProgram shows the cases of package compiler_test what c keeps between two
 // compiles: its Program, whether that Program's changes were compared, and how
 // many replacements of its host lie on each other. Those cases stand outside
