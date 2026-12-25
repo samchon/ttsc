@@ -1137,6 +1137,21 @@ jobs:
           grep -F 'lost file spelling' "$log"
           grep -F 'lost directory spelling' "$log"
           grep -F 'repeated absent package lookup' "$log"
+      - name: Count the old scan for an already known replacement
+        id: rediscovery_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentchanges.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=938e6ae3eb5e82574f5914b1201bb949160497ae --worktree -- "$file"
+          log="$RUNNER_TEMP/rediscovery_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationVisitsOnlyReplacedSources$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'replacement scanned 1 lists and looked up 258 paths with 256 unrelated files' "$log"
       - name: Count the previous full scan after a sparse dependency walk
         id: scripts_before
         if: always()
@@ -1174,7 +1189,9 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          caller=packages/ttsc/bridge/compiler/residentcompilation.go
+          trap 'git restore --source=HEAD --worktree -- "$file" "$caller"' EXIT
+          git restore --source=42f6880bbf5ac957509f3fdf1ca15200f56e767e --worktree -- "$caller"
           git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "$file"
           log="$RUNNER_TEMP/initial_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationKeepsInitialOutputs$' . >"$log" 2>&1; then
@@ -1189,7 +1206,9 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          caller=packages/ttsc/bridge/compiler/residentcompilation.go
+          trap 'git restore --source=HEAD --worktree -- "$file" "$caller"' EXIT
+          git restore --source=42f6880bbf5ac957509f3fdf1ca15200f56e767e --worktree -- "$caller"
           git restore --source=cb205f3116e34fd818ec2937a394cc1293ad35b3 --worktree -- "$file"
           log="$RUNNER_TEMP/locations_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationChecksNestedLocations$' . >"$log" 2>&1; then
@@ -1208,7 +1227,9 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          caller=packages/ttsc/bridge/compiler/residentcompilation.go
+          trap 'git restore --source=HEAD --worktree -- "$file" "$caller"' EXIT
+          git restore --source=42f6880bbf5ac957509f3fdf1ca15200f56e767e --worktree -- "$caller"
           git restore --source=1ae44ada483144c28df4b163f7b936539f7dbc91 --worktree -- "$file"
           log="$RUNNER_TEMP/json_versions_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationKeepsJSONVersions$' . >"$log" 2>&1; then
@@ -1223,7 +1244,9 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/bridge/compiler/residentdiagnostics.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          caller=packages/ttsc/bridge/compiler/residentcompilation.go
+          trap 'git restore --source=HEAD --worktree -- "$file" "$caller"' EXIT
+          git restore --source=42f6880bbf5ac957509f3fdf1ca15200f56e767e --worktree -- "$caller"
           git restore --source=f036caeffc40eb82ac206c80a55c687fc38c9355 --worktree -- "$file"
           log="$RUNNER_TEMP/signatures_before.log"
           if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationBoundsSignatureWork$' . >"$log" 2>&1; then
@@ -1532,6 +1555,7 @@ jobs:
           report release_overlap '${{ steps.release_overlap.outcome }}' release_overlap.log
           report spelling_before '${{ steps.spelling_before.outcome }}' spelling_before.log
           report scripts_before '${{ steps.scripts_before.outcome }}' scripts_before.log
+          report rediscovery_before '${{ steps.rediscovery_before.outcome }}' rediscovery_before.log
           report missed_before '${{ steps.missed_before.outcome }}' missed_before.log
           report backups_before '${{ steps.backups_before.outcome }}' backups_before.log
           report initial_before '${{ steps.initial_before.outcome }}' initial_before.log
