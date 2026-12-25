@@ -305,6 +305,25 @@ jobs:
         id: displaced_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=plugin_load_answers_,witnessed_load_answers_
+      - name: Reproduce collapse of conflicting Go witness rows
+        id: rows_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/WitnessedLoadAnswers.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=f888dab19889687d49c15ba007958f6f792264e8 --worktree -- "$file"
+          log="$RUNNER_TEMP/witnessed_load_answers_shares_observations.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=witnessed_load_answers_shares_observations >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'duplicate witness rows reached live validation' "$log"
+      - name: Verify witnessed_load_answers_shares_observations
+        id: rows_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=witnessed_load_answers_shares_observations
       - name: Verify formatting
         id: formatting
         if: always()
@@ -340,4 +359,6 @@ jobs:
           echo 'hint_after = ${{ steps.hint_after.outcome }}'
           echo 'displaced_before = ${{ steps.displaced_before.outcome }}'
           echo 'displaced_after = ${{ steps.displaced_after.outcome }}'
+          echo 'rows_before = ${{ steps.rows_before.outcome }}'
+          echo 'rows_after = ${{ steps.rows_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
