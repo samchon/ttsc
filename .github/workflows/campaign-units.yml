@@ -1499,13 +1499,28 @@ jobs:
           fi
           cat "$log"
           grep -F 'missing repair barrier' "$log"
-      - name: Verify invalid options retain repair paths without authorizing reuse
+      - name: Reproduce lost configuration reads before validation
+        id: lint_reads_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/lint/linthost/{config,project_inputs}.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=cc9bd3141ff94a044711942097397acd9e1ac229 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/lint_reads_before.log"
+          if go test -count=1 -v -run '^TestProjectInputsKeepFailedConfigReads$' ./packages/lint/linthost >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'missing repair response for "read config file"' "$log"
+      - name: Verify configuration failures retain repair paths without authorizing reuse
         id: lint_repair_after
         if: always()
         shell: bash
         run: |
           log="$RUNNER_TEMP/lint_repair_after.log"
-          go test -count=1 -v -run '^TestProjectInput(sKeepInvalidRuleConfig|SnapshotRejectsRemoteURLs|SnapshotReconcilesOptionsAndPhysicalPaths)$' ./packages/lint/linthost 2>&1 | tee "$log"
+          go test -count=1 -v -run '^TestProjectInput(sKeepInvalidRuleConfig|sKeepFailedConfigReads|SnapshotRejectsRemoteURLs|SnapshotReconcilesOptionsAndPhysicalPaths)$' ./packages/lint/linthost 2>&1 | tee "$log"
           pnpm --filter @ttsc/test-ttsc start --include=watch_session_registers_repairs,watch_session_selects_its_plugins_again,watch_session_keeps_its_hosts,watch_input_publication_waits,resident_watch_publication_respects,one_shot_build_follows 2>&1 | tee -a "$log"
       - name: Reproduce repeated lint probes and lookup allocations
         id: lint_membership_before
@@ -2167,6 +2182,7 @@ jobs:
           report overflow_before '${{ steps.overflow_before.outcome }}' overflow_before.log editor_before.log
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
           report lint_repair_before '${{ steps.lint_repair_before.outcome }}' lint_repair_before.log
+          report lint_reads_before '${{ steps.lint_reads_before.outcome }}' lint_reads_before.log
           report lint_repair_after '${{ steps.lint_repair_after.outcome }}' lint_repair_after.log
           report lint_membership_before '${{ steps.lint_membership_before.outcome }}' lint_membership_before.log
           report lint_membership_after '${{ steps.lint_membership_after.outcome }}' lint_membership_after.log
