@@ -830,6 +830,30 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run '^(TestResidentBatchesBoundTemporaryStorage|TestResidentProtocolFollowsEveryAnswer|TestLSPResidentInvalidation.*)$' ./packages/ttsc/internal/lspserver 2>&1 | tee "$RUNNER_TEMP/editor_after.log"
+      - name: Reproduce repeated resident parses and whole-project copies
+        id: copies_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentcompilation.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=73fa111e2cdc311922e82424bb5333e99659eff5 --worktree -- "$file"
+          log="$RUNNER_TEMP/copies_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationBoundsBatchCopies$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'repeated edit loaded=false parsed=64' "$log"
+          grep -F 'batch allocated' "$log"
+      - name: Check resident compilation through bursts and repairs
+        id: copies_after
+        if: always()
+        shell: bash
+        run: |
+          GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation' . 2>&1 | tee "$RUNNER_TEMP/copies_after.log"
+          pnpm --filter ttsc shim:facade
+          git diff --exit-code -- packages/ttsc/shim
       - name: Report individual campaign results
         if: always()
         run: |
@@ -918,6 +942,9 @@ jobs:
           report sessions_after '${{ steps.sessions_after.outcome }}' sessions_after.log
           report overflow_before '${{ steps.overflow_before.outcome }}' overflow_before.log editor_before.log
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
+          report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
+          report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
+          grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
       - name: Verify formatting
         if: always()
         shell: bash
