@@ -170,7 +170,7 @@ func (store *artifactStore) readMapping(actionID string) (mapping, error) {
 func (store *artifactStore) get(actionID string) (mapping, string, bool, error) {
   value, err := store.readMapping(actionID)
   if err == nil {
-    location, err := store.pinBody("overlay", value)
+    location, err := store.pinBody("overlay", value, nil)
     if errors.Is(err, os.ErrNotExist) {
       return mapping{}, "", false, nil
     }
@@ -200,7 +200,7 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   if err != nil {
     return mapping{}, "", false, err
   }
-  location, err := store.pinBody(owner, value)
+  location, err := store.pinBody(owner, value, nil)
   if errors.Is(err, os.ErrNotExist) {
     return mapping{}, "", false, nil
   }
@@ -221,6 +221,7 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
   // Read through EOF so a framed input can reject its trailer before publication.
   written, copyErr := io.Copy(io.MultiWriter(file, hash), io.LimitReader(body, size+1))
   syncErr := file.Sync()
+  staged, statErr := file.Stat()
   closeErr := file.Close()
   if copyErr != nil {
     return "", fmt.Errorf("incomplete Go cache body: %w", copyErr)
@@ -228,21 +229,22 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
   if written != size {
     return "", fmt.Errorf("incomplete Go cache body: got %d bytes, expected %d", written, size)
   }
-  if syncErr != nil {
-    return "", syncErr
-  }
-  if closeErr != nil {
-    return "", closeErr
+  if err := errors.Join(syncErr, statErr, closeErr); err != nil {
+    return "", err
   }
   if hex.EncodeToString(hash.Sum(nil)) != outputID {
     return "", errors.New("Go cache body differs from its OutputID")
   }
   destination := filepath.ToSlash(filepath.Join("overlay", "bodies", outputID))
-  if err := store.root.Link(staging, destination); err != nil && !errors.Is(err, os.ErrExist) {
-    return "", err
+  if err := store.root.Link(staging, destination); err != nil {
+    if !errors.Is(err, os.ErrExist) {
+      return "", err
+    }
+    // The incoming bytes prove only the file we wrote, never a peer's file.
+    staged = nil
   }
   value := mapping{OutputID: outputID, Size: size}
-  location, err := store.pinBody("overlay", value)
+  location, err := store.pinBody("overlay", value, staged)
   if err != nil {
     return "", err
   }
@@ -289,10 +291,15 @@ func verifyBody(body io.Reader, value mapping) bool {
   return err == nil && count == value.Size && hex.EncodeToString(hash.Sum(nil)) == value.OutputID
 }
 
-// pinBody reuses a verified immutable body while the path still names the
-// pinned file with the same size and modification time. This cannot detect
-// an in-place edit that also preserves both metadata values.
-func (store *artifactStore) pinBody(owner string, value mapping) (string, error) {
+// sameBodyFile binds an immutable body's digest to the file that supplied it.
+// An in-place edit preserving both size and modification time is indistinguishable.
+func sameBodyFile(left, right os.FileInfo) bool {
+  return left.Size() == right.Size() && left.ModTime().Equal(right.ModTime()) && os.SameFile(left, right)
+}
+
+// pinBody verifies an output once. A successful link can supply the file
+// already digested by put. A lookup has only the store's live pins.
+func (store *artifactStore) pinBody(owner string, value mapping, staged os.FileInfo) (string, error) {
   relative := filepath.ToSlash(filepath.Join(owner, "bodies", value.OutputID))
   info, err := store.bodyInfo(relative, value)
   if err != nil {
@@ -300,7 +307,7 @@ func (store *artifactStore) pinBody(owner string, value mapping) (string, error)
   }
   location := filepath.Join(store.path, filepath.FromSlash(relative))
   if pin, exists := store.pins[relative]; exists {
-    if pin.info.ModTime().Equal(info.ModTime()) && pin.info.Size() == info.Size() && os.SameFile(pin.info, info) {
+    if sameBodyFile(pin.info, info) {
       return location, nil
     }
     delete(store.pins, relative)
@@ -312,10 +319,9 @@ func (store *artifactStore) pinBody(owner string, value mapping) (string, error)
   if err != nil {
     return "", err
   }
-  valid := store.verifyBody(file, value)
+  valid := staged != nil && sameBodyFile(staged, info) || store.verifyBody(file, value)
   after, statErr := file.Stat()
-  if !valid || statErr != nil || after.Size() != value.Size ||
-    !os.SameFile(info, after) || !info.ModTime().Equal(after.ModTime()) {
+  if !valid || statErr != nil || !sameBodyFile(info, after) {
     file.Close()
     return "", fmt.Errorf("artifact body failed validation: %s", relative)
   }
