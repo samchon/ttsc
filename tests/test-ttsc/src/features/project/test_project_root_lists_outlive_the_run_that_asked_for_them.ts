@@ -207,6 +207,30 @@ export async function test_project_root_lists_outlive_the_run_that_asked_for_the
   assert.deepEqual(ask(), [1, "src/early.ts", ...added]);
   fs.rmSync(at("src/early.ts"));
 
+  // An edit under a literal config path must reach the cache on every host.
+  write("tsconfig.lib.json", { include: ["src\\nested"] });
+  let listings = 0;
+  const nestedFiles = () =>
+    answerCommands(
+      () => {
+        ++listings;
+        const files = fs
+          .readdirSync(at("src/nested"))
+          .map((name) => `./src/nested/${name}`);
+        return { stdout: JSON.stringify({ files }) };
+      },
+      () => ProjectRootFiles.expand(config, undefined, {}, open()),
+    ).files;
+  const extra = "src/nested/extra.ts";
+  assert.equal(nestedFiles().has(at(extra)), false);
+  assert.equal(nestedFiles().has(at(extra)), false);
+  assert.equal(listings, 1);
+  write(extra, "export {};\n");
+  assert.equal(nestedFiles().has(at(extra)), true, "missed a new nested root");
+  assert.equal(listings, 2);
+  fs.rmSync(at(extra));
+  write("tsconfig.lib.json", lib);
+
   // Inputs that cannot be named.
   write("custom/tsc", "");
   const always = (name: string, ...props: Parameters<typeof ask>): void => {

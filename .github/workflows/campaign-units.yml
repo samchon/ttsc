@@ -668,6 +668,31 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=project_root_lists,owning_project_lookup 2>&1 | tee "$RUNNER_TEMP/roots_after.log"
+      - name: Reproduce a wrong include base and stale roots on Linux
+        id: separators_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/input/compilerIncludeDirectories.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=d7b27e4cc17e5b1c43b5eaa173e4ef477177918a --worktree -- "$file"
+          for unit in compiler_include_directories project_root_lists; do
+            log="$RUNNER_TEMP/separators_$unit.log"
+            if pnpm --filter @ttsc/test-ttsc start --include="$unit" >"$log" 2>&1; then
+              cat "$log"
+              exit 1
+            fi
+            cat "$log"
+          done
+          grep -F 'config separators changed the include base' "$RUNNER_TEMP/separators_compiler_include_directories.log"
+          grep -F 'missed a new nested root' "$RUNNER_TEMP/separators_project_root_lists.log"
+      - name: Check the shared include fixture and cache invalidation
+        id: separators_after
+        if: always()
+        shell: bash
+        run: |
+          go test -count=1 -v -run '^TestIncludePatternsSelectTheRecordedFiles$' ./packages/ttsc/test/driver 2>&1 | tee "$RUNNER_TEMP/selection_fixture.log"
+          pnpm --filter @ttsc/test-ttsc start --include=compiler_include_directories,readprojectconfig_merges,project_root_lists 2>&1 | tee "$RUNNER_TEMP/separators_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -741,6 +766,8 @@ jobs:
           report contributors_after '${{ steps.contributors_after.outcome }}' contributors_after.log
           report roots_before '${{ steps.roots_before.outcome }}' project_root_lists.log owning_project_lookup.log
           report roots_after '${{ steps.roots_after.outcome }}' roots_after.log
+          report separators_before '${{ steps.separators_before.outcome }}' separators_compiler_include_directories.log separators_project_root_lists.log
+          report separators_after '${{ steps.separators_after.outcome }}' selection_fixture.log separators_after.log
       - name: Verify formatting
         if: always()
         shell: bash
