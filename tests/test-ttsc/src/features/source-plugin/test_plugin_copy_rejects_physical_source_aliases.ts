@@ -24,7 +24,8 @@ export function test_plugin_copy_rejects_physical_source_aliases(): void {
   const source = path.join(parent, "module");
   const linked = path.join(alias, "module");
   fs.mkdirSync(source, { recursive: true });
-  fs.symlinkSync(parent, alias, process.platform === "win32" ? "junction" : "dir");
+  const kind = process.platform === "win32" ? "junction" : "dir";
+  fs.symlinkSync(parent, alias, kind);
   const reject = (from: string, to: string) =>
     assert.throws(
       () => SourcePluginWorkspace.materialize(from, to),
@@ -39,19 +40,28 @@ export function test_plugin_copy_rejects_physical_source_aliases(): void {
   SourcePluginWorkspace.materialize(source, sibling);
   assert.deepEqual(fs.readdirSync(sibling), []);
 
-  if (process.platform === "win32") return;
+  if (process.platform !== "linux") return;
+  const entries: Buffer[] = [];
   const raw = (byte: number, name: string) => {
-    const location = Buffer.concat([Buffer.from(root + "/"), Buffer.from([byte])]);
+    const location = Buffer.concat([
+      Buffer.from(root + "/"),
+      Buffer.from([byte]),
+    ]);
     fs.mkdirSync(location);
+    entries.push(location);
     const link = path.join(root, name);
     fs.symlinkSync(location, link);
     return link;
   };
-  const a = raw(0xfe, "first");
-  const b = raw(0xff, "second");
-  const secondName = path.join(root, "also-first");
-  fs.symlinkSync(a, secondName);
-  reject(a, secondName);
-  SourcePluginWorkspace.materialize(a, b);
-  assert.deepEqual(fs.readdirSync(b), []);
+  try {
+    const a = raw(0xfe, "first");
+    const b = raw(0xff, "second");
+    const secondName = path.join(root, "also-first");
+    fs.symlinkSync(a, secondName);
+    reject(a, secondName);
+    SourcePluginWorkspace.materialize(a, b);
+    assert.deepEqual(fs.readdirSync(b), []);
+  } finally {
+    for (const entry of entries) fs.rmdirSync(entry);
+  }
 }

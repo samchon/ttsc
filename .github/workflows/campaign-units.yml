@@ -1124,6 +1124,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=plugin_source_reads_bind_bytes_and_mode_to_one_descriptor,source_copy_preserves_entry_kinds_and_keyed_bytes,materialize_makes_read_only_source_copies_writable_and_removable,materialize_preserves_lexical_compiler_source_alias,source_snapshot_rejects_lossy_descendant_names,the_ttsc_overlay_holds_only_its_go_module 2>&1 | tee "$RUNNER_TEMP/plugin_file_after.log"
+      - name: Reproduce a self-copy through an aliased parent on an empty directory
+        id: copy_alias_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=4a4cf92d3ffee4c8438bcf384b72a59fb689cbbc --worktree -- "$file"
+          log="$RUNNER_TEMP/copy_alias_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=plugin_copy_rejects_physical_source_aliases >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a linked parent hid the physical source directory' "$log"
+      - name: Check physical copy containment and byte-distinct directory names
+        id: copy_alias_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=plugin_copy_rejects_physical_source_aliases,source_copy_preserves_entry_kinds_and_keyed_bytes,materialize_preserves_lexical_compiler_source_alias,source_snapshot_rejects_lossy_descendant_names 2>&1 | tee "$RUNNER_TEMP/copy_alias_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2784,6 +2804,8 @@ jobs:
           report pruned_file_after '${{ steps.pruned_file_after.outcome }}' pruned_file_after.log
           report plugin_file_before '${{ steps.plugin_file_before.outcome }}' plugin_file_before.log
           report plugin_file_after '${{ steps.plugin_file_after.outcome }}' plugin_file_after.log
+          report copy_alias_before '${{ steps.copy_alias_before.outcome }}' copy_alias_before.log
+          report copy_alias_after '${{ steps.copy_alias_after.outcome }}' copy_alias_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log

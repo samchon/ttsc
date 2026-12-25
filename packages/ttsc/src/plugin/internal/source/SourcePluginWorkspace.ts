@@ -96,6 +96,12 @@ export namespace SourcePluginWorkspace {
     if (isPathWithin(scratch, root))
       throw new Error(`ttsc: cannot copy plugin source into itself: ${source}`);
     fs.mkdirSync(scratch, { recursive: true });
+    // An ancestor of either spelling can be a link. Check the actual
+    // destination before walking the source, even for an empty copy (#3194).
+    const physical = target ?? RuntimeFilesystem.realpathWitness(source);
+    const destination = RuntimeFilesystem.realpathWitness(scratch);
+    if (copyInsideSource(destination, physical))
+      throw new Error(`ttsc: cannot copy plugin source into itself: ${source}`);
     const files: string[] = [];
     copyDirectories(source, root, "", scratch, files);
     // The order of `collectPluginSourceFiles`, which the digest keeps.
@@ -120,6 +126,18 @@ export namespace SourcePluginWorkspace {
         `ttsc: plugin source target changed while copying: ${source}`,
       );
     return hash.digest("hex");
+  }
+
+  /** Keep POSIX bytes distinct when a physical path has no UTF-8 spelling. */
+  function copyInsideSource(destination: string, source: string): boolean {
+    const child = RuntimeFilesystem.rawRealpath(destination);
+    const parent = RuntimeFilesystem.rawRealpath(source);
+    if (child === undefined && parent === undefined)
+      return isPathWithin(destination, source);
+    return isPathWithin(
+      (child ?? Buffer.from(destination)).toString("latin1"),
+      (parent ?? Buffer.from(source)).toString("latin1"),
+    );
   }
 
   /** Make the admitted directories of a copy and collect its files. */
