@@ -1,7 +1,7 @@
 import path from "node:path";
-import { Worker } from "node:worker_threads";
+import type { Worker } from "node:worker_threads";
 
-import { workerModuleUrl } from "../../internal/workerModuleUrl";
+import { startResidentWorker } from "../../internal/startResidentWorker";
 import { HostProcessStart } from "./HostProcessStart";
 import type { ResidentCheckProcessOptions } from "./ResidentCheckProcessOptions";
 import type { ResidentCheckProcessProtocol } from "./ResidentCheckProcessProtocol";
@@ -32,9 +32,11 @@ import type { ResidentCheckResult } from "./ResidentCheckResult";
  *
  * The client keeps the last file list the host sent for each project and tells
  * the host so. A host whose Program still has those files then answers with one
- * field, and the caller gets the kept array itself (samchon/ttsc#2771). Replies
- * arrive in request order, so the kept list is always the one the host means. A
- * released project and a retired host leave no list.
+ * field, and the caller gets the kept array itself (samchon/ttsc#2771). The
+ * owner answers so for a host that names every file each time
+ * (samchon/ttsc#2903). Replies arrive in request order, so the kept list is
+ * always the one the host or the owner means. A released project and a retired
+ * host leave no list.
  *
  * @evidence contracts/common.md#principled-implementation The independent loop owns every observation needed for retirement, and only its actual child-close receipt permits replacement, keeping parent event-loop blocking outside shutdown timing.
  * @evidence contracts/common.md#clear-and-simple-design The client owns caller serialization and settlement; its worker owns the native transport and shutdown state machine.
@@ -143,12 +145,10 @@ export class ResidentCheckProcess {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The thread belongs to the caller, which hands it to a client or retires it.
    */
   public static open(): OwnerThread {
-    return new Worker(
-      workerModuleUrl(
-        path.join(
-          __dirname,
-          `ResidentCheckProcessHost${path.extname(__filename)}`,
-        ),
+    return startResidentWorker(
+      path.join(
+        __dirname,
+        `ResidentCheckProcessHost${path.extname(__filename)}`,
       ),
       { workerData: HostProcessStart.handOn({}) },
     );
@@ -188,7 +188,7 @@ export class ResidentCheckProcess {
       const id = ++this.ordinal;
       const release = payload.release === true;
       this.pending.set(id, { project, release, resolve, reject });
-      this.post({ kind: "request", id, line });
+      this.post({ kind: "request", id, line, project, release });
     });
   }
 

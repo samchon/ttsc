@@ -31,14 +31,15 @@ import (
 // @evidence contracts/performance.md#reuse-equivalent-work acquireRules validates recorded config dependencies before resident memo reuse, while acquireProgram applies its host's current Program policy. Project-cycle invalidation remains with the request/Program owner; this command adds no independent corpus-response cache. Caller reuse must establish unchanged project and rule/config inputs and valid passed published state, not merely an unchanged document or quiet watcher.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The computation defers its acquisition callback; one-shot close drops standalone checker state while a resident host retains its warm Program. Hint records and JSON buffers are temporary here, with nested backing potentially retained by publisher state. The current project cycle and config/Program caches can outlive this response under their separate owners; this entry sets no hint/payload-byte cap, cache eviction or caller deadline.
 func RunLSPHints(args []string) int {
-  return runLSPHintsWithIO(args, os.Stdout, os.Stderr)
+  return theProcess.runLSPHintsWithIO(args, os.Stdout, os.Stderr)
 }
 
-func runLSPHintsWithIO(args []string, stdout, stderr io.Writer) int {
+func (p *lintProcess) runLSPHintsWithIO(args []string, stdout, stderr io.Writer) int {
   opts, ok := parseLSPCommandOptionsWithIO("lsp-hints", args, stderr)
   if !ok {
     return 2
   }
+  opts.process = p
   hints, code := computeLSPHints(opts)
   if code != 0 {
     return code
@@ -56,7 +57,7 @@ func computeLSPHints(opts *lspCommandOptions) ([]publicrule.Hint, int) {
     fmt.Fprintln(stderr, err)
     return nil, 2
   }
-  engine := lintEngineFor(rules, generation, opts.cwd)
+  engine := opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(stderr, err)
     return nil, 2
@@ -87,7 +88,7 @@ func computeLSPHints(opts *lspCommandOptions) ([]publicrule.Hint, int) {
     return []publicrule.Hint{}, 0
   }
   // The daemon's diagnostics usually checked the same rules just before.
-  detach := bindEditorCycle(prog, engine, false)
+  detach := opts.resident.editor.bindEditorCycle(prog, engine, false)
   defer detach()
   return collectProjectHints(stderr, prog.runProjectCycle(engine)), 0
 }
@@ -104,25 +105,25 @@ func computeLSPHints(opts *lspCommandOptions) ([]publicrule.Hint, int) {
 // That flag is engine-wide, so one type-aware *file* rule would make this verb
 // build a checker no corpus reads. Here a checker is requested only when a rule
 // that actually publishes hints declined to say it needs none — the same
-// conservative default projectRuleNeedsTypeChecker applies everywhere else.
+// conservative default every other project rule gets.
 func (e *Engine) hasHintPublisher() (publishes bool, needsChecker bool) {
   if e == nil {
     return false, false
   }
-  for _, name := range allProjectRuleNames() {
+  for _, name := range e.registry.projectNames() {
     setting := e.projectSettings[name]
     if !setting.Declared || setting.Severity == SeverityOff {
       continue
     }
-    adapter, registered := registeredProjectRules[name]
-    if !registered {
+    adapter, exists := e.registry.projects[name]
+    if !exists {
       continue
     }
     if _, publisher := adapter.inner.(publicrule.HintRule); !publisher {
       continue
     }
     publishes = true
-    if projectRuleNeedsTypeChecker(name) {
+    if !adapter.declinesTypeChecker {
       // Every publisher's need is folded in rather than returning early: one
       // rule declining a checker does not spare a sibling that reads one.
       needsChecker = true
@@ -148,13 +149,13 @@ func collectProjectHints(stderr io.Writer, cycle *projectCycle) []publicrule.Hin
     return nil
   }
   hints := []publicrule.Hint{}
-  for _, name := range allProjectRuleNames() {
+  for _, name := range cycle.registry.projectNames() {
     result, exists := cycle.results.byName[name]
     if !exists || result.reporter == nil {
       continue
     }
-    adapter, registered := registeredProjectRules[name]
-    if !registered {
+    adapter, exists := cycle.registry.projects[name]
+    if !exists {
       continue
     }
     provider, ok := adapter.inner.(publicrule.HintRule)

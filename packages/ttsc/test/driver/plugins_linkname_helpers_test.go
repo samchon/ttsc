@@ -2,13 +2,14 @@ package driver_test
 
 import (
   "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
   _ "unsafe"
 )
 
-//go:linkname driverPluginRegistry github.com/samchon/ttsc/packages/ttsc/driver.pluginRegistry
-var driverPluginRegistry []any
+//go:linkname driverLoadProgram github.com/samchon/ttsc/packages/ttsc/driver.loadProgram
+func driverLoadProgram(cwd, tsconfigPath string, options driver.LoadProgramOptions, registry []any, beginBatch func() func()) (*driver.Program, []driver.Diagnostic, error)
 
 //go:linkname driverConvertDiagnostics github.com/samchon/ttsc/packages/ttsc/driver.convertDiagnostics
 func driverConvertDiagnostics(in []*ast.Diagnostic) []driver.Diagnostic
@@ -19,8 +20,10 @@ func driverIsUnusedOverloadSignatureTypeParameterDiagnostic(d *ast.Diagnostic) b
 //go:linkname driverApplyRewrites github.com/samchon/ttsc/packages/ttsc/driver.applyRewrites
 func driverApplyRewrites(outputName, text, srcPath string, rs *driver.RewriteSet, cursors map[string]int) (string, error)
 
-func resetLinkedPluginRegistry() {
-  driverPluginRegistry = nil
+// loadRegistered is driver.LoadProgram in a process that registered exactly the
+// given plugins, in order.
+func loadRegistered(cwd, tsconfigPath string, options driver.LoadProgramOptions, plugins ...any) (*driver.Program, []driver.Diagnostic, error) {
+  return driverLoadProgram(cwd, tsconfigPath, options, plugins, shimcompiler.BeginBatchOnceForProgram)
 }
 
 // linkedPlugins is a transform-stage manifest that carries its plugins, in

@@ -4,6 +4,7 @@ package compiler
 
 import (
   "slices"
+  "strings"
   "time"
 
   "github.com/microsoft/TypeScript/tsc/internal/ast"
@@ -164,6 +165,11 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
       // here; keep the strict result comparison below so actual target,
       // package and link changes still invalidate the program.
       containingFile = program.BaseDirectory().ResolveFile(module.InferredTypesContainingFile)
+    } else if name := filePath.BaseName(); strings.HasPrefix(name, libraryReplacementPrefix) {
+      // The compiler looks for a package that replaces a default library from
+      // such a name in the same directory. Its case matters to a caller that
+      // compares the places looked at with the project's directory.
+      containingFile = program.BaseDirectory().ResolveFile(name)
     }
     if target != nil && target.ResolvedFileName != "" {
       if loaded := program.GetSourceFileForResolvedModule(target); loaded != nil {
@@ -200,16 +206,23 @@ func programResolutionTasks(program *Program, sources map[*ast.SourceFile]struct
     if leavesOut(program.GetSourceFileByPath(filePath)) {
       return
     }
-    var target *module.ResolvedModule
-    if resolution != nil {
-      // GetSourceFileForResolvedModule reads only the resolved name and key,
-      // which a type-reference resolution carries under the same fields.
-      target = &module.ResolvedModule{ResolvedFileName: resolution.ResolvedFileName, ResolvedPath: resolution.ResolvedPath}
-    }
-    appendTask(ProgramResolutionKindTypeReference, name, mode, filePath, typeReferenceResolutionResult(resolution), target)
+    appendTask(ProgramResolutionKindTypeReference, name, mode, filePath, typeReferenceResolutionResult(resolution), directiveTarget(resolution))
   }, nil)
   return tasks
 }
+
+// directiveTarget is a type reference's target as a module's. The two fields
+// are all that GetSourceFileForResolvedModule reads.
+func directiveTarget(resolution *module.ResolvedTypeReferenceDirective) *module.ResolvedModule {
+  if resolution == nil {
+    return nil
+  }
+  return &module.ResolvedModule{ResolvedFileName: resolution.ResolvedFileName, ResolvedPath: resolution.ResolvedPath}
+}
+
+// libraryReplacementPrefix begins the file names that upstream's
+// getInferredLibraryNameResolveFrom makes up.
+const libraryReplacementPrefix = "__lib_node_modules_lookup_"
 
 // programResolutionContext mirrors projectReferenceFileMapper's containing
 // file substitution using the public Program maps. The selected source path is
@@ -290,16 +303,7 @@ func ReplayProgramResolutions(tasks []ProgramResolutionTask, filesystem vfs.FS) 
   if len(tasks) == 0 || filesystem == nil || tasks[0].compilerOptions == nil {
     return false
   }
-  first := tasks[0]
-  host := resolutionHost{
-    filesystem:       first.projectReferences.filesystem(filesystem),
-    currentDirectory: first.currentDirectory,
-  }
-  resolver := module.NewResolver(module.ResolverOptions{
-    Host:            host,
-    CompilerOptions: first.compilerOptions,
-    ContentMappers:  first.contentMappers,
-  })
+  resolver := tasks[0].resolver(filesystem, tasks[0].compilerOptions)
   matches := true
   for _, task := range tasks {
     var actual programResolutionResult
@@ -319,6 +323,33 @@ func ReplayProgramResolutions(tasks []ProgramResolutionTask, filesystem vfs.FS) 
     }
   }
   return matches
+}
+
+// resolver returns a fresh resolver over filesystem for every task of the same
+// Program. options are the Program's own, or a copy that also traces.
+func (task *ProgramResolutionTask) resolver(filesystem vfs.FS, options *core.CompilerOptions) *module.DefaultResolver {
+  return module.NewResolver(module.ResolverOptions{
+    Host: resolutionHost{
+      filesystem:       task.projectReferences.filesystem(filesystem),
+      currentDirectory: task.currentDirectory,
+    },
+    CompilerOptions: options,
+    ContentMappers:  task.contentMappers,
+  })
+}
+
+// resolve asks resolver for the task again. found is nil when it finds nothing.
+func (task *ProgramResolutionTask) resolve(resolver *module.DefaultResolver) (found *module.ResolvedModule, trace []module.DiagAndArgs) {
+  if task.Kind == ProgramResolutionKindTypeReference {
+    directive, steps := resolver.ResolveTypeReferenceDirective(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
+    found, trace = directiveTarget(directive), steps
+  } else {
+    found, trace, _ = resolver.ResolveModuleName(task.Name, task.ContainingFile, task.Mode, task.redirectedReference)
+  }
+  if !found.IsResolved() {
+    return nil, trace
+  }
+  return found, trace
 }
 
 // projectReferenceResolutionContext snapshots the immutable metadata needed to

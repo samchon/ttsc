@@ -14,21 +14,22 @@ import (
 //
 // samchon/ttsc#605: `no-import-type-side-effects` emits an atomic pair (insert
 // `type ` at the clause + delete the inline `type ` before the specifier), and
-// `format/bracket-spacing` replaces the WHOLE brace interior — which contains
+// `format/bracket-spacing` replaced the WHOLE brace interior, which contains
 // that inline `type`. The old flat applier kept the insert but dropped the
 // paired delete when it collided with the interior replace, producing the
-// TS2206-invalid `import type { type A }`. With per-finding-atomic selection one
-// finding wins the contested range wholly, so every intermediate and final
-// state is valid TypeScript.
+// TS2206-invalid `import type { type A }`. With per-finding-atomic selection a
+// finding applies wholly or not at all, so every intermediate and final state is
+// valid TypeScript. The spacing now edits only the space beside the braces
+// (#2955), so both findings stand beside each other.
 //
 //  1. Seed a project importing `{  type A }` from a resolvable module.
 //  2. Cascade both rules on disk exactly like `ttsc fix`.
 //  3. Assert no pass ever writes the half-applied `import type { type A }`.
 //  4. Assert the cascade converges to `import type { A } from "./m";`.
 //
-// @evidence contracts/testing.md#behavioral-verification The real Program/fix cascade resolves overlapping import-type and bracket-spacing findings atomically, requires no source diagnostics on each loaded state and converges to import type { A }.
+// @evidence contracts/testing.md#behavioral-verification The real Program/fix cascade resolves interleaved import-type and bracket-spacing findings atomically, requires no source diagnostics on each loaded state and converges to import type { A }.
 // @evidence contracts/testing.md#independent-expectations Every pass rejects the literal half-applied type/type forms; the independently authored final source preserves the x declaration and JSON.stringify call.
-// @evidence contracts/testing.md#distinguishing-cases Two conflicting multi-edit intentions must converge without an invalid intermediate import; maxFixPasses bounds the nonconverging failure.
+// @evidence contracts/testing.md#distinguishing-cases Two interleaved multi-edit intentions must converge without an invalid intermediate import; maxFixPasses bounds the nonconverging failure.
 // @evidence contracts/testing.md#execution-ownership TestFixInterleavedImportTypeAndBracketSpacingStaysValid owns every cascade pass through loadProgram, program.runLintCycle and applyFindingFixes in one Go process.
 func TestFixInterleavedImportTypeAndBracketSpacingStaysValid(t *testing.T) {
   root := t.TempDir()

@@ -4,6 +4,8 @@ Jest test source rules from `eslint-plugin-jest`.
 
 They apply to TypeScript test files that use the Jest runner (`describe`, `test`/`it`, `expect`, lifecycle hooks).
 
+A name counts as Jest's when the file does not declare it, or when it is imported from `@jest/globals`. The import may give it another name or a namespace. A name imported from a project file or a fixture package counts too, and one of another test library does not.
+
 They guard test-quality patterns the type system cannot detect, including unended assertions, focused tests left behind, duplicate hook calls.
 
 Source: [`eslint-plugin-jest`](https://github.com/jest-community/eslint-plugin-jest) (MIT).
@@ -83,7 +85,7 @@ test("checks many values", () => {
 
 Reject `expect(...)` calls in a branch of a Jest test: `if`, `switch`, a conditional expression, `catch`, the callback of `.catch(...)`, or the right side of `&&`, `||` and `??`.
 
-A branch that never executes turns the assertion into a silent no-op, so the test passes without verifying anything.
+A branch that never executes turns the assertion into a silent no-op, so the test passes without verifying anything. An `expect` in the condition itself always runs, so it is not reported.
 
 Example:
 
@@ -197,7 +199,7 @@ describe("suite", () => {
 
 ### `jest/no-export`
 
-Reject `export` declarations and assignments to `module.exports` or a member of `exports` in files that declare a Jest test.
+Reject `export` declarations and assignments to `module.exports` or a member of `exports` in files that declare a Jest test. An `export` inside a namespace or a `declare module` block exports nothing from the file, so it is not reported.
 
 Whoever imports a helper from a test file also runs the tests in it. Keep the helper in a module without tests, where the rule reports nothing.
 

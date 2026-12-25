@@ -34,7 +34,7 @@ interface IRow {
  *
  * @evidence contracts/testing.md#behavioral-verification The production reader reads real files, and every named option and plugin directory is compared as a whole value.
  * @evidence contracts/testing.md#independent-expectations Each expected value is written beside the texts that declare it. The merge order, the anchors, the template and the preset lookup are TypeScript's documented rules.
- * @evidence contracts/testing.md#distinguishing-cases Omission, replacement, an empty list and null differ in the child and in a later array entry. Marked, commented and empty texts, both separators, a file beside a directory of its name, and a package with and without a manifest entry each have a row. The refusals belong to test_readprojectconfig_names_the_config_it_refuses.
+ * @evidence contracts/testing.md#distinguishing-cases Omission, replacement, an empty list and null differ in the child and in a later array entry, and options that are null as a whole have a row. Marked, commented and empty texts, both separators, a file beside a directory of its name, and a package with and without a manifest entry each have a row. The refusals belong to test_readprojectconfig_names_the_config_it_refuses.
  * @evidence contracts/testing.md#execution-ownership The reader runs in process over private temporary files. No compiler starts.
  */
 export const test_readprojectconfig_merges_what_each_config_declares =
@@ -134,6 +134,26 @@ const rows: IRow[] = [
     options: (at) => ({
       baseUrl: at("shared-base"),
       rootDir: at("shared-src"),
+      outDir: at("dist/shared"),
+      plugins: [{ transform: "./plugins/shared.cjs" }],
+    }),
+    pluginBaseDirs: ["config"],
+  },
+  {
+    title: "options that are null declare none, in an ancestor and in a child",
+    files: {
+      "config/base.json": { compilerOptions: null },
+      "config/tsconfig.json": {
+        ...shared,
+        extends: "./base.json",
+      },
+      "project/tsconfig.json": {
+        extends: "../config/tsconfig.json",
+        compilerOptions: null,
+      },
+    },
+    tsconfig: "project/tsconfig.json",
+    options: (at) => ({
       outDir: at("dist/shared"),
       plugins: [{ transform: "./plugins/shared.cjs" }],
     }),

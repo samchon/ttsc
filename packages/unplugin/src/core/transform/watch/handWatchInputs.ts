@@ -23,12 +23,16 @@ import type { TtscWatchInput } from "./TtscWatchInput";
  * stays, so the compiler's evidence, listed first, wins over the adapter's for
  * one file.
  *
+ * A host that asked for the membership `"apart"` compares evidence instead of
+ * watching. It gets the membership beside the strongest other registration of
+ * the root, because neither proves the other.
+ *
  * @param hooks The host's hooks; nothing is handed when it takes no inputs.
  * @param inputs The inputs in the order they were derived.
  * @param failed Whether they are a failed generation's, for a batching host.
  * @param environmentInputs Generation-time environment reads for a batching
  *   host's persistent key, including recorded absences.
- * @evidence contracts/common.md#principled-implementation Exact registration spellings are deduplicated with membership preferred over ordinary evidence and evidence over a recovery-only path; equal-ranked entries retain the first observation. The private source recovery digest accompanies the selected input so it can coexist with membership.
+ * @evidence contracts/common.md#principled-implementation Exact registration spellings are deduplicated with membership preferred over ordinary evidence and evidence over a recovery-only path; equal-ranked entries retain the first observation. The private source recovery digest accompanies the selected input so it can coexist with membership. A comparing host gets membership under its own key, so no evidence of the root is lost.
  * @evidence contracts/common.md#clear-and-simple-design One precedence pass feeds either the batch callback or individual callbacks, leaving evidence derivation and bundler policy with their owners.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Contract-defined precedence keeps the strongest available input meaning without inventing facts, and batch preference follows the supported callback contract. Undefined recovery means no attachment; null preserves a registered but unavailable source.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains callback preference, deduplication and precedence, with separated tags following documentation guidance.
@@ -48,9 +52,13 @@ export function handWatchInputs(
   if (addWatchFile === undefined && addWatchFiles === undefined) return;
   const chosen = new Map<string, TtscWatchInput>();
   for (const input of inputs) {
-    const kept = chosen.get(input.file);
+    const key =
+      hooks?.membership === "apart" && rank(input) === 2
+        ? `${input.file}\0membership`
+        : input.file;
+    const kept = chosen.get(key);
     if (kept === undefined) {
-      chosen.set(input.file, input);
+      chosen.set(key, input);
       continue;
     }
     const winner = rank(input) > rank(kept) ? input : kept;
@@ -66,7 +74,7 @@ export function handWatchInputs(
     const retainedRecovery = RECOVERY_TREE_DIGEST.get(winner) ?? recovery;
     if (retainedRecovery !== undefined && combined !== winner)
       RECOVERY_TREE_DIGEST.set(combined, retainedRecovery);
-    chosen.set(input.file, combined);
+    chosen.set(key, combined);
   }
   const distinct = [...chosen.values()];
   if (addWatchFiles !== undefined) {

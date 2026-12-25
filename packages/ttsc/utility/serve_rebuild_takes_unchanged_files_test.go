@@ -37,8 +37,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A kept versus a re-parsed source separates lending from a cold rebuild, and the failed update separates committing only a successful generation from replacing the lender with a failed one.
 // @evidence contracts/testing.md#execution-ownership The Go test owns its temporary project and closes every state it builds.
 func TestServeRebuildTakesUnchangedFiles(t *testing.T) {
-  libraryfixture.ParseOwn(t)
   root := writeCheckServeProject(t, "export const value: number = 1;\n")
+  libraryfixture.ParseOwn(t, root)
   main := filepath.Join(root, "src", "main.ts")
   other := filepath.Join(root, "src", "other.ts")
   writeCheckServeFile(t, other, "export const other: number = 1;\n")

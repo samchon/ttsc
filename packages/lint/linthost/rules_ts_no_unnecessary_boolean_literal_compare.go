@@ -6,9 +6,9 @@
 // strips nullability and is no longer redundant. typescript-eslint:
 // https://typescript-eslint.io/rules/no-unnecessary-boolean-literal-compare/
 //
-// Type-aware. Without a Checker we cannot prove the non-literal side is
-// pure boolean, so Context.Checker == nil short-circuits the rule the
-// same way `no-misused-promises` and `strict-boolean-expressions` do.
+// Type-aware. Without `strictNullChecks` the type of the operand leaves out the
+// `null` and `undefined` it may be, so no comparison is known to be redundant
+// and the rule reports nothing.
 package linthost
 
 import (
@@ -28,7 +28,7 @@ func (noUnnecessaryBooleanLiteralCompare) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindBinaryExpression}
 }
 func (noUnnecessaryBooleanLiteralCompare) Check(ctx *Context, node *shimast.Node) {
-  if ctx.Checker == nil {
+  if !ctx.compiler.strictNullChecks() {
     return
   }
   bin := node.AsBinaryExpression()

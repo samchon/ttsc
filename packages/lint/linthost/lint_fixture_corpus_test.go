@@ -133,7 +133,7 @@ func TestLintFixtureCorpus(t *testing.T) {
           t.Fatal(err)
         }
         var stdout, stderr bytes.Buffer
-        status := RunCheckWithIO([]string{
+        status := checkFixture([]string{
           "--cwd", written,
           "--plugins-json", lintManifest(t), "--noEmit",
         }, &stdout, &stderr)
@@ -161,7 +161,7 @@ func TestLintFixtureCorpus(t *testing.T) {
           continue
         }
         recorded[expectation.Rule] = true
-        kind := behavioralWitnessKindForRule(expectation.Rule)
+        kind := behavioralWitnessKindForRule(LookupRule(expectation.Rule))
         if fixture.Options[expectation.Rule] {
           kind = behavioralWitnessOptions
         } else if fixture.Renamed {

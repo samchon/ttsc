@@ -1,7 +1,6 @@
 package main
 
 import (
-  "bytes"
   "context"
   "os"
   "strings"
@@ -23,7 +22,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The five named private scenarios directly call run and preserve default help, all help/version aliases and the two invalid invocation categories with their original literal status and stream assertions.
 // @evidence contracts/testing.md#independent-expectations Existing literal help/banner/diagnostic fragments and zero/two statuses express the supported command contract independently of captured output; release metadata remains intentionally unconstrained.
 // @evidence contracts/testing.md#distinguishing-cases Empty argv, three help aliases, three version aliases and two rejection categories remain identifiable by their original case names. Private scenario documentation states each case's exact distinctions and oracle limits.
-// @evidence contracts/testing.md#execution-ownership This public Go entry owns five sequential named scenarios calling actual run with package-owned stream capture and restoring cwd/signal/host refusal seams. No producer, process host, compiler Program or project fixture starts. The selected aggregate's truthfulness scope includes those five private inputs and assertions; their bodies are not separately selected declarations.
+// @evidence contracts/testing.md#execution-ownership This public Go entry owns five sequential named scenarios calling actual run on a command of their own, whose folder, signals and host refuse. No producer, process host, compiler Program or project fixture starts. The selected aggregate's truthfulness scope includes those five private inputs and assertions; their bodies are not separately selected declarations.
 func TestTtscserverCommandOperationFamilies(t *testing.T) {
   t.Run("TestTtscserverCommandDefaultPrintsHelp", scenarioTestTtscserverCommandDefaultPrintsHelp)
   t.Run("TestTtscserverCommandHelpAliases", scenarioTestTtscserverCommandHelpAliases)
@@ -169,39 +168,28 @@ func scenarioTestTtscserverCommandVersionAliases(t *testing.T) {
 
 // captureTtscserverCommand observes actual dispatch with invocation-local stream buffers.
 //
-// Package writer seams are restored by defer on ordinary return and testing
-// failure. Existing cwd/signal/host seams reject accidental startup before
-// any native producer can run. Empty stdin has invocation-local ownership.
-// All scenarios are sequential; no case uses t.Parallel. Buffers retain
-// full bytes and do not substitute empty stderr for successful status.
+// The command's folder, signals and host fail the test, so accidental startup
+// ends before any native producer can run. Buffers retain full bytes and do not
+// substitute empty stderr for successful status.
 //
 // Common: Principled implementation: The actual run dispatcher writes into separate byte buffers; its returned status is preserved unchanged.
-// Common: Clear and simple design: This helper owns only stream capture and seam restoration, leaving argv and all dispatch decisions with run; existing cwd, signal and host seams enforce the documented no-start boundary.
-// Common: Prohibited implementation shortcuts: Existing package-owned writer seams are used without foreign mutation, production test branches, cached outcomes or retries.
-// Common: Meaningful documentation: Native paragraphs state full-byte capture, deferred restoration and the sequential execution requirement.
+// Common: Clear and simple design: This helper owns only stream capture and the refusal to start, leaving argv and all dispatch decisions with run.
+// Common: Prohibited implementation shortcuts: The command receives what main passes it, without shared state, production test branches, cached outcomes or retries.
+// Common: Meaningful documentation: Native paragraphs state full-byte capture and what a started host would do.
 func captureTtscserverCommand(t *testing.T, args ...string) (int, string, string) {
   t.Helper()
-  previousOut, previousErr, previousIn := stdout, stderr, stdin
-  previousGetwd, previousNotify, previousHost := getwd, notifyContext, runLSPServer
-  defer func() {
-    stdout, stderr, stdin = previousOut, previousErr, previousIn
-    getwd, notifyContext, runLSPServer = previousGetwd, previousNotify, previousHost
-  }()
-  stdin = strings.NewReader("")
-  getwd = func() (string, error) {
+  c, output, errors := newCommand(func(context.Context, lspserver.LSPServerOptions) error {
+    t.Fatal("metadata or invalid invocation started an LSP host")
+    return nil
+  })
+  c.getwd = func() (string, error) {
     t.Fatal("metadata or invalid invocation reached cwd resolution")
     return "", nil
   }
-  notifyContext = func(ctx context.Context, signals ...os.Signal) (context.Context, context.CancelFunc) {
+  c.notifyContext = func(ctx context.Context, signals ...os.Signal) (context.Context, context.CancelFunc) {
     t.Fatal("metadata or invalid invocation reached LSP startup")
     return ctx, func() {}
   }
-  runLSPServer = func(context.Context, lspserver.LSPServerOptions) error {
-    t.Fatal("metadata or invalid invocation started an LSP host")
-    return nil
-  }
-  var output, errors bytes.Buffer
-  stdout, stderr = &output, &errors
-  code := run(args)
+  code := c.run(args)
   return code, output.String(), errors.String()
 }

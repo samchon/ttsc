@@ -199,7 +199,7 @@ export class PlaceWatch<
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
    */
   public hear(location?: string): boolean {
-    if (this.steps.size === 0) return false;
+    if (this.expected.size === 0) return false;
     const step = location === undefined ? undefined : fold(location);
     if (step === undefined || this.steps.has(step) || this.above.has(step))
       this.schedule();
@@ -252,7 +252,12 @@ export class PlaceWatch<
       for (;;) {
         let present = exists.get(directory);
         if (present === undefined)
-          exists.set(directory, (present = WatchPaths.isDirectory(directory)));
+          exists.set(
+            directory,
+            (present =
+              this.owner.stands?.(directory) === true ||
+              WatchPaths.isDirectory(directory)),
+          );
         if (present || path.dirname(directory) === directory) break;
         step = directory;
         directory = path.dirname(directory);
@@ -316,6 +321,8 @@ type Owner<Place> = {
   /** Places moved; those returned are waited at further. */
   onMoved: (places: readonly Place[]) => readonly Place[];
   openDirectoryWatch: typeof watchDirectory;
+  /** Whether a directory is known to stand, without asking the filesystem. */
+  stands?: (directory: string) => boolean;
 };
 
 /** Fold a name as the loosest filesystem does. */

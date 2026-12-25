@@ -26,11 +26,7 @@ func TestRunReportsAnUnloadableProjectWithoutPrintingADump(t *testing.T) {
   root := t.TempDir()
 
   var out, errOut bytes.Buffer
-  restoreStdout, restoreStderr := stdout, stderr
-  stdout, stderr = &out, &errOut
-  defer func() { stdout, stderr = restoreStdout, restoreStderr }()
-
-  code := run([]string{"--cwd", root, "--tsconfig", "absent.json"}, nil)
+  code := command{stdout: &out, stderr: &errOut}.run([]string{"--cwd", root, "--tsconfig", "absent.json"}, nil)
 
   if code != 1 {
     t.Fatalf("graphdump exited %d for an unloadable project, want 1", code)

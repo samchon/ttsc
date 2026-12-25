@@ -23,7 +23,8 @@ type SnapshotEdge = TtscGraphReadonly<ITtscGraphEdge>;
  * Every tool call is then a lookup or traversal over the indexes built here;
  * nothing recompiles.
  *
- * Snapshot records are owned copies and recursively frozen. Borrowed node
+ * Snapshot records are recursively frozen: copies of a caller's dump, or
+ * records that share the nested facts the shard store froze. Borrowed node
  * records and edge buckets have recursively readonly types, so caller changes
  * cannot invalidate generation-keyed indexes and caches.
  *
@@ -164,11 +165,13 @@ export class TtscGraphMemory {
   /**
    * Project validated frozen resident facts while retaining equivalent work.
    *
-   * The shard store invokes this before committing its staged generation.
-   * Unchanged facts, ordered index buckets and the layers of the index maps may
-   * be shared with the previous immutable model. Each model owns a new source
-   * reader: adjudication belongs to a generation even when its facts remain
-   * equivalent, so cached lines and cached absence are never transferred.
+   * The shard store invokes this before committing its staged generation. The
+   * dump must be frozen all the way down, because the model shares its nested
+   * facts. Unchanged facts, ordered index buckets and the layers of the index
+   * maps may be shared with the previous immutable model. Each model owns a new
+   * source reader: adjudication belongs to a generation even when its facts
+   * remain equivalent, so cached lines and cached absence are never
+   * transferred.
    *
    * With the store's delta from the generation previous was built from, only
    * the facts of the touched files and the index buckets they belong to are

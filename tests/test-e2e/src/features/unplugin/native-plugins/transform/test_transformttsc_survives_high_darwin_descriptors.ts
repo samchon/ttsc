@@ -9,71 +9,54 @@ import { projectModules } from "../../../../internal/unplugin/internal/transform
 /**
  * Verifies the complete transform survives Darwin's high-descriptor spawn edge.
  *
- * On macOS, a process holding descriptors above a system threshold can fail to
- * spawn children or open watchers in ways a low-descriptor test never reaches.
- * Runtime probes, descriptor evaluation, the Go build, and the native execution
- * all spawn or open files, so each must survive it.
+ * On macOS, Node cannot spawn a child once the descriptors it hands over lie
+ * above 10,240: the spawn fails with `EBADF`. Runtime probes, descriptor
+ * evaluation, the Go build, and the native execution all spawn or open files,
+ * so each must survive it.
  *
- * 1. Skip unless the host is macOS.
- * 2. Open descriptors until the last one opened is at least 10,500. Where the
- *    kernel caps one process at or below libuv's 10,240 threshold
- *    (`kern.maxfilesperproc`), no descriptor can exceed it; report the skip.
+ * By default macOS allows a process no descriptor above that threshold. The
+ * host has to raise `kern.maxfilesperproc` first, as the workflow does.
+ *
+ * 1. Open descriptors until the last one opened is at least 10,500.
+ * 2. Assert that an ordinary spawn fails there.
  * 3. Run a build-scoped transform and assert it succeeds, then close every
  *    descriptor.
  *
  * @evidence contracts/testing.md#behavioral-verification On Darwin descriptors are opened through 10500 and actual build-scoped transform succeeds before reset and descriptor close.
- * @evidence contracts/testing.md#independent-expectations Descriptor numbers and successful native result make spawn-capacity boundary observable; non-Darwin branch intentionally skips.
- * @evidence contracts/testing.md#distinguishing-cases High descriptor native host spawn/watch boundary, conditional macOS only.
- * @evidence contracts/testing.md#execution-ownership The Darwin compatibility cell invokes this actor, with its kernel-cap skip recorded under the boundary's own ID.
+ * @evidence contracts/testing.md#independent-expectations Descriptor numbers, the failure of Node's own spawn and the successful native result make the spawn-capacity boundary observable.
+ * @evidence contracts/testing.md#distinguishing-cases High descriptor native host spawn/watch boundary; the failing ordinary spawn shows that the process stands beyond it.
+ * @evidence contracts/testing.md#execution-ownership The Darwin compatibility cell raises the kernel's cap and invokes this actor. A host that keeps the cap fails it.
  * @evidence contracts/e2e.md#necessary-boundary Real macOS descriptor population surrounds runtime probes, producer build and native execution, exposing spawn/open failures unavailable through a direct portable unit call.
  * @evidence contracts/e2e.md#shared-execution One single-module project and build scope execute at the high descriptor boundary. Cached native artifacts may skip a cold Go rebuild; success does not certify a cold artifact compilation under the descriptor threshold.
- * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Darwin-only descriptor handles belong to this case; cache reset and reverse descriptor closure run in finally. Non-Darwin returns before preparing artifacts; tracked roots end at process exit.
+ * @evidence contracts/e2e.md#state-isolation-and-reuse-validity Darwin-only descriptor handles belong to this case; cache reset and reverse descriptor closure run in finally. Tracked roots end at process exit.
  * @evidence contracts/e2e.md#preserved-coverage Retained assertions: On Darwin descriptors are opened through 10500 and actual build-scoped transform succeeds before reset and descriptor close. These tags transfer no portable cases and remove no behavioral checks. Native setup and cleanup limitations above remain explicit.
  */
-export async function test_transformttsc_survives_high_darwin_descriptors(): Promise<
-  void | false
-> {
-  if (process.platform !== "darwin") return false;
+export async function test_transformttsc_survives_high_darwin_descriptors(): Promise<void> {
   const api = await TestUnpluginRuntime.loadUnpluginApi();
   const project = createCacheProject({ fileCount: 1, graphFanout: 1 });
   const file = projectModules(project.root)[0]!;
   const cache = api.createTtscTransformCache();
   const descriptors: number[] = [];
-  // The kernel's own cap on one process's descriptors. Where it stops below the
-  // libuv threshold, no descriptor can exist above it, so the failure this case
-  // guards cannot arise on the host and the case is reported as skipped.
-  const kernelCap = Number(
-    E2eProcessTrace.spawnSync(
-      "/usr/sbin/sysctl",
-      ["-n", "kern.maxfilesperproc"],
-      {
-        encoding: "utf8",
-      },
-    ).stdout.trim(),
-  );
   try {
     while ((descriptors.at(-1) ?? -1) < 10_500) {
       try {
         descriptors.push(fs.openSync("/dev/null", "r"));
       } catch (error) {
-        const reached = (descriptors.at(-1) ?? -1) + 1;
-        if (
-          (error as NodeJS.ErrnoException).code === "EMFILE" &&
-          Number.isSafeInteger(kernelCap) &&
-          kernelCap <= 10_240 &&
-          reached >= kernelCap - 1
-        ) {
-          console.log(
-            `CAPABILITY-SKIPPED:high-darwin-descriptors kern.maxfilesperproc=${kernelCap} keeps every descriptor below the libuv threshold 10240`,
-          );
-          return false;
-        }
         throw new Error(
-          `descriptor ${reached} could not be opened after this case opened ${descriptors.length}; kern.maxfilesperproc: ${kernelCap}`,
+          `no descriptor opened above ${descriptors.at(-1)}; raise the cap of one process with "sudo sysctl -w kern.maxfilesperproc=20480"`,
           { cause: error },
         );
       }
     }
+    assert.equal(
+      (
+        E2eProcessTrace.spawnSync("/usr/bin/true", { stdio: "pipe" }).error as
+          | NodeJS.ErrnoException
+          | undefined
+      )?.code,
+      "EBADF",
+      "an ordinary spawn must fail above the threshold",
+    );
     api.beginTtscTransformBuild(cache);
     assert.ok(
       await api.transformTtsc(

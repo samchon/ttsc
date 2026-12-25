@@ -1,6 +1,7 @@
 package strip
 
 import (
+  "context"
   "fmt"
   "strings"
 
@@ -28,7 +29,8 @@ type plugin struct{}
 // lasts longer: a resident host reuses it until one of its inputs changes.
 // Filtering compacts each statement list in its own backing array and clears
 // removed tail references, avoiding a replacement allocation per block. The
-// remaining dominant work is visiting AST nodes and matching configured calls.
+// remaining work is visiting AST nodes, matching configured calls and, without
+// an earlier check, checking the files keepTypes names.
 //
 // Only configured expression statements and debugger statements are removed.
 // Matching recognizes dotted identifiers rather than evaluating expressions;
@@ -40,12 +42,15 @@ func (plugin) ApplyProgram(prog *driver.Program, ctx driver.PluginContext) error
   if err != nil {
     return err
   }
-  // The rewrite reads the statements in front of it and the configured
-  // patterns, never the checker and never another file, so what a file's
-  // output depends on is that file's own text plus strip.config.*, which was
-  // reported above as a host input (samchon/ttsc#1263).
+  // The statements in front of it and the configured patterns decide the
+  // rewrite, never a type and never another file, so what a file's output
+  // depends on is that file's own text plus strip.config.*, which was reported
+  // above as a host input (samchon/ttsc#1263).
   ctx.ReportDependenciesComplete()
   for _, file := range prog.SourceFiles() {
+    if prog.Checker != nil {
+      rewriter.check = func() { prog.Checker.GetDiagnostics(context.Background(), file) }
+    }
     rewriter.apply(file)
   }
   return nil
@@ -105,6 +110,9 @@ func (plugin) SourceTransform(ctx driver.PluginContext) (func(*shimast.SourceFil
 type stripRewriter struct {
   calls         []callPattern
   stripDebugger bool
+  // check has the checker infer the types of the file at hand. It is asked
+  // before the first removal of a statement that keepTypes finds in need of it.
+  check func()
 }
 
 // callPattern represents a parsed call-expression stripping rule such as
@@ -168,6 +176,11 @@ func (s *stripRewriter) apply(file *shimast.SourceFile) {
 func filterStatements(list *shimast.NodeList, strip *stripRewriter) {
   if list == nil || len(list.Nodes) == 0 {
     return
+  }
+  for _, stmt := range list.Nodes {
+    if shouldStripStatement(stmt, strip) {
+      strip.keepTypes(stmt)
+    }
   }
   out := list.Nodes[:0]
   for _, stmt := range list.Nodes {
@@ -241,9 +254,47 @@ func filterEmbeddedStatement(stmt *shimast.Statement, strip *stripRewriter) *shi
     return nil
   }
   if shouldStripStatement(stmt, strip) {
+    strip.keepTypes(stmt)
     return emptyStatement(stmt)
   }
   return stmt
+}
+
+// keepTypes has the file checked before stmt is removed, when the checker
+// infers a type by finding stmt in the body of its function.
+//
+// The checker infers a type when it is first asked. After a check that was
+// before the removal. Without one, `console.log(yield 1)` was gone by then, and
+// the declaration of its generator differed from that of a checked build.
+func (s *stripRewriter) keepTypes(stmt *shimast.Node) {
+  if s.check == nil || !infersFromStatement(stmt) {
+    return
+  }
+  s.check()
+  s.check = nil
+}
+
+// infersFromStatement reports whether node holds what the checker looks for in
+// a whole function body: a yield, an assignment or `arguments`. Everything else
+// it infers from the flow graph, which a removal leaves as it was.
+func infersFromStatement(node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindYieldExpression, shimast.KindForInStatement, shimast.KindForOfStatement:
+    return true
+  case shimast.KindIdentifier:
+    return node.Text() == "arguments"
+  case shimast.KindBinaryExpression:
+    if operator := node.AsBinaryExpression().OperatorToken.Kind; operator >= shimast.KindFirstAssignment && operator <= shimast.KindLastAssignment {
+      return true
+    }
+  case shimast.KindPrefixUnaryExpression:
+    if operator := node.AsPrefixUnaryExpression().Operator; operator == shimast.KindPlusPlusToken || operator == shimast.KindMinusMinusToken {
+      return true
+    }
+  case shimast.KindPostfixUnaryExpression:
+    return true
+  }
+  return node.ForEachChild(infersFromStatement)
 }
 
 // emptyStatement creates a synthesized empty statement (";") that inherits

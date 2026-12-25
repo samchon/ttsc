@@ -1,9 +1,11 @@
 package linthost
 
 import (
+  "cmp"
   "errors"
   "math"
   "math/big"
+  "slices"
   "strconv"
   "strings"
   "unicode/utf16"
@@ -113,19 +115,11 @@ func astSelectorMatchesNode(node *shimast.Node, selector *astSelector, scopeRoot
     }
     return true
   case astSelectorHas:
-    found := false
-    walkDescendants(node, func(candidate *shimast.Node) {
-      if found {
-        return
-      }
-      for _, nested := range selector.selectors {
-        if astSelectorMatchesNode(candidate, nested, node) {
-          found = true
-          return
-        }
-      }
+    return containsNode(node, func(candidate *shimast.Node) bool {
+      return slices.ContainsFunc(selector.selectors, func(nested *astSelector) bool {
+        return astSelectorMatchesNode(candidate, nested, node)
+      })
     })
-    return found
   case astSelectorChild:
     parent := selectorParent(node, scopeRoot)
     return parent != nil &&
@@ -246,13 +240,25 @@ func selectorNodeListPosition(node, scopeRoot *shimast.Node) ([]*shimast.Node, i
     if value.kind != astSelectorRuntimeNodes {
       continue
     }
-    for index, candidate := range value.nodes {
-      if candidate == node {
-        return value.nodes, index
-      }
+    if index := selectorNodeIndex(value.nodes, node); index >= 0 {
+      return value.nodes, index
     }
   }
   return nil, -1
+}
+
+// selectorNodeIndex returns the place of node in nodes, or -1. A selector asks
+// for each node of a list, so the place is searched by position: a list stands
+// in the order of the source. Nodes the parser took from a JSDoc comment need
+// not, and are found one by one.
+func selectorNodeIndex(nodes []*shimast.Node, node *shimast.Node) int {
+  index, _ := slices.BinarySearchFunc(nodes, node.Pos(), func(candidate *shimast.Node, pos int) int {
+    return cmp.Compare(candidate.Pos(), pos)
+  })
+  if index < len(nodes) && nodes[index] == node {
+    return index
+  }
+  return slices.Index(nodes, node)
 }
 
 func astSelectorMatchesClass(node *shimast.Node, class string) bool {

@@ -1,8 +1,8 @@
 // Builds one native platform package for its target.
 //
-// `@ttsc/{os}-{arch}` carries the ttsc helper, the ttscserver LSP proxy, the
-// local Go cache helper and the bundled Go compiler that source plugins build
-// with. `@ttsc/graph-{os}-{arch}`
+// `@ttsc/{os}-{arch}` carries the ttsc helper, the compile host of a watch, the
+// ttscserver LSP proxy, the local Go cache helper and the bundled Go compiler
+// that source plugins build with. `@ttsc/graph-{os}-{arch}`
 // carries only the ttscgraph producers that `@ttsc/graph` spawns, so a project
 // without the graph downloads none of it. Both build from packages/ttsc with
 // the same flags and the same version stamp.
@@ -65,6 +65,7 @@ function buildPlatformPackage(cwd, system = NATIVE) {
         ["ttsc", "./cmd/platform"],
         ["ttscserver", "./cmd/ttscserver"],
         ["ttsc-cache", "./cmd/ttsc-cache"],
+        ["ttsc-compile", "./cmd/ttsc-compile"],
       ];
 
   const goos = npmOs === "win32" ? "windows" : npmOs;

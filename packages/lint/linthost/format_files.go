@@ -131,10 +131,6 @@ func (e *Engine) formatsAlone() bool {
   return !e.hasContributorFileRules
 }
 
-// formatObserved receives the work of the last format command that ran without
-// a type graph. Production leaves it nil.
-var formatObserved *formatWork
-
 // formatWork counts what formatProject did. Loaded is the files read and parsed
 // for the first time, Parsed every further parse. Known is the files whose text
 // an earlier command settled, which are read and nothing else. Program reports
@@ -196,10 +192,8 @@ func formatProject(opts *subcommandOpts, engine *Engine, stderr io.Writer) (form
 
   outcome, work := formatter.publish(diskSources, results)
   formatter.settled.save(time.Now())
-  if formatObserved != nil {
-    work.Loaded, work.Program = int(loaded.Load()), project.tsProgram != nil
-    *formatObserved = work
-  }
+  work.Loaded, work.Program = int(loaded.Load()), project.tsProgram != nil
+  opts.process.reportFormat(work)
   return outcome, 0
 }
 

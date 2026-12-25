@@ -26,9 +26,9 @@ type nativeInputPredicate struct {
   Scope          string  `json:"scope"`
 }
 
-// lintCheckGraph is a private wire schema matching the compiler's check result.
-// The standalone public lint module cannot import the unpublished ttsc driver.
-// Its source and predicate proofs come from the same Program's host filesystem.
+// lintCheckGraph is the wire schema of the compiler's check result, filled from
+// the lint host's own Program. Its source and predicate proofs come from that
+// Program's host filesystem.
 type lintCheckGraph struct {
   Edges                     map[string][]string                  `json:"edges"`
   Globals                   []string                             `json:"globals"`
@@ -79,6 +79,7 @@ func (p *program) appendRuleConfigInputs(rules RuleResolver, proofs *configProof
 }
 
 // rawRuleInputs projects only raw file bytes read by rules, not compiler text.
+// complete is false when a read has no proof or an answer depends on the time.
 func (p *program) rawRuleInputs() (hashes, realpaths map[string]*string, complete bool) {
   if p == nil || p.inputReader == nil {
     return nil, nil, false
@@ -86,7 +87,7 @@ func (p *program) rawRuleInputs() (hashes, realpaths map[string]*string, complet
   reader := p.inputReader
   reader.mu.Lock()
   defer reader.mu.Unlock()
-  return maps.Clone(reader.inputs), maps.Clone(reader.realpaths), !reader.incomplete
+  return maps.Clone(reader.inputs), maps.Clone(reader.realpaths), !reader.incomplete && !reader.clock
 }
 
 // checkGraph projects this Program's resident sources and observed predicates.
@@ -225,8 +226,8 @@ func (p *program) attachRulePredicates(observations map[string]transformInputObs
 // while this Program was loaded and checked, keyed by the native absolute
 // spelling each path was first asked under, and whether that population is a
 // complete proof of the Program's inputs. It has the meaning and wire shape of
-// the ttsc driver's Program.CompilerObservations, which this standalone module
-// cannot import.
+// the ttsc driver's Program.CompilerObservations, but describes the Program the
+// lint host loaded itself.
 //
 // The compiler reads the disk only through the observed filesystem, so a later
 // process that finds every predicate answering as before loads the same

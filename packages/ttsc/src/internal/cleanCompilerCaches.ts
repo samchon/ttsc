@@ -6,6 +6,7 @@ import { SingleRootConfigPlacement } from "../launcher/internal/SingleRootConfig
 import { resolveRuntimeCleanTargets } from "../launcher/internal/runtime/resolveRuntimeCleanTargets";
 import { withRuntimeDirectoryLock } from "../launcher/internal/runtime/withRuntimeDirectoryLock";
 import { SourceBuildCacheLayout } from "../plugin/internal/source/SourceBuildCacheLayout";
+import { assertNoPluginBuildRuns } from "../plugin/internal/source/assertNoPluginBuildRuns";
 import { resolveCleanTargets } from "../plugin/internal/source/resolveCleanTargets";
 import { resolveSourceBuildCachePaths } from "../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { SafeCacheCleanupTarget } from "./SafeCacheCleanupTarget";
@@ -32,7 +33,7 @@ import { unpluginStateTargets } from "./unpluginStateTargets";
  *   keep compiles for all sessions of the user; the one they use by default.
  * @returns Cache directories that were removed, as they were requested, and the
  *   run directories kept because their run may still be in progress.
- * @evidence contracts/common.md#principled-implementation Explicit and default ownership select different sets, and the complete set is validated before the first removal; a caller's GOCACHE is protected in both.
+ * @evidence contracts/common.md#principled-implementation Explicit and default ownership select different sets, and the complete set is validated before the first removal, also against a plugin build that still runs in it; a caller's GOCACHE is protected in both.
  * @evidence contracts/common.md#clear-and-simple-design One operation decides whether the runtime lock is needed, then one plan and one removal follow; the compiler class and the command only resolve their selectors, so neither can miss a cache the other removes.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Ownership follows declared selectors and observed physical identities; a refused target fails the whole clean instead of being skipped.
  * @evidence contracts/common.md#meaningful-documentation The parameters state which selector wins and that nothing ambient is read; the public method owns the policy text.
@@ -98,14 +99,14 @@ function remove(
   // the first is removed. The caller's Go cache stays even where a name of ttsc
   // overlaps it.
   const goCache = SidecarEnvironment.read(env, "GOCACHE")?.trim();
-  return removeExistingDirectories(
-    resolveSafeCacheCleanupTargets(
-      projectRoot,
-      targets,
-      {},
-      goCache && goCache !== "off" ? [path.resolve(projectRoot, goCache)] : [],
-    ),
+  const directories = resolveSafeCacheCleanupTargets(
+    projectRoot,
+    targets,
+    {},
+    goCache && goCache !== "off" ? [path.resolve(projectRoot, goCache)] : [],
   );
+  for (const directory of directories) assertNoPluginBuildRuns(directory.path);
+  return removeExistingDirectories(directories);
 }
 
 function removeExistingDirectories(

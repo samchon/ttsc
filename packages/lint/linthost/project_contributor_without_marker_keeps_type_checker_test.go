@@ -20,26 +20,14 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual project contributor inspection and registration retain the conservative checker requirement for a declared error-severity contributor with no type-aware marker, rejecting config/unknown errors first.
 // @evidence contracts/testing.md#independent-expectations The public no-marker default independently requires a true engine checker decision; literal declared/error settings establish that the actual project rule is bound before interpreting it.
 // @evidence contracts/testing.md#distinguishing-cases Marker absence contrasts with the explicit AST-only sibling; actual declared settings distinguish default checker selection from an invalid or missing contributor registration.
-// @evidence contracts/testing.md#execution-ownership Real project metadata inspection and Engine construction execute in-process with previous registration restoration; this unit checks the decision and does not claim checker allocation, project Check, native artifacts or installation.
+// @evidence contracts/testing.md#execution-ownership Real project installation in a registry of the case and Engine construction execute in-process; this unit checks the decision and does not claim checker allocation, project Check, native artifacts or installation.
 func TestProjectContributorWithoutMarkerKeepsTypeChecker(t *testing.T) {
-  adapter, err := inspectProjectContributor(unmarkedProjectContributor{})
-  if err != nil {
-    t.Fatal(err)
-  }
-  previous, existed := registeredProjectRules[adapter.name]
-  registeredProjectRules[adapter.name] = adapter
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[adapter.name] = previous
-    } else {
-      delete(registeredProjectRules, adapter.name)
-    }
-  })
-
-  engine := NewEngineWithResolver(InlineRuleResolver{
-    Rules: RuleConfig{adapter.name: SeverityError},
-  })
-  if err := engine.ConfigError(); err != nil || len(engine.UnknownRules()) != 0 || !engine.projectSettings[adapter.name].Declared || engine.projectSettings[adapter.name].Severity != SeverityError {
+  contributor := unmarkedProjectContributor{}
+  engine := contributedRegistry(t, nil, contributor).newEngine(InlineRuleResolver{
+    Rules: RuleConfig{contributor.Name(): SeverityError},
+  }, false)
+  setting := engine.projectSettings[contributor.Name()]
+  if err := engine.ConfigError(); err != nil || len(engine.UnknownRules()) != 0 || !setting.Declared || setting.Severity != SeverityError {
     t.Fatalf("unmarked project contributor did not bind: %v / %v", err, engine.projectSettings)
   }
   if !engine.NeedsTypeChecker() {

@@ -20,7 +20,7 @@ import (
 func TestResidentCacheResolvesChangedSourceAliases(t *testing.T) {
   runBesideOthers(t)
   root := seedLintProject(t, "export const value = 1;\n")
-  opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json")}
+  opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json"), process: fixtureProcess}
   cache := newResidentProgramCache()
   defer cache.invalidate()
   warm, diags, _, err := cache.acquire(opts)

@@ -9,9 +9,8 @@ import (
 // TestReactCompilerSubsetReportsLocalPurityViolations verifies AST-local compiler-era rules.
 //
 // Several eslint-plugin-react-hooks 7.x rules are backed by React Compiler analysis upstream. The
-// native subset deliberately keeps the first PR to local syntax that is low-risk: prop/state
-// mutation, ref.current access during render, nested component factories, and useMemo blocks with no
-// return value.
+// native subset judges only what local syntax shows: prop/state mutation, ref.current access during
+// render, nested component factories, and useMemo blocks with no return value.
 //
 // 1. Parse a component containing one violation for each implemented compiler-era subset.
 // 2. Enable component-hook-factories, immutability, refs, and use-memo.

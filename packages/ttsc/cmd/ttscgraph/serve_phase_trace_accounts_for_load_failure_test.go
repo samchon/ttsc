@@ -22,14 +22,12 @@ func TestServePhaseTraceAccountsForLoadFailure(t *testing.T) {
   runAlone(t)
   root := graphSessionFixture(t)
   request := "{\"id\":23,\"graphSnapshotVersion\":1}\n"
-  oldStderr := stderr
-  defer func() { stderr = oldStderr }()
   t.Setenv(graphPhaseTraceEnvironment, "1")
 
   var output bytes.Buffer
   var trace bytes.Buffer
-  stderr = &trace
-  if code := serveSourceSnapshots(strings.NewReader(request), &output, root, "missing-tsconfig.json"); code != 0 {
+  c := command{stdin: strings.NewReader(request), stdout: &output, stderr: &trace}
+  if code := serveSourceCommand(c, root, "missing-tsconfig.json", nil); code != 0 {
     t.Fatalf("failed load exited %d", code)
   }
   if !strings.Contains(output.String(), `"id":23`) || !strings.Contains(output.String(), `"mode":"error"`) {

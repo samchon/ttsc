@@ -28,7 +28,7 @@ The legacy `ttsc/watch` scenarios below became direct units under `test-ttsc/src
 
 - [Response-file output](../src/features/ttsc/watch/case_watch_topology_preserves_response_file_products.ts) remains inside the observer.
 - [Compiler topology corpus](../src/batch/nativeCompilerTopologyCorpus.ts) reuses the two existing fixture graphs.
-- [Plugin/config notifications](../src/features/ttsc/watch/test_watch_topology_classifies_config_and_plugin_reload_inputs.ts) remain in `watch-plugin-source`.
+- [Plugin/config notifications](../src/features/ttsc/watch/test_watch_topology_classifies_config_and_plugin_reload_inputs.ts) remain in `watch-plugin-source`. `watch-linked-root` repeats them on macOS for a project named through a link.
 - [Startup coalescing](../src/features/ttsc/watch/case_watch_coalesces_changes_during_initial_refresh.ts) remains in `watch-startup-coalescing`.
 - [Topology worker](../src/features/ttsc/scenes/case_watch_topology_worker_owns_responsive_ordered_lifetimes.ts) remains in `watch-worker-transport`.
 

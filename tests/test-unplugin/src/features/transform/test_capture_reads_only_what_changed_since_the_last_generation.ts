@@ -11,6 +11,7 @@ import { createTtscTransformCache } from "../../../../../packages/unplugin/src/c
 import { transformFilesystem } from "../../../../../packages/unplugin/src/core/transform/cache/transformFilesystem";
 import { refreshFilesystemClockReference } from "../../../../../packages/unplugin/src/core/transform/clock/refreshFilesystemClockReference";
 import { createHostPathIdentityContext } from "../../../../../packages/unplugin/src/core/transform/filesystem/createHostPathIdentityContext";
+import { captureTransformSourceHashes } from "../../../../../packages/unplugin/src/core/transform/generation/captureTransformSourceHashes";
 import { graphReplayProof } from "../../../../../packages/unplugin/src/core/transform/generation/graphReplayProof";
 import { inheritedProjectWalkProof } from "../../../../../packages/unplugin/src/core/transform/generation/inheritedProjectWalkProof";
 import { collectProjectInputSnapshot } from "../../../../../packages/unplugin/src/core/transform/project/collectProjectInputSnapshot";
@@ -18,6 +19,7 @@ import { captureExternalInputSnapshot } from "../../../../../packages/unplugin/s
 import { compilerGraphInputProofFailures } from "../../../../../packages/unplugin/src/core/transform/validation/compilerGraphInputProofFailures";
 import { readProjectMembershipPolicy } from "../../../../../packages/unplugin/src/core/tsconfig/readProjectMembershipPolicy";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a capture after an edit reads only the edited file, and its graph
@@ -37,10 +39,15 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    of a walked or external input either proved, a read and a failure for a
  *    byte-order-marked file the compiler decoded differently, and a failure for
  *    a walk hash the file contradicts and for a real change.
+ * 4. Capture an imported and a resolver input outside the walk again beside the
+ *    generation that proved them: require no read. Change and restore each one:
+ *    require a refusal, then a read of that file alone.
+ * 5. Take the source baseline of two walked outputs and one outside the walk:
+ *    require the walk's hashes and a read of the outside one alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The production walker, inheritance rule and graph replay run over real files through the cache filesystem seam, which counts every content read.
  * @evidence contracts/testing.md#independent-expectations One edited file in eight, and a compiler hash authored from the bytes, fix the expected reads independently of the code.
- * @evidence contracts/testing.md#distinguishing-cases An edited and an unedited file, a lending and a refused generation, and a walk-proven, an externally proven, a byte-order-marked, a contradicted and a changed graph read take different paths.
+ * @evidence contracts/testing.md#distinguishing-cases An edited and an unedited file, a lending and a refused generation, and a walk-proven, an externally proven, a byte-order-marked, a contradicted and a changed graph read take different paths. An imported input contrasts with one the compiler only consulted, each unchanged, changed and restored.
  * @evidence contracts/testing.md#execution-ownership Unit test: no compiler, watcher or host runs; the runner owns the temporary roots.
  */
 export function test_capture_reads_only_what_changed_since_the_last_generation(): void {
@@ -59,6 +66,7 @@ export function test_capture_reads_only_what_changed_since_the_last_generation()
   });
   for (const name of names)
     fs.utimesSync(path.join(root, name), new Date(0), new Date(0));
+  nextFilesystemTick();
   const reads = new Map<string, number>();
   const filesystem = transformFilesystem(
     createTtscTransformCache({
@@ -238,5 +246,115 @@ export function test_capture_reads_only_what_changed_since_the_last_generation()
     }),
     { failures: ["marked.ts", "mod1.ts"], read: ["marked.ts", "mod1.ts"] },
     "a change is still found",
+  );
+
+  // 4. The accepted generation lends what it proved outside the walk.
+  const resolver = path.join(path.dirname(external), "resolver.d.ts");
+  /** Write a file and let the clock leave the tick that stamped it. */
+  const write = (file: string, text: string): void => {
+    fs.writeFileSync(file, text);
+    nextFilesystemTick();
+  };
+  write(resolver, "export declare const resolved: 1;\n");
+  const outside = [external, resolver];
+  const observations = Object.fromEntries(
+    outside.map((file) => [
+      file,
+      {
+        readFile: { hash: hash(file), ok: true as const },
+        realpath: { ok: true as const, path: fs.realpathSync.native(file) },
+      },
+    ]),
+  );
+  const compiled = (): TtscCachedProjectTransform => {
+    const answer: ITtscCompilerTransformation.ISuccess = {
+      type: "success",
+      typescript: {},
+      graph: {
+        edges: { [names[0]!]: [external] },
+        configs: [],
+        globals: [],
+        resolutionInputs: [resolver],
+        inputObservations: observations,
+        inputHashes: { [external]: observations[external]!.readFile.hash },
+        inputRealpaths: { [external]: fs.realpathSync.native(external) },
+      },
+    };
+    TRANSFORM_RESULT_FILESYSTEM.set(answer, filesystem);
+    return { ...generation, result: answer };
+  };
+  const recapture = (lender: TtscCachedProjectTransform | undefined) => {
+    mint();
+    reads.clear();
+    const next = compiled();
+    const proven = captureExternalInputSnapshot(
+      next,
+      outside,
+      undefined,
+      lender,
+    );
+    next.externalInputHashes = proven.hashes;
+    next.externalInputObservations = proven.observations;
+    next.externalInputRealpaths = proven.realpaths;
+    next.externalInputSignatures = proven.signatures;
+    return {
+      complete: proven.complete,
+      next,
+      read: [...reads.keys()].map((name) => path.basename(name)).sort(),
+    };
+  };
+  const both = ["index.d.ts", "resolver.d.ts"];
+  const first = recapture(undefined);
+  assert.equal(first.complete, true);
+  assert.deepEqual(first.read, both);
+  const second = recapture(first.next);
+  assert.equal(second.complete, true);
+  assert.deepEqual(second.read, [], "no unchanged input is read again");
+  for (const file of outside) {
+    const text = fs.readFileSync(file, "utf8");
+    write(file, text.replace("1", "2"));
+    const changed = recapture(second.next);
+    assert.equal(changed.complete, false, "the compiler read other text");
+    assert.deepEqual(changed.read, [path.basename(file)]);
+    write(file, text);
+    const restored = recapture(second.next);
+    assert.equal(restored.complete, true);
+    assert.deepEqual(
+      restored.read,
+      [path.basename(file)],
+      "metadata that moved lends nothing",
+    );
+    // The accepted generation follows the restored file.
+    second.next.externalInputSignatures = recapture(
+      restored.next,
+    ).next.externalInputSignatures;
+  }
+
+  // 5. The source baseline takes the walk's hash and reads what no walk covers.
+  const outputs: ITtscCompilerTransformation.ISuccess = {
+    type: "success",
+    typescript: {
+      [names[0]!]: "",
+      [names[4]!]: "",
+      [path.relative(root, external).split(path.sep).join("/")]: "",
+    },
+  };
+  TRANSFORM_RESULT_FILESYSTEM.set(outputs, filesystem);
+  reads.clear();
+  const baseline = captureTransformSourceHashes(
+    { ...generation, result: outputs },
+    path.join(root, names[2]!),
+    "selected by the caller",
+  );
+  assert.deepEqual(Object.values(baseline), [
+    captured.hashes[names[0]!],
+    captured.hashes[names[4]!],
+    createHash("sha256").update(fs.readFileSync(external)).digest("hex"),
+    "selected by the caller",
+  ]);
+  assert.deepEqual(
+    [...reads].map(([name, count]) => [path.basename(name), count]),
+    [["index.d.ts", 1]],
+    "only the source outside the walk is read",
   );
 }

@@ -51,6 +51,14 @@ export interface ITtscProjectMembershipPolicy {
     include: readonly string[];
 
     /**
+     * The `exclude` entries with a wildcard, absent when there is none. The
+     * walk ignores them, since a wrong match would hide a source from it. The
+     * search for a file's project applies them, as the compiler does. Entries
+     * without a wildcard are in `excludedDirectories`.
+     */
+    exclude?: readonly string[];
+
+    /**
      * The requested root and its regular/native realpath spellings, without
      * following child links. Native realpath expands Windows short names.
      */

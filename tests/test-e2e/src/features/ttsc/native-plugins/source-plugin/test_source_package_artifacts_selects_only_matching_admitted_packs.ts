@@ -5,7 +5,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
-import { SourceNativeRetirement } from "../../../../../../../packages/ttsc/lib/internal/SourceNativeRetirement.js";
 import { GoSourceInputs } from "../../../../../../../packages/ttsc/lib/plugin/internal/source/GoSourceInputs.js";
 import { SourcePackageArtifacts } from "../../../../../../../packages/ttsc/lib/plugin/internal/source/SourcePackageArtifacts.js";
 
@@ -168,19 +167,15 @@ export function test_source_package_artifacts_selects_only_matching_admitted_pac
     fs.writeFileSync(manifestPath, raw);
     env.TTSC_PACKAGE_ARTIFACT_SHA256 = sha(raw);
     const choose = (effective: NodeJS.ProcessEnv, cwd = module) =>
-      SourceNativeRetirement.run(
-        SourceNativeRetirement.createScope("package-selector-e2e"),
-        () =>
-          SourcePackageArtifacts.prepare({
-            artifactRoot: artifacts,
-            cwd,
-            entry: ".",
-            env: effective,
-            goBinary,
-            pluginName: "tiny",
-            ttscVersion: "0.32.1",
-          }),
-      );
+      SourcePackageArtifacts.prepare({
+        artifactRoot: artifacts,
+        cwd,
+        entry: ".",
+        env: effective,
+        goBinary,
+        pluginName: "tiny",
+        ttscVersion: "0.32.1",
+      });
     const selected = choose(env);
     assert.equal(selected.reason, "selected");
     assert.deepEqual(selected.receipt?.selectedPacks, ["shared"]);

@@ -124,7 +124,8 @@ func anyOfFunctionBody(body *shimast.Node, matches func(*shimast.Node) bool) boo
 // Type-aware: only fires when the receiver of `.catch` / `.then` is
 // actually a Promise (rules out user-defined methods named `catch`).
 // The annotation must be the keyword `unknown`; a rest parameter may write it
-// as the first element of a tuple or array type.
+// as the first element of a tuple or array type. Every function that the
+// argument can evaluate to is a callback, as in `on ? (e) => {} : (e) => {}`.
 type useUnknownInCatchCallbackVariable struct{}
 
 func (useUnknownInCatchCallbackVariable) Name() string {
@@ -146,20 +147,60 @@ func (useUnknownInCatchCallbackVariable) Check(ctx *Context, node *shimast.Node)
   if method == "then" {
     position = 1
   }
-  if len(args) <= position {
+  // A spread in front may stand for any number of arguments.
+  if len(args) <= position || args[0].Kind == shimast.KindSpreadElement {
     return
   }
-  callback := stripParens(args[position])
-  if !isFunctionLikeKind(callback) || len(callback.Parameters()) == 0 {
+  callbacks := functionsOfValue(args[position])
+  if len(callbacks) == 0 || !isPromiseTypedExpression(ctx.Checker, ctx.Checker.GetTypeAtLocation(receiver)) {
     return
   }
-  if !isPromiseTypedExpression(ctx.Checker, ctx.Checker.GetTypeAtLocation(receiver)) {
-    return
+  for _, callback := range callbacks {
+    if parameter := firstPassedParameter(callback); parameter != nil {
+      checkCatchCallbackParameter(ctx, parameter)
+    }
   }
-  params := callback.Parameters()
-  param := params[0].AsParameterDeclaration()
+}
+
+// functionsOfValue returns the functions written in place that an expression can
+// evaluate to, in source order.
+func functionsOfValue(node *shimast.Node) []*shimast.Node {
+  node = unwrapReferenceExpression(node)
+  switch node.Kind {
+  case shimast.KindArrowFunction, shimast.KindFunctionExpression:
+    return []*shimast.Node{node}
+  case shimast.KindConditionalExpression:
+    choice := node.AsConditionalExpression()
+    return append(functionsOfValue(choice.WhenTrue), functionsOfValue(choice.WhenFalse)...)
+  case shimast.KindBinaryExpression:
+    expression := node.AsBinaryExpression()
+    switch expression.OperatorToken.Kind {
+    case shimast.KindCommaToken:
+      return functionsOfValue(expression.Right)
+    case shimast.KindBarBarToken, shimast.KindAmpersandAmpersandToken, shimast.KindQuestionQuestionToken:
+      return append(functionsOfValue(expression.Left), functionsOfValue(expression.Right)...)
+    }
+  }
+  return nil
+}
+
+// firstPassedParameter returns the parameter that takes the first argument of a
+// call, or nil. A `this` parameter in front of it takes none.
+func firstPassedParameter(fn *shimast.Node) *shimast.Node {
+  for _, parameter := range fn.Parameters() {
+    if identifierText(parameter.Name()) != "this" {
+      return parameter
+    }
+  }
+  return nil
+}
+
+// checkCatchCallbackParameter reports the parameter that takes the reason of a
+// rejection unless it is written as `unknown`.
+func checkCatchCallbackParameter(ctx *Context, node *shimast.Node) {
+  param := node.AsParameterDeclaration()
   if param.Type == nil {
-    ctx.Report(params[0], "Catch callback parameter should be explicitly typed `unknown`.")
+    ctx.Report(node, "Catch callback parameter should be explicitly typed `unknown`.")
     return
   }
   annotationText := nodeText(ctx.File, param.Type)
@@ -244,7 +285,7 @@ func isCaughtValue(ctx *Context, node *shimast.Node) bool {
   if owner.Kind == shimast.KindCatchClause {
     return true
   }
-  if declaration.Kind != shimast.KindParameter || owner.Parameters()[0] != declaration {
+  if declaration.Kind != shimast.KindParameter || firstPassedParameter(owner) != declaration {
     return false
   }
   call := callTaking(owner)

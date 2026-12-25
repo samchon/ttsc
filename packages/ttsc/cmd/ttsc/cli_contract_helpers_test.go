@@ -1,8 +1,6 @@
 package main
 
 import (
-  "bytes"
-  "os"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -54,29 +52,22 @@ type cliContractTransformResult struct {
   TypeScript  map[string]string       `json:"typescript"`
 }
 
-// runCLIContractCommand calls the actual owning dispatcher synchronously.
-// Its package-local stream seams capture full stdout/stderr bytes and restore
-// the prior writers and cwd resolver even if dispatch panics. The resolver is
-// the real os.Getwd, and fixture-only dispatch has no linked-plugin manifest.
-// Tests using these process-wide seams must remain sequential.
+// runCLIContractCommand calls the actual owning dispatcher synchronously. The
+// resolver is the real os.Getwd, and fixture-only dispatch has no linked-plugin
+// manifest.
 //
 // Go Evidence addresses exported declarations only; these private review
 // grounds apply to this helper and its direct dispatcher callees.
 // Common: Principled implementation: run receives the original argv and executes its actual build/API/help/version/alias/error branches; status is returned by the owning operation, never synthesized from a mock.
-// Common: Clear and simple design: One synchronous call owns two stream buffers and a deferred restoration of stdout, stderr and getwd.
+// Common: Clear and simple design: captureCommand owns the streams; this helper adds the empty manifest and the dispatcher call.
 // Common: Prohibited implementation shortcuts: No process is disguised as a unit, public API invented, diagnostic replaced, producer skipped or expected result derived from actual output.
-// Common: Meaningful documentation: Native prose distinguishes owning-private dispatch, real cwd resolution, sequential global seams and full byte capture from OS transport.
+// Common: Meaningful documentation: Native prose distinguishes owning-private dispatch, real cwd resolution and full byte capture from OS transport.
 // Portability: OS-neutral implementation: Go writers preserve output bytes; os.Getwd and native fixture paths supply real current-directory semantics without a shell.
 // Performance: Efficient algorithms: Each stream is accumulated once with work proportional to its observed bytes; there is no independent buffer size cap.
 // Performance: Reuse equivalent work: This helper executes each supplied full dispatcher invocation once without replay. Separate aggregate closures explicitly own borrowed operations and shared generations; they do not present a cached status as an invocation.
-// Performance: Bound retention and release resources: Returned stream strings own each invocation's bytes, previous package seams are restored by defer, and t.Setenv restores the manifest after the test. No subprocess or independent command timeout exists here.
+// Performance: Bound retention and release resources: Returned stream strings own each invocation's bytes, and t.Setenv restores the manifest after the test. No subprocess or independent command timeout exists here.
 func runCLIContractCommand(t *testing.T, args ...string) (int, string, string) {
   t.Helper()
   t.Setenv(driver.LinkedPluginsEnv, "")
-  previousOut, previousErr, previousGetwd := stdout, stderr, getwd
-  var out, errOut bytes.Buffer
-  stdout, stderr, getwd = &out, &errOut, os.Getwd
-  defer func() { stdout, stderr, getwd = previousOut, previousErr, previousGetwd }()
-  code := run(args)
-  return code, out.String(), errOut.String()
+  return captureCommand(t, func(c command) int { return c.run(args) })
 }

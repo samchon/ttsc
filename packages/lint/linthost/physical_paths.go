@@ -2,9 +2,12 @@ package linthost
 
 import (
   "io/fs"
+  "maps"
   "os"
   "path/filepath"
   "runtime"
+  "slices"
+  "strings"
 )
 
 // physicalPaths resolves Program files to their physical paths. Files share far
@@ -13,24 +16,34 @@ import (
 //
 // The answers survive an update that rebuilds the Program. Nothing reports every
 // link a path runs through, so the first use in the next generation asks each
-// path component once whether it is a link now, and resolves a directory again
-// only if one is or was. A reload starts with a new index.
+// path component once whether it leads elsewhere now, and resolves a directory
+// again only if one does or did. A reload starts with a new index.
 type physicalPaths struct {
   generation  uint64
   directories map[string]*physicalDirectory
   // files holds the files that no directory answers: links, missing files and
   // spellings that differ from the directory entry.
   files map[string]string
+  // open holds the files whose answer an event of this generation dropped.
+  open map[string]struct{}
+  // bases holds this generation's answers for the directories that config
+  // patterns are relative to. They need no listing.
+  bases map[string]string
   // links holds this generation's answers per path component.
   links map[string]bool
   work  physicalPathWork
   // prepared and preparedGeneration name the generation prepare answered.
   prepared           bool
   preparedGeneration uint64
+  // snapshot is the last answer of current, which stands while settled.
+  snapshot *pathLinks
+  settled  bool
 }
 
-// physicalPathWork counts the filesystem work of a physicalPaths.
-type physicalPathWork struct{ directories, files, components int }
+// physicalPathWork counts the filesystem work of a physicalPaths. A resolved
+// directory is listed too, so listings counts only those of the kept ones. names
+// counts the reported names asked what they are now, which a known source is not.
+type physicalPathWork struct{ directories, listings, files, components, bases, names int }
 
 type physicalDirectory struct {
   // generation last confirmed physical.
@@ -38,14 +51,19 @@ type physicalDirectory struct {
   physical   string
   // linked marks a path that some component changes.
   linked bool
-  // plain holds the entries that are no links, as the directory spells them.
-  plain map[string]struct{}
+  // plain holds the entries that were no links when listed, as the directory
+  // spells them. False marks one that an event named since, which answers again
+  // once it proved to be no link. The map is nil until confirm lists the
+  // directory again.
+  plain map[string]bool
 }
 
 func newPhysicalPaths() *physicalPaths {
   return &physicalPaths{
     directories: map[string]*physicalDirectory{},
     files:       map[string]string{},
+    open:        map[string]struct{}{},
+    bases:       map[string]string{},
     links:       map[string]bool{},
   }
 }
@@ -54,15 +72,166 @@ func newPhysicalPaths() *physicalPaths {
 func (p *physicalPaths) advance() {
   p.generation++
   clear(p.files)
+  clear(p.open)
+  clear(p.bases)
   clear(p.links)
+  p.settled = false
 }
 
-// forget drops the answer of one file that an event named.
-func (p *physicalPaths) forget(absolute string) {
-  delete(p.files, absolute)
-  if directory := p.directories[filepath.Dir(absolute)]; directory != nil {
-    delete(directory.plain, filepath.Base(absolute))
+// advanceUnlisted starts a generation in which any known file can have become a
+// link, so its first use also lists the directories it keeps.
+func (p *physicalPaths) advanceUnlisted() {
+  p.advance()
+  for _, directory := range p.directories {
+    directory.plain = nil
   }
+}
+
+// forget drops the answers of the files that events named, also under the other
+// known paths of their directories, and those of the links that can lead through
+// them. A link through a file has the answer of that file, in the letter case of
+// its own text. One that answers itself can belong to a loop, and a file without
+// an answer can be in the way of any link.
+//
+// It returns the dropped answers of the named files and of the links.
+func (p *physicalPaths) forget(files ...string) map[string]string {
+  if len(files) == 0 {
+    return nil
+  }
+  p.settled = false
+  before, known := make(map[string]string, len(files)), true
+  targets, names := make(map[string]struct{}, len(files)), map[string][]string{}
+  for _, file := range files {
+    if answer, ok := p.known(file); ok {
+      before[file] = answer
+      targets[strings.ToLower(answer)] = struct{}{}
+    } else {
+      known = false
+    }
+    physical := filepath.Dir(file)
+    if directory := p.directories[physical]; directory != nil {
+      physical = directory.physical
+    }
+    names[physical] = append(names[physical], filepath.Base(file))
+  }
+  for file, answer := range p.files {
+    if _, through := targets[strings.ToLower(answer)]; known && !through && answer != file {
+      continue
+    }
+    before[file] = answer
+    p.open[file] = struct{}{}
+    delete(p.files, file)
+  }
+  for path, directory := range p.directories {
+    for _, name := range names[directory.physical] {
+      if _, listed := directory.plain[name]; listed {
+        directory.plain[name] = false
+        p.open[filepath.Join(path, name)] = struct{}{}
+      }
+    }
+  }
+  return before
+}
+
+// follow admits a report of what changed since the last use. Each named path
+// loses its own answer. A name that is or holds a known directory can move every
+// path below it, so the next use confirms the directories again and lists those
+// the name covers. Any other name that is no source confirms them too, unless it
+// is a regular file, such as an edited config or document. So does a directory
+// with the name of a source, such as the package chart.js. An incomplete report
+// can hide a known file that became a link. So can a source of an unknown
+// directory, which may be another path of a known one. The next use then lists
+// them all.
+//
+// It reports whether the answer of a source can have moved. Where only the named
+// files and the links through them can have, it resolves those again to tell.
+func (p *physicalPaths) follow(complete bool, changed []string) (moved bool) {
+  confirm, list := false, !complete
+  names := make([]string, 0, len(changed))
+  covered := make(map[string]bool, len(changed))
+  for _, location := range changed {
+    path, ok := residentCheckPath(location)
+    if !ok {
+      list = true
+      continue
+    }
+    covered[path] = true
+    names = append(names, path)
+    directory := p.directories[filepath.Dir(path)]
+    if isLintSourceFileName(path) {
+      if directory == nil {
+        moved, list = true, true
+      } else if _, known := p.known(path); !known {
+        moved = true
+        p.work.names++
+        info, err := os.Stat(path)
+        confirm = confirm || err == nil && info.IsDir()
+      }
+      continue
+    }
+    p.work.names++
+    info, err := os.Lstat(path)
+    if err == nil && info.Mode().IsRegular() {
+      continue
+    }
+    confirm = true
+    if directory == nil && err == nil && !info.IsDir() {
+      // The directory can be another path of a known one, which lists the name.
+      names = append(names, filepath.Join(realProjectPath(filepath.Dir(path)), filepath.Base(path)))
+    }
+  }
+  if len(covered) == 0 && !list {
+    return false
+  }
+  before := p.forget(names...)
+  if list {
+    p.advanceUnlisted()
+    return true
+  }
+  if p.unlist(covered) || confirm {
+    p.advance()
+    return true
+  }
+  if moved || len(before) == 0 {
+    return moved
+  }
+  p.answer(slices.Collect(maps.Keys(before)), physicalPathWorkers())
+  for file, answer := range before {
+    if now, _ := p.known(file); now != answer {
+      return true
+    }
+  }
+  return false
+}
+
+// unlist drops the listing of each directory that a path of covered is or holds,
+// and reports whether it covers a source directory or a base. It adds the paths
+// it asked about to covered.
+func (p *physicalPaths) unlist(covered map[string]bool) bool {
+  if len(covered) == 0 {
+    return false
+  }
+  var below func(path string) bool
+  below = func(path string) bool {
+    answer, asked := covered[path]
+    if !asked {
+      parent := filepath.Dir(path)
+      answer = parent != path && below(parent)
+      covered[path] = answer
+    }
+    return answer
+  }
+  found := false
+  for path, directory := range p.directories {
+    if below(path) || below(directory.physical) {
+      directory.plain = nil
+      found = true
+    }
+  }
+  for path, physical := range p.bases {
+    found = found || below(path) || below(physical)
+  }
+  return found
 }
 
 // known returns the current generation's answer without any filesystem work.
@@ -76,7 +245,7 @@ func (p *physicalPaths) known(absolute string) (string, bool) {
     return "", false
   }
   name := filepath.Base(absolute)
-  if _, plain := directory.plain[name]; !plain {
+  if !directory.plain[name] {
     return "", false
   }
   if directory.physical == parent {
@@ -93,10 +262,132 @@ func (p *physicalPaths) resolve(absolute string) string {
   if resolved, ok := p.known(absolute); ok {
     return resolved
   }
-  p.work.files++
-  resolved := realProjectPath(absolute)
-  p.files[absolute] = resolved
+  p.answer([]string{absolute}, 1)
+  resolved, _ := p.known(absolute)
   return resolved
+}
+
+// base returns the physical path of a directory that config patterns are
+// relative to. It asks once per generation.
+func (p *physicalPaths) base(directory string) string {
+  if physical, ok := p.bases[directory]; ok {
+    return physical
+  }
+  var physical string
+  if source := p.directories[directory]; source != nil && source.generation == p.generation {
+    physical = source.physical
+  } else {
+    physical = realProjectPath(directory)
+    p.work.bases++
+  }
+  p.bases[directory] = physical
+  if physical != directory {
+    p.settled = false
+  }
+  return physical
+}
+
+// current returns the paths of this generation that differ from their names,
+// and the same pointer while they do not move. Only a file that an event named,
+// or one that no directory answers, can still be open, and the walk over the
+// sources that precedes this call usually answered it.
+func (p *physicalPaths) current() *pathLinks {
+  if p.settled {
+    return p.snapshot
+  }
+  var open []string
+  for file := range p.open {
+    if _, ok := p.known(file); !ok {
+      open = append(open, file)
+    }
+  }
+  clear(p.open)
+  if len(open) != 0 {
+    p.answer(open, physicalPathWorkers())
+  }
+  next := &pathLinks{Directories: map[string]string{}, Files: map[string]string{}}
+  for path, physical := range p.bases {
+    if physical != path {
+      next.Directories[path] = physical
+    }
+  }
+  for path, directory := range p.directories {
+    if directory.generation == p.generation && directory.physical != path {
+      next.Directories[path] = directory.physical
+    }
+  }
+  for file, physical := range p.files {
+    if next.file(file) != physical {
+      next.Files[file] = physical
+    }
+  }
+  if len(next.Directories) == 0 && len(next.Files) == 0 {
+    next = nil
+  }
+  if !next.equal(p.snapshot) {
+    p.snapshot = next
+  }
+  p.settled = true
+  return p.snapshot
+}
+
+// answer resolves files that their directories, already confirmed, leave open.
+// One that proved to be no link is none under the other known paths of its
+// directory either.
+func (p *physicalPaths) answer(files []string, workers int) {
+  p.settled = false
+  resolved, plain := make([]string, len(files)), make([]bool, len(files))
+  runWorkers(workers, len(files), func(i int) {
+    resolved[i] = realProjectPath(files[i])
+    info, err := os.Lstat(files[i])
+    plain[i] = err == nil && info.Mode().IsRegular()
+  })
+  p.work.files += len(files)
+  for i, file := range files {
+    parent, name := filepath.Dir(file), filepath.Base(file)
+    if directory := p.directories[parent]; plain[i] && directory != nil && resolved[i] == filepath.Join(directory.physical, name) {
+      if _, listed := directory.plain[name]; !listed {
+        p.relist(parent, name)
+      }
+      if _, listed := directory.plain[name]; listed {
+        for _, alias := range p.directories {
+          if _, listed := alias.plain[name]; listed && alias.physical == directory.physical {
+            alias.plain[name] = true
+          }
+        }
+        continue
+      }
+    }
+    p.files[file] = resolved[i]
+  }
+}
+
+// relist adds what a directory got since its listing, which holds no entry name.
+// An edit can import such a file in the same generation. Outside the listing it
+// would answer itself as a loop does, and every later report would ask it again.
+// Where the listing has the name in another letter case, no new entry is missing.
+func (p *physicalPaths) relist(path, name string) {
+  directory := p.directories[path]
+  if directory.generation != p.generation {
+    return
+  }
+  for listed := range directory.plain {
+    if strings.EqualFold(listed, name) {
+      return
+    }
+  }
+  entries := plainEntries(path)
+  p.work.listings++
+  for _, alias := range p.directories {
+    if alias.plain == nil || alias.physical != directory.physical {
+      continue
+    }
+    for entry := range entries {
+      if _, listed := alias.plain[entry]; !listed {
+        alias.plain[entry] = true
+      }
+    }
+  }
 }
 
 // prepare answers every file of one Program on at most workers goroutines and
@@ -123,16 +414,18 @@ func (p *physicalPaths) prepare(files []string, workers int) {
       rest = append(rest, file)
     }
   }
-  resolved := make([]string, len(rest))
-  runWorkers(workers, len(rest), func(i int) { resolved[i] = realProjectPath(rest[i]) })
-  p.work.files += len(rest)
-  for i, file := range rest {
-    p.files[file] = resolved[i]
-  }
+  p.answer(rest, workers)
   p.prepared, p.preparedGeneration = true, p.generation
 }
 
-// confirm makes the answer of each directory one of this generation.
+// ready reports whether prepare answered the current generation.
+func (p *physicalPaths) ready() bool {
+  return p.prepared && p.preparedGeneration == p.generation
+}
+
+// confirm makes the answer of each directory one of this generation. The
+// snapshot names no directory that is its own physical path, so it stands while
+// only such ones join. The siblings of a first check add theirs one by one.
 func (p *physicalPaths) confirm(parents []string, workers int) {
   var components, unresolved []string
   var retained []*physicalDirectory
@@ -156,15 +449,18 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
       }
     }
   }
+  if len(retained)+len(unresolved) == 0 {
+    return
+  }
   links := make([]bool, len(components))
   runWorkers(workers, len(components), func(i int) {
-    _, err := os.Readlink(components[i])
-    links[i] = err == nil
+    links[i] = leadsElsewhere(components[i])
   })
   p.work.components += len(components)
   for i, component := range components {
     p.links[component] = links[i]
   }
+  var unlisted []string
   for i, directory := range retained {
     linked := false
     for component := paths[i]; ; component = filepath.Dir(component) {
@@ -175,10 +471,17 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
     }
     if linked {
       unresolved = append(unresolved, paths[i])
-    } else {
-      directory.generation = p.generation
+      continue
+    }
+    directory.generation = p.generation
+    if directory.plain == nil {
+      unlisted = append(unlisted, paths[i])
     }
   }
+  runWorkers(workers, len(unlisted), func(i int) {
+    p.directories[unlisted[i]].plain = plainEntries(unlisted[i])
+  })
+  p.work.listings += len(unlisted)
   resolved := make([]*physicalDirectory, len(unresolved))
   runWorkers(workers, len(unresolved), func(i int) {
     resolved[i] = readPhysicalDirectory(unresolved[i])
@@ -187,23 +490,33 @@ func (p *physicalPaths) confirm(parents []string, workers int) {
   for i, parent := range unresolved {
     resolved[i].generation = p.generation
     p.directories[parent] = resolved[i]
+    if resolved[i].linked {
+      p.settled = false
+    }
   }
 }
 
 func readPhysicalDirectory(path string) *physicalDirectory {
-  directory := &physicalDirectory{physical: realProjectPath(path), plain: map[string]struct{}{}}
+  directory := &physicalDirectory{physical: realProjectPath(path)}
   directory.linked = directory.physical != path
-  // Without the entries, each file resolves on its own.
+  directory.plain = plainEntries(path)
+  return directory
+}
+
+// plainEntries lists the entries of a directory that are no links. Without them,
+// as where the listing fails, each file resolves on its own.
+func plainEntries(path string) map[string]bool {
+  plain := map[string]bool{}
   entries, err := os.ReadDir(path)
   if err != nil {
-    return directory
+    return plain
   }
   for _, entry := range entries {
     if entry.Type()&(fs.ModeSymlink|fs.ModeIrregular|fs.ModeDir) == 0 {
-      directory.plain[entry.Name()] = struct{}{}
+      plain[entry.Name()] = true
     }
   }
-  return directory
+  return plain
 }
 
 // physicalPathWorkers bounds the concurrent filesystem walks.

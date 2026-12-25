@@ -26,6 +26,7 @@ export namespace ITtscBenchmarkPerformanceRelease {
     | "launch"
     | "lint"
     | "watch"
+    | "automovie"
     | "bundler"
     | "metro"
     | "plugin-strip"
@@ -34,8 +35,24 @@ export namespace ITtscBenchmarkPerformanceRelease {
   /** Installation under test: the published packages, or those of the checkout. */
   export type Variant = "release" | "candidate";
 
-  /** Project that a command compiles; the kinds differ only in their plugin. */
-  export type Kind = "plain" | "strip" | "lint";
+  /**
+   * Project that a command compiles. `automovie` is `packages/human` of a clone
+   * of samchon/automovie, with typia, `@ttsc/lint` and `@ttsc/evidence`. The
+   * others are one project and differ only in their plugin.
+   */
+  export type Kind = "plain" | "strip" | "lint" | "automovie";
+
+  /** One edit that a watch session has to report. */
+  export interface IChange {
+    /** Edited source file, relative to the project. */
+    file: string;
+
+    /** What the edit appends to the original text of the file. */
+    addition: string;
+
+    /** Whether the edit makes the file have the type error TS2322. */
+    error: boolean;
+  }
 
   /** Unit of a measure. Smaller is better for both. */
   export type Unit = "ms" | "MiB";
@@ -73,25 +90,33 @@ export namespace ITtscBenchmarkPerformanceRelease {
     wall: number;
 
     /**
-     * Largest resident memory of the process and its descendants, in MiB. It is
-     * undefined for a command that ran without observation, or that ended
-     * before its memory was read.
+     * Largest resident memory of the process and its descendants, in MiB, or on
+     * macOS their physical footprint. It is undefined for a command that ran
+     * without observation, or that ended before its memory was read. It ends
+     * when the command says it is idle.
      */
     peak: number | undefined;
 
     /**
-     * Resident memory of the same processes when the command said it was idle,
-     * in MiB. It is undefined for a command that never says so.
+     * Resident memory of those processes that are not Node's, when the command
+     * said it was idle, in MiB. It is undefined for a command that never says
+     * so.
      */
-    idle?: number;
+    native?: number;
 
     /** Standard output. */
     stdout: string;
   }
 
-  /** Times and marks that a bundler or Metro child process reports. */
+  /** What a bundler or Metro child process reports. */
   export interface IHostResult {
     /** Durations by measure, in milliseconds. */
     times: Record<string, number[]>;
+
+    /**
+     * Memory that the JavaScript still uses at the end, after a collection, in
+     * MiB. A role that ends with its work leaves it out.
+     */
+    used?: number;
   }
 }

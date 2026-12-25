@@ -4,7 +4,9 @@
 package linthost
 
 import (
+  "errors"
   "os"
+  "os/exec"
   "path/filepath"
   "runtime"
   "testing"
@@ -22,6 +24,16 @@ func writeFile(t *testing.T, location, text string) {
   if err := os.WriteFile(location, []byte(text), 0o644); err != nil {
     t.Fatalf("WriteFile: %v", err)
   }
+}
+
+// configEvaluationsIn returns an empty config memory whose disk cache lies below
+// temporary. Two of them over one folder stand for two processes. An evaluation
+// that would start a process fails.
+func configEvaluationsIn(temporary string) *configEvaluations {
+  return newConfigEvaluations(
+    func() []string { return []string{temporary} },
+    func(command *exec.Cmd) error { return errors.New("a test started " + command.Path) },
+  )
 }
 
 // shedConfigToolEnvironment removes the compiler and launcher variables from

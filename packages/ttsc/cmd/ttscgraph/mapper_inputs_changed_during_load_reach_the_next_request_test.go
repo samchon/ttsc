@@ -27,14 +27,15 @@ import (
 //  3. Move the schema after a request compared it, while an edit rebuilds the
 //     Program over the same open mapper, and require the same.
 //  4. Judge single inputs over supplied metadata: known ones by what they were
-//     before the load, others by the clock reference that precedes it.
+//     before the load, others by the clock reference that precedes it. A link on
+//     the way counts by both of its own stamps, since a rename keeps the
+//     modification time (samchon/ttsc#2917).
 //
 // @evidence contracts/testing.md#behavioral-verification The real session loads, reloads and edits a mapped project, and the published literal type says which schema was read. The basis itself judges the supplied inputs.
 // @evidence contracts/testing.md#independent-expectations The schema's text is the literal of the published type. Every stamp and reference is a literal, and a stamp of the reference's own tick excludes no later write.
 // @evidence contracts/testing.md#distinguishing-cases An absent, a rewritten and an edited-around schema each reload once and not again. An unmoved input contrasts with one that moved in content, stamp or directory, and a known one stands even with a stamp from the future.
 // @evidence contracts/testing.md#execution-ownership The mapper answers in this process, so nothing is started. The session is closed and the project is the test's own temporary directory.
 func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
-  runAlone(t)
   root := t.TempDir()
   const config = `{
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "strict": true, "noEmit": true, "target": "ES2022", "module": "commonjs" },
@@ -55,7 +56,7 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
 }`)
   // race is written once the mapper has read the schema.
   race := "1"
-  contentmapper.Serve(t, contentmapper.Mapper{
+  log := contentmapper.Serve(contentmapper.Mapper{
     Open: func(string) map[string]any {
       return map[string]any{"configIdentity": "schema", "watchedFiles": []string{schema}}
     },
@@ -74,7 +75,7 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
     },
   })
 
-  session, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}})
+  session, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: log.Start})
   if err != nil {
     t.Fatal(err)
   }
@@ -168,7 +169,7 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
       }
       return missing
     }
-    basis := mappingBasis{started: time.Now(), references: map[uint64]int64{1: reference}, known: input.known}
+    basis := mappingBasis{references: map[uint64]int64{1: reference}, known: input.known}
     states := map[string]diskState{"/none/dir/a": input.state}
     basis.supersede(witness, []string{"/none/dir/a", "/none/dir/unrecorded"}, states)
     if len(states) != 1 || states["/none/dir/a"].Superseded == input.stands {
@@ -184,15 +185,35 @@ func TestMapperInputsChangedDuringLoadReachTheNextRequest(t *testing.T) {
       }
       t.Fatal(err)
     }
+    if own, target := readLinkMetadata(link), readDiskMetadata(link); own.status == diskMissing || target.status != diskDirectory || own.inode == target.inode {
+      t.Errorf("the link's own metadata %+v is that of its target %+v", own, target)
+    }
     witness := newDiskWitness(root)
     witness.metadata = func(string) diskMetadata { return file }
-    for _, started := range []struct {
-      at     time.Time
+    if now := diskTime(time.Now().Add(time.Hour)); !readLinkMetadata(link).precedes(now) || readLinkMetadata(link).precedes(diskTime(time.Now().Add(-time.Hour))) {
+      t.Errorf("the wall clock and the stamps of the link count differently")
+    }
+    basis := mappingBasis{started: 50, references: map[uint64]int64{1: reference}}
+    for _, input := range []struct {
+      name   string
+      own    diskMetadata
       stands bool
-    }{{time.Now().Add(-time.Hour), false}, {time.Now().Add(time.Hour), true}} {
-      basis := mappingBasis{started: started.at, references: map[uint64]int64{1: reference}}
-      if basis.stands(witness, filepath.Join(link, "a"), exists) != started.stands {
-        t.Errorf("a link made with the load started at %v does not stand=%v", started.at, started.stands)
+    }{
+      {"an old link", with(func(m *diskMetadata) { m.status = diskOther }), true},
+      {"a link made during the load", with(func(m *diskMetadata) { m.status, m.modified, m.changed = diskOther, reference, reference }), false},
+      {"an old link moved here during the load", with(func(m *diskMetadata) { m.status, m.changed = diskOther, reference }), false},
+      {"an old link of a device without a reference", with(func(m *diskMetadata) { m.status, m.device, m.modified, m.changed = diskOther, 2, 49, 49 }), true},
+      {"a link of such a device moved here during the load", with(func(m *diskMetadata) { m.status, m.device, m.modified, m.changed = diskOther, 2, 49, 50 }), false},
+      {"a link removed meanwhile", missing, false},
+    } {
+      witness.linkMetadata = func(path string) diskMetadata {
+        if path == link {
+          return input.own
+        }
+        return file
+      }
+      if basis.stands(witness, filepath.Join(link, "a"), exists) != input.stands {
+        t.Errorf("%s: want stands=%v", input.name, input.stands)
       }
     }
   })

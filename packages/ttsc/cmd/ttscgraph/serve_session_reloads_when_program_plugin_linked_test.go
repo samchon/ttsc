@@ -15,28 +15,26 @@ func (serveProgramPluginProbe) ApplyProgram(*driver.Program, driver.PluginContex
 }
 
 // TestServeSessionReloadsWhenProgramPluginLinked checks that one content rename
-// reports reload when the manifest pairs with the registered no-op ProgramPlugin.
+// reports reload when the session links a no-op ProgramPlugin.
 //
 // ProgramPlugin implementations may mutate parsed ASTs, so the resident policy
 // requires full reload for such a linked member. This no-op probe exercises
 // classification and reported mode; it does not assert mutations, hook counts,
 // AST identity or every possible edit.
 //
-//  1. Register a linked ProgramPlugin and open a graph session.
+//  1. Open a graph session with a linked ProgramPlugin.
 //  2. Apply a content-only edit that would otherwise refresh incrementally.
 //  3. Assert the snapshot reports a full reload with the post-edit node.
 //
-// @evidence contracts/testing.md#behavioral-verification A registered no-op ProgramPlugin paired with the linked manifest makes the BeforeEdit-to-AfterEdit source rename report reload, changed and AfterEdit present. Mutation effects, hook invocation counts and compiler object identity are not asserted.
+// @evidence contracts/testing.md#behavioral-verification A linked no-op ProgramPlugin makes the BeforeEdit-to-AfterEdit source rename report reload, changed and AfterEdit present. Mutation effects, hook invocation counts and compiler object identity are not asserted.
 // @evidence contracts/testing.md#independent-expectations The resident policy requires reload when a linked member implements ProgramPlugin, because that capability permits AST mutation. Literal expected outcomes for this no-op implementation are reload, changed and AfterEdit; without that capability the same rename is incremental in the separate edit case. This does not certify actual mutation or once-per-Program dispatch.
-// @evidence contracts/testing.md#distinguishing-cases Register a linked ProgramPlugin and open a graph session; Apply a content-only edit that would otherwise refresh incrementally; Assert the snapshot reports a full reload with the post-edit node.
-// @evidence contracts/testing.md#execution-ownership This Go source-unit entry runs actual resident state/projection with explicit empty ignore membership. The manifest environment is restored by t.Setenv; RegisterPlugin retains its no-op registration for process lifetime, and the one-entry manifest selects registry index zero. No global registry reset is asserted. No consumer is installed or native artifact built or started. Real Git acquisition belongs to the separate worktree E2E.
+// @evidence contracts/testing.md#distinguishing-cases Open a graph session with a linked ProgramPlugin; Apply a content-only edit that would otherwise refresh incrementally; Assert the snapshot reports a full reload with the post-edit node.
+// @evidence contracts/testing.md#execution-ownership This Go source-unit entry runs actual resident state/projection with explicit empty ignore membership. The session receives the linked entry with its implementation, so neither the environment nor the process registry changes. No consumer is installed or native artifact built or started. Real Git acquisition belongs to the separate worktree E2E.
 func TestServeSessionReloadsWhenProgramPluginLinked(t *testing.T) {
-  runAlone(t)
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"probe","stage":"transform"}]`)
-  driver.RegisterPlugin(serveProgramPluginProbe{})
-
   root := graphSessionFixture(t)
-  session, err := newGraphSession(root, "tsconfig.json")
+  session, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{
+    LinkedPlugins: &[]driver.PluginEntry{{Name: "probe", Stage: "transform", Plugin: serveProgramPluginProbe{}}},
+  })
   if err != nil {
     t.Fatal(err)
   }

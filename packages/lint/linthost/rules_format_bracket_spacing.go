@@ -90,35 +90,41 @@ func (formatBracketSpacing) Check(ctx *Context, node *shimast.Node) {
       return
     }
   }
-  // Only-whitespace interior (`{   }`) is treated as empty: collapse to the
-  // canonical empty form rather than padding nothing.
-  trimmed := trimBracketSpacingWhitespace(inner)
-
-  // Compute the desired interior: exactly one leading+trailing space when
-  // spacing is on, none when off or when the container is empty.
-  var want string
-  if spacing && len(trimmed) != 0 {
-    want = " " + trimmed + " "
+  // The runs at both ends are edited apart from each other. The text between
+  // stays free, so a pair inside of this one is padded in the same pass (#2955).
+  var edits []TextEdit
+  if trimmed := trimBracketSpacingWhitespace(inner); trimmed == "" {
+    // Only-whitespace interior (`{   }`) is treated as empty: collapse to the
+    // canonical empty form rather than padding nothing.
+    edits = append(edits, TextEdit{Pos: start + 1, End: end - 1})
   } else {
-    want = trimmed
+    pad := ""
+    if spacing {
+      pad = " "
+    }
+    head := len(inner) - len(strings.TrimLeftFunc(inner, isBracketSpacingWhitespace))
+    tail := head + len(trimmed)
+    if inner[:head] != pad {
+      edits = append(edits, TextEdit{Pos: start + 1, End: start + 1 + head, Text: pad})
+    }
+    if inner[tail:] != pad {
+      edits = append(edits, TextEdit{Pos: start + 1 + tail, End: end - 1, Text: pad})
+    }
   }
-  if inner == want {
+  if len(edits) == 0 {
     return
   }
-  ctx.ReportRangeFix(
-    start+1,
-    end-1,
-    "Normalize brace spacing to match bracketSpacing.",
-    TextEdit{Pos: start + 1, End: end - 1, Text: want},
-  )
+  ctx.ReportRangeFix(start+1, end-1, "Normalize brace spacing to match bracketSpacing.", edits...)
 }
 
 // Trim ECMAScript horizontal trivia after excluding every line terminator.
 func trimBracketSpacingWhitespace(s string) string {
-  return strings.TrimFunc(s, func(character rune) bool {
-    return unicode.Is(unicode.Zs, character) || character == '\t' ||
-      character == '\v' || character == '\f' || character == '\uFEFF'
-  })
+  return strings.TrimFunc(s, isBracketSpacingWhitespace)
+}
+
+func isBracketSpacingWhitespace(character rune) bool {
+  return unicode.Is(unicode.Zs, character) || character == '\t' ||
+    character == '\v' || character == '\f' || character == '\uFEFF'
 }
 
 func init() {

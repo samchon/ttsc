@@ -1,7 +1,6 @@
 package main
 
 import (
-  "bytes"
   "context"
   "os"
   "path/filepath"
@@ -20,7 +19,7 @@ import (
 // sidecar inheritance or a second editor launch.
 //
 //  1. Set the legacy TTSC_LSP_PLUGINS_JSON fallback to a valid manifest.
-//     Substitute runLSPServer and capture its LSPServerOptions.
+//     Give the command a host that captures its LSPServerOptions.
 //     Run `ttscserver --stdio` and assert the native source is selected, and
 //     that the legacy payload is cleared from this process environment.
 //  2. Put a valid manifest in TTSC_LSP_PLUGINS_FILE while making the legacy
@@ -36,34 +35,26 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The authored empty manifests yield a captured NativePluginSource and cleared parent manifest variables. The environment file wins over invalid JSON and remains present; the flag file wins over both invalid environment forms and is removed; a missing flag file gives a nonzero result naming the flag. TestLSPPluginManifestIsReadUpToItsLimit owns the size limit. Actual plugin entries, sidecars, file readability, and repeat launches are not asserted.
 // @evidence contracts/testing.md#independent-expectations The expected source selection, environment state and file transport are checked against literal manifests and variables the test sets.
 // @evidence contracts/testing.md#distinguishing-cases Legacy JSON, environment file and flag file use authored empty manifests; invalid competing transports distinguish precedence, and a missing flag target distinguishes admission failure. Environment-file retention contrasts with flag-file consumption.
-// @evidence contracts/testing.md#execution-ownership This Go unit replaces the owning runLSPServer seam and captures package-owned writers. It directly creates/inspects private manifest files and restores authored environment transports through t.Setenv. Empty plugin lists select no native query, and the host seam starts no process; foreign methods and process streams are unchanged.
+// @evidence contracts/testing.md#execution-ownership This Go unit runs commands with their own host and streams. It directly creates/inspects private manifest files and restores authored environment transports through t.Setenv. Empty plugin lists select no native query, and the capturing host starts no process.
 func TestRunLSPUsesNativePluginManifestSource(t *testing.T) {
   t.Setenv("TTSC_LSP_PLUGINS_JSON", `{"plugins":[],"lspPlugins":[]}`)
   t.Setenv("TTSC_LSP_PLUGINS_FILE", "")
 
-  prev := runLSPServer
   var captured lspserver.LSPServerOptions
-  runLSPServer = func(_ context.Context, opts lspserver.LSPServerOptions) error {
-    captured = opts
-    return nil
-  }
-  defer func() { runLSPServer = prev }()
-
   invoke := func(extra ...string) (int, string) {
     t.Helper()
-    outBuf := &bytes.Buffer{}
-    errBuf := &bytes.Buffer{}
-    code := 0
-    withIO(t, outBuf, errBuf, nil, func() {
-      code = runLSP(append(append([]string{}, extra...), []string{
-        "--stdio",
-        "--cwd",
-        t.TempDir(),
-        "--tsconfig",
-        "tsconfig.app.json",
-      }...))
+    c, _, report := newCommand(func(_ context.Context, opts lspserver.LSPServerOptions) error {
+      captured = opts
+      return nil
     })
-    return code, errBuf.String()
+    code := c.runLSP(append(append([]string{}, extra...), []string{
+      "--stdio",
+      "--cwd",
+      t.TempDir(),
+      "--tsconfig",
+      "tsconfig.app.json",
+    }...))
+    return code, report.String()
   }
   run := func(label string, extra ...string) {
     t.Helper()

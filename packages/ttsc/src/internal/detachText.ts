@@ -4,6 +4,8 @@
  * V8 represents what a match or a slice takes from a text as a reference into
  * it. A caller that keeps a few names of a file would hold the whole file in
  * memory for as long. Whoever drops the text and keeps a part copies the part.
+ * A path that `node:path` resolved is several times its own length for the same
+ * reason: it consists of references to each folder's name and to their joints.
  *
  * @param part Taken from decoded UTF-8, so it holds no lone surrogate.
  * @returns An equal text that refers to nothing else.

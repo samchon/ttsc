@@ -28,7 +28,7 @@ func TestCommandBuildGatesEmitAfterMixedDiagnostics(t *testing.T) {
   arguments := []string{"--cwd", root, "--plugins-json", lintManifest(t), "--emit"}
   output := filepath.Join(root, "dist", "main.js")
   var stdout, stderr bytes.Buffer
-  code := RunBuildWithIO(arguments, &stdout, &stderr)
+  code := fixtureProcess.buildProject(arguments, &stdout, &stderr, nil)
   report := stderr.String()
   if code != 2 || stdout.Len() != 0 {
     t.Fatalf("want a diagnosed failed build without stdout: code=%d stdout=%q stderr=%q", code, stdout.String(), report)
@@ -48,7 +48,7 @@ func TestCommandBuildGatesEmitAfterMixedDiagnostics(t *testing.T) {
   writeFile(t, filepath.Join(root, "src", "main.ts"), "const mutable = 1;\nexport const value: number = 7;\nconsole.log(mutable);\n")
   stdout.Reset()
   stderr.Reset()
-  code = RunBuildWithIO(arguments, &stdout, &stderr)
+  code = fixtureProcess.buildProject(arguments, &stdout, &stderr, nil)
   report = stderr.String()
   if code != 0 || stdout.Len() != 0 || strings.Count(report, "[no-console]") != 1 || strings.Contains(report, "[no-var]") || strings.Contains(report, "TS2322") {
     t.Fatalf("want a successful warning-only build: code=%d stdout=%q stderr=%q", code, stdout.String(), report)

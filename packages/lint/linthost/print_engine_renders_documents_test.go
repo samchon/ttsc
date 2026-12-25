@@ -9,7 +9,8 @@ import (
 // kind of document, and what each option changes about them.
 //
 //  1. Print separators, alternatives and fills within a width that fits and one
-//     that does not.
+//     that does not, also when only the text behind a group exceeds it. A comma
+//     there once stood one column past the width (#2953).
 //  2. Print line breaks below an indentation, an alignment and neither.
 //  3. Print with tabs, CRLF, a starting column and options left out.
 //
@@ -41,12 +42,18 @@ func TestPrintEngineRendersDocuments(t *testing.T) {
     {name: "column behind a text of several lines", doc: Concat(Text("cc"), Text("aaaa\nb"), pair), options: PrintOptions{PrintWidth: 8}, want: "ccaaaa\nbfoo bar"},
     {name: "column behind a wide text", doc: Concat(Text("한글"), pair), options: PrintOptions{PrintWidth: 11}, want: "한글foo bar"},
     {name: "column behind a flat line", doc: Concat(pair, pair), options: PrintOptions{PrintWidth: 13}, want: "foo barfoo\nbar"},
+    {name: "comma that fits behind a group", doc: Concat(pair, Text(","), Hardline(), Text("x")), options: PrintOptions{PrintWidth: 8}, want: "foo bar,\nx"},
+    {name: "comma past the width behind a group", doc: Concat(pair, Text(","), Hardline(), Text("x")), options: PrintOptions{PrintWidth: 7}, want: "foo\nbar,\nx"},
+    {name: "alternative past the width behind a group", doc: Concat(pair, IfBreak(Text(","), Text(""))), options: PrintOptions{PrintWidth: 7}, want: "foo\nbar,"},
+    {name: "text of several lines behind a group", doc: Concat(pair, Text("!\nlong text")), options: PrintOptions{PrintWidth: 8}, want: "foo bar!\nlong text"},
+    {name: "options behind a group", doc: Concat(pair, ConditionalGroup(Text(" wide"), Concat(Text("("), Hardline(), Text(")")))), options: PrintOptions{PrintWidth: 8}, want: "foo bar(\n)"},
 
     {name: "flat alternative", doc: Group(Text("a"), Line(), Text("b"), IfBreak(Text("!"), Text("~"))), want: "a b~"},
     {name: "broken alternative", doc: Group(Text("a"), Line(), Text("b"), IfBreak(Text("!"), Text("~"))), options: PrintOptions{PrintWidth: 3}, want: "a\nb!"},
     {name: "no option", doc: ConditionalGroup(), want: ""},
     {name: "first fitting option", doc: ConditionalGroup(Text("too-wide"), Text("first"), Text("x"), Text("last")), options: PrintOptions{PrintWidth: 5}, want: "first"},
     {name: "last option", doc: ConditionalGroup(Text("too-wide"), Text("wider-still")), options: PrintOptions{PrintWidth: 5}, want: "wider-still"},
+    {name: "option that leaves no room for a semicolon", doc: Concat(ConditionalGroup(Text("abcd"), Text("ab")), Text(";")), options: PrintOptions{PrintWidth: 4}, want: "ab;"},
     {name: "packed fill", doc: Fill(Text("1,"), Line(), Text("2,"), Line(), Text("3")), options: PrintOptions{PrintWidth: 5}, want: "1, 2,\n3"},
     {name: "fill over the width", doc: Fill(Text("aaaaaa,"), Line(), Text("b,"), Line(), Text("c")), options: PrintOptions{PrintWidth: 5}, want: "aaaaaa,\nb, c"},
     {name: "flat content before a broken separator", doc: Fill(IfBreak(Text("!"), Text("~")), Line(), Text("bbbb")), options: PrintOptions{PrintWidth: 5}, want: "~\nbbbb"},

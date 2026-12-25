@@ -24,6 +24,7 @@ export const unitPopulation: {
     TestReloadFingerprintsReadAJunctionAsALink: ["linux", "darwin"],
 
     // These need a folder where two spellings of a name are one file.
+    TestCheckIncrementalReachesImportersOfARenamedSource: ["linux"],
     TestOverrideGlobMatchesAFileNamedThroughAMiscasedImport: ["linux"],
     TestOverrideGlobStoredCasePreservesCharacterClass: ["linux"],
 

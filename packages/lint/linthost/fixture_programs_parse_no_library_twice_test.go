@@ -25,9 +25,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The compiler asks two counting hosts, one above and one below the shared libraries, during a real load and a real check command; the lint cycle runs a type-aware rule and reports.
 // @evidence contracts/testing.md#independent-expectations The compiler carries the text of its libraries, so one parse serves the process: no second parse. One file needs one checker, and built-in rules borrow it from the pool.
 // @evidence contracts/testing.md#distinguishing-cases A library and an authored source, a direct load and a command. check_serve_shares_parsed_files_across_projects and load_program_keeps_checker_pool own the product's own sharing and pool.
-// @evidence contracts/testing.md#execution-ownership An in-process Go test that runs alone, because it counts what the process parses. The command's project is a temporary directory.
+// @evidence contracts/testing.md#execution-ownership An in-process Go test whose counting hosts belong to its own lintProcess, so it runs beside others. The command's project is a temporary directory.
 func TestFixtureProgramsParseNoLibraryTwice(t *testing.T) {
-  runAlone(t)
   root := memoryProjectRoot(t)
   load := func(source string) *program {
     t.Helper()
@@ -44,10 +43,9 @@ func TestFixtureProgramsParseNoLibraryTwice(t *testing.T) {
   load("export const first = 1;\n")
 
   var asked, parsed atomic.Int64
-  wrapCompilerHost = func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+  useProcess(t, &lintProcess{wrapHost: func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
     return libraryCountingHost{shareFixtureLibraries(libraryCountingHost{host, &parsed}), &asked}
-  }
-  t.Cleanup(func() { wrapCompilerHost = shareFixtureLibraries })
+  }})
 
   source := "declare function work(): Promise<void>;\nwork();\n"
   second := load(source)

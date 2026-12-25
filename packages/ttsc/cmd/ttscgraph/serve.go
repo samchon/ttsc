@@ -1384,9 +1384,9 @@ func compactSortedStrings(input []string) []string {
   return slices.Compact(out)
 }
 
-func runServe(args []string, input io.Reader, host serveHost) int {
+func (c command) runServe(args []string, host serveHost) int {
   fs := flag.NewFlagSet("ttscgraph serve", flag.ContinueOnError)
-  fs.SetOutput(stderr)
+  fs.SetOutput(c.stderr)
   cwdFlag := fs.String("cwd", "", "project root (defaults to process cwd)")
   tsconfigFlag := fs.String("tsconfig", "tsconfig.json", "project tsconfig path")
   permissionFlag := fs.Bool("runExternalCode", false, "allow upstream content mappers (TypeScript 7.1)")
@@ -1400,13 +1400,13 @@ func runServe(args []string, input io.Reader, host serveHost) int {
   }
   options, err := graphCompilerOptions(fs, *permissionFlag)
   if err != nil {
-    fmt.Fprintf(stderr, "ttscgraph: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttscgraph: %v\n", err)
     return 2
   }
   artifacts, artifactsErr := graph.LoadArtifacts(strings.TrimSpace(*artifactsFlag))
   if artifactsErr != nil {
     fmt.Fprintf(
-      stderr,
+      c.stderr,
       "ttscgraph: could not read the published artifacts: %v\n",
       artifactsErr,
     )
@@ -1415,9 +1415,9 @@ func runServe(args []string, input io.Reader, host serveHost) int {
 
   cwd := strings.TrimSpace(*cwdFlag)
   if cwd == "" {
-    resolved, err := getwd()
+    resolved, err := c.getwd()
     if err != nil {
-      fmt.Fprintf(stderr, "ttscgraph: could not resolve working directory: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttscgraph: could not resolve working directory: %v\n", err)
       return 2
     }
     cwd = resolved
@@ -1428,7 +1428,7 @@ func runServe(args []string, input io.Reader, host serveHost) int {
   cwd = shimtspath.ResolvePath(cwd)
   tsconfig := strings.TrimSpace(*tsconfigFlag)
 
-  return serveSnapshotRequests(input, stdout, cwd, tsconfig, artifacts, host, options, residentmemory.New(nil, residentmemory.IdlePeriod))
+  return c.serveSnapshotRequests(cwd, tsconfig, artifacts, host, options, residentmemory.New(nil, residentmemory.IdlePeriod))
 }
 
 // serveSnapshotRequests owns real NDJSON decoding, session lifetime and request
@@ -1437,8 +1437,8 @@ func runServe(args []string, input io.Reader, host serveHost) int {
 // host supplies what the server takes from outside its process.
 // memory returns the garbage of the answers once the server idles
 // (samchon/ttsc#2329).
-func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
-  scanner := bufio.NewScanner(input)
+func (c command) serveSnapshotRequests(cwd, tsconfig string, artifacts []graph.Artifact, host serveHost, options driver.LoadProgramOptions, memory *residentmemory.Releaser) int {
+  scanner := bufio.NewScanner(c.stdin)
   scanner.Buffer(make([]byte, 64*1024), 1024*1024)
   answers := openStoredAnswers(cwd, tsconfig, artifacts, host, options)
   var session *graphSession
@@ -1471,12 +1471,12 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
       // the stream is not the protocol. Fail it: the exit carries this stderr
       // to the client, which rejects every pending request with it — an
       // outcome, where the dropped frame was silence.
-      fmt.Fprintf(stderr, "ttscgraph: unaddressable serve request: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttscgraph: unaddressable serve request: %v\n", err)
       return 1
     }
     requestStarted := time.Now()
     if request.GraphSnapshotVersion != 0 && request.GraphSnapshotVersion != graphSnapshotProtocolVersion {
-      if err := encodeServeResponseWithTrace(output, errorResponse(
+      if err := c.encodeServeResponseWithTrace(errorResponse(
         request.ID,
         fmt.Sprintf(
           "ttscgraph: unsupported graph snapshot protocol v%d (supported: v%d)",
@@ -1484,7 +1484,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
           graphSnapshotProtocolVersion,
         ),
       ), requestStarted, 0, 0, 0); err != nil {
-        fmt.Fprintf(stderr, "ttscgraph: write serve response: %v\n", err)
+        fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
         return 1
       }
       continue
@@ -1499,15 +1499,14 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
       created, err := openGraphSession(cwd, tsconfig, artifacts, request.Artifacts, host, options, answers)
       loadDuration = time.Since(loadStarted)
       if err != nil {
-        if err := encodeServeResponseWithTrace(
-          output,
+        if err := c.encodeServeResponseWithTrace(
           errorResponse(request.ID, err.Error()),
           requestStarted,
           loadDuration,
           0,
           0,
         ); err != nil {
-          fmt.Fprintf(stderr, "ttscgraph: write serve response: %v\n", err)
+          fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
           return 1
         }
         continue
@@ -1515,11 +1514,11 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
       session = created
     }
     if session.requestProtocolSelected && session.requestProtocol != request.GraphSnapshotVersion {
-      if err := encodeServeResponseWithTrace(output, errorResponse(
+      if err := c.encodeServeResponseWithTrace(errorResponse(
         request.ID,
         "ttscgraph: graphSnapshotVersion cannot change within one resident session",
       ), requestStarted, loadDuration, 0, 0); err != nil {
-        fmt.Fprintf(stderr, "ttscgraph: write serve response: %v\n", err)
+        fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
         return 1
       }
       continue
@@ -1532,11 +1531,11 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
       named = nil
     }
     if replaced, err := session.adoptArtifacts(named); err != nil {
-      if err := encodeServeResponseWithTrace(output, errorResponse(
+      if err := c.encodeServeResponseWithTrace(errorResponse(
         request.ID,
         fmt.Sprintf("ttscgraph: could not read the published artifacts: %v", err),
       ), requestStarted, loadDuration, 0, 0); err != nil {
-        fmt.Fprintf(stderr, "ttscgraph: write serve response: %v\n", err)
+        fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
         return 1
       }
       continue
@@ -1573,15 +1572,14 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
       response.Mode = serveModeError
       response.Changed = false
     }
-    if err := encodeServeResponseWithTrace(
-      output,
+    if err := c.encodeServeResponseWithTrace(
       response,
       requestStarted,
       loadDuration,
       semanticDuration,
       exportDuration,
     ); err != nil {
-      fmt.Fprintf(stderr, "ttscgraph: write serve response: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttscgraph: write serve response: %v\n", err)
       return 1
     }
     if snapshot != nil {
@@ -1589,7 +1587,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
     }
   }
   if err := scanner.Err(); err != nil {
-    fmt.Fprintf(stderr, "ttscgraph: read serve request: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttscgraph: read serve request: %v\n", err)
     return 1
   }
   return 0
@@ -1597,8 +1595,7 @@ func serveSnapshotRequests(input io.Reader, output io.Writer, cwd, tsconfig stri
 
 // encodeServeResponseWithTrace accounts for every addressed response, including
 // failures that occur before a graph session exists.
-func encodeServeResponseWithTrace(
-  output io.Writer,
+func (c command) encodeServeResponseWithTrace(
   response serveResponse,
   requestStarted time.Time,
   loadDuration time.Duration,
@@ -1606,10 +1603,10 @@ func encodeServeResponseWithTrace(
   exportDuration time.Duration,
 ) error {
   encodeStarted := time.Now()
-  if err := writeServeResponse(output, response); err != nil {
+  if err := writeServeResponse(c.stdout, response); err != nil {
     return err
   }
-  writeServePhaseTrace(
+  c.writeServePhaseTrace(
     response.ID,
     response.Mode,
     loadDuration,
@@ -1658,7 +1655,7 @@ func writeServeResponse(output io.Writer, response serveResponse) error {
 }
 
 // writeServePhaseTrace emits opt-in timings without source paths or payloads.
-func writeServePhaseTrace(
+func (c command) writeServePhaseTrace(
   request int,
   mode string,
   load time.Duration,
@@ -1682,7 +1679,7 @@ func writeServePhaseTrace(
   }
   for _, phase := range phases {
     fmt.Fprintf(
-      stderr,
+      c.stderr,
       "@samchon/graph: ttscgraph-phase owner=producer request=%d mode=%s phase=%s durationMs=%.3f\n",
       request,
       mode,

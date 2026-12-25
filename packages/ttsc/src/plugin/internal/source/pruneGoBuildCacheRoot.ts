@@ -1,7 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { GoBuildCacheCoordination } from "./GoBuildCacheCoordination";
 import type { IGoBuildCachePruneOptions } from "./IGoBuildCachePruneOptions";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
@@ -24,10 +23,6 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * over its limit is collected. A measure takes no maintenance intent, because
  * it removes nothing.
  *
- * Pending, unknown or malformed native guards skip eviction regardless of lease
- * heartbeat age. Shared-cache admission remains independent of this deletion
- * protection. Older versions do not cooperate with native guards.
- *
  * @evidence contracts/common.md#principled-implementation A published maintenance intent precedes the live-lease check, so builders and deletion coordinate over the same owned physical root before object eviction.
  * @evidence contracts/common.md#clear-and-simple-design Admission, lease exclusion, eviction and marker publication occur in order; finally invokes intent finish, whose completion/removal remain best-effort.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Go bucket spelling follows its object-cache layout; missing heartbeat startup yields instead of assuming exclusion.
@@ -37,7 +32,7 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  *
  * @evidence contracts/performance.md#reuse-equivalent-work The measured bytes of a bucket stand while its directory keeps its date and no pass came between, and are recorded only while no build may be writing. Go itself establishes the equivalence of objects.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources Default 8 GiB triggers removal toward 6 GiB of accounted files, with a target-sized metadata-recent reserve. Live/unknown leases, missing observations, excluded kinds and failed deletion prevent a hard disk bound. Finally calls intent finish; ordinary synchronous callers do not join refresher termination, while opted-in owners join tracked exit/close and receive failures. Native guards can retain inputs without an age bound; record cleanup can fail; marker pacing requires another invocation and does not schedule maintenance itself.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Default 8 GiB triggers removal toward 6 GiB of accounted files, with a target-sized metadata-recent reserve. Live/unknown leases, missing observations, excluded kinds and failed deletion prevent a hard disk bound. Finally calls intent finish; ordinary synchronous callers do not join refresher termination, while opted-in owners join tracked exit/close and receive failures. Record cleanup can fail; marker pacing requires another invocation and does not schedule maintenance itself.
  */
 export function pruneGoBuildCacheRoot(
   root: string,
@@ -59,7 +54,6 @@ export function pruneGoBuildCacheRoot(
     if (!due && options.grown !== true) return;
     options.onWork?.("resolve");
     const cacheRoot = GoBuildCacheCoordination.canonicalGoBuildCacheRoot(root);
-    if (SourceNativeRetirement.isProtected(cacheRoot)) return;
     if (!due && measureGoBuildCache(cacheRoot, now, options.onWork) <= maxBytes)
       return;
     const marker = path.join(cacheRoot, GO_BUILD_CACHE_GC_MARKER_FILE);
@@ -86,9 +80,6 @@ export function pruneGoBuildCacheRoot(
       return;
     }
 
-    // A build that uses this cache as its own GOCACHE publishes no lease, only a
-    // guard, and may have started since the look above.
-    if (SourceNativeRetirement.isProtected(cacheRoot)) return;
     removeStagingLeftovers(cacheRoot);
     options.onWork?.("snapshot");
     const remainingBytes = pruneGoBuildCacheEntries(cacheRoot, {
@@ -236,7 +227,6 @@ function measureGoBuildCache(
   const known = readGoBuildCacheSizes(record, marker);
   const sizes = new Map<string, readonly [mtimeMs: number, bytes: number]>();
   const idle = (): boolean =>
-    !SourceNativeRetirement.isProtected(root) &&
     GoBuildCacheCoordination.collectLiveGoBuildCacheCoordinationRecords(
       root,
       GoBuildCacheCoordination.GO_BUILD_CACHE_LEASE_DIR,

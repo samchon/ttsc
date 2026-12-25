@@ -1,0 +1,92 @@
+package os
+
+import (
+  "internal/syscall/windows"
+  "syscall"
+  _ "unsafe"
+)
+
+const unitFolds = true
+
+// unitPhysical returns the absolute path of a name as the system spells it, with
+// every link in it followed and no short name, or nothing for a device, which
+// keeps no file.
+//
+//go:linkname unitPhysical
+func unitPhysical(_, name string, follow bool) string {
+  place, err := syscall.FullPath(name)
+  if err != nil {
+    return name
+  }
+  if unitBegins(place, `\\.\`) {
+    return ""
+  }
+  for links := 0; follow && links < 64; links++ {
+    if spelled := unitSpelling(place); spelled != "" {
+      return spelled
+    }
+    // A link to nothing still leads a new file to its target.
+    buffer := make([]byte, 4*syscall.MAX_LONG_PATH)
+    size, err := syscall.Readlink(place, buffer)
+    if err != nil {
+      break
+    }
+    target := string(buffer[:size])
+    if size > 1 && target[0] != '\\' && target[1] != ':' {
+      target = place[:unitParent(place)] + `\` + target
+    }
+    if place, err = syscall.FullPath(target); err != nil {
+      return target
+    }
+  }
+  for end := unitParent(place); end > 0; end = unitParent(place[:end]) {
+    if spelled := unitSpelling(place[:end] + `\`); spelled != "" {
+      if IsPathSeparator(spelled[len(spelled)-1]) {
+        spelled = spelled[:len(spelled)-1]
+      }
+      return spelled + place[end:]
+    }
+  }
+  return place
+}
+
+// unitParent returns the length of the folder that holds a path.
+//
+//go:linkname unitParent
+func unitParent(place string) int {
+  end := len(place) - 1
+  for end > 0 && !IsPathSeparator(place[end]) {
+    end--
+  }
+  return max(end, 0)
+}
+
+// unitSpelling returns the path of what exists at a place, or nothing.
+//
+//go:linkname unitSpelling
+func unitSpelling(place string) string {
+  if len(place) > 1 && place[1] == ':' {
+    place = `\\?\` + place
+  }
+  pointer, err := syscall.UTF16PtrFromString(place)
+  if err != nil {
+    return ""
+  }
+  handle, err := syscall.CreateFile(pointer, 0,
+    syscall.FILE_SHARE_READ|syscall.FILE_SHARE_WRITE|syscall.FILE_SHARE_DELETE,
+    nil, syscall.OPEN_EXISTING, syscall.FILE_FLAG_BACKUP_SEMANTICS, 0)
+  if err != nil {
+    return ""
+  }
+  buffer := make([]uint16, syscall.MAX_LONG_PATH)
+  size, err := windows.GetFinalPathNameByHandle(handle, &buffer[0], uint32(len(buffer)), 0)
+  syscall.CloseHandle(handle)
+  if err != nil {
+    return ""
+  }
+  spelled := syscall.UTF16ToString(buffer[:size])
+  if len(spelled) > 6 && unitBegins(spelled, `\\?\`) && spelled[5] == ':' {
+    return spelled[4:]
+  }
+  return spelled
+}

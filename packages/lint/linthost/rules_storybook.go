@@ -5,9 +5,9 @@ package linthost
 
 import (
   "encoding/json"
-  "os"
   "path/filepath"
   "regexp"
+  "slices"
   "strings"
   "unicode"
 
@@ -25,7 +25,7 @@ func (storybookAwaitInteractions) Visits() []shimast.Kind {
 }
 func (storybookAwaitInteractions) Check(ctx *Context, node *shimast.Node) {
   forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
-    if method := storybookAwaitedMethodName(child.AsCallExpression()); method != "" && !isPromiseHandled(ctx, child) {
+    if method := storybookAwaitedMethodName(ctx, child); method != "" && !isPromiseHandled(ctx, child) {
       ctx.Report(child, "Interaction should be awaited: "+method+".")
     }
   })
@@ -104,7 +104,7 @@ func (storybookHierarchySeparator) Check(ctx *Context, node *shimast.Node) {
     return
   }
   const message = "Deprecated hierarchy separator in title property."
-  pos, end, located := storybookLiteralPipeRange(ctx.File, value)
+  pos, end, located := storybookLiteralPipeRange(ctx.File, unwrapReferenceExpression(value))
   if !located {
     // The decoded title carries the separator, so the finding is real even when
     // the raw spelling that produced it cannot be bounded. Report the property
@@ -117,8 +117,8 @@ func (storybookHierarchySeparator) Check(ctx *Context, node *shimast.Node) {
 }
 
 // storybookLiteralPipeRange returns the raw source range of one `|` that the
-// parser decoded from a title literal. The tagged diagnostic must cover the
-// deprecated separator itself, not the still-live title property around it.
+// parser decoded from a title literal. The diagnostic covers the separator
+// itself, not the title property around it.
 //
 // A pipe can be written directly or as an active `\\|`, `\\x7C`, `\\u007C`, or
 // `\\u{7C}` escape. Every spelling below evaluates to the same separator, and
@@ -222,11 +222,9 @@ func (storybookNoRedundantStoryName) Check(ctx *Context, node *shimast.Node) {
   namedExports := map[string]bool{}
   for _, story := range storybookNamedExports(ctx.File) {
     namedExports[story.Name] = true
-    if story.Init == nil || story.Init.Kind != shimast.KindObjectLiteralExpression {
-      continue
-    }
+    object := unwrapReferenceExpression(story.Init)
     for _, propName := range []string{"name", "storyName"} {
-      prop, value, ok := storybookObjectProperty(story.Init, propName)
+      prop, value, ok := storybookObjectProperty(object, propName)
       if ok && storybookLiteralString(value) == storybookNameFromExport(story.Name) {
         pos, end, removable := storybookRemovablePropertyRange(ctx.File, prop)
         if removable {
@@ -263,13 +261,10 @@ func (storybookNoRedundantStoryName) Check(ctx *Context, node *shimast.Node) {
 // storybookRemovablePropertyRange returns the complete removable grain of an
 // object property. A PropertyAssignment node stops before its trailing comma;
 // when one is present, include it (and any trivia before it) so deleting
-// exactly the faded `Unnecessary` range leaves valid object syntax.
+// exactly the reported range leaves valid object syntax.
 //
-// A comment sitting between the property and its comma is therefore faded with
-// them. That is deliberate, not an oversight: the alternative — stopping at the
-// comment and leaving the comma behind — produces `{ /* note */, }`, which does
-// not parse. Only one of the two can hold, and a range whose deletion always
-// leaves valid syntax is the contract the Unnecessary tag makes.
+// A comment between the property and its comma is therefore part of the range.
+// Stopping at the comment would leave `{ /* note */, }`, which does not parse.
 func storybookRemovablePropertyRange(file *shimast.SourceFile, property *shimast.Node) (int, int, bool) {
   pos, end := tokenRange(file, property)
   if pos < 0 {
@@ -444,12 +439,12 @@ func (storybookNoUninstalledAddons) Check(ctx *Context, node *shimast.Node) {
     dir:      filepath.Dir(string(ctx.File.FileName())),
     explicit: opts.PackageJSONLocation,
   }
-  ctx.readsUnwatchedState()
+  inputs := ctx.unwatchedInputs()
   var installed map[string]struct{}
   if cached, ok := ctx.cycleValue(key); ok {
     installed = cached.(map[string]struct{})
   } else {
-    installed = storybookInstalledPackages(ctx.File, opts.PackageJSONLocation)
+    installed = storybookInstalledPackages(inputs, ctx.File, opts.PackageJSONLocation)
     ctx.setCycleValue(key, installed)
   }
   if len(installed) == 0 {
@@ -483,7 +478,7 @@ func (storybookPreferPascalCase) Check(ctx *Context, node *shimast.Node) {
   if storybookHasStoriesOfImport(ctx.File) {
     return
   }
-  filters := storybookStoryFilters(ctx, storybookDefaultMeta(ctx.File))
+  filters := storybookStoryFilters(storybookDefaultMeta(ctx.File))
   if filters.Unread {
     return
   }
@@ -507,10 +502,10 @@ func (storybookStoryExports) Visits() []shimast.Kind {
 }
 func (storybookStoryExports) Check(ctx *Context, node *shimast.Node) {
   meta := storybookDefaultMeta(ctx.File)
-  if meta == nil || storybookHasStoriesOfImport(ctx.File) {
+  if meta == nil || storybookHasStoriesOfImport(ctx.File) || storybookExportsWholeModule(ctx.File) {
     return
   }
-  filters := storybookStoryFilters(ctx, meta)
+  filters := storybookStoryFilters(meta)
   if filters.Unread {
     return
   }
@@ -620,19 +615,27 @@ func storybookDefaultMeta(file *shimast.SourceFile) *storybookMetaInfo {
     if stmt == nil {
       continue
     }
-    if stmt.Kind == shimast.KindExportAssignment {
-      assignment := stmt.AsExportAssignment()
-      if assignment == nil || assignment.IsExportEquals {
-        continue
+    var exported *shimast.Node
+    switch stmt.Kind {
+    case shimast.KindExportAssignment:
+      if assignment := stmt.AsExportAssignment(); !assignment.IsExportEquals {
+        exported = assignment.Expression
       }
-      expr := assignment.Expression
-      if name := identifierText(expr); name != "" {
-        expr = variables[name]
+    case shimast.KindExportDeclaration:
+      // With a module behind it, the name belongs to that module.
+      if stmt.AsExportDeclaration().ModuleSpecifier == nil {
+        exported = storybookDefaultSpecifier(stmt)
       }
-      object, satisfies := storybookMetaObjectExpression(expr)
-      if object != nil {
-        return &storybookMetaInfo{File: file, Node: stmt, Object: object, Satisfies: satisfies}
+    }
+    object, satisfies := storybookMetaObjectExpression(exported)
+    if object == nil {
+      if name := identifierText(unwrapReferenceExpression(exported)); name != "" {
+        held, heldSatisfies := storybookMetaObjectExpression(variables[name])
+        object, satisfies = held, satisfies || heldSatisfies
       }
+    }
+    if object != nil {
+      return &storybookMetaInfo{File: file, Node: stmt, Object: object, Satisfies: satisfies}
     }
     if hasModifier(stmt, shimast.KindExportKeyword) && hasModifier(stmt, shimast.KindDefaultKeyword) {
       if stmt.Kind == shimast.KindVariableStatement {
@@ -721,32 +724,46 @@ func storybookHasDefaultExport(file *shimast.SourceFile) bool {
     if hasModifier(stmt, shimast.KindExportKeyword) && hasModifier(stmt, shimast.KindDefaultKeyword) {
       return true
     }
-    if storybookExportsDefaultSpecifier(stmt) {
+    if storybookDefaultSpecifier(stmt) != nil {
       return true
     }
   }
   return false
 }
 
-func storybookExportsDefaultSpecifier(stmt *shimast.Node) bool {
+// storybookDefaultSpecifier returns the name that a statement such as
+// `export { meta as default }` makes the default export, or nil.
+func storybookDefaultSpecifier(stmt *shimast.Node) *shimast.Node {
   if stmt == nil || stmt.Kind != shimast.KindExportDeclaration {
-    return false
+    return nil
   }
   decl := stmt.AsExportDeclaration()
   if decl == nil || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
-    return false
+    return nil
   }
-  exports := decl.ExportClause.AsNamedExports()
-  if exports == nil || exports.Elements == nil {
-    return false
-  }
-  for _, item := range exports.Elements.Nodes {
+  for _, item := range decl.ExportClause.Elements() {
     spec := item.AsExportSpecifier()
-    if spec != nil && identifierText(spec.Name()) == "default" {
-      return true
+    if moduleExportNameText(spec.Name()) != "default" {
+      continue
     }
+    if spec.PropertyName != nil {
+      return spec.PropertyName
+    }
+    return spec.Name()
   }
-  return false
+  return nil
+}
+
+// storybookExportsWholeModule reports whether the file has an `export * from`,
+// whose names only the other module tells.
+func storybookExportsWholeModule(file *shimast.SourceFile) bool {
+  return slices.ContainsFunc(file.Statements.Nodes, func(stmt *shimast.Node) bool {
+    if stmt.Kind != shimast.KindExportDeclaration {
+      return false
+    }
+    decl := stmt.AsExportDeclaration()
+    return decl.ExportClause == nil && !decl.IsTypeOnly
+  })
 }
 
 func storybookTopLevelVariables(file *shimast.SourceFile) map[string]*shimast.Node {
@@ -809,25 +826,11 @@ func storybookObjectProperty(object *shimast.Node, name string) (*shimast.Node, 
 }
 
 func storybookLiteralString(node *shimast.Node) string {
-  node = stripParens(node)
-  if node == nil {
-    return ""
-  }
-  switch node.Kind {
-  case shimast.KindStringLiteral:
-    if lit := node.AsStringLiteral(); lit != nil {
-      return lit.Text
-    }
-  case shimast.KindNoSubstitutionTemplateLiteral:
-    if lit := node.AsNoSubstitutionTemplateLiteral(); lit != nil {
-      return lit.Text
-    }
-  }
-  return ""
+  return stringLiteralText(unwrapReferenceExpression(node))
 }
 
 func storybookIsInlineMetaValue(node *shimast.Node) bool {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil {
     return false
   }
@@ -874,6 +877,10 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
         }
         if name := identifierText(decl.Name()); name != "" {
           exports = append(exports, storybookNamedExport{Name: name, Node: decl.Name(), Init: decl.Initializer})
+          continue
+        }
+        for _, name := range bindingIdentifierNodes(decl.Name()) {
+          exports = append(exports, storybookNamedExport{Name: identifierText(name), Node: name})
         }
       }
     case shimast.KindFunctionDeclaration, shimast.KindClassDeclaration:
@@ -884,7 +891,14 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
       }
     case shimast.KindExportDeclaration:
       decl := stmt.AsExportDeclaration()
-      if decl == nil || decl.IsTypeOnly || decl.ExportClause == nil || decl.ExportClause.Kind != shimast.KindNamedExports {
+      if decl == nil || decl.IsTypeOnly || decl.ExportClause == nil {
+        continue
+      }
+      if decl.ExportClause.Kind != shimast.KindNamedExports {
+        // `export * as Name from "./other"` exports one name.
+        if name := identifierText(decl.ExportClause.Name()); name != "" {
+          exports = append(exports, storybookNamedExport{Name: name, Node: decl.ExportClause.Name()})
+        }
         continue
       }
       named := decl.ExportClause.AsNamedExports()
@@ -896,7 +910,7 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
         if spec == nil || spec.IsTypeOnly {
           continue
         }
-        if name := identifierText(spec.Name()); name != "" {
+        if name := identifierText(spec.Name()); name != "" && name != "default" {
           exports = append(exports, storybookNamedExport{Name: name, Node: spec.Name()})
         }
       }
@@ -905,7 +919,7 @@ func storybookNamedExports(file *shimast.SourceFile) []storybookNamedExport {
   return exports
 }
 
-func storybookStoryFilters(ctx *Context, meta *storybookMetaInfo) storybookStoryFiltersInfo {
+func storybookStoryFilters(meta *storybookMetaInfo) storybookStoryFiltersInfo {
   filters := storybookStoryFiltersInfo{}
   if meta == nil || meta.Object == nil {
     return filters
@@ -915,7 +929,7 @@ func storybookStoryFilters(ctx *Context, meta *storybookMetaInfo) storybookStory
     if !ok {
       return nil
     }
-    descriptors, ok := storybookDescriptors(ctx, meta.File, value)
+    descriptors, ok := storybookDescriptors(meta.File, value)
     filters.Unread = filters.Unread || !ok
     return descriptors
   }
@@ -926,7 +940,7 @@ func storybookStoryFilters(ctx *Context, meta *storybookMetaInfo) storybookStory
 
 // storybookDescriptors reads a story filter: one text or pattern, or a list of
 // them. It returns false for a value written in another way.
-func storybookDescriptors(ctx *Context, file *shimast.SourceFile, node *shimast.Node) ([]storybookDescriptor, bool) {
+func storybookDescriptors(file *shimast.SourceFile, node *shimast.Node) ([]storybookDescriptor, bool) {
   node = unwrapReferenceExpression(node)
   if node == nil {
     return nil, false
@@ -945,7 +959,9 @@ func storybookDescriptors(ctx *Context, file *shimast.SourceFile, node *shimast.
     if item.Kind != shimast.KindRegularExpressionLiteral {
       return nil, false
     }
-    pattern, err := ctx.compileUserPattern(storybookRegexpPattern(nodeText(file, item)))
+    // The pattern stands in the source, so the cache of the configuration would
+    // keep every version of it.
+    pattern, err := regexp.Compile(storybookRegexpPattern(nodeText(file, item)))
     if err != nil {
       return nil, false
     }
@@ -1135,18 +1151,8 @@ func storybookPropertyAccessParts(node *shimast.Node) (string, string) {
 }
 
 func storybookIsPlayCall(node *shimast.Node) bool {
-  _, prop := storybookPropertyAccessParts(node)
-  if prop == "play" {
-    return true
-  }
-  if node != nil && node.Kind == shimast.KindNonNullExpression {
-    nonNull := node.AsNonNullExpression()
-    if nonNull != nil {
-      _, prop = storybookPropertyAccessParts(nonNull.Expression)
-      return prop == "play"
-    }
-  }
-  return false
+  _, prop := storybookPropertyAccessParts(unwrapReferenceExpression(node))
+  return prop == "play"
 }
 
 // storybookFunctionContextName returns the variable that holds the story context
@@ -1205,11 +1211,8 @@ func storybookCallPassesContext(call *shimast.CallExpression, contextName string
   return false
 }
 
-func storybookAwaitedMethodName(call *shimast.CallExpression) string {
-  if call == nil || call.Expression == nil {
-    return ""
-  }
-  callee := stripParens(call.Expression)
+func storybookAwaitedMethodName(ctx *Context, call *shimast.Node) string {
+  callee := unwrapReferenceExpression(call.Expression())
   if name := identifierText(callee); storybookShouldAwaitName(name) {
     return name
   }
@@ -1221,8 +1224,9 @@ func storybookAwaitedMethodName(call *shimast.CallExpression) string {
   } else if storybookShouldAwaitName(prop) {
     return prop
   }
-  if matchedExpectCall(callee, isJestExpectCallNode) != nil {
-    return identifierText(callee.Name())
+  if matchedExpectCall(ctx, callee, isJestExpectCallNode) != nil {
+    _, matcher, _ := callChainStep(callee)
+    return matcher
   }
   return ""
 }
@@ -1290,7 +1294,7 @@ func storybookAddonEntries(ctx *Context) []storybookAddonEntry {
 }
 
 func storybookAddonEntriesFromArray(node *shimast.Node) []storybookAddonEntry {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindArrayLiteralExpression {
     return nil
   }
@@ -1304,10 +1308,7 @@ func storybookAddonEntriesFromArray(node *shimast.Node) []storybookAddonEntry {
       entries = append(entries, storybookAddonEntry{Name: name, Node: item})
       continue
     }
-    if item == nil || item.Kind != shimast.KindObjectLiteralExpression {
-      continue
-    }
-    _, value, ok := storybookObjectProperty(item, "name")
+    _, value, ok := storybookObjectProperty(unwrapReferenceExpression(item), "name")
     if ok {
       if name := storybookLiteralString(value); name != "" {
         entries = append(entries, storybookAddonEntry{Name: name, Node: value})
@@ -1317,15 +1318,18 @@ func storybookAddonEntriesFromArray(node *shimast.Node) []storybookAddonEntry {
   return entries
 }
 
-func storybookInstalledPackages(file *shimast.SourceFile, explicit string) map[string]struct{} {
+// storybookInstalledPackages names the dependencies of the manifest at explicit,
+// or of the nearest one above the file. Every read goes through inputs, so a
+// stored check is refused after the manifest changed (samchon/ttsc#2981).
+func storybookInstalledPackages(inputs ruleInputs, file *shimast.SourceFile, explicit string) map[string]struct{} {
   location := explicit
   if location == "" {
-    location = storybookFindPackageJSON(file)
+    location = storybookFindPackageJSON(inputs, file)
   }
   if location == "" {
     return nil
   }
-  data, err := os.ReadFile(location)
+  data, err := inputs.ReadFile(location)
   if err != nil {
     return nil
   }
@@ -1346,14 +1350,16 @@ func storybookInstalledPackages(file *shimast.SourceFile, explicit string) map[s
   return installed
 }
 
-func storybookFindPackageJSON(file *shimast.SourceFile) string {
+// storybookFindPackageJSON returns the nearest package.json above the file. Each
+// nearer folder without one is part of the answer too.
+func storybookFindPackageJSON(inputs ruleInputs, file *shimast.SourceFile) string {
   if file == nil {
     return ""
   }
   dir := filepath.Dir(string(file.FileName()))
   for {
     candidate := filepath.Join(dir, "package.json")
-    if _, err := os.Stat(candidate); err == nil {
+    if _, err := inputs.Stat(candidate); err == nil {
       return candidate
     }
     parent := filepath.Dir(dir)

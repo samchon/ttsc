@@ -2,7 +2,7 @@ package linthost
 
 import (
   "fmt"
-  "os"
+  "io"
   "sort"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
@@ -38,8 +38,6 @@ func (a projectRuleAdapter) keepsResult() bool {
   return ok && a.declinesTypeChecker && a.readsThroughInputs()
 }
 
-var registeredProjectRules = map[string]projectRuleAdapter{}
-
 // registerBuiltInProjectCompanion attaches a project lifecycle to an existing
 // built-in file rule. Both halves deliberately share one public rule name and
 // therefore one config setting: the file rule keeps reporting source ranges,
@@ -47,7 +45,7 @@ var registeredProjectRules = map[string]projectRuleAdapter{}
 // editor hints.
 //
 // Contributor rules remain single-lifecycle registrations. Their collision
-// checks in registerProjectContributors still reject a file/project name pair,
+// checks in installProjectContributors still reject a file/project name pair,
 // because only built-ins can be audited together as one rule implementation.
 func registerBuiltInProjectCompanion(project publicrule.ProjectRule) {
   adapter, err := inspectProjectContributor(project)
@@ -63,19 +61,18 @@ func registerBuiltInProjectCompanion(project publicrule.ProjectRule) {
   if _, builtIn := builtInRuleCodes[adapter.name]; !builtIn {
     panic(fmt.Sprintf("@ttsc/lint: project companion %q is not a built-in rule", adapter.name))
   }
-  if _, exists := registeredProjectRules[adapter.name]; exists {
+  if _, exists := registered.projects[adapter.name]; exists {
     panic(fmt.Sprintf("@ttsc/lint: project rule %q registered twice", adapter.name))
   }
-  registeredProjectRules[adapter.name] = adapter
+  registered.projects[adapter.name] = adapter
 }
 
-func registerProjectContributors() {
-  projects := publicrule.RegisteredProjects()
+func (r *ruleRegistry) installProjectContributors(projects []publicrule.ProjectRule, stderr io.Writer) {
   adapters := make([]projectRuleAdapter, 0, len(projects))
   for _, project := range projects {
     adapter, err := inspectProjectContributor(project)
     if err != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: %v; dropping project contributor entry\n", err)
+      fmt.Fprintf(stderr, "@ttsc/lint: %v; dropping project contributor entry\n", err)
       continue
     }
     adapters = append(adapters, adapter)
@@ -83,19 +80,19 @@ func registerProjectContributors() {
   sort.SliceStable(adapters, func(i, j int) bool { return adapters[i].name < adapters[j].name })
   for _, adapter := range adapters {
     if adapter.name == "" {
-      fmt.Fprintln(os.Stderr, "@ttsc/lint: contributor project rule with empty name ignored")
+      fmt.Fprintln(stderr, "@ttsc/lint: contributor project rule with empty name ignored")
       continue
     }
-    if LookupRule(adapter.name) != nil {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: contributor project rule %q collides with a file rule; dropping project contributor entry\n", adapter.name)
+    if r.rules[adapter.name] != nil {
+      fmt.Fprintf(stderr, "@ttsc/lint: contributor project rule %q collides with a file rule; dropping project contributor entry\n", adapter.name)
       continue
     }
-    if _, exists := registeredProjectRules[adapter.name]; exists {
-      fmt.Fprintf(os.Stderr, "@ttsc/lint: contributor project rule %q collides with an existing project rule; dropping contributor entry\n", adapter.name)
+    if _, exists := r.projects[adapter.name]; exists {
+      fmt.Fprintf(stderr, "@ttsc/lint: contributor project rule %q collides with an existing project rule; dropping contributor entry\n", adapter.name)
       continue
     }
-    registeredProjectRules[adapter.name] = adapter
-    invalidateRuntimeRuleCodes()
+    r.projects[adapter.name] = adapter
+    r.codes.invalidate()
   }
 }
 
@@ -122,15 +119,11 @@ func inspectProjectContributor(project publicrule.ProjectRule) (adapter projectR
   return adapter, nil
 }
 
-// projectRuleNeedsTypeChecker reports whether a registered project rule wants a
-// live checker. An unknown name and a rule that never spoke both answer true.
-func projectRuleNeedsTypeChecker(name string) bool {
-  return !registeredProjectRules[name].declinesTypeChecker
-}
+func allProjectRuleNames() []string { return registered.projectNames() }
 
-func allProjectRuleNames() []string {
-  names := make([]string, 0, len(registeredProjectRules))
-  for name := range registeredProjectRules {
+func (r *ruleRegistry) projectNames() []string {
+  names := make([]string, 0, len(r.projects))
+  for name := range r.projects {
     names = append(names, name)
   }
   sort.Strings(names)

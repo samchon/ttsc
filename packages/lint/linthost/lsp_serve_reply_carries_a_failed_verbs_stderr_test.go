@@ -27,9 +27,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A failed reply without text, a reply that repeats an earlier request's text, a success that carries text and an unbounded or unmarked overflow each fail a distinct assertion. A failure that was remembered would outlive the repair of a file the project config only names.
 // @evidence contracts/testing.md#execution-ownership The test drives handleServeLSPLine in process with a buffer for the daemon's stderr; no process starts.
 func TestLSPServeReplyCarriesAFailedVerbsStderr(t *testing.T) {
-  installResidentEditor(t)
   var daemon bytes.Buffer
-  base := &lspCommandOptions{cwd: t.TempDir(), stderr: &daemon}
+  base := &lspCommandOptions{cwd: t.TempDir(), stderr: &daemon, resident: newLSPResidency()}
 
   missing := sendEditorRequest(t, base, serveLSPRequest{
     Verb:          "lsp-execute-command",
@@ -65,7 +64,8 @@ func TestLSPServeReplyCarriesAFailedVerbsStderr(t *testing.T) {
   shared := filepath.Join(root, "shared.json")
   writeFile(t, filepath.Join(root, "lint.config.json"), `{"extends":"./shared.json"}`)
   writeFile(t, shared, `{"rules":`)
-  project := &lspCommandOptions{cwd: root, pluginsJSON: lintManifest(t), tsconfig: "tsconfig.json", stderr: &daemon}
+  project := residentEditor(t, root)
+  project.stderr = &daemon
   inputs := serveLSPRequest{Verb: "project-inputs"}
   for range 2 {
     if broken := sendEditorRequest(t, project, inputs); broken.Code != 2 || !strings.Contains(broken.Error, "shared.json") {

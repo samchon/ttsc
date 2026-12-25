@@ -623,24 +623,21 @@ func (s *NativePluginSource) runExecuteCommand(
   return s.runWithStdin(plugin, "lsp-execute-command", stdin, cmdArgs...)
 }
 
-func (s *NativePluginSource) attachOverlays(req *serveClientRequest) {
-  if s == nil || req == nil {
-    return
-  }
+// unsavedDocuments asks the provider for the dirty editor buffers of this
+// moment.
+func (s *NativePluginSource) unsavedDocuments() []serveDocumentOverlay {
   s.residentMu.Lock()
   provider := s.overlayProvider
   s.residentMu.Unlock()
   if provider == nil {
-    return
+    return nil
   }
   buffers := provider()
-  if len(buffers) == 0 {
-    return
-  }
-  req.Overlays = make([]serveDocumentOverlay, 0, len(buffers))
+  overlays := make([]serveDocumentOverlay, 0, len(buffers))
   for _, buffer := range buffers {
-    req.Overlays = append(req.Overlays, serveDocumentOverlay{URI: buffer.URI, Text: buffer.Text})
+    overlays = append(overlays, serveDocumentOverlay{URI: buffer.URI, Text: buffer.Text})
   }
+  return overlays
 }
 
 // ExecuteCommandWithContent runs a ttsc-owned workspace command like

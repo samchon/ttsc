@@ -39,7 +39,7 @@ func TestCheckInstalledTypeScriptIsOnlyLintedWhenSelected(t *testing.T) {
     t.Run(fixture.name, func(t *testing.T) {
       writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"module":"NodeNext","skipLibCheck":true},"files":["src/main.ts"`+fixture.extraRoot+`]}`)
       var stdout, stderr bytes.Buffer
-      status := RunCheckWithIO([]string{
+      status := checkFixture([]string{
         "--cwd", root, "--plugins-json", lintManifest(t), "--workspace-projects",
         "--check-observations-json", filepath.Join(t.TempDir(), "check.json"),
       }, &stdout, &stderr)

@@ -10,7 +10,6 @@ import (
   "regexp"
   "strconv"
   "strings"
-  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -234,18 +233,18 @@ type boundaryPolicyRule struct {
   Message  string             `json:"message"`
 }
 
+// boundaryFile is the element that a file belongs to, and its place in it. A
+// resident host keeps one for every file the rules met, so the files of one
+// element share its declaration.
 type boundaryFile struct {
-  Element boundaryElement
-  Type    string
-  Path    string
-  // RelativePath is the suffix of Path that the element's pattern matches.
+  *boundaryElement
+  // RelativePath is the suffix of the file's path that the element's pattern
+  // matches.
   RelativePath string
   // RootPath is the folder of the element that holds the file, from the start
-  // of Path. LocalPath is the rest of Path below it.
+  // of the file's path. LocalPath is the rest of the path below it.
   RootPath  string
   LocalPath string
-  Entry     boundaryStringList
-  Private   boundaryStringList
 }
 
 // sameBoundaryElement reports whether two files belong to one element: the same
@@ -502,7 +501,8 @@ func collectBoundaryDependenciesWithSyntax(node *shimast.Node, extended bool) []
         break
       }
       call := n.AsCallExpression()
-      if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) != 1 {
+      // `import(module, { with })` names its attributes behind the module.
+      if call == nil || call.Expression == nil || call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
         break
       }
       argument := call.Arguments.Nodes[0]
@@ -613,14 +613,10 @@ func classifyBoundaryFileCompiled(fileName, cwd string, elements []compiledBound
     if best == nil || rank > bestRank {
       bestRank = rank
       best = &boundaryFile{
-        Element:      ce.element,
-        Type:         ce.element.Type,
-        Path:         normalized,
-        RelativePath: rel,
-        RootPath:     strings.TrimSuffix(normalized, rel) + root,
-        LocalPath:    strings.TrimPrefix(strings.TrimPrefix(rel, root), "/"),
-        Entry:        ce.element.Entry,
-        Private:      ce.element.Private,
+        boundaryElement: &ce.element,
+        RelativePath:    rel,
+        RootPath:        strings.TrimSuffix(normalized, rel) + root,
+        LocalPath:       strings.TrimPrefix(strings.TrimPrefix(rel, root), "/"),
       }
     }
   }
@@ -736,16 +732,11 @@ func reportBoundaryDependency(ctx *Context, dep boundaryDependency, message stri
   ctx.ReportRange(0, 1, message)
 }
 
+// matchBoundaryElementLocalPattern reports whether an `entry` or `private`
+// pattern names the file, by its path in the element or in the project. The
+// pattern `index.ts` names the one at the root of the element and no other.
 func matchBoundaryElementLocalPattern(patterns boundaryStringList, file *boundaryFile) bool {
-  if file == nil {
-    return false
-  }
-  for _, pattern := range patterns {
-    if boundaryPatternMatch(pattern, file.LocalPath) || boundaryPatternMatch(pattern, filepath.Base(file.LocalPath)) || boundaryPatternMatch(pattern, file.RelativePath) {
-      return true
-    }
-  }
-  return false
+  return file != nil && matchAnyBoundaryPattern(patterns, file.LocalPath, file.RelativePath)
 }
 
 func matchAnyBoundaryPattern(patterns boundaryStringList, candidates ...string) bool {
@@ -775,13 +766,19 @@ func boundaryPatternMatch(pattern, candidate string) bool {
 // boundaryPatterns memoizes the compiled form of each normalized boundary glob.
 // A project reuses the same few patterns for every import of every file, so the
 // translation to a regular expression is done once per distinct pattern. A
-// pattern that does not compile is cached as nil and never matches.
-var boundaryPatterns sync.Map
+// pattern that does not compile is cached as nil and never matches. The bound
+// drops the patterns of configurations that a resident host has replaced.
+var boundaryPatterns = newBoundedMap[string, *regexp.Regexp](boundaryPatternLimit)
+
+const boundaryPatternLimit = 4096
 
 func boundaryPatternRegexp(pattern string) *regexp.Regexp {
-  if cached, ok := boundaryPatterns.Load(pattern); ok {
-    return cached.(*regexp.Regexp)
-  }
+  return boundaryPatterns.getOrCompute(pattern, func() *regexp.Regexp {
+    return compileBoundaryPattern(pattern)
+  })
+}
+
+func compileBoundaryPattern(pattern string) *regexp.Regexp {
   var expr strings.Builder
   segments := strings.Split(pattern, "/")
   for index, segment := range segments {
@@ -802,9 +799,8 @@ func boundaryPatternRegexp(pattern string) *regexp.Regexp {
   }
   re, err := regexp.Compile("^" + expr.String() + "$")
   if err != nil {
-    re = nil
+    return nil
   }
-  boundaryPatterns.Store(pattern, re)
   return re
 }
 

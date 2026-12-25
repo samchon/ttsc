@@ -1,15 +1,15 @@
 // unicorn/prefer-module: ES modules are the spec-blessed module
 // system and provide cross-runtime semantics that CommonJS does not.
 // `require(...)` is dynamic, synchronous, and tied to Node's module
-// resolver; `__dirname` and `__filename` only exist inside CJS modules
-// and silently turn into `undefined` under ESM. The rule flags the
-// CommonJS-only constructs so the codebase converges on ESM-native
-// equivalents (`import` / `import.meta.dirname` / `import.meta.filename`).
+// resolver; `module`, `exports`, `__dirname` and `__filename` only exist inside
+// CJS modules. The rule flags the CommonJS-only constructs so the codebase
+// converges on ESM-native equivalents (`import` / `export` /
+// `import.meta.dirname` / `import.meta.filename`).
 //
 // AST-only: visit `CallExpression` to match bare `require(...)` calls
-// and visit `Identifier` to match value-position reads of
-// `__dirname` / `__filename`. A name that the file declares, such as the
-// `require` of `createRequire`, is not the CommonJS one, and `.cjs` and
+// and visit `Identifier` to match value-position uses of `__dirname`,
+// `__filename`, `module` and `exports`. A name that the file declares, such as
+// the `require` of `createRequire`, is not the CommonJS one, and `.cjs` and
 // `.cts` files are CommonJS by choice.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-module.md
 package linthost
@@ -34,8 +34,12 @@ func (unicornPreferModule) Check(ctx *Context, node *shimast.Node) {
       return
     }
   case shimast.KindIdentifier:
-    name := identifierText(node)
-    if name != "__dirname" && name != "__filename" || !isValueReference(node) || !namesGlobal(ctx, node) {
+    switch identifierText(node) {
+    case "__dirname", "__filename", "module", "exports":
+    default:
+      return
+    }
+    if !isValueReference(node) || !namesGlobal(ctx, node) {
       return
     }
   }
@@ -44,7 +48,7 @@ func (unicornPreferModule) Check(ctx *Context, node *shimast.Node) {
   case ".cjs", ".cts":
     return
   }
-  ctx.Report(node, "Prefer ES modules over CommonJS — use `import` / `import.meta.dirname` / `import.meta.filename`.")
+  ctx.Report(node, "Prefer ES modules over CommonJS — use `import` / `export` / `import.meta.dirname` / `import.meta.filename`.")
 }
 
 func init() {

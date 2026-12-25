@@ -140,9 +140,9 @@ export async function test_dependency_prebuild_workers_follow_the_run_that_asked
   partial.workers[0]!.emit("error", new Error("ENOENT"));
   partial.stop.sync();
   assert.deepEqual(partial.signals, [
-    [-101, "SIGTERM"],
-    [-103, "SIGTERM"],
-    [-104, "SIGTERM"],
+    [-101, "SIGKILL"],
+    [-103, "SIGKILL"],
+    [-104, "SIGKILL"],
   ]);
 
   const joined = start({ projects: projects.slice(0, 2) });
@@ -151,13 +151,13 @@ export async function test_dependency_prebuild_workers_follow_the_run_that_asked
     settled = true;
   });
   assert.deepEqual(joined.signals, [
-    [-101, "SIGTERM"],
-    [-102, "SIGTERM"],
+    [-101, "SIGKILL"],
+    [-102, "SIGKILL"],
   ]);
-  joined.workers[0]!.emit("close", null, "SIGTERM");
+  joined.workers[0]!.emit("close", null, "SIGKILL");
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(settled, false, "every worker is joined");
-  joined.workers[1]!.emit("close", null, "SIGTERM");
+  joined.workers[1]!.emit("close", null, "SIGKILL");
   await stopped;
 
   for (const none of [

@@ -103,7 +103,13 @@ type serveClientResponse struct {
 // serialized stream of verb requests over stdin/stdout, holding a warm Program
 // across them, instead of the source respawning the sidecar per verb.
 type residentSidecar struct {
-  mu               sync.Mutex
+  // turn holds one value while a request uses the pipe, and every field below
+  // that names no other lock belongs to its holder. Waiting requests get it in
+  // the order they came. See takeTurn.
+  turn chan struct{}
+
+  // pendingMu guards the changes that wait for the next request, so that a
+  // notification queues one without waiting for the turn.
   pendingMu        sync.Mutex
   process          *residentProcess
   stdout           *bufio.Reader
@@ -111,13 +117,13 @@ type residentSidecar struct {
   stopClosingPipes func() bool
 
   // overlays holds the unsaved texts the running child has, by URI. It is empty
-  // while the child has not said that it keeps them. mu guards it.
+  // while the child has not said that it keeps them.
   overlays map[string]string
 
   // keepsOverlays is what the plugin's child last said: it holds the texts of
   // unsaved documents and can be told of one by name. That is a property of the
   // plugin binary, so it outlives the child, and the first request to the next
-  // one relies on it for a text the same request carries. mu guards it.
+  // one relies on it for a text the same request carries.
   keepsOverlays bool
 
   // invalidate piggybacks a full "drop the warm Program" onto the next request,
@@ -135,6 +141,28 @@ type residentSidecar struct {
   external    []string
   externalSet map[string]struct{}
 }
+
+func newResidentSidecar() *residentSidecar {
+  return &residentSidecar{turn: make(chan struct{}, 1)}
+}
+
+// takeTurn waits until the pipe is free. It reports false, without the turn,
+// once the request ended.
+func (sc *residentSidecar) takeTurn(request context.Context) bool {
+  select {
+  case sc.turn <- struct{}{}:
+  case <-request.Done():
+    return false
+  }
+  // A request that ended while it got the turn may have been chosen either way.
+  if request.Err() != nil {
+    sc.giveTurn()
+    return false
+  }
+  return true
+}
+
+func (sc *residentSidecar) giveTurn() { <-sc.turn }
 
 // serveRun routes a serve-able verb through the plugin's resident daemon.
 // It returns served=false to tell the caller to fall back to the spawn-per-verb
@@ -163,7 +191,7 @@ func (s *NativePluginSource) servePrepared(request context.Context, plugin Nativ
   }
   sc := s.residents[key]
   if sc == nil {
-    sc = &residentSidecar{}
+    sc = newResidentSidecar()
     if s.residents == nil {
       s.residents = map[string]*residentSidecar{}
     }
@@ -180,7 +208,6 @@ func (s *NativePluginSource) finishServe(
   sc *residentSidecar,
   req serveClientRequest,
 ) ([]byte, bool, error) {
-  s.attachOverlays(&req)
   response, err := sc.call(request, s, plugin, req)
   if request.Err() != nil {
     return nil, true, request.Err()
@@ -212,12 +239,17 @@ func (s *NativePluginSource) finishServe(
 // A request whose editor gave it up while it waited for the pipe is not sent
 // (samchon/ttsc#2300); one that is being answered runs to its end, since the
 // next reply on the pipe is its own.
+//
+// The unsaved documents are read with the turn held and after the queued
+// changes were detached, never before the wait (samchon/ttsc#2886). A save
+// queues its change before its document stops being unsaved, so whatever comes
+// between both reads reaches this request or stays queued for the next one. The
+// other order would send a text the save had already replaced.
 func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, plugin NativeLSPPluginEntry, req serveClientRequest) (serveClientResponse, error) {
-  sc.mu.Lock()
-  defer sc.mu.Unlock()
-  if err := request.Err(); err != nil {
-    return serveClientResponse{}, err
+  if !sc.takeTurn(request) {
+    return serveClientResponse{}, request.Err()
   }
+  defer sc.giveTurn()
   if sc.process == nil {
     if err := sc.spawn(s, plugin); err != nil {
       return serveClientResponse{}, err
@@ -239,7 +271,7 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
   sc.changedSet = nil
   sc.externalSet = nil
   sc.pendingMu.Unlock()
-  buffers := req.Overlays
+  buffers := s.unsavedDocuments()
   if sc.keepsOverlays {
     req.nameContent(buffers)
   }
@@ -292,7 +324,7 @@ func (sc *residentSidecar) call(request context.Context, s *NativePluginSource, 
 }
 
 // unsentOverlays parts the dirty buffers into those whose text the child does
-// not have and the URIs of those it already holds. The caller holds sc.mu.
+// not have and the URIs of those it already holds. The caller has the turn.
 func (sc *residentSidecar) unsentOverlays(buffers []serveDocumentOverlay) (unsent []serveDocumentOverlay, held []string) {
   for _, buffer := range buffers {
     if text, known := sc.overlays[buffer.URI]; known && text == buffer.Text {
@@ -305,7 +337,7 @@ func (sc *residentSidecar) unsentOverlays(buffers []serveDocumentOverlay) (unsen
 }
 
 // spawn starts the resident child with the base project args and the lsp-serve
-// verb; per-verb fields travel per request. The caller holds sc.mu.
+// verb; per-verb fields travel per request. The caller has the turn.
 func (sc *residentSidecar) spawn(s *NativePluginSource, plugin NativeLSPPluginEntry) error {
   allArgs := []string{
     "lsp-serve",
@@ -341,7 +373,7 @@ func (sc *residentSidecar) spawn(s *NativePluginSource, plugin NativeLSPPluginEn
 }
 
 // kill terminates the child and clears its handles so the next call respawns.
-// The caller holds sc.mu.
+// The caller has the turn.
 func (sc *residentSidecar) kill() {
   if sc.stopClosingPipes != nil {
     sc.stopClosingPipes()
@@ -569,9 +601,9 @@ func (s *NativePluginSource) shutdownResidents() {
   s.hintsRefresh.close()
   s.projectInputsRefresh.close()
   for _, sc := range residents {
-    sc.mu.Lock()
+    sc.takeTurn(context.Background())
     sc.kill()
-    sc.mu.Unlock()
+    sc.giveTurn()
   }
 }
 

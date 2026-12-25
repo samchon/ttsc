@@ -25,14 +25,15 @@ import (
 //
 //  1. Send each request loop one request and keep its input open: one release
 //     follows the written answer.
-//  2. End the input: the host exits with success.
+//  2. End the input: the host exits with success, and right after an answer it
+//     leaves no release scheduled.
 //  3. Send two requests at once: while the host writes an answer, no release of
 //     the one before is scheduled any more.
 //  4. Run the release every host uses by default: it forces a collection.
 //
 // @evidence contracts/testing.md#behavioral-verification The real request loops of check-serve and lsp-serve answer over a temporary project through pipes. The supplied release records the answer written by then, and the Go runtime counts the collection the default release forces.
 // @evidence contracts/testing.md#independent-expectations One answered request owes one release after its answer, and the authored source breaks no-var. Wait returns only when nothing is scheduled, so it runs a release that was not cancelled. The runtime counts a forced collection apart from its own.
-// @evidence contracts/testing.md#distinguishing-cases Each loop schedules and cancels for itself: a host without a release never calls it, a release before the answer finds no finding in the output, and a request that cancels nothing leads to a release during its answer. The residentmemory unit owns the idle period.
+// @evidence contracts/testing.md#distinguishing-cases Each loop schedules and cancels for itself: a host without a release never calls it, a release before the answer finds no finding in the output, and a request or an end of the input that cancels nothing leads to a release during the next answer or after the exit. The residentmemory unit owns the idle period.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over temporary files. The loops run in a synctest bubble, so the period costs no time, and no binary starts.
 func TestResidentLintHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
   root := seedLintProject(t, "var legacy = 1;\nJSON.stringify(legacy);\n")
@@ -50,8 +51,8 @@ func TestResidentLintHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
     name, request string
     serve         func(in io.Reader, out, errOut io.Writer, args []string, memory *residentmemory.Releaser) int
   }{
-    {"check-serve", "{}\n", serveCheckRequests},
-    {"lsp-serve", string(diagnostics) + "\n", serveLSPRequests},
+    {"check-serve", "{}\n", fixtureProcess.serveCheckRequests},
+    {"lsp-serve", string(diagnostics) + "\n", fixtureProcess.serveLSPRequests},
   } {
     synctest.Test(t, func(t *testing.T) {
       // 1. The idle, still-resident host.
@@ -77,6 +78,13 @@ func TestResidentLintHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
       if code := <-exited; code != 0 {
         t.Errorf("%s: the host exited with %d", host.name, code)
       }
+      left := residentmemory.New(func() {
+        t.Errorf("%s: a release stayed scheduled past the end of the input", host.name)
+      }, time.Minute)
+      if code := host.serve(strings.NewReader(host.request), io.Discard, io.Discard, args, left); code != 0 {
+        t.Errorf("%s: the host exited with %d", host.name, code)
+      }
+      left.Wait()
 
       // 3. The request that ends the idleness. Waiting lets the period of a
       // release that is still scheduled pass.
@@ -89,7 +97,6 @@ func TestResidentLintHostsReleaseAnswerMemoryAfterWriting(t *testing.T) {
         scheduled.Wait()
         return len(data), nil
       }), io.Discard, args, scheduled)
-      scheduled.BeforeRequest()
       if answers != 2 {
         t.Errorf("%s: %d answers to two requests", host.name, answers)
       }

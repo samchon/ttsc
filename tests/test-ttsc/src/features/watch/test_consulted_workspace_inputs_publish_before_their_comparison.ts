@@ -17,8 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Publish a first manifest digest and require no cycle request.
  * 2. Publish the same paths again and require no publication.
- * 3. Change a config or add a package alias during publication and require a
- *    request after it.
+ * 3. Change a config or add a package alias during publication, or let two readers
+ *    see two states of an added path, and require a request after it.
  * 4. Check which pattern shapes supply a complete directory observation.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production step with a recording publication over real files and compares the published lists, the returned list and the order of publication and cycle request.
@@ -47,7 +47,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
 
   let watched = await publishConsultedWorkspaceInputs(
     [],
-    { [manifest]: digest('packages: ["a/*"]\n') },
+    [{ [manifest]: digest('packages: ["a/*"]\n') }],
     publish(),
     onStale,
   );
@@ -57,7 +57,10 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   assert.equal(
     await publishConsultedWorkspaceInputs(
       watched,
-      { [manifest]: "sha256:stale-but-already-watched" },
+      [
+        { [manifest]: "sha256:stale-but-already-watched" },
+        { [manifest]: "sha256:as-another-reader-saw-it" },
+      ],
       publish(),
       onStale,
     ),
@@ -68,7 +71,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
 
   watched = await publishConsultedWorkspaceInputs(
     watched,
-    { [config]: "file", [manifest]: digest('packages: ["a/*"]\n') },
+    [{ [config]: "file" }, { [manifest]: digest('packages: ["a/*"]\n') }],
     publish(() => {
       fs.rmSync(config);
       fs.mkdirSync(config);
@@ -85,7 +88,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   fs.writeFileSync(manifest, 'packages: ["b/*"]\n');
   watched = await publishConsultedWorkspaceInputs(
     watched,
-    { [manifest]: digest('packages: ["a/*"]\n') },
+    [{ [manifest]: digest('packages: ["a/*"]\n') }],
     publish(),
     onStale,
   );
@@ -99,7 +102,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   await assert.rejects(
     publishConsultedWorkspaceInputs(
       watched,
-      { [config]: "file", [manifest]: digest('packages: ["b/*"]\n') },
+      [{ [config]: "file", [manifest]: digest('packages: ["b/*"]\n') }],
       async () => {
         throw new Error("registration refused");
       },
@@ -114,18 +117,28 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   );
 
   assert.deepEqual(
-    await publishConsultedWorkspaceInputs(
-      watched,
-      undefined,
-      publish(),
-      onStale,
-    ),
+    await publishConsultedWorkspaceInputs(watched, [], publish(), onStale),
     [],
   );
   assert.deepEqual(
     events.splice(0),
     ["publish:"],
     "an empty report unwatches the paths",
+  );
+  for (const former of ["b", "a"])
+    await publishConsultedWorkspaceInputs(
+      [],
+      [
+        { [manifest]: digest('packages: ["b/*"]\n') },
+        { [manifest]: digest(`packages: ["${former}/*"]\n`) },
+      ],
+      publish(),
+      onStale,
+    );
+  assert.deepEqual(
+    events.splice(0),
+    ["publish:pnpm-workspace.yaml", "publish:pnpm-workspace.yaml", "stale"],
+    "an added path that two readers saw in two states requests a cycle",
   );
   const packages = path.join(root, "packages");
   fs.mkdirSync(packages);
@@ -142,7 +155,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
     Object.keys(PnpmWorkspace.discoveryInputs(root, [])!.entries),
     [],
   );
-  await publishConsultedWorkspaceInputs([], empty, publish(), onStale);
+  await publishConsultedWorkspaceInputs([], [empty], publish(), onStale);
   assert.deepEqual(events.splice(0), ["publish:packages"]);
   fs.mkdirSync(alias);
   const ordinary = PnpmWorkspace.packageDirectoryObservation(packages);
@@ -150,7 +163,7 @@ export async function test_consulted_workspace_inputs_publish_before_their_compa
   try {
     await publishConsultedWorkspaceInputs(
       [],
-      empty,
+      [empty],
       publish(() => fs.symlinkSync(config, alias, "junction")),
       onStale,
     );

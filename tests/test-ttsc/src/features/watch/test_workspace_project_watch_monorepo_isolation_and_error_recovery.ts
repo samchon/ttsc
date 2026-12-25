@@ -32,7 +32,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    no consumer `plugins`, `pluginConfigDir` or `passthrough` leaked, and that
  *    `pkg-b` registers its watch before its single check.
  * 3. Emit a `lint.config.ts` config change on `pkg-b` and verify only `pkg-b`'s
- *    session reloads (`{ reload: true }`) while `pkg-c` replays untouched.
+ *    session reloads (`{ reload: true }`). `pkg-c`, whose watch refused once,
+ *    is checked again but not reloaded.
  * 4. Verify thrown check recovery (sync and async) keeps the unit dirty and
  *    reloads instead of replaying a stale passing result, and that settle hands
  *    a thrown sync check's watch the failed report; verify refused initial
@@ -250,12 +251,14 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
   );
   assert.deepEqual(
     sessionsByConfig.get(pkgC.tsconfig)!.changes,
-    [{}, { reload: true }],
+    [{ invalidate: true }, { reload: true }],
     "unwatched pkg-c after refused registration must reload instead of sending empty delta {}",
   );
   await watch.settle();
 
   // 3. Editing packages/pkg-b/lint.config.ts reloads ONLY pkg-b, never pkg-c.
+  // The watch of pkg-c refused once and may have missed a change, so its stored
+  // result does not stand (samchon/ttsc#2991).
   const cRunsBefore = sessionsByConfig.get(pkgC.tsconfig)!.changes.length;
   topologiesByConfig.get(pkgB.tsconfig)!.callbacks.onInputChange({
     kind: "config",
@@ -267,10 +270,10 @@ export async function test_workspace_project_watch_monorepo_isolation_and_error_
   assert.deepEqual(sessionsByConfig.get(pkgB.tsconfig)!.changes.at(-1), {
     reload: true,
   });
-  assert.equal(
-    sessionsByConfig.get(pkgC.tsconfig)!.changes.length,
-    cRunsBefore,
-    "pkg-b lint.config.ts edit must not re-run pkg-c",
+  assert.deepEqual(
+    sessionsByConfig.get(pkgC.tsconfig)!.changes.slice(cRunsBefore),
+    [{ invalidate: true }],
+    "pkg-b lint.config.ts edit must not reload pkg-c",
   );
   await watch.settle();
 

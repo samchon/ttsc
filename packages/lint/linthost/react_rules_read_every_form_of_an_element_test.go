@@ -50,9 +50,15 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     {"react/no-array-index-key", "xs.map((x, i) => <a key={`${x.id}`} />); xs.map((x, i) => <b key={x.toString()} />); xs.map((x, i) => <c key={f(i)} />); xs.each((x, i) => <e key={i} />); Array.from(xs, (x, i) => <f key={i} />); xs.map((x) => <g key={i} />); xs.map((x, i) => <h key='i' />);", nil},
 
     {"react/jsx-key", "xs.map((x) => { return <a />; }); xs.map(((x) => <b />)); xs.flatMap((x) => <c />); Array.from(xs, (x) => <d />); Array.from(<e />, f); [<g />]; [() => <h />]; [<i key='i'><j /></i>]; xs.filter((x) => <k />); (() => { return <l />; })();", []string{"<a />", "<b />", "<c />", "<d />", "<g />"}},
+    {"react/jsx-key", "[{ path: '/', element: <a /> }]; [f(<b />)]; [<>{<c />}</>]; [<d /> === a]; [e ? <f /> : null, g && <h />, <i /> as J, (<k />)!];", []string{"<f />", "<h />", "<i />", "<k />"}},
 
     {"react/jsx-no-target-blank", "<a target='_blank' href='//a.b' />; <a target='_blank' href='mailto:a' />; <a target='_blank' href={url} />; <a target='_blank' href='https://a.b' rel='noopener' />; <a target={'_blank'} href='https://a.b' rel={rel} />;", []string{"<a target='_blank' href='//a.b' />", "<a target='_blank' href='mailto:a' />", "<a target='_blank' href={url} />", "<a target='_blank' href='https://a.b' rel='noopener' />", "<a target={'_blank'} href='https://a.b' rel={rel} />"}},
     {"react/jsx-no-target-blank", "<a target='_blank' />; <Link target='_blank' to='/a' />; <a target='_blank' href='/about' />; <a target='_blank' href='about?a=b:c' />; <a target='_blank' href='#a:b' />; <a target='_blank' href='' />; <a target={name} href='https://a.b' />; <a target='_self' href='https://a.b' />; <a target='_blank' href='https://a.b' rel='noopener noreferrer' />;", nil},
+    {"react/jsx-no-target-blank", "<a target='_BLANK' href={b} />; <a target={c ? '_blank' : undefined} href={d} />; <a target={c ? '_self' : '_Blank'} href={d} rel={e} />; <a target={c ? '_blank' : ''} href={d} rel={f ? 'noreferrer' : ''} />;", []string{"<a target='_BLANK' href={b} />", "<a target={c ? '_blank' : undefined} href={d} />", "<a target={c ? '_self' : '_Blank'} href={d} rel={e} />", "<a target={c ? '_blank' : ''} href={d} rel={f ? 'noreferrer' : ''} />"}},
+    {"react/jsx-no-target-blank", "<a target={c ? '_self' : undefined} href={d} />; <a target={c ? '_blank' : undefined} href='/e' />; <a target={c ? '_blank' : undefined} href={d} rel='noreferrer' />; <a target={c ? '_blank' : ''} href={d} rel={c ? 'noreferrer' : ''} />; <a target='_blank' href={d} rel={f ? 'noreferrer' : 'noopener noreferrer'} />;", nil},
+    // The two attributes may share any condition, also one of them turned around.
+    {"react/jsx-no-target-blank", "<a target={!c ? '_blank' : ''} href={d} rel={!c ? 'noreferrer' : ''} />; <a target={c === 1 ? '_blank' : ''} href={d} rel={(c === 1) ? 'noreferrer' : ''} />; <a target={f(d) ? '_blank' : ''} href={d} rel={f(d) ? 'noreferrer' : ''} />; <a target={!c ? '_blank' : ''} href={d} rel={c ? '' : 'noreferrer'} />; <a target={p['c'] ? '_blank' : ''} href={d} rel={p!.c ? 'noreferrer' : ''} />;", nil},
+    {"react/jsx-no-target-blank", "<a target={!c ? '_blank' : ''} href={d} rel={c ? 'noreferrer' : ''} />; <a target={c === 1 ? '_blank' : ''} href={d} rel={c === 2 ? 'noreferrer' : ''} />;", []string{"<a target={!c ? '_blank' : ''} href={d} rel={c ? 'noreferrer' : ''} />", "<a target={c === 1 ? '_blank' : ''} href={d} rel={c === 2 ? 'noreferrer' : ''} />"}},
 
     {"react/jsx-no-duplicate-props", "<a b='1' B='2' c='3' {...d} b='4' />;", []string{"b='4'"}},
     // The page of the rule accepts an expression, which upstream reports: the
@@ -64,6 +70,7 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     // function.
     {"react/button-has-type", "import { createElement as h } from 'react'; import * as R from 'react'; import { createElement } from 'other'; h('button'); R.createElement('button'); createElement('button');", []string{"h('button')", "R.createElement('button')"}},
     {"react/jsx-no-script-url", "<a href=' JavaScript:a' />; <a src={'javascript:b'} />; <form action={`javascript:c`} />; <button formAction='javascript:d' />; <a title='javascript:e' />; <a href={'java' + 'script:f'} />;", []string{"href=' JavaScript:a'", "src={'javascript:b'}", "action={`javascript:c`}", "formAction='javascript:d'"}},
+    {"react/jsx-no-script-url", "<a href={'java\\nscript:a'} />; <a href={'\\u0001 j\\ta\\rvascript:b'} />; <a href='java script:c' />; <a href='/javascript:d' />;", []string{"href={'java\\nscript:a'}", "href={'\\u0001 j\\ta\\rvascript:b'}"}},
     {"react/no-danger-with-children", "<a dangerouslySetInnerHTML={b} children='c' />; <a dangerouslySetInnerHTML={b}> {/* c */} </a>; <a dangerouslySetInnerHTML={b}>{c}</a>; <a children='c' />;", []string{"dangerouslySetInnerHTML={b}", "dangerouslySetInnerHTML={b}"}},
     {"react/no-string-refs", "<a ref={'b'} />; <a ref={`c`} />; <a ref={d} />; <a ref='' />;", []string{"ref={'b'}", "ref=''"}},
     {"react/no-unescaped-entities", "<a>it's</a>; <a>\"b\"</a>; <a>&gt; c</a>; <a>{'\"'}</a>;", []string{"it's", "\"b\""}},
@@ -74,6 +81,9 @@ func TestReactRulesReadEveryFormOfAnElement(t *testing.T) {
     {"react/display-name", "f(memo(() => <a />)); f((forwardRef)); f(forwardRef(function () {})); f(React.memo((() => <b />))); f(memo(function B() {})); f(memo(C)); f(memo());", []string{"memo(() => <a />)", "forwardRef(function () {})", "React.memo((() => <b />))"}},
     {"react/display-name", "const A = (memo(() => <a />)); const o = { B: memo(() => <a />) }; class D { static E = memo(() => <a />); } export default memo(() => <a />);", nil},
     {"react/display-name", "const [A] = memo(() => <a />);", []string{"memo(() => <a />)"}},
+    {"react/display-name", "const A = forwardRef(() => <a />) as B; const C = memo(forwardRef(() => <a />)); Menu.Item = memo(() => <a />); D = (memo(() => <a />))!;", nil},
+    // Two wrappers make one component, which the inner one holds.
+    {"react/display-name", "f(memo(forwardRef(() => <a />))); const A = f(memo(() => <b />)); a === memo(() => <c />);", []string{"forwardRef(() => <a />)", "memo(() => <b />)", "memo(() => <c />)"}},
   }
   for _, tag := range []string{"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"} {
     rows = append(rows,

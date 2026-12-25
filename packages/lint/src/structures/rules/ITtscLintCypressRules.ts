@@ -7,9 +7,9 @@ import type { ITtscLintCypressUnsafeToChainCommandRuleOptions } from "./ITtscLin
 /**
  * Cypress end-to-end test rules.
  *
- * Static policies for syntactically named `cy.*` chains and Mocha-style test
- * callbacks. These rules do not execute the Cypress runner or resolve those
- * names to imported bindings.
+ * Static policies for `cy.*` chains and Mocha-style test callbacks. A name
+ * counts when the file does not declare it, or when it comes from Cypress or
+ * Mocha. These rules do not execute the Cypress runner.
  *
  * @reference https://github.com/cypress-io/eslint-plugin-cypress
  *
@@ -41,7 +41,8 @@ export interface ITtscLintCypressRules {
    * Reject assigning the return value of a Cypress command.
    *
    * Cypress commands are asynchronous wrappers; assignment yields a chainer
-   * proxy rather than the underlying subject.
+   * proxy rather than the underlying subject. `cy.stub()`, `cy.spy()`,
+   * `cy.now()` and `cy.state()` return their value at once and are accepted.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/no-assigning-return-values.md
    */
@@ -107,7 +108,8 @@ export interface ITtscLintCypressRules {
   /**
    * Reject numeric `cy.wait(ms)` sleeps — they create flaky tests. Wait on a
    * Cypress retry-aware assertion (`should`, `findBy*`, intercepted requests)
-   * instead.
+   * instead. A constant of the same file that holds the number is reported
+   * too.
    *
    * @reference https://github.com/cypress-io/eslint-plugin-cypress/blob/master/docs/rules/no-unnecessary-waiting.md
    */

@@ -8,6 +8,7 @@ import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { pluginSourceFilesDigest } from "../../../../../packages/unplugin/src/core/transform/inputs/pluginSourceFilesDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a plugin source's files are read again only when their metadata
@@ -66,10 +67,11 @@ export async function test_plugin_source_files_are_read_again_only_when_their_me
       .readdirSync(source, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile())
       .map((entry) => path.join(entry.parentPath, entry.name));
-  /** Move every stamp an hour back, out of any tick a reference minted now. */
+  /** Take every stamp out of the tick of any reference minted from now on. */
   const settle = () => {
     const past = new Date(Date.now() - 3_600_000);
     for (const file of files()) fs.utimesSync(file, past, past);
+    nextFilesystemTick();
   };
 
   const held = new Map<string, fs.BigIntStats>();

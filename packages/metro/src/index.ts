@@ -32,13 +32,13 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createFilesystemPathIdentityContext } from "ttsc/path-identity";
 import { ConfigJsonText } from "ttsc/tsconfig";
 
 import type { TtscMetroOptions } from "./core/TtscMetroOptions";
 import { wrapCacheStores } from "./core/cacheStores";
 import { prepareSnapshot } from "./core/fingerprint";
 import { ENV_KEY, serializeOptions } from "./core/options";
+import { sameFile } from "./core/sameFile";
 import { ORIGINAL_WORKER_TRANSFORMER_KEY } from "./core/transformEvidence";
 import { locateProjectUpstreamTransformer } from "./core/upstream";
 
@@ -102,7 +102,7 @@ interface MetroConfigLike {
  *   Metro's supported babelTransformerPath, transformerPath and cacheStores
  *   boundaries install this adapter by cloning the config. Node project
  *   resolution preserves an existing upstream unless explicitly overridden, and
- *   realpath/package ownership filters inherited self-selection; explicit
+ *   file/package identity filters inherited self-selection; explicit
  *   upstream choices remain caller-owned. The worker wrapper records the
  *   original transformer path for delegation and cache-store wrapping validates
  *   per-result evidence before reuse. Only the owned option/session environment
@@ -123,9 +123,9 @@ interface MetroConfigLike {
  *
  * @evidence contracts/portability.md#os-neutral-implementation
  *   Node paths, createRequire and fileURLToPath resolve native paths and module
- *   URLs. The shared filesystem-identity resolver handles links and actual
- *   directory case capabilities in the recursion guard, instead of folding
- *   all names by OS. Worker options use JSON environment inheritance.
+ *   URLs. The recursion guard compares the file system's number of each file,
+ *   which covers links and other spellings, instead of folding all names by
+ *   OS. Worker options use JSON environment inheritance.
  *
  * @evidence contracts/common.md#meaningful-documentation
  *   The native JSDoc explains config preservation, worker/cache-store wrapping,
@@ -243,9 +243,8 @@ function resolveWorkerTransformerPath(
 
 function isOwnWorkerTransformer(declared: string | undefined): boolean {
   if (typeof declared !== "string" || declared.length === 0) return false;
-  const own = workerModulePath();
   const candidate = resolve(declared);
-  if (candidate === resolve(own) || sameRealPath(candidate, own)) return true;
+  if (sameFile(candidate, workerModulePath())) return true;
   if (!/^worker\.(?:js|mjs|cjs)$/i.test(basename(candidate))) return false;
   try {
     const manifest = join(dirname(dirname(candidate)), "package.json");
@@ -380,13 +379,13 @@ function projectRequire(config: MetroConfigLike): NodeJS.Require {
  * check.
  *
  * So the question asked is "is this module a `@ttsc/metro` transformer", not
- * "is this string our path": the real path settles the same-copy case through
- * symlinks and drive-letter spellings, and the owning `package.json` settles
- * every other copy.
+ * "is this string our path": {@link sameFile} settles the same-copy case through
+ * links and drive-letter spellings, and the owning `package.json` settles every
+ * other copy.
  */
 function isOwnTransformer(declared: string): boolean {
   const candidate = resolve(declared);
-  if (sameRealPath(candidate, transformerModulePath())) {
+  if (sameFile(candidate, transformerModulePath())) {
     return true;
   }
   if (!/^transformer\.(?:js|mjs|cjs)$/i.test(basename(candidate))) {
@@ -405,20 +404,6 @@ function isOwnTransformer(declared: string): boolean {
     // No readable manifest beside it, so nothing identifies it as ours.
     return false;
   }
-}
-
-/**
- * Whether two paths name the same file on disk.
- *
- * The shared resolver observes physical spelling and directory capabilities
- * within this comparison. Symlinks can identify the same installed file while
- * case-sensitive native names remain distinct.
- */
-function sameRealPath(left: string, right: string): boolean {
-  const identities = createFilesystemPathIdentityContext({
-    throwOnRealpathError: false,
-  });
-  return identities.resolve(left).key === identities.resolve(right).key;
 }
 
 /**

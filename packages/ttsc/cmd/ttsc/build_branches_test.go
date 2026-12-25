@@ -11,22 +11,22 @@ import (
 
 // buildApplyErrorPlugin is the independently failing linked Program hook fixture.
 //
-// The owning branch test registers this actual implementation and declares
-// one transform manifest entry. The zero-field value carries no expected
+// The owning branch test hands this actual implementation over with one
+// transform entry. The zero-field value carries no expected
 // response or compiler state; ApplyProgram owns its literal fixture error.
 //
 // Native private fixture grounds remain with the test; no fake public API
 // or unsupported exported-host Evidence annotation is added.
-// Common: Principled implementation: The actual driver registry receives this ProgramPlugin implementation for the command's real linked apply/emit failure branch.
+// Common: Principled implementation: The driver receives this ProgramPlugin implementation for the command's real linked apply/emit failure branch.
 // Common: Clear and simple design: A zero-field type supplies only the failing hook method and retains no auxiliary fixture state.
-// Common: Prohibited implementation shortcuts: The test exercises a real registered hook rather than injecting a cached status or manufactured command stderr.
-// Common: Meaningful documentation: Native prose identifies registration, manifest pairing and the separate literal error owner.
-// Applicability: This empty carrier owns no processing algorithm, native OS boundary, reusable work or resource lease; the branch test owns registry/environment cleanup.
+// Common: Prohibited implementation shortcuts: The test exercises a real linked hook rather than injecting a cached status or manufactured command stderr.
+// Common: Meaningful documentation: Native prose identifies the entry and the separate literal error owner.
+// Applicability: This empty carrier owns no processing algorithm, native OS boundary, reusable work or resource lease.
 type buildApplyErrorPlugin struct{}
 
 // ApplyProgram returns the literal build apply boom fixture cause.
 //
-// The real command's emission path invokes the registered hook. This fixture
+// The real command's emission path invokes the linked hook. This fixture
 // fails without altering its borrowed Program; the wrapper must propagate
 // its independently authored cause and returned failure status.
 //
@@ -51,24 +51,24 @@ func (buildApplyErrorPlugin) ApplyProgram(*driver.Program, driver.PluginContext)
 // @evidence contracts/testing.md#behavioral-verification Direct runBuild checks status two plus setup/semantic/config/write causes and status three for linked apply, manifest mkdir/write and provenance write failures. It does not assert global output absence or rollback after publication errors.
 // @evidence contracts/testing.md#independent-expectations Independent invalid assignment/module kind, a regular file named blocked, a literal hook error and manifest destinations rooted through index.ts or an existing directory define the failures. Could not write file is the portable TS diagnostic fragment, not an OS errno.
 // @evidence contracts/testing.md#distinguishing-cases Bad flags/cwd/config, semantic mismatch, invalid module, file-shaped outDir, linked apply failure and three post-emit artifact failures preserve the existing branch matrix; positive manifest publication belongs to the aggregate family.
-// @evidence contracts/testing.md#execution-ownership The owning build operation and real filesystem/compiler execute in the Go process, without a product child or build. captureCommand restores stream/getwd seams, runBuild closes actual Programs, TempDir owns artifacts and Setenv restores manifest state. The original test resets its registry for hook setup and registers a cleanup reset; that clears rather than snapshots prior registry entries.
+// @evidence contracts/testing.md#execution-ownership The owning build operation and real filesystem/compiler execute in the Go process, without a product child or build. Each call has a command of its own, and the failing hook comes with its entry. runBuild closes actual Programs and TempDir owns artifacts.
 func TestBuildBranches(t *testing.T) {
-  code, _, _ := captureCommand(t, func() int {
-    return runBuild([]string{"--cwd"})
+  code, _, _ := captureCommand(t, func(c command) int {
+    return c.runBuild([]string{"--cwd"})
   })
   if code != 2 {
     t.Fatalf("bad flag status mismatch: %d", code)
   }
-  code, _, errText := captureCommand(t, func() int {
-    getwd = failGetwd
-    return runBuild(nil)
+  code, _, errText := captureCommand(t, func(c command) int {
+    c.getwd = failGetwd
+    return c.runBuild(nil)
   })
   if code != 2 || !strings.Contains(errText, "cwd boom") {
     t.Fatalf("cwd error mismatch: code=%d stderr=%q", code, errText)
   }
   root := t.TempDir()
-  code, _, errText = captureCommand(t, func() int {
-    return runBuild([]string{"--cwd", root, "--tsconfig", "missing.json"})
+  code, _, errText = captureCommand(t, func(c command) int {
+    return c.runBuild([]string{"--cwd", root, "--tsconfig", "missing.json"})
   })
   if code != 2 || !strings.Contains(errText, "tsconfig not found") {
     t.Fatalf("missing config mismatch: code=%d stderr=%q", code, errText)
@@ -82,8 +82,8 @@ func TestBuildBranches(t *testing.T) {
   writeCommandProjectFile(t, root, "index.ts", `const value: number = "text";
 export { value };
 `)
-  code, _, errText = captureCommand(t, func() int {
-    return runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
+  code, _, errText = captureCommand(t, func(c command) int {
+    return c.runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
   })
   if code != 2 || !strings.Contains(errText, "number") {
     t.Fatalf("semantic diagnostics mismatch: code=%d stderr=%q", code, errText)
@@ -94,8 +94,8 @@ export { value };
   "files": ["index.ts"]
 }
 `)
-  code, _, errText = captureCommand(t, func() int {
-    return runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
+  code, _, errText = captureCommand(t, func(c command) int {
+    return c.runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json"})
   })
   if code != 2 || !strings.Contains(errText, "not-a-module-kind") {
     t.Fatalf("invalid config mismatch: code=%d stderr=%q", code, errText)
@@ -109,8 +109,8 @@ export { value };
   writeCommandProjectFile(t, root, "index.ts", `export const value = 1;
 `)
   writeCommandProjectFile(t, root, "blocked", `not a directory`)
-  code, _, errText = captureCommand(t, func() int {
-    return runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json", "--emit", "--outDir", "blocked"})
+  code, _, errText = captureCommand(t, func(c command) int {
+    return c.runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json", "--emit", "--outDir", "blocked"})
   })
   // The write fails because outDir is a regular file. Assert on the exit code
   // and the platform-agnostic TS5033 "Could not write file" diagnostic prefix,
@@ -120,21 +120,16 @@ export { value };
     t.Fatalf("emit failure mismatch: code=%d stderr=%q", code, errText)
   }
 
-  resetCommandLinkedPluginRegistry()
-  driver.RegisterPlugin(buildApplyErrorPlugin{})
-  t.Cleanup(resetCommandLinkedPluginRegistry)
-  t.Setenv(driver.LinkedPluginsEnv, `[{"name":"error","stage":"transform","config":{}}]`)
-  code, _, errText = captureCommand(t, func() int {
-    return runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json", "--emit", "--outDir", "dist"})
+  code, _, errText = captureCommand(t, func(c command) int {
+    c.plugins = &[]driver.PluginEntry{{Name: "error", Stage: "transform", Plugin: buildApplyErrorPlugin{}}}
+    return c.runBuild([]string{"--cwd", root, "--tsconfig", "tsconfig.json", "--emit", "--outDir", "dist"})
   })
   if code != 3 || !strings.Contains(errText, "build apply boom") {
     t.Fatalf("linked apply failure mismatch: code=%d stderr=%q", code, errText)
   }
-  resetCommandLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, "")
 
-  code, _, errText = captureCommand(t, func() int {
-    return runBuild([]string{
+  code, _, errText = captureCommand(t, func(c command) int {
+    return c.runBuild([]string{
       "--cwd", root,
       "--tsconfig", "tsconfig.json",
       "--emit",
@@ -145,8 +140,8 @@ export { value };
   if code != 3 || !strings.Contains(errText, "manifest mkdir failed") {
     t.Fatalf("manifest mkdir mismatch: code=%d stderr=%q", code, errText)
   }
-  code, _, errText = captureCommand(t, func() int {
-    return runBuild([]string{
+  code, _, errText = captureCommand(t, func(c command) int {
+    return c.runBuild([]string{
       "--cwd", root,
       "--tsconfig", "tsconfig.json",
       "--emit",
@@ -160,8 +155,8 @@ export { value };
 
   // The launcher reuses emitted files only with their provenance, so a build
   // that could not record it does not pass for a successful one.
-  code, _, errText = captureCommand(t, func() int {
-    return runBuild([]string{"--cwd", root, "--emit", "--outDir", "dist", "--emit-provenance-json", root})
+  code, _, errText = captureCommand(t, func(c command) int {
+    return c.runBuild([]string{"--cwd", root, "--emit", "--outDir", "dist", "--emit-provenance-json", root})
   })
   if code != 3 || !strings.Contains(errText, "provenance write failed") {
     t.Fatalf("provenance write mismatch: code=%d stderr=%q", code, errText)

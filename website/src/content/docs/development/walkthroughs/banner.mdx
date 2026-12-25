@@ -451,7 +451,7 @@ The full transform code lives in [`packages/banner/driver/banner.go`](https://gi
 
 Prefer source-level transformations over post-emit edits. The host overlays the preamble before parsing so the compiler carries it into `.js` and `.d.ts` output. The host also corrects source-map offsets through `AdjustEmittedSourceMap` in `makeSourcePreambleWriteFile` (see [Recipes: Source Maps](/docs/development/authoring/recipes#source-maps)) and re-anchors diagnostics onto the authored file. Plugin authors do not need to implement these corrections.
 
-For TypeScript configs such as `banner.config.ts`, banner evaluates the module through `ttsx` and reads its JSON result from stdout. An injected `TTSC_TTSX_BINARY` takes precedence; otherwise the launcher and compiler resolve from the project being compiled. See `loadBannerTypeScriptConfigFile` and [Architecture: Injected into the plugin process](/docs/development/reference/architecture#injected-into-the-plugin-process).
+For TypeScript configs such as `banner.config.ts`, banner evaluates the module through `ttsx` and reads its JSON result from the last line of stdout. An injected `TTSC_TTSX_BINARY` takes precedence; otherwise the launcher and compiler resolve from the project being compiled. See `loadBannerTypeScriptConfigFile` and [Architecture: Injected into the plugin process](/docs/development/reference/architecture#injected-into-the-plugin-process).
 
 ### Sidebar: `defer prog.Close()` is a hard rule
 

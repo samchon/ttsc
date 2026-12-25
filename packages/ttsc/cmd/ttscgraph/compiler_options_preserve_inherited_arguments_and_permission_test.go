@@ -69,16 +69,13 @@ func TestCompilerOptionsPreserveInheritedArgumentsAndPermission(t *testing.T) {
     t.Fatal("malformed inherited compiler arguments were discarded")
   }
 
-  priorErr := stderr
-  defer func() { stderr = priorErr }()
   args := []string{"--cwd", t.TempDir(), "--runExternalCode"}
-  for name, command := range map[string]func() int{
-    "dump":  func() int { return runDump(args, noGit) },
-    "serve": func() int { return runServe(args, strings.NewReader(""), sourceServeHost()) },
+  for name, run := range map[string]func(c command) int{
+    "dump":  func(c command) int { return c.runDump(args, noGit) },
+    "serve": func(c command) int { return c.runServe(args, sourceServeHost()) },
   } {
     var diagnostics bytes.Buffer
-    stderr = &diagnostics
-    if code := command(); code != 2 || !strings.HasPrefix(diagnostics.String(), "ttscgraph: ") {
+    if code := run(command{stdin: strings.NewReader(""), stdout: io.Discard, stderr: &diagnostics}); code != 2 || !strings.HasPrefix(diagnostics.String(), "ttscgraph: ") {
       t.Errorf("%s with malformed inherited arguments exited %d: %s", name, code, diagnostics.String())
     }
   }

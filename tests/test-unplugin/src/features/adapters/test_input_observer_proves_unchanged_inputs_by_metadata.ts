@@ -8,6 +8,7 @@ import { wallClockMovedBack } from "../../../../../packages/unplugin/src/core/ob
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
 import type { TtscTransformFilesystemOperations } from "../../../../../packages/unplugin/src/core/transform/filesystem/TtscTransformFilesystemOperations";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { observerWaves } from "../../internal/observerWaves";
 import { createTickPinnedFilesystem } from "../../internal/transform-project-cache/createTickPinnedFilesystem";
 
@@ -50,6 +51,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
   fs.mkdirSync(path.dirname(input), { recursive: true });
   fs.linkSync(store, input);
   fs.utimesSync(input, new Date(0), new Date(0));
+  nextFilesystemTick();
   const owner = path.join(root, "owners", "main");
 
   const observe = (
@@ -142,6 +144,7 @@ export async function test_input_observer_proves_unchanged_inputs_by_metadata():
     fs.linkSync(store, path.join(version, "index.d.ts"));
   }
   fs.utimesSync(store, new Date(0), new Date(0));
+  nextFilesystemTick();
   const link = (version: string) =>
     fs.symlinkSync(
       version,

@@ -30,10 +30,11 @@ export namespace ListingQuestion {
   export type Name = keyof typeof operations;
 
   /**
-   * The project and its build's options: data, so a thread can receive it.
+   * The project and its build's options: data, so a thread can receive it. A
+   * question about unresolved imports also carries what the build left so.
    *
    * @evidence contracts/common.md#principled-implementation The listing's own parameters define what a question carries.
-   * @evidence contracts/common.md#clear-and-simple-design Every question carries the same two values.
+   * @evidence contracts/common.md#clear-and-simple-design Every question carries the same values, and one adds the build it follows.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The types come from the operation, without an assertion.
    * @evidence contracts/common.md#meaningful-documentation The prose states why only data may be held.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The operations interpret the paths it carries.
@@ -44,6 +45,7 @@ export namespace ListingQuestion {
   export type Request = [
     project: Parameters<typeof runCompilerListing>[0],
     options: Parameters<typeof runCompilerListing>[1],
+    built?: Parameters<typeof locateUnresolvedImports>[3],
   ];
 
   /**
@@ -67,10 +69,11 @@ export namespace ListingQuestion {
    * exits.
    */
   export const operations = {
-    inputs: (...request: Request): string[] => listCompilerInputs(...request),
+    inputs: (...[project, options]: Request): string[] =>
+      listCompilerInputs(project, options),
     unresolved: (
-      ...request: Request
+      ...[project, options, built]: Request
     ): ReturnType<typeof locateUnresolvedImports> =>
-      locateUnresolvedImports(...request),
+      locateUnresolvedImports(project, options, undefined, built),
   };
 }

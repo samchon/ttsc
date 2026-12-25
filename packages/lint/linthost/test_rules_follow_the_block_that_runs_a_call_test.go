@@ -60,6 +60,11 @@ func TestTestRulesFollowTheBlockThatRunsACall(t *testing.T) {
     {"jest/no-done-callback", "test('a', (done) => {}); beforeEach((finish) => {}); test('b', ({ fail }) => {}); test('c', (d, done) => {}); test('e', function (this: Suite) {}); test.each([a])('f', (done) => {}); test.each([[a, true]])('g', (c, done) => {}); test.each`a`('h', (done) => {}); test.each`a`('i', (row, finish) => {});", []string{"done", "finish", "{ fail }", "finish"}},
     {"jest/no-export", "export const helper = 1; module.exports = helper; test.each(a);", nil},
     {"jest/no-export", "export const a = 1; export { b }; export default c; module.exports = d; exports.e = 1; module.exports.f = 1; module.children = g; exports.h == 1; function k() { const exports = {}; exports.i = 1; } test('t', () => {});", []string{"export const a = 1;", "export { b };", "export default c;", "module.exports = d", "exports.e = 1", "module.exports.f = 1"}},
+    // What a namespace or another module exports, the file does not.
+    {"jest/no-export", "test('t', () => {}); declare module 'a' { export const b: number; export { c }; } namespace D { export const e = 1; }", nil},
+    {"jest/no-export", "test('t', () => {}); exports['a'] = 1; export namespace B { export const c = 1; } export import d = e;", []string{"exports['a'] = 1", "export namespace B { export const c = 1; }", "export import d = e;"}},
+    // The condition itself runs in every case.
+    {"jest/no-conditional-expect", "test('t', () => { if (expect(1).toBe(1)) { expect(2); } expect(3) ? expect(4) : 0; switch (expect(5)) {} });", []string{"expect(2)", "expect(4)"}},
     {"jest/no-test-return-statement", "test('t', () => { if (a) return; f(() => { return 1; }); return b; });", []string{"return b;"}},
     {"jest/prefer-to-have-length", "expect(a.length).toBe(1); expect(b.length).not.toEqual(1); expect(c.length).toStrictEqual(1); expect(d.length).toBeGreaterThan(1); expect(e).toBe(1);", []string{"expect(a.length).toBe(1)", "expect(b.length).not.toEqual(1)", "expect(c.length).toStrictEqual(1)"}},
 
@@ -82,6 +87,8 @@ func TestTestRulesFollowTheBlockThatRunsACall(t *testing.T) {
     {"playwright/prefer-to-have-length", "expect(a.length).toBe(1); expect(b.length).not.toStrictEqual(1); expect(c.length).toEqual(1); expect(d.length).toBeGreaterThan(1);", []string{"expect(a.length).toBe(1)", "expect(b.length).not.toStrictEqual(1)", "expect(c.length).toEqual(1)"}},
     {"playwright/prefer-web-first-assertions", "async () => { expect(await a.isVisible()).not.toBe(true); expect(b.isVisible()).toBe(true); expect(await c.isHidden()).toBeTruthy(); expect((await d.isChecked())).toBeFalsy(); expect(await a.count()).toBe(1); expect(e.getAttribute('f')).toBe('g'); expect(await isVisible()).toBe(true); expect(await a.isVisible()).toBeDefined(); };", []string{"expect(await a.isVisible()).not.toBe(true)", "expect(b.isVisible()).toBe(true)", "expect(await c.isHidden()).toBeTruthy()", "expect((await d.isChecked())).toBeFalsy()"}},
     {"playwright/require-to-pass-timeout", "expect(a).toPass(); expect(b).toPass({ intervals: [1] }); expect(c).toPass({ timeout: 1 }); expect(d).toPass({ timeout }); expect(e).toPass(options); route.toPass();", []string{"expect(a).toPass()", "expect(b).toPass({ intervals: [1] })"}},
+    // The spread may hold a timeout.
+    {"playwright/require-to-pass-timeout", "expect(a).toPass({ ...retry }); expect(b).toPass({});", []string{"expect(b).toPass({})"}},
     {"playwright/no-skipped-test", "test.skip('a', f); test.describe.skip('b', f); test.step.skip('c', f); test.skip(d, 'e'); test.step('skip', f); a.skip('g', f);", []string{"test.skip('a', f)", "test.describe.skip('b', f)", "test.step.skip('c', f)", "test.skip(d, 'e')"}},
 
     {"vitest/no-standalone-expect", "expect(a).toBe(1); suite('s', () => { expect(b).toBe(1); }); test.beforeEach(() => { expect(c).toBe(1); }); test('t', () => { f(() => { assert(d); expect.poll(e).toBe(1); }); }); expectTypeOf(g).toBeNumber(); assert.equal(h, 1); function check() { expect(i).toBe(1); }", []string{"expect(a)", "expect(b)", "expectTypeOf(g)", "assert.equal(h, 1)"}},
@@ -90,6 +97,10 @@ func TestTestRulesFollowTheBlockThatRunsACall(t *testing.T) {
     {"vitest/valid-describe-callback", "describe.todo('a'); describe('b'); suite('c', async () => {}); suite('d', (done) => {}); describe.each([1])('e', (n) => {}); describe.for([1])('f', (n) => {});", []string{"describe('b')", "async () => {}", "done"}},
     {"vitest/valid-expect", "async () => { expect(a).resolves.toBe(1); expect.poll(b).toBe(1); await expect(c).rejects.toBe(1); await expect.poll(d).toBe(1); return expect.poll(e).toBe(1); };", []string{"expect(a).resolves.toBe(1)", "expect.poll(b).toBe(1)"}},
     {"vitest/valid-expect", "expect(); expect(a); expect(b).not; expect(c).not.toBe; expect(d, 'message').toBe(1); expect.soft(e).toBe(1); expect.soft(f); expectTypeOf<string>().toBeString(); expectTypeOf(g); (expect(h)).toBe(1);", []string{"expect()", "expect(a)", "expect(b)", "expect(c)", "expect.soft(f)", "expectTypeOf(g)"}},
+    {"vitest/valid-expect", "async () => { await expect.element(a).toBeVisible(); expect.element(b).toBeVisible(); };", []string{"expect.element(b).toBeVisible()"}},
+    {"vitest/expect-expect", "test('a', async () => { await expect.element(b).toBeVisible(); }); test('c', () => { expect.unreachable(); }); test('d', () => { run(); });", []string{"test('d', () => { run(); })"}},
+    // Only the body of a loop may run no time at all.
+    {"vitest/no-conditional-expect", "test('t', () => { while (expect(1)) { expect(2); } do { expect(3); } while (a); });", []string{"expect(2)"}},
     {"vitest/valid-title", "const my = test.extend({}); test.override({}); test.scoped({}); test(); test(f); describe('', f); test.each`a`('b', f); test(`${a}`, f); describe('a' + b, f); test(' ', f);", []string{"f", "describe('', f)", "' '"}},
     {"vitest/valid-title", "test('a ', f); it('it b', f); describe('Describe c', f); it('test d', f);", []string{"'a '", "'it b'", "'Describe c'"}},
     {"vitest/no-identical-title", "test.each(a)('t', f); test.for(b)('t', f); describe.each`a`('t', f); suite.for(c)('t', f); test('u', f); it('u', f); suite('u', f); describe('v', () => { test('u', f); });", []string{"'u'"}},
@@ -119,6 +130,9 @@ func TestTestRulesFollowTheBlockThatRunsACall(t *testing.T) {
     {"storybook/story-exports", "export default { includeStories: names }; export const A = {};", nil},
 
     {"cypress/no-assigning-return-values", "const a = cy.get('a'); const s = cy.stub(); const p = cy.spy(o, 'm').as('x'); let b; b = cy.wrap(1); const c = cy.get('c') as any; const d = cy;", []string{"a = cy.get('a')", "b = cy.wrap(1)", "c = cy.get('c') as any"}},
+    // These return a value and queue no command.
+    {"cypress/no-assigning-return-values", "const a = cy.now('task'); const b = cy.state('window'); const c = d ? cy.get('e') : cy.get('f'); const g = d ? cy.now('h') : i;", []string{"c = d ? cy.get('e') : cy.get('f')"}},
+    {"cypress/no-unnecessary-waiting", "const ms = 500; cy.wait(ms); const alias = '@a'; cy.wait(alias); let later = 1; cy.wait(later); cy.get('b').wait(2);", []string{"cy.wait(ms)", "cy.get('b').wait(2)"}},
     {"cypress/require-data-selectors", "const sel = '[data-x]'; function f() { const sel = '.a'; cy.get(sel); } cy.get((sel)); let m = '.b'; cy.get(m); const u = v, v = u; cy.get(u); cy.get('@alias'); cy.get(`.c`); const w = sel; cy.get(w); const { x } = '.d'; cy.get(x);", []string{"sel", "`.c`"}},
     {"cypress/no-async-tests", "it('a', async () => {}); specify('b', async () => {}); test.only('c', async () => {}); it('d', () => {}); before(async () => {});", []string{"async () => {}", "async () => {}", "async () => {}"}},
     {"cypress/no-async-tests", "it('a', (async () => {})); (it as any)('b', (async () => {}) as any); it('c', (() => {}));", []string{"async () => {}", "async () => {}"}},
@@ -154,7 +168,7 @@ func TestTestRulesFollowTheBlockThatRunsACall(t *testing.T) {
     command := "cy.get('a')." + method + "({ force: true })"
     rows = append(rows, ruleRow{"cypress/no-force", command + "; cy.get('a')." + method + "({ force: false });", []string{command}})
   }
-  for _, method := range []string{"blur", "check", "clear", "click", "dblclick", "each", "focus", "rightclick", "scrollIntoView", "scrollTo", "select", "selectFile", "spread", "submit", "trigger", "type", "uncheck", "within"} {
+  for _, method := range []string{"blur", "check", "clear", "click", "dblclick", "each", "focus", "rightclick", "screenshot", "scrollIntoView", "scrollTo", "select", "selectFile", "spread", "submit", "trigger", "type", "uncheck", "within"} {
     command := "cy.get('a')." + method + "()"
     rows = append(rows, ruleRow{"cypress/unsafe-to-chain-command", command + ".should('b'); " + command + ";", []string{command}})
   }

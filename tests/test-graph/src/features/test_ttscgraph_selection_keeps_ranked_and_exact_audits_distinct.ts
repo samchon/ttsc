@@ -21,7 +21,7 @@ import {
  * 3. Verify tour, overview and escape report their own audit contracts.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual Graph application ranks and projects independently authored functions, then follows one returned handle through the exact traversal.
- * @evidence contracts/testing.md#independent-expectations Twenty handlers all call the authored report and log functions. Literal source coordinates admit the declarations to the tour. Output envelopes, audit constants and actions identify the independent branches.
+ * @evidence contracts/testing.md#independent-expectations Twenty handlers all call the authored report and log functions. All stand in one file, which gives a ranking three hits. Literal source coordinates admit the declarations to the tour. Output envelopes, audit constants and actions identify the independent branches.
  * @evidence contracts/testing.md#distinguishing-cases Ranked lookup, bounded entrypoint neighborhood, tour shortlist, exact trace, details, overview and escape expose distinct branch results and continuation semantics.
  * @evidence contracts/testing.md#execution-ownership The test-graph runner invokes this unit against the application and graph memory in process. The packed Graph candidate separately checks the actual MCP wire response and producer connection.
  */
@@ -68,7 +68,9 @@ export async function test_ttscgraph_selection_keeps_ranked_and_exact_audits_dis
   assert.equal(lookup.audit, RESULT_AUDIT_SELECTION);
   if (lookup.result.type !== "lookup") assert.fail("expected ranked lookup");
   const hits = lookup.result.hits;
-  assert.ok(hits.length >= 2 && hits.length <= 3);
+  assert.equal(new Set(hits.map(({ id }) => id)).size, 3);
+  assert.equal(hits.length, 3);
+  assert.equal(lookup.result.truncated, true);
   assert.ok(
     hits.every(
       ({ name, score }, index) =>
@@ -88,12 +90,17 @@ export async function test_ttscgraph_selection_keeps_ranked_and_exact_audits_dis
   assert.equal(entrypoints.next.action, "inspect");
   if (entrypoints.result.type !== "entrypoints")
     assert.fail("expected entrypoint selection");
-  assert.ok(entrypoints.result.hits.length > 0);
-  assert.ok(entrypoints.result.neighborhood.length > 0);
-  assert.ok(
-    entrypoints.result.neighborhood.every(
-      ({ dependsOn, dependedOnBy }) =>
-        dependsOn.length <= 1 && dependedOnBy.length <= 1,
+  // One file gives three hits. A handler only calls and the others are only
+  // called, so each of them keeps one relation of two or of twenty.
+  assert.equal(entrypoints.result.hits.length, 3);
+  assert.deepEqual(
+    entrypoints.result.neighborhood.map(({ name, dependsOn, dependedOnBy }) => [
+      name,
+      dependsOn.length,
+      dependedOnBy.length,
+    ]),
+    entrypoints.result.hits.map(({ name }) =>
+      name.startsWith("handler") ? [name, 1, 0] : [name, 0, 1],
     ),
   );
   assert.equal(entrypoints.result.truncated, true);

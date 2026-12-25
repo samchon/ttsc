@@ -2,6 +2,7 @@ package linthost
 
 import (
   "slices"
+  "strings"
   "testing"
 )
 
@@ -12,7 +13,8 @@ import (
 // whose preceding sibling was no A (#2612). Most other forms had no case that a
 // near miss of the matcher would fail.
 //
-//  1. Parse small sources that hold both a target and its nearest non-target.
+//  1. Parse sources that hold both a target and its nearest non-target. A long
+//     list and one with holes test the search for the place of a node (#2954).
 //  2. Match one selector form each.
 //  3. Require the source texts of exactly the selected nodes, in source order.
 //
@@ -48,6 +50,16 @@ func TestASTSelectorsSelectByTheEsqueryGrammar(t *testing.T) {
       {"Identifier[name!=/^[ft]/]", "second"},
       {"Identifier[name!=type(string)]"},
       {"DebuggerStatement[name!='first']", "debugger;"},
+    }},
+    {source: strings.Repeat("a;\n", 1499) + "b;\n" + "c;\n" + strings.Repeat("a;\n", 499), rows: [][]string{
+      {"ExpressionStatement:nth-child(1500)", "b;"},
+      {"ExpressionStatement:nth-last-child(501)", "b;"},
+      {"ExpressionStatement:has(Identifier[name='b']) + ExpressionStatement", "c;"},
+      {"ExpressionStatement:nth-child(2001)"},
+    }},
+    {source: "[, , a, , b];\n", rows: [][]string{
+      {"ArrayExpression > *:nth-child(3)", "a"},
+      {"ArrayExpression > *:nth-last-child(1)", "b"},
     }},
     {source: "function outer() " + body + "\n", rows: [][]string{
       {"Block:has(FunctionDeclaration Block)"},

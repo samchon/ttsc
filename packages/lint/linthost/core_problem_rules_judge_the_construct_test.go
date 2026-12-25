@@ -54,6 +54,17 @@ func TestCoreProblemRulesJudgeTheConstruct(t *testing.T) {
     {"no-misleading-character-class", "f(/[\\👍]/);", []string{"/[\\👍]/"}},
     {"no-misleading-character-class", "f(/[\\]👍]/);", []string{"/[\\]👍]/"}},
     {"no-misleading-character-class", "f(/[👍]/u, /[👍]/v, /👍/, /\\[👍/, /[a]👍/);", nil},
+    // Two halves of a pair, a combining accent, a skin tone, a flag, a joiner.
+    {"no-misleading-character-class", "f(/[\\ud83d\\udc4d]/, /[\\u{d83d}\\u{dc4d}]/u, /[\\u0041\\u0301]/);", []string{"/[\\ud83d\\udc4d]/", "/[\\u{d83d}\\u{dc4d}]/u", "/[\\u0041\\u0301]/"}},
+    {"no-misleading-character-class", "f(/[\\u{1f476}\\u{1f3fb}]/u, /[\\u{1f1ef}\\u{1f1f5}]/u, /[\\u{1f468}\\u200d\\u{1f466}]/u);", []string{"/[\\u{1f476}\\u{1f3fb}]/u", "/[\\u{1f1ef}\\u{1f1f5}]/u", "/[\\u{1f468}\\u200d\\u{1f466}]/u"}},
+    {"no-misleading-character-class", "f(/[A\u0301]/, /[\U0001F1EF\U0001F1F5]/u);", []string{"/[A\u0301]/", "/[\U0001F1EF\U0001F1F5]/u"}},
+    {"no-misleading-character-class", "f(/[\\ud83d\\udc4d]/u, /[\\u{1f44d}]/u, /[\\u0301A]/, /[\\udc4d\\ud83d]/, /[a\\u200d]/, /[\\u{1f1e6}-\\u{1f1ff}]/u, /[\\u{1f1ef}\\d\\u{1f1f5}]/u, /[\\u{1f1ef}][\\u{1f1f5}]/u, /\\u0041\\u0301[a]/);", nil},
+    {"no-misleading-character-class", "new RegExp('[👍]'); RegExp('[\\\\ud83d\\\\udc4d]', ''); globalThis.RegExp(/[👍]/u, '');", []string{"'[👍]'", "'[\\\\ud83d\\\\udc4d]'", "/[👍]/u"}},
+    {"no-misleading-character-class", "RegExp('[👍]', 'u'); RegExp('[👍]', flags); RegExp(/[👍]/, 'u'); RegExp(pattern); RegExp(); RegExp('[👍'); new Other('[👍]'); { const RegExp = f; RegExp('[👍]'); }", nil},
+
+    // A backslash in the text of a JSX attribute is that character, and a tag
+    // reads the raw text of a template.
+    {"no-octal-escape", "f(<a b='\\1' c={'\\1'} />, String.raw`\\1`);", []string{"'\\1'"}},
 
     {"no-control-regex", "f(/\\x1f/);", []string{"/\\x1f/"}},
     {"no-control-regex", "f(/\\u001F/);", []string{"/\\u001F/"}},

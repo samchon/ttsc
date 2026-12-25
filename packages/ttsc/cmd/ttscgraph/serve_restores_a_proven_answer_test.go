@@ -75,7 +75,8 @@ func TestServeRestoresAProvenAnswer(t *testing.T) {
     t.Helper()
     var output bytes.Buffer
     memory := residentmemory.New(func() {}, time.Hour)
-    if code := serveSnapshotRequests(input, &output, root, "tsconfig.json", nil, host, options, memory); code != 0 {
+    server := command{stdin: input, stdout: &output, stderr: os.Stderr}
+    if code := server.serveSnapshotRequests(root, "tsconfig.json", nil, host, options, memory); code != 0 {
       t.Fatalf("the server exited with %d", code)
     }
     return output.Bytes()

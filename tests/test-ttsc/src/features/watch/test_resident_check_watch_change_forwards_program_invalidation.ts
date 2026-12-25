@@ -18,10 +18,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 4. Keep a delegated project's change alone only while no root event joins.
  *    Certify a batch only while every event named its path and no watcher
  *    failed.
+ * 5. After a watcher failed, certify neither and ask for a whole Program load in
+ *    every batch that asks for no full reload (samchon/ttsc#2991).
  *
  * @evidence contracts/testing.md#behavioral-verification PendingResidentCheckWatchChanges and residentCheckRequest retain invalidation and changed/external paths, drain state and make full reload dominate.
  * @evidence contracts/testing.md#independent-expectations Authored event kinds and literal expected request objects define changed/external membership and escalation independently. Native root joins specify the absolute destinations of dot/parent aliases without asking the adapter to compute its own expectations.
- * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, a batch with and without an unnamed event and after a watcher failure, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
+ * @evidence contracts/testing.md#distinguishing-cases Invalidating/data-only/compiler events, named and unnamed compiler membership, repeated spellings, project membership for the same compiler path, config/plugin/explicit/unnamed-compiler reload, a delegated change alone versus joined by a named, unnamed or reloading root event, a batch with and without an unnamed event, named, delegated, empty and reloading batches after a watcher failure, reload followed by narrower events, post-drain batches, relative aliases and empty/false wire fields distinguish separate branches. Input arrays remain unchanged.
  * @evidence contracts/testing.md#execution-ownership This matching src/features/watch entry calls the actual accumulator and wire adapter directly. Independent scenario failures aggregate; no topology, CLI scheduler, sidecar, native artifact build or consumer installation executes.
  */
 export const test_resident_check_watch_change_forwards_program_invalidation =
@@ -160,14 +162,29 @@ export const test_resident_check_watch_change_forwards_program_invalidation =
       assert.deepEqual(batch.take(), { changed: [json] });
       batch.push({ kind: "compiler", path: json });
       assert.deepEqual(batch.take(), { changed: [json], complete: true });
+    });
+
+    check("nothing is certified after a watcher failed", () => {
+      const batch = new PendingResidentCheckWatchChanges();
+      assert.equal(batch.mayMissChanges, false);
       batch.lose();
       for (let cycle = 0; cycle < 2; ++cycle) {
-        batch.push({ kind: "compiler", path: json });
-        assert.deepEqual(
-          batch.take(),
-          { changed: [json] },
+        assert.equal(
+          batch.mayMissChanges,
+          true,
           "a failed watcher may stay silent for good",
         );
+        batch.push({ kind: "compiler", path: json });
+        assert.deepEqual(batch.take(), { invalidate: true, changed: [json] });
+        batch.pushDelegated();
+        assert.deepEqual(
+          batch.take(),
+          { invalidate: true },
+          "a delegated change does not vouch for the root project",
+        );
+        assert.deepEqual(batch.take(), { invalidate: true });
+        batch.push({ kind: "config" });
+        assert.deepEqual(batch.take(), { reload: true });
       }
     });
 

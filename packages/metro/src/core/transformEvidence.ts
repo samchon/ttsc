@@ -2,6 +2,7 @@ import type {
   TtscWatchInput,
   TtscWatchInputEvidence,
   WatchInputWitnesses,
+  projectMembershipMatches,
 } from "@ttsc/unplugin/api";
 import {
   resolveCompilerEnvironment,
@@ -71,7 +72,7 @@ export interface TransformEvidence {
  * What the validations of one round share.
  *
  * @evidence contracts/common.md#principled-implementation Every member is filled by observations of the round, so a shared answer is as current as the round.
- * @evidence contracts/common.md#clear-and-simple-design Three lookups hold the round's inputs, verdicts and environment digests beside the environment they are read from.
+ * @evidence contracts/common.md#clear-and-simple-design Three lookups hold the round's inputs, verdicts and environment digests beside the environment they are read from. One question asks for a project's root files.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The shape carries no answer from an earlier round.
  * @evidence contracts/common.md#meaningful-documentation Member comments state what each lookup is keyed by.
  * @evidence contracts/portability.md#os-neutral-implementation Inputs and names keep their native spelling.
@@ -83,6 +84,20 @@ export interface TransformEvidenceRound {
   /** Digest of each environment value read in this round, by native name. */
   environment: Map<string, string>;
 
+  /**
+   * Whether a project still selects the root files a result was compiled with.
+   *
+   * @evidence contracts/common.md#principled-implementation The project is walked when the round asks, so a file added or removed since the compilation changes the answer.
+   * @evidence contracts/common.md#clear-and-simple-design One project and its recorded state give one answer.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The recorded state is compared with the project, not trusted for its age.
+   * @evidence contracts/common.md#meaningful-documentation The summary states the question the member answers.
+   * @evidence contracts/portability.md#os-neutral-implementation The project keeps its native spelling; the owner of the walk applies the identity rules.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms A signature performs no work.
+   * @evidence contracts/performance.md#reuse-equivalent-work The round keeps the answer as the verdict of the fact, so results that share the fact ask once.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A signature retains nothing.
+   */
+  membership: (root: string, state: MembershipState) => boolean;
+
   /** Current baseline of an input with the facts its evidence needs. */
   observe: ReturnType<WatchInputWitnesses["round"]>;
 
@@ -92,6 +107,8 @@ export interface TransformEvidenceRound {
   /** Whether each fact holds, by the object results share. */
   verdicts: Map<TransformEvidenceInput, boolean>;
 }
+
+type MembershipState = Parameters<typeof projectMembershipMatches>[1];
 
 interface EvidenceSlot {
   evidence?: TransformEvidence;
@@ -176,6 +193,8 @@ function inputHolds(
     input.evidence === undefined
   )
     return false;
+  const state = input.evidence.state;
+  if (state?.codec === "membership") return round.membership(input.file, state);
   const options = captureOptions(input.evidence);
   if (options === undefined) return false;
   const baseline = round.observe(input.file, options);
@@ -183,6 +202,18 @@ function inputHolds(
     baseline !== undefined &&
     watchInputEvidenceMatchesBaseline(input.evidence, baseline)
   );
+}
+
+/**
+ * A membership is proven by its digest and policy. The directories it was
+ * walked in serve a watcher alone, and every entry would store their names.
+ */
+function storedEvidence(
+  evidence: TtscWatchInputEvidence,
+): TtscWatchInputEvidence {
+  return evidence.state?.codec === "membership"
+    ? { ...evidence, state: { ...evidence.state, directories: [] } }
+    : evidence;
 }
 
 /**
@@ -207,7 +238,9 @@ export function buildTransformEvidence(
     ...(volatile ? { volatile: true as const } : {}),
     inputs: (inputs ?? []).map((input) => ({
       file: input.file,
-      ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+      ...(input.evidence === undefined
+        ? {}
+        : { evidence: storedEvidence(input.evidence) }),
     })),
     environment: environmentDigests(environmentInputs),
   };
@@ -219,10 +252,10 @@ export function buildTransformEvidence(
  *
  * @evidence contracts/common.md#principled-implementation Every recorded fact and environment value digest must equal the round's current observation before a cache result is admitted.
  * @evidence contracts/common.md#clear-and-simple-design One validator checks the environment and then the inputs, delegating observation to the round and codec comparison to the shared baseline owner.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed facts, unsupported membership or missing codecs, missing captures and changed facts all return false.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Malformed facts, missing codecs, missing captures, incomplete project walks and changed facts all return false.
  * @evidence contracts/common.md#meaningful-documentation Native prose names the two authorities compared.
  * @evidence contracts/portability.md#os-neutral-implementation Fresh baselines use native reads and identity rules; environment names use the same native canonicalization as capture.
- * @evidence contracts/performance.md#efficient-algorithms Each distinct fact and environment value is compared at most once per round; a repeated one costs a lookup.
+ * @evidence contracts/performance.md#efficient-algorithms Each distinct fact and environment value is compared at most once per round; a repeated one costs a lookup. A project's root files cost one walk of its directories, which reads no file.
  * @evidence contracts/performance.md#reuse-equivalent-work True authorizes result reuse only under matching current input and environment facts.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Borrows the caller-owned round and retains no state beyond the call.
  */

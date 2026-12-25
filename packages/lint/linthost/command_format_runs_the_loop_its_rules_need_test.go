@@ -20,7 +20,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The command's own entry reads its flags and configuration, chooses its loop and reports. The rows read what it leaves on disk.
 // @evidence contracts/testing.md#independent-expectations Every text, count and code is authored in the table. A UTF-16 file with an odd last byte is one that no write can restore, so its edit has to fail.
 // @evidence contracts/testing.md#distinguishing-cases A broken file stands beside one that needs edits in both loops, and holds a quote that an edit would change. A quiet run differs from a verbose one in its output alone. The contributor's rule needs an inferred type, which the loop without a type graph cannot give. The imported file of another project needs an edit and must not get it.
-// @evidence contracts/testing.md#execution-ownership Loading and writing a project is the command's contract, so each row owns a few small files in a folder the test removes. No build or process runs. The work counter is one variable of the process, so the test stays sequential.
+// @evidence contracts/testing.md#execution-ownership Loading and writing a project is the command's contract, so each row owns a few small files in a folder the test removes. No build or process runs. Other tests count the calls of the contributor's project rule, so the test stays sequential.
 func TestCommandFormatRunsTheLoopItsRulesNeed(t *testing.T) {
   const (
     plain   = "const a = 'x'\n"
@@ -149,12 +149,11 @@ func TestCommandFormatRunsTheLoopItsRulesNeed(t *testing.T) {
         write("lint.config.json", c.config)
       }
       var work formatWork
-      formatObserved = &work
-      defer func() { formatObserved = nil }()
+      process := &lintProcess{wrapHost: shareFixtureLibraries, formatWork: &work}
 
       var stdout, stderr bytes.Buffer
       args := append([]string{"--cwd", root, "--plugins-json", lintManifest(t)}, c.args...)
-      code := runFormatWithIO(args, &stdout, &stderr)
+      code := process.runFormatWithIO(args, &stdout, &stderr)
       if code != c.code || stdout.String() != c.stdout {
         t.Errorf("code=%d stdout=%q, want %d and %q\nstderr %q", code, stdout.String(), c.code, c.stdout, stderr.String())
       }

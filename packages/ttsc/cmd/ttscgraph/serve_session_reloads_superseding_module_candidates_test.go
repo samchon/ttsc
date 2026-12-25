@@ -18,12 +18,13 @@ import (
 //  1. Load each table fallback or the empty wildcard-types fixture.
 //  2. Add the preferred target or newly discovered types package.
 //  3. Require reload and the case's winner-name/file-suffix or diagnostic fragment;
-//     the automatic-types case requires a nonnil reload dump only. Imported
-//     binding edges, full path identity and node External flags are not asserted.
+//     the automatic-types case requires the ambient function of the package.
+//     Imported binding edges, full path identity and node External flags are
+//     not asserted.
 //
-// @evidence contracts/testing.md#behavioral-verification Eight table cases require reload and a winner-name/file-suffix or diagnostic fragment after preferred-target creation. A ninth case requires reload when a package appears under automatic types [*]. Neither imported binding edges nor complete graph contents are asserted.
-// @evidence contracts/testing.md#independent-expectations Literal fixtures require reload and changed after relative .ts-over-.js, first paths substitution, direct rootDirs location, nearer-package .ts over farther .js, earlier exports-array target, active types exports/imports, direct file over index, or types [*] directory membership creation. Seven table cases require winner with the literal file suffix; the exports-array case requires a diagnostic containing first.js. The ninth requires only a nonnil reload dump. Suffix/fragment matching does not establish full path identity; the nearer-package case changes both location and extension, so it does not isolate equal-extension distance priority.
-// @evidence contracts/testing.md#distinguishing-cases Eight table subtests add an absent preferred target while retaining their initial fallback. automatic_type_directory_membership instead adds a package to types [*] discovery. Each retains its own fixture, assertion and failure name; lower-priority no-change cases belong to separate tests. The ninth does not assert the ambient node itself.
+// @evidence contracts/testing.md#behavioral-verification Eight table cases require reload and a winner-name/file-suffix or diagnostic fragment after preferred-target creation. A ninth case requires reload with the ambient function of a package that appears under automatic types [*]. Neither imported binding edges nor complete graph contents are asserted.
+// @evidence contracts/testing.md#independent-expectations Literal fixtures require reload and changed after relative .ts-over-.js, first paths substitution, direct rootDirs location, nearer-package .ts over farther .js, earlier exports-array target, active types exports/imports, direct file over index, or types [*] directory membership creation. Seven table cases require winner with the literal file suffix; the exports-array case requires a diagnostic containing first.js. The ninth requires the generatedAmbient node that main calls, in the package's index.d.ts. Suffix/fragment matching does not establish full path identity; the nearer-package case changes both location and extension, so it does not isolate equal-extension distance priority.
+// @evidence contracts/testing.md#distinguishing-cases Eight table subtests add an absent preferred target while retaining their initial fallback. automatic_type_directory_membership instead adds a package to types [*] discovery. Each retains its own fixture, assertion and failure name; lower-priority no-change cases belong to separate tests.
 // @evidence contracts/testing.md#execution-ownership TestServeSessionReloadsSupersedingModuleCandidates is a Go source-unit entry; its subtests are registered by the table and by one extra t.Run in the same function. Each runs a real in-process graphSession over a temporary project through snapshotGraphState with explicit empty ignore membership, so no consumer is installed and no native binary is built or launched.
 func TestServeSessionReloadsSupersedingModuleCandidates(t *testing.T) {
   cases := []struct {
@@ -244,7 +245,7 @@ func TestServeSessionReloadsSupersedingModuleCandidates(t *testing.T) {
   "compilerOptions": { "lib": ["es5"], "skipLibCheck": true, "module": "commonjs", "target": "ES2022", "types": ["*"] },
   "files": ["src/main.ts"]
 }`)
-    writeGraphFile(t, filepath.Join(root, "src", "main.ts"), "export const value = 1;\n")
+    writeGraphFile(t, filepath.Join(root, "src", "main.ts"), "export function main(): void { generatedAmbient(); }\n")
     session, err := newGraphSession(root, "tsconfig.json")
     if err != nil {
       t.Fatal(err)
@@ -254,12 +255,12 @@ func TestServeSessionReloadsSupersedingModuleCandidates(t *testing.T) {
       t.Fatal(err)
     }
 
-    writeGraphFile(t, filepath.Join(root, "node_modules", "@types", "generated", "index.d.ts"), "declare const generatedAmbient: string;\n")
+    writeGraphFile(t, filepath.Join(root, "node_modules", "@types", "generated", "index.d.ts"), "declare function generatedAmbient(): void;\n")
     dump, mode, changed, err := snapshotGraphState(session)
     if err != nil {
       t.Fatal(err)
     }
-    if dump == nil || mode != serveModeReload || !changed {
+    if dump == nil || mode != serveModeReload || !changed || !hasDumpNodeAt(*dump, "generatedAmbient", "node_modules/@types/generated/index.d.ts") {
       t.Fatalf("automatic type package appearance = dump:%v mode:%q changed:%v", dump != nil, mode, changed)
     }
   })

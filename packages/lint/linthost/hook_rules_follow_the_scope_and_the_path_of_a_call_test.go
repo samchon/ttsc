@@ -83,7 +83,21 @@ func TestHookRulesFollowTheScopeAndThePathOfACall(t *testing.T) {
     {"react/rules-of-hooks", "function C() { switch (a) { case 1: return; } useA(); }", []string{"useA()"}},
     {"react/rules-of-hooks", "function C() { const o = { a() { return 1; }, get b() { return 2; } }; class D { c() { return 3; } } f(() => { return 4; }); useA(); return 5; }", nil},
     {"react/rules-of-hooks", "const c = memo(() => { useA(); return null; }); React.forwardRef(function (p, r) { useB(); return null; });", nil},
-    {"react/rules-of-hooks", "f(() => { useA(); }); memo(a, () => { useB(); });", []string{"useA()", "useB()"}},
+    // Upstream reports a callback without a name only inside a component or Hook.
+    {"react/rules-of-hooks", "function C() { f(() => { useA(); }); memo(a, () => { useB(); }); }", []string{"useA()", "useB()"}},
+    {"react/rules-of-hooks", "f(() => { useA(); }); renderHook(() => useB()); it('a', () => { render(<C />); renderHook(() => useC()); });", nil},
+    {"react/rules-of-hooks", "f(function a() { useA(); }); const b = () => { useB(); }; useC();", []string{"useA()", "useB()", "useC()"}},
+    {"react/rules-of-hooks", "function C() { return a.map((b) => { useA(); return <li />; }); }", []string{"useA()"}},
+    {"react/rules-of-hooks", "const C = observer(() => { useA(); if (a) useB(); return <i />; });", []string{"useB()"}},
+    {"react/rules-of-hooks", "const o = { useA() { return useB(); }, 'useC': () => useD(), e() { useF(); } };", []string{"useF()"}},
+    {"react/rules-of-hooks", "class A { b() { useA(); } constructor() { useB(); } get c() { return useC(); } d = () => useD(); render() { useE(); return <i />; } }", []string{"useA()", "useB()", "useC()", "useD()", "useE()"}},
+    {"react/rules-of-hooks", "const useA = ((a) => useB(a)) as UseA; UI.useC = () => useD(0); function f({ useE = () => useF() }) {} UI.c = () => useG();", []string{"useG()"}},
+    {"react/rules-of-hooks", "function setup(app) { app.useGlobalPipes(a); React.useState(0); useState(0); }", []string{"React.useState(0)", "useState(0)"}},
+
+    // A method does not run while the component around it renders.
+    {"react/set-state-in-render", "function C() { const [, setA] = useState(0); const o = { reset() { setA(0); } }; setA(1); }", []string{"setA(1)"}},
+    {"react/refs", "function C() { const r = useRef(null); useImperativeHandle(ref, () => ({ focus() { r.current.focus(); } })); const o = { get a() { return r.current; } }; r.current; }", []string{"r.current"}},
+    {"react/immutability", "function C(p) { return a.map((b) => { b.c = 1; p.d = 2; return <li />; }); } class D { e(f) { f.g = 3; return <li />; } }", []string{"p.d = 2"}},
 
     {"react/set-state-in-render", "function C() { const [, setA] = useState(0); const [b, setB] = useReducer(f, 0); setA(1); setB(2); }", []string{"setA(1)", "setB(2)"}},
     {"react/set-state-in-render", "function C() { const [run] = useState(f); const [{ a, b }] = useState(g); run(1); b(2); }", nil},

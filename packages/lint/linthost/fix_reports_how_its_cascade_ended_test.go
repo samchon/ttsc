@@ -8,6 +8,8 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
+var fixEndRule = declareFileRule(projectResultFileRuleTestDouble{name: "fix-end/toggle", scope: publicrule.FileCacheAST})
+
 // TestFixReportsHowItsCascadeEnded verifies the status and the output of a fix
 // that settles, one that has nothing to do and one that never ends.
 //
@@ -24,24 +26,19 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A verbose and a quiet run, an edit and none, and a settled and an endless cascade of the same severity differ in one property each.
 // @evidence contracts/testing.md#execution-ownership Calls the command in the test process. Successful parse reuse belongs to TestFixCascadeUpdatesOneProgram.
 func TestFixReportsHowItsCascadeEnded(t *testing.T) {
-  const name = "fix-end/toggle"
   // 5 becomes 6 once, and 0 and 1 replace each other.
   successor := map[byte]string{'5': "6", '0': "1", '1': "0"}
   at := len("export const x = ")
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:  name,
-    scope: publicrule.FileCacheAST,
-    check: func(ctx *publicrule.Context) {
-      if next, ok := successor[ctx.File.Text()[at]]; ok {
-        ctx.ReportRangeFix(at, at+1, "another digit", publicrule.TextEdit{Pos: at, End: at + 1, Text: next})
-      }
-    },
+  fixEndRule.checks(t, func(ctx *publicrule.Context) {
+    if next, ok := successor[ctx.File.Text()[at]]; ok {
+      ctx.ReportRangeFix(at, at+1, "another digit", publicrule.TextEdit{Pos: at, End: at + 1, Text: next})
+    }
   })
   root := t.TempDir()
   main := filepath.Join(root, "main.ts")
   writeFile(t, filepath.Join(root, "tsconfig.json"),
     `{"compilerOptions":{"target":"ES2022","lib":["es5"],"types":[],"skipLibCheck":true,"module":"commonjs"},"files":["main.ts"]}`)
-  seedLintRules(t, root, map[string]string{name: "warning"})
+  seedLintRules(t, root, map[string]string{fixEndRule.name: "warning"})
   for _, row := range []struct {
     before, after string
     verbose       bool

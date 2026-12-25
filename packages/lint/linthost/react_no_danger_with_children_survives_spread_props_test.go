@@ -3,7 +3,7 @@ package linthost
 import "testing"
 
 // TestReactNoDangerWithChildrenSurvivesSpreadProps verifies the selected rule
-// survive JSX spread attributes.
+// accepts JSX spread attributes.
 //
 // The shared reactJSXAttrs helper skips JsxSpreadAttribute members before
 // AsJsxAttribute. This entry checks that narrowing through the selected

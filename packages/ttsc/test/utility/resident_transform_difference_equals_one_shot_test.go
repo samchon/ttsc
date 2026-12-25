@@ -32,17 +32,14 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Content edits, a transform bound to the replaced Program, a moved import, a batch, a global declaration, a failed and a repaired generation, an undone failed edit the certificate omits, an added and a removed file and an unknown answer each reach another reuse decision.
 // @evidence contracts/testing.md#execution-ownership In-package Go test over temporary files with plugins of its own. It starts no process.
 func TestResidentTransformDifferenceEqualsOneShot(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
   projected, stale := 0, 0
-  registerResidentPlugins(residentStripPlugin{projected: &projected, stale: &stale})
   root := residentTransformProject(t)
   path := func(name string) string { return filepath.Join(root, "src", name) }
   write := func(name, text string) string {
     writeProjectFile(t, root, "src/"+name, text)
     return path(name)
   }
-  host := startResidentTransform(t, root, residentPluginManifest)
+  host := startResidentTransform(t, root, residentPluginManifest, residentHeaderPlugin{}, residentStripPlugin{projected: &projected, stale: &stale})
   edit := func(label string, files ...string) residentTransformReply {
     t.Helper()
     return host.ask(label, residentTransformRequest{Generation: host.generation, Changed: files, Complete: true})

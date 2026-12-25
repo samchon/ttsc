@@ -7,39 +7,44 @@ import (
   "strings"
   "testing"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
 )
 
 // TestLoadProgramBatchHookSignalsOncePerProcessAndSkipsSession verifies
 // LoadProgram calls the compiler shim's BeginBatchOnce gate at the right
-// lifecycle moments and NewSession never calls it.
+// lifecycle moments and NewSession takes no part in a batch.
 //
-//  1. Load a failing missing tsconfig; assert beginBatchOnce is not called.
-//  2. Load two Programs via LoadProgram over a source-reading FS wrapper;
-//     assert beginBatchOnce runs before source reads, every source file is
-//     bound and the returned programBound callback runs before LoadProgram
-//     returns and before Diagnostics on each load.
-//  3. Load a resident NewSession; assert beginBatchOnce is never called.
+//  1. Load a failing missing tsconfig; assert the gate is not called.
+//  2. Load two Programs over a source-reading FS wrapper; assert the gate runs
+//     before source reads, every source file is bound and the returned
+//     programBound callback runs before the load returns and before Diagnostics
+//     on each load.
+//  3. Load through LoadProgram and through a resident NewSession while the
+//     environment asks for a batch; assert that only the first left its checker
+//     pool unpinned.
 //
-// @evidence contracts/testing.md#behavioral-verification Exercises real LoadProgram and NewSession with a recording stub on the package-level beginBatchOnce seam, verifying call timing around real source reads, file IsBound state and Diagnostics.
-// @evidence contracts/testing.md#independent-expectations The begin -> read-source -> bound -> diagnostics ordering, bound source files before LoadProgram returns, zero calls on config failure and zero calls on NewSession come directly from the driver batch contract rather than the implementation.
-// @evidence contracts/testing.md#distinguishing-cases Missing tsconfig, first and second LoadProgram calls and resident NewSession separate failed load, per-program binding callbacks and resident exclusion; TTSC_BATCH gating and once-per-process deduplication are owned by shim/compiler's batch_test.go.
-// @evidence contracts/testing.md#execution-ownership Go discovers this whitebox driver unit in package driver. It creates one temporary TypeScript project, restores beginBatchOnce via t.Cleanup and builds no native host.
+// @evidence contracts/testing.md#behavioral-verification Exercises the load behind LoadProgram with a recording gate, verifying call timing around real source reads, file IsBound state and Diagnostics, and the real LoadProgram and NewSession under TTSC_BATCH, whose checker pools tell which of them joined the batch.
+// @evidence contracts/testing.md#independent-expectations The begin -> read-source -> bound -> diagnostics ordering, bound source files before the load returns, zero calls on config failure and the pinned pool of a NewSession come directly from the driver batch contract rather than the implementation.
+// @evidence contracts/testing.md#distinguishing-cases Missing tsconfig, first and second loads and resident NewSession separate failed load, per-program binding callbacks and resident exclusion; TTSC_BATCH gating and once-per-process deduplication are owned by shim/compiler's batch_test.go.
+// @evidence contracts/testing.md#execution-ownership Go discovers this whitebox driver unit in package driver. It creates one temporary TypeScript project, hands its own gate to the load and builds no native host.
 func TestLoadProgramBatchHookSignalsOncePerProcessAndSkipsSession(t *testing.T) {
   root := writeMinimalBatchTestProject(t)
 
   t.Run("LoadProgram calls gate before parse and signals bound before Diagnostics", func(t *testing.T) {
     var events []string
-    installBatchGateStubForTest(t, func() func() {
-      events = append(events, "begin-gate")
-      return func() {
-        events = append(events, "bound")
-      }
-    })
+    load := func(tsconfig string, options LoadProgramOptions) (*Program, []Diagnostic, error) {
+      return loadProgram(root, tsconfig, options, nil, func() func() {
+        events = append(events, "begin-gate")
+        return func() {
+          events = append(events, "bound")
+        }
+      })
+    }
 
     // A missing config fails before program construction and never calls the gate.
-    if _, _, err := LoadProgram(root, "missing-tsconfig.json", LoadProgramOptions{}); err == nil {
+    if _, _, err := load("missing-tsconfig.json", LoadProgramOptions{}); err == nil {
       t.Fatal("expected error for missing tsconfig")
     }
     if len(events) != 0 {
@@ -51,7 +56,7 @@ func TestLoadProgramBatchHookSignalsOncePerProcessAndSkipsSession(t *testing.T) 
       suffix: "/src/main.ts",
       onRead: func() { events = append(events, "read-source") },
     }
-    first, diags, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{FS: firstFS})
+    first, diags, err := load("tsconfig.json", LoadProgramOptions{FS: firstFS})
     if err != nil || len(diags) != 0 || first == nil {
       t.Fatalf("first LoadProgram: prog=%v diags=%v err=%v", first, diags, err)
     }
@@ -77,7 +82,7 @@ func TestLoadProgramBatchHookSignalsOncePerProcessAndSkipsSession(t *testing.T) 
       suffix: "/src/main.ts",
       onRead: func() { events = append(events, "read-source") },
     }
-    second, diags, err := LoadProgram(root, "tsconfig.json", LoadProgramOptions{FS: secondFS})
+    second, diags, err := load("tsconfig.json", LoadProgramOptions{FS: secondFS})
     if err != nil || len(diags) != 0 || second == nil {
       t.Fatalf("second LoadProgram: prog=%v diags=%v err=%v", second, diags, err)
     }
@@ -94,21 +99,22 @@ func TestLoadProgramBatchHookSignalsOncePerProcessAndSkipsSession(t *testing.T) 
     }
   })
 
-  t.Run("NewSession never calls gate", func(t *testing.T) {
-    var gateCalls, boundCalls int
-    installBatchGateStubForTest(t, func() func() {
-      gateCalls++
-      return func() { boundCalls++ }
-    })
-
-    session, diags, err := NewSession(root, "tsconfig.json", LoadProgramOptions{})
+  t.Run("NewSession takes no part in a batch", func(t *testing.T) {
+    t.Setenv(shimcompiler.BatchEnv, "1")
+    options := LoadProgramOptions{ForceNoEmit: true}
+    batch, diags, err := LoadProgram(root, "tsconfig.json", options)
+    if err != nil || len(diags) != 0 || batch == nil {
+      t.Fatalf("LoadProgram: prog=%v diags=%v err=%v", batch, diags, err)
+    }
+    defer batch.Close()
+    session, diags, err := NewSession(root, "tsconfig.json", options)
     if err != nil || len(diags) != 0 || session == nil {
       t.Fatalf("NewSession: session=%v diags=%v err=%v", session, diags, err)
     }
     defer session.Close()
 
-    if gateCalls != 0 || boundCalls != 0 {
-      t.Fatalf("NewSession called batch gate: gate=%d bound=%d", gateCalls, boundCalls)
+    if !batch.pooled || session.Program().pooled {
+      t.Fatalf("batch pools: LoadProgram=%v NewSession=%v", batch.pooled, session.Program().pooled)
     }
   })
 }
@@ -126,15 +132,6 @@ func (r *recordingBatchSourceFS) ReadFile(filePath tspath.RootedFilePath) (strin
     r.onRead()
   }
   return r.FS.ReadFile(filePath)
-}
-
-func installBatchGateStubForTest(t *testing.T, stub func() func()) {
-  t.Helper()
-  saved := beginBatchOnce
-  beginBatchOnce = stub
-  t.Cleanup(func() {
-    beginBatchOnce = saved
-  })
 }
 
 func writeMinimalBatchTestProject(t *testing.T) string {

@@ -1,10 +1,10 @@
-// unicorn/empty-brace-spaces: an empty block `{ }` or empty object
-// literal `{ }` written with whitespace between the braces wastes a
-// column of source for no semantic effect. The rule collapses the two
-// braces so the canonical empty form is `{}`.
+// unicorn/empty-brace-spaces: an empty block `{ }`, empty object
+// literal `{ }` or empty class body `{ }` written with whitespace between the
+// braces wastes a column of source for no semantic effect. The canonical empty
+// form is `{}`.
 //
-// AST-only: visit both `Block` and `ObjectLiteralExpression`. The match
-// fires when the node is empty (zero statements / zero properties) AND
+// AST-only: visit `Block`, `ObjectLiteralExpression` and both classes. The match
+// fires when the node is empty (zero statements / properties / members) AND
 // the source text between the opening `{` and closing `}` is whitespace
 // alone. Braces around a comment keep it, so they are left alone. The
 // check reads the source text because the AST elides inter-token space.
@@ -21,30 +21,33 @@ type unicornEmptyBraceSpaces struct{}
 
 func (unicornEmptyBraceSpaces) Name() string { return "unicorn/empty-brace-spaces" }
 func (unicornEmptyBraceSpaces) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindBlock, shimast.KindObjectLiteralExpression}
+  return []shimast.Kind{
+    shimast.KindBlock, shimast.KindObjectLiteralExpression,
+    shimast.KindClassDeclaration, shimast.KindClassExpression,
+  }
 }
 func (unicornEmptyBraceSpaces) Check(ctx *Context, node *shimast.Node) {
-  if ctx.File == nil {
-    return
-  }
+  var list *shimast.NodeList
   switch node.Kind {
   case shimast.KindBlock:
-    block := node.AsBlock()
-    if block == nil || block.Statements == nil || len(block.Statements.Nodes) > 0 {
-      return
-    }
+    list = node.AsBlock().Statements
   case shimast.KindObjectLiteralExpression:
-    obj := node.AsObjectLiteralExpression()
-    if obj == nil || obj.Properties == nil || len(obj.Properties.Nodes) > 0 {
-      return
-    }
+    list = node.AsObjectLiteralExpression().Properties
   default:
+    list = node.MemberList()
+  }
+  if list == nil || len(list.Nodes) > 0 {
     return
   }
-  // An unfinished `{` at the end of a broken file has no closing brace.
-  inside, closed := strings.CutSuffix(strings.TrimPrefix(nodeText(ctx.File, node), "{"), "}")
+  // The list begins right behind its `{`. A broken file may have no such brace,
+  // and an unfinished one at its end has no closing brace.
+  src, start, end := ctx.File.Text(), list.Pos()-1, node.End()
+  if start < 0 || start >= end || src[start] != '{' {
+    return
+  }
+  inside, closed := strings.CutSuffix(src[start+1:end], "}")
   if closed && inside != "" && strings.TrimSpace(inside) == "" {
-    ctx.Report(node, "Empty braces shouldn't contain whitespace.")
+    ctx.ReportRange(start, end, "Empty braces shouldn't contain whitespace.")
   }
 }
 

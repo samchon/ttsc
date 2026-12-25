@@ -49,6 +49,7 @@ func TestLoadProgramKeepsCheckerPoolForTypeAwareRules(t *testing.T) {
   prog, diags, err := loadProgram(root, "tsconfig.json", loadProgramOptions{
     checkers:         4,
     needsRuleChecker: true,
+    process:          fixtureProcess,
   })
   if err != nil {
     t.Fatal(err)
@@ -87,6 +88,7 @@ func TestLoadProgramKeepsCheckerPoolForTypeAwareRules(t *testing.T) {
     checkers:         4,
     needsRuleChecker: true,
     singleThreaded:   true,
+    process:          fixtureProcess,
   })
   if err != nil {
     t.Fatal(err)

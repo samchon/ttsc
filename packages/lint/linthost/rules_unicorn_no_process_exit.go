@@ -58,9 +58,15 @@ func unicornProcessMethod(ctx *Context, call *shimast.Node) string {
   return *callee.staticKey
 }
 
+type unicornLoadsWorkerThreadsKey struct{}
+
 // unicornLoadsWorkerThreads reports whether the file imports or requires
-// `worker_threads`.
+// `worker_threads`. The calls of the file answer it once, and not for each
+// `process.exit()` (#2940).
 func unicornLoadsWorkerThreads(ctx *Context) bool {
+  if cached, ok := ctx.fileValue(unicornLoadsWorkerThreadsKey{}); ok {
+    return cached.(bool)
+  }
   loads := false
   see := func(module string) {
     loads = loads || module == "worker_threads" || module == "node:worker_threads"
@@ -73,6 +79,7 @@ func unicornLoadsWorkerThreads(ctx *Context) bool {
       see(module)
     }
   })
+  ctx.setFileValue(unicornLoadsWorkerThreadsKey{}, loads)
   return loads
 }
 

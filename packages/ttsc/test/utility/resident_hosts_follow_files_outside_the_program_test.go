@@ -95,9 +95,6 @@ func startResidentCheck(t *testing.T, root string) func(changed []string) reside
 // @evidence contracts/testing.md#distinguishing-cases Each step reaches another stale store: a cached absence, a cached presence, an edited text kept after its file left, a package manifest, an imported manifest, an imported config, two encodings, and a failed generation whose Program depends on files the client's answer never named.
 // @evidence contracts/testing.md#execution-ownership In-package Go test over a temporary project without default libraries, so a load parses about ten short files. It starts no process.
 func TestResidentHostsFollowFilesOutsideTheProgram(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-
   const (
     main     = "src/main.ts"
     later    = "src/later.ts"

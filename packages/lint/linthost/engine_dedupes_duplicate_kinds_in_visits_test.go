@@ -25,21 +25,12 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification NewEngine deduplicates two identical Visits subscriptions so the authored custom rule reports exactly once for the single variable statement.
 // @evidence contracts/testing.md#independent-expectations One matching statement and literal duplicate-kinds rule fired message independently require exactly one finding with the configured rule/error/file identity.
-// @evidence contracts/testing.md#distinguishing-cases Repeated identical Kind entries versus one matching AST node distinguish duplicate binding from ordinary traversal; the fresh-name guard prevents deleting a foreign registration and cleanup removes only the owned sentinel while invalidating its derived codes.
-// @evidence contracts/testing.md#execution-ownership Actual Register, NewEngine and Engine.Run directly exercise the authored Go rule in one shared process; this unit does not compile or start a native contributor host.
+// @evidence contracts/testing.md#distinguishing-cases Repeated identical Kind entries versus one matching AST node distinguish duplicate binding from ordinary traversal.
+// @evidence contracts/testing.md#execution-ownership The registry of the case, its engine and Engine.Run directly exercise the authored Go rule in one shared process; this unit does not compile or start a native contributor host.
 func TestEngineDedupesDuplicateKindsInVisits(t *testing.T) {
-  if LookupRule("dedupe-visits-test/rule") != nil {
-    t.Fatal("duplicate-kinds sentinel is already registered")
-  }
-  t.Cleanup(func() {
-    delete(registered.rules, "dedupe-visits-test/rule")
-    invalidateRuntimeRuleCodes()
-  })
-  Register(&duplicateKindsTestRule{})
-
-  engine := NewEngine(RuleConfig{
+  engine := fixtureRegistry(&duplicateKindsTestRule{}).newEngine(RuleConfig{
     "dedupe-visits-test/rule": SeverityError,
-  })
+  }, false)
   file := parseTS(t, `var only = 1;`)
   findings := engine.Run([]*shimast.SourceFile{file}, nil)
   if len(findings) != 1 {

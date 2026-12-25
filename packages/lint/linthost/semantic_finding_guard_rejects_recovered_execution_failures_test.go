@@ -25,15 +25,10 @@ func (semanticFindingGuardPanickingRule) Check(*Context, *shimast.Node) {
 // @evidence contracts/testing.md#behavioral-verification A real registered panicking rule produces a recovered engine finding that the semantic guard rejects, while an ordinary no-var finding and a directly supplied empty finding set are accepted. Corrupting the ordinary finding's identity or severity and supplying nil are also rejected.
 // @evidence contracts/testing.md#independent-expectations A failed invocation is not a positive semantic diagnostic even when its name and severity match the configured rule. The authored panic and ordinary var source independently distinguish recovery from a successful no-var report; literal rejection classes specify the guard's failure surface.
 // @evidence contracts/testing.md#distinguishing-cases Same-name error-severity recovery contrasts with an ordinary error, unknown identity, warn instead of configured error, disabled severity and nil. A directly supplied nil finding slice is accepted; this cell tests empty-set admission without proving that a rule invocation produced it.
-// @evidence contracts/testing.md#execution-ownership Real Register, Engine.Run and the shared semantic guard execute directly in the Go process. Mutations copy the actual ordinary finding before changing one field; no native compilation, installation, source-layout assertion or subprocess is used.
+// @evidence contracts/testing.md#execution-ownership A registry of the case, Engine.Run and the shared semantic guard execute directly in the Go process. Mutations copy the actual ordinary finding before changing one field; no native compilation, installation, source-layout assertion or subprocess is used.
 func TestSemanticFindingGuardRejectsRecoveredExecutionFailures(t *testing.T) {
   panicRule := semanticFindingGuardPanickingRule{}
-  Register(panicRule)
-  t.Cleanup(func() { delete(registered.rules, panicRule.Name()) })
-  panicEngine, err := newRuleSnapshotEngine(panicRule.Name(), nil)
-  if err != nil {
-    t.Fatal(err)
-  }
+  panicEngine := fixtureRegistry(panicRule).newEngine(RuleConfig{panicRule.Name(): SeverityError}, false)
   panicFindings := panicEngine.Run([]*shimast.SourceFile{parseTS(t, "var value = 1;\n")}, nil)
   if len(panicFindings) != 1 || !panicFindings[0].engineFailure || panicFindings[0].Rule != panicRule.Name() || panicFindings[0].Severity != SeverityError {
     t.Fatalf("real recovery did not produce the configured failure: %+v", panicFindings)

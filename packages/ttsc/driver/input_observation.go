@@ -3,6 +3,7 @@ package driver
 import (
   "crypto/sha256"
   "encoding/hex"
+  "maps"
   "path/filepath"
   "reflect"
   "slices"
@@ -185,6 +186,9 @@ type NativeInputPredicate struct {
 type observedInput struct {
   failure inputProofFailure
   proof   TransformInputObservation
+  // noFile and noDirectory say that a question for one was answered with no,
+  // whatever another question about the path was told.
+  noFile, noDirectory bool
 }
 
 // inputObservationFS records the exact disk state returned through the
@@ -219,7 +223,7 @@ func (fs *inputObservationFS) FileExists(file shimtspath.RootedFilePath) bool {
     // resolver probe with an eager file read.
     proof.Realpath = fs.currentRealpath(path)
   }
-  fs.observe(path, observedInput{proof: proof})
+  fs.observe(path, observedInput{proof: proof, noFile: !exists})
   return exists
 }
 
@@ -259,7 +263,7 @@ func (fs *inputObservationFS) DirectoryExists(directory shimtspath.RootedDirecto
   if exists {
     proof.Realpath = fs.currentRealpath(path)
   }
-  fs.observe(path, observedInput{proof: proof})
+  fs.observe(path, observedInput{proof: proof, noDirectory: !exists})
   return exists
 }
 
@@ -385,11 +389,28 @@ func (fs *inputObservationFS) reread(files []shimtspath.RootedFilePath) {
   }
 }
 
-// renew forgets every answer except those about the first kept paths, which the
-// config parse asked and a rebuilt Program does not ask again. It returns the
-// answers held until now. A Program built over the new disk state would
-// contradict them.
-func (fs *inputObservationFS) renew(kept int) *inputObservationFS {
+// answered returns a copy of the answers held now, which later ones do not join.
+func (fs *inputObservationFS) answered() *inputObservationFS {
+  fs.mu.Lock()
+  defer fs.mu.Unlock()
+  return &inputObservationFS{
+    FS:                   fs.FS,
+    caseSensitivity:      fs.caseSensitivity,
+    observations:         maps.Clone(fs.observations),
+    observationOrder:     slices.Clone(fs.observationOrder),
+    observationSpellings: maps.Clone(fs.observationSpellings),
+  }
+}
+
+// renew forgets every answer except kept, a copy of what the config parse was
+// answered, which a rebuilt Program does not ask again. It returns the answers
+// held until now. A Program built over the new disk state would contradict them.
+//
+// The former Program can have asked about a path of the config parse too, such
+// as whether a listed directory exists. That answer is forgotten as well, or a
+// directory that was gone for that Program would count as missed by every later
+// one (samchon/ttsc#2884).
+func (fs *inputObservationFS) renew(kept *inputObservationFS) *inputObservationFS {
   fs.mu.Lock()
   defer fs.mu.Unlock()
   replaced := &inputObservationFS{
@@ -400,8 +421,10 @@ func (fs *inputObservationFS) renew(kept int) *inputObservationFS {
     observationSpellings: fs.observationSpellings,
   }
   fs.observations, fs.observationOrder, fs.observationSpellings = map[string]observedInput{}, nil, map[string]string{}
-  for _, key := range replaced.observationOrder[:kept] {
-    fs.take(key, replaced)
+  if kept != nil {
+    for _, key := range kept.observationOrder {
+      fs.take(key, kept)
+    }
   }
   return replaced
 }
@@ -479,15 +502,18 @@ func (fs *inputObservationFS) mergeObservation(key string, next observedInput) {
     fs.observations[key] = next
     return
   }
+  previous.noFile = previous.noFile || next.noFile
+  previous.noDirectory = previous.noDirectory || next.noDirectory
   if previous.failure != "" {
+    fs.observations[key] = previous
     return
   }
   if next.failure != "" {
     fs.failObservation(key, previous, next.failure)
     return
   }
-  proof, failure := mergeInputObservation(previous.proof, next.proof)
-  fs.observations[key] = observedInput{proof: proof, failure: failure}
+  previous.proof, previous.failure = mergeInputObservation(previous.proof, next.proof)
+  fs.observations[key] = previous
 }
 
 func mergeInputObservation(previous, next TransformInputObservation) (TransformInputObservation, inputProofFailure) {

@@ -141,6 +141,8 @@ export async function case_watch_topology_preserves_response_file_products(
         check: () => {
           if (topologyFailure) throw topologyFailure;
         },
+        // The topology never tells that an event will not come.
+        turns: 300,
       },
     );
     await topology.whenIdle();

@@ -7,11 +7,15 @@
 package linthost
 
 import (
+  "slices"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 // noUnnecessaryTypeArguments compares explicit arguments in type references,
-// heritage, calls and construction against their owning generic's defaults.
+// heritage, calls, tagged templates, JSX elements and construction against
+// their owning generic's defaults.
 // Function and class value instantiations retain their specialization arguments.
 // The checker resolves aliases and selects callable signatures; the AST alone
 // does not identify which declaration owns the argument list.
@@ -36,19 +40,22 @@ func (noUnnecessaryTypeArguments) Visits() []shimast.Kind {
     shimast.KindExpressionWithTypeArguments,
     shimast.KindCallExpression,
     shimast.KindNewExpression,
+    shimast.KindTaggedTemplateExpression,
+    shimast.KindJsxOpeningElement,
+    shimast.KindJsxSelfClosingElement,
   }
 }
 func (noUnnecessaryTypeArguments) Check(ctx *Context, node *shimast.Node) {
-  args, nameNode := noUnnecessaryTypeArgumentsExtract(node)
+  args := node.TypeArguments()
   if len(args) == 0 {
     return
   }
-  params := noUnnecessaryTypeArgumentsResolveParameters(ctx, node, nameNode)
+  params := noUnnecessaryTypeArgumentsResolveParameters(ctx, node)
   // Walk from the right: report contiguous trailing args that equal
   // their declared defaults. Stop at the first mismatch — only the
   // suffix is droppable.
   for i := min(len(args), len(params)) - 1; i >= 0; i-- {
-    defaultNode := params[i].AsTypeParameterDeclaration().DefaultType
+    defaultNode := typeParameterDefault(ctx, params[i])
     if defaultNode == nil {
       break
     }
@@ -70,43 +77,44 @@ func (noUnnecessaryTypeArguments) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// noUnnecessaryTypeArgumentsExtract returns the explicit type-argument
-// nodes and the identifier-or-property-access naming the generic the
-// arguments apply to. It returns no arguments when the node carries none
-// that a default could replace.
-func noUnnecessaryTypeArgumentsExtract(node *shimast.Node) ([]*shimast.Node, *shimast.Node) {
+// typeParameterDefault returns the default of a type parameter. A class and the
+// interfaces merged with it declare the same parameters, and only one of them
+// has to write the default.
+func typeParameterDefault(ctx *Context, parameter *shimast.Node) *shimast.Node {
+  if symbol := ctx.Checker.GetSymbolAtLocation(parameter.Name()); symbol != nil {
+    for _, declaration := range shimast.SymbolDeclarationsOf(symbol) {
+      if declaration.Kind != shimast.KindTypeParameter {
+        continue
+      }
+      if defaultNode := declaration.AsTypeParameterDeclaration().DefaultType; defaultNode != nil {
+        return defaultNode
+      }
+    }
+  }
+  return parameter.AsTypeParameterDeclaration().DefaultType
+}
+
+// noUnnecessaryTypeArgumentsResolveParameters uses the selected signature for
+// everything that calls, and the aliased type declaration for references and
+// heritage. Missing or unresolved declarations leave no default against which
+// the rule can compare.
+func noUnnecessaryTypeArgumentsResolveParameters(ctx *Context, node *shimast.Node) []*shimast.Node {
+  var target *shimast.Node
   switch node.Kind {
   case shimast.KindTypeReference:
-    return node.TypeArguments(), node.AsTypeReferenceNode().TypeName
+    target = node.AsTypeReferenceNode().TypeName
   case shimast.KindExpressionWithTypeArguments:
     // A value instantiation such as make<string> specializes a generic value.
     // Removing its arguments changes that value's callable/constructable type.
     // Heritage is the expression-shaped position whose omitted arguments may
     // instead be supplied by the declaration's defaults.
     if node.Parent.Kind != shimast.KindHeritageClause {
-      return nil, nil
-    }
-  }
-  return node.TypeArguments(), node.Expression()
-}
-
-// noUnnecessaryTypeArgumentsResolveParameters uses the selected signature for
-// calls, and the aliased type declaration for references and heritage. New
-// expressions may inherit their generic parameters from the constructed class
-// rather than its constructor declaration. Missing or unresolved declarations
-// leave no default against which the rule can compare.
-func noUnnecessaryTypeArgumentsResolveParameters(ctx *Context, node, nameNode *shimast.Node) []*shimast.Node {
-  if node.Kind == shimast.KindCallExpression || node.Kind == shimast.KindNewExpression {
-    if signature := ctx.Checker.GetResolvedSignature(node); signature != nil {
-      if params := noUnnecessaryTypeArgumentsOfSignature(signature.Declaration()); len(params) != 0 {
-        return params
-      }
-    }
-    if node.Kind == shimast.KindCallExpression {
       return nil
     }
+    target = node.Expression()
+  default:
+    return typeParameterDeclarations(typeParametersOfCall(ctx, node))
   }
-  target := nameNode
   // For property accesses (`a.b.Foo<T>`) the symbol-bearing identifier
   // is the rightmost name, not the dotted root.
   switch target.Kind {
@@ -134,21 +142,47 @@ func noUnnecessaryTypeArgumentsResolveParameters(ctx *Context, node, nameNode *s
   return nil
 }
 
-// noUnnecessaryTypeArgumentsOfSignature returns the type parameters that the
-// declaration of a selected signature writes. The compiler makes some signatures
-// without a declaration, and gives the implicit constructor its class.
-func noUnnecessaryTypeArgumentsOfSignature(decl *shimast.Node) []*shimast.Node {
-  if decl == nil {
+// typeParametersOfCall returns the type parameters that a call fills, with type
+// arguments or by inference. The call selects an instance of the signature that
+// has them.
+//
+// The declaration of a signature does not tell them. A constructor takes those of
+// its class, and a class without a constructor has the signature of its base with
+// type parameters of its own.
+func typeParametersOfCall(ctx *Context, call *shimast.Node) []*shimchecker.Type {
+  selected := ctx.Checker.GetResolvedSignature(call)
+  if selected == nil || selected.Target() == nil {
     return nil
   }
-  switch decl.Kind {
-  case shimast.KindClassDeclaration, shimast.KindClassExpression:
-    return decl.TypeParameters()
+  if call.Kind == shimast.KindCallExpression || call.Kind == shimast.KindNewExpression {
+    // The signature of `make<string>` or of `class Names extends Set<string> {}`
+    // is an instance before the call, which then fills nothing.
+    callee := ctx.Checker.GetApparentType(ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(call.Expression())))
+    if callee != nil && (slices.Contains(ctx.Checker.GetSignaturesOfType(callee, shimchecker.SignatureKindCall), selected) ||
+      slices.Contains(ctx.Checker.GetSignaturesOfType(callee, shimchecker.SignatureKindConstruct), selected)) {
+      return nil
+    }
   }
-  if function := decl.FunctionLikeData(); function != nil && function.TypeParameters != nil {
-    return function.TypeParameters.Nodes
+  return selected.Target().TypeParameters()
+}
+
+// typeParameterDeclarations returns the declaration of each type parameter, or
+// nil when one has none. The checker declares some itself when it composes
+// generic functions.
+func typeParameterDeclarations(types []*shimchecker.Type) []*shimast.Node {
+  var parameters []*shimast.Node
+  for _, parameter := range types {
+    if parameter.Symbol() == nil {
+      return nil
+    }
+    declarations := shimast.SymbolDeclarationsOf(parameter.Symbol())
+    index := slices.IndexFunc(declarations, func(node *shimast.Node) bool { return node.Kind == shimast.KindTypeParameter })
+    if index < 0 {
+      return nil
+    }
+    parameters = append(parameters, declarations[index])
   }
-  return nil
+  return parameters
 }
 
 func init() {

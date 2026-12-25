@@ -155,7 +155,7 @@ export function createBareProject(): string {
 }
 
 /** Compute one run's cache key: its own worker, Metro-shaped key options. */
-async function cacheKeyForRun(
+async function singleRunKey(
   root: string,
   options: Record<string, unknown> = {},
 ): Promise<string> {
@@ -169,6 +169,49 @@ async function cacheKeyForRun(
 }
 
 /**
+ * The cache key that two runs of the present state share.
+ *
+ * A run that withdraws reuse takes a key of its own, which differs from every
+ * other key. So a key that moved shows a changed input only if it repeats.
+ */
+async function cacheKeyForRun(
+  root: string,
+  options: Record<string, unknown> = {},
+): Promise<string> {
+  const key = await singleRunKey(root, options);
+  assert.equal(
+    await singleRunKey(root, options),
+    key,
+    "two runs of one state must share their key",
+  );
+  return key;
+}
+
+/** Asserts that two runs of the present state share no cache entry. */
+async function assertRunsShareNoKey(
+  root: string,
+  message?: string,
+): Promise<void> {
+  assert.notEqual(await singleRunKey(root), await singleRunKey(root), message);
+}
+
+/**
+ * The fingerprint module, whose every key must be one that a later run can
+ * repeat. A nonce would pass for any key that has to move.
+ */
+async function loadFingerprintOfReusableKeys(): Promise<any> {
+  const fingerprint = await TestMetroRuntime.loadFingerprint();
+  return {
+    ...fingerprint,
+    computeProjectFingerprint: (props: unknown): string => {
+      const key = fingerprint.computeProjectFingerprint(props);
+      assert.match(key, /^[a-f0-9]{64}$/, "the state must have a reusable key");
+      return key;
+    },
+  };
+}
+
+/**
  * Asserts the cache key is stable across two simulated runs of an unchanged
  * project. The negative twin of every invalidation case below: without it, the
  * fingerprint could "pass" invalidation tests by never letting Metro reuse a
@@ -177,8 +220,8 @@ async function cacheKeyForRun(
 export async function assertCacheKeyStableAcrossRunsForUnchangedProject(): Promise<void> {
   const root = createBareProject();
   await prepareSnapshot(root);
-  const first = await cacheKeyForRun(root);
-  const second = await cacheKeyForRun(root);
+  const first = await singleRunKey(root);
+  const second = await singleRunKey(root);
   assert.equal(first.length, 64);
   assert.equal(first, second);
 }
@@ -279,8 +322,8 @@ export async function assertCacheKeyChangesWhenSnapshotRecreated(): Promise<void
  */
 export async function assertCacheKeyFoldsNonceWithoutReadableSnapshot(): Promise<void> {
   const root = createBareProject();
-  const first = await cacheKeyForRun(root);
-  const second = await cacheKeyForRun(root);
+  const first = await singleRunKey(root);
+  const second = await singleRunKey(root);
   assert.equal(first.length, 64);
   assert.notEqual(first, second);
 }
@@ -312,16 +355,15 @@ export async function assertCacheKeyFoldsNonceAfterSnapshotWriteFailure(): Promi
   try {
     recorder.record({ input: external, project });
     assert.equal(listSnapshotRecoveryFiles(root).length, 1);
-    assert.notEqual(await cacheKeyForRun(root), await cacheKeyForRun(root));
+    await assertRunsShareNoKey(root);
   } finally {
     restore();
   }
   assert.deepEqual(listWorkerSnapshots(root), []);
   assert.equal(readMainSnapshot(root).id, originalIdentity);
   assert.equal(listSnapshotRecoveryFiles(root).length, 1);
-  assert.notEqual(
-    await cacheKeyForRun(root),
-    await cacheKeyForRun(root),
+  await assertRunsShareNoKey(
+    root,
     "the recovery file alone must untrust a readable main snapshot",
   );
 
@@ -335,9 +377,7 @@ export async function assertCacheKeyFoldsNonceAfterSnapshotWriteFailure(): Promi
   assert.ok(recovered.files.includes(external));
   assert.deepEqual(listWorkerSnapshots(root), []);
   assert.deepEqual(listSnapshotRecoveryFiles(root), []);
-  const firstRecoveredKey = await cacheKeyForRun(root);
-  assert.equal(firstRecoveredKey, await cacheKeyForRun(root));
-  assert.notEqual(firstRecoveredKey, originalKey);
+  assert.notEqual(await cacheKeyForRun(root), originalKey);
 }
 
 /**
@@ -376,15 +416,14 @@ export async function assertCacheKeyFoldsNonceAfterSnapshotCompactionFailure(): 
       "a failed compaction must hand out a non-reusable run token",
     );
     assert.equal(listSnapshotRecoveryFiles(root).length, 1);
-    assert.notEqual(await cacheKeyForRun(root), await cacheKeyForRun(root));
+    await assertRunsShareNoKey(root);
   } finally {
     restore();
   }
   assert.equal(readMainSnapshot(root).id, originalIdentity);
   assert.equal(listSnapshotRecoveryFiles(root).length, 1);
-  assert.notEqual(
-    await cacheKeyForRun(root),
-    await cacheKeyForRun(root),
+  await assertRunsShareNoKey(
+    root,
     "the recovery file alone must untrust the readable main snapshot",
   );
 
@@ -394,7 +433,7 @@ export async function assertCacheKeyFoldsNonceAfterSnapshotCompactionFailure(): 
   assert.ok(recovered.files.includes(external));
   assert.deepEqual(listWorkerSnapshots(root), []);
   assert.deepEqual(listSnapshotRecoveryFiles(root), []);
-  assert.equal(await cacheKeyForRun(root), await cacheKeyForRun(root));
+  await cacheKeyForRun(root);
 }
 
 /**
@@ -450,7 +489,7 @@ export async function assertSnapshotFailureWithoutRecoveryStorageFailsClosed(): 
     }),
     "a non-reusable run token must still force a nonce after the old main snapshot returns",
   );
-  assert.equal(await cacheKeyForRun(root), await cacheKeyForRun(root));
+  await cacheKeyForRun(root);
 
   // Storage that is readable and refuses every write. The recorder may stay
   // silent only when no key can be reused over the lost observation.
@@ -694,9 +733,8 @@ export async function assertPrepareSnapshotHealsCorruptWorkerFile(): Promise<voi
       JSON.stringify({ ...document, id, tainted: "true" }),
       "utf8",
     );
-    assert.notEqual(
-      await cacheKeyForRun(root),
-      await cacheKeyForRun(root),
+    await assertRunsShareNoKey(
+      root,
       `malformed ${name} state must disable reuse by itself`,
     );
     await prepareSnapshot(root);
@@ -710,18 +748,15 @@ export async function assertPrepareSnapshotHealsCorruptWorkerFile(): Promise<voi
       id,
       `malformed ${name} state must rotate the epoch`,
     );
-    assert.equal(
-      await cacheKeyForRun(root),
-      await cacheKeyForRun(root),
-      `malformed ${name} state must heal to stable reuse`,
-    );
+    // The healed state has a key that later runs share again.
+    await cacheKeyForRun(root);
   }
 }
 
 /** Verify recorder-only config, topology and malformed-baseline transitions. */
 export async function assertRecorderGuardsImplicitDependencyTransitions(): Promise<void> {
   const unplugin = await import("../../../../packages/unplugin/src/api");
-  const fingerprint = await TestMetroRuntime.loadFingerprint();
+  const fingerprint = await loadFingerprintOfReusableKeys();
 
   // The static project map enumerates config candidates at and below Metro's
   // projectRoot, while nearest-config selection can continue above it. Every
@@ -1006,6 +1041,29 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
       name: "static input without a witness",
       refused: true,
     },
+    // A key that names no static input leaves both empty. A list holds no path
+    // either, so only its shape tells it from such a key.
+    {
+      change: { inputs: [], staticInputs: [] },
+      name: "inputs that are a list",
+      refused: true,
+    },
+    {
+      change: { inputs: 7, staticInputs: [] },
+      name: "inputs that are a number",
+      refused: true,
+    },
+    { change: { inputs: null }, name: "inputs of null", refused: true },
+    {
+      change: { projects: { length: 0 } },
+      name: "projects that are no list",
+      refused: true,
+    },
+    {
+      change: { staticInputs: "" },
+      name: "static inputs that are no list",
+      refused: true,
+    },
   ]) {
     fs.writeFileSync(
       corruptBaselinePath,
@@ -1027,10 +1085,17 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
       project: fingerprint.resolveProjectView({ projectRoot: corruptRoot }),
     });
     const [written] = listWorkerSnapshots(corruptRoot);
-    const { files, tainted } = JSON.parse(fs.readFileSync(written!, "utf8"));
+    const { files, projects, tainted } = JSON.parse(
+      fs.readFileSync(written!, "utf8"),
+    );
     assert.deepEqual(
-      { files, tainted },
-      { files: refused ? [corruptInput] : [], tainted: refused },
+      { files, projects, tainted },
+      {
+        files: refused ? [corruptInput] : [],
+        // A baseline that is refused proves no walk of the project.
+        projects: refused ? [path.join(corruptRoot, "tsconfig.json")] : [],
+        tainted: refused,
+      },
       name,
     );
     fs.rmSync(written!);
@@ -1038,31 +1103,50 @@ export async function assertRecorderGuardsImplicitDependencyTransitions(): Promi
 }
 
 /**
- * Verifies the two-run resolution-precedence transition inside the project
- * walk. The candidate is absent during run one, so the ordinary project walk
- * cannot hash it; the transform layer still delivers it through addWatchFile,
- * and the recorder must retain that missing path. Creating only that file
- * before run two must therefore change Metro's cache key.
+ * Verifies the two-run resolution-precedence transition. The candidates are
+ * absent during run one, so the ordinary project walk cannot hash them; the
+ * transform layer still delivers them through addWatchFile, and the recorder
+ * must retain those missing paths.
+ *
+ * One candidate lies outside the project's `include`. No walk ever names it, so
+ * only its record can move the full key, while an unrecorded neighbour of it
+ * moves nothing. Metro's static key leaves it to the evidence of the results.
+ * The other candidate becomes a member of the program, which moves the static
+ * key too.
  */
 export async function assertCacheKeyChangesWhenSupersedingCandidateAppears(): Promise<void> {
   const root = createBareProject();
-  const candidate = path.join(root, "src", "generated.ts");
-  const { createSnapshotRecorder, resolveProjectView } =
-    await TestMetroRuntime.loadFingerprint();
+  const outside = path.join(root, "resolved.ts");
+  const member = path.join(root, "src", "generated.ts");
+  const {
+    computeProjectFingerprint,
+    createSnapshotRecorder,
+    resolveProjectView,
+  } = await loadFingerprintOfReusableKeys();
+  const fullKey = (): string =>
+    computeProjectFingerprint({ projectRoot: root });
 
   await prepareSnapshot(root);
-  const firstWorker = createSnapshotRecorder();
-  firstWorker.record({
-    input: candidate,
+  createSnapshotRecorder().recordMany({
+    inputs: [{ file: outside }, { file: member }],
     project: resolveProjectView({ projectRoot: root }),
   });
-  assert.deepEqual(workerSnapshotFiles(root), [candidate]);
+  assert.deepEqual(workerSnapshotFiles(root), [outside, member]);
 
   await prepareSnapshot(root);
-  const before = await cacheKeyForRun(root);
-  fs.writeFileSync(candidate, "export const generated = true;\n", "utf8");
-  const after = await cacheKeyForRun(root);
-  assert.notEqual(after, before);
+  const staticKey = await cacheKeyForRun(root);
+  const absent = fullKey();
+  const text = "export const generated = true;\n";
+  fs.writeFileSync(path.join(root, "unrecorded.ts"), text, "utf8");
+  assert.equal(fullKey(), absent, "an unrecorded file outside the program");
+  fs.writeFileSync(outside, text, "utf8");
+  const appeared = fullKey();
+  assert.notEqual(appeared, absent, "a recorded candidate appeared");
+  assert.equal(await cacheKeyForRun(root), staticKey);
+
+  fs.writeFileSync(member, text, "utf8");
+  assert.notEqual(fullKey(), appeared, "a recorded member appeared");
+  assert.notEqual(await cacheKeyForRun(root), staticKey);
 }
 
 /**
@@ -1146,7 +1230,9 @@ export async function assertWithTtscPreparesTheSnapshot(): Promise<void> {
  * `declarationDir` exclusions rather than append to them.
  */
 export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
-  const fingerprint = await TestMetroRuntime.loadFingerprint();
+  const fingerprint = await loadFingerprintOfReusableKeys();
+  const { computeProjectFingerprint } =
+    await TestMetroRuntime.loadFingerprint();
   const unplugin = await import("../../../../packages/unplugin/src/api");
   const root = createBareProject();
   const leaf = path.join(root, "tsconfig.json");
@@ -1365,11 +1451,11 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
     stat: (location: string) => fs.statSync(location),
   };
   assert.notEqual(
-    fingerprint.computeProjectFingerprint({
+    computeProjectFingerprint({
       projectDiscoveryFilesystem: incompleteFilesystem,
       projectRoot: root,
     }),
-    fingerprint.computeProjectFingerprint({
+    computeProjectFingerprint({
       projectDiscoveryFilesystem: incompleteFilesystem,
       projectRoot: root,
     }),
@@ -1380,10 +1466,53 @@ export async function assertMetroAsksTheAdaptersPolicy(): Promise<void> {
     JSON.stringify({ extends: "./missing-base.json", include: ["src"] }),
     "utf8",
   );
+  // One broken config below the root must not cost every module its cache, and
+  // its repair must move the key.
+  const missingBase = path.join(app, "missing-base.json");
+  const unresolvedKey = fingerprint.computeProjectFingerprint({
+    projectRoot: root,
+  });
+  assert.equal(
+    unresolvedKey,
+    fingerprint.computeProjectFingerprint({ projectRoot: root }),
+    "a base that does not resolve is keyed as absent",
+  );
+  fs.writeFileSync(missingBase, "{ broken", "utf8");
+  const unparsedKey = fingerprint.computeProjectFingerprint({
+    projectRoot: root,
+  });
+  assert.notEqual(unparsedKey, unresolvedKey);
+  assert.equal(
+    unparsedKey,
+    fingerprint.computeProjectFingerprint({ projectRoot: root }),
+    "a config that does not parse is keyed by its text",
+  );
+  fs.writeFileSync(missingBase, "{}", "utf8");
   assert.notEqual(
+    unparsedKey,
     fingerprint.computeProjectFingerprint({ projectRoot: root }),
+    "a repaired base moves the key",
+  );
+  fs.rmSync(missingBase);
+  assert.equal(
+    unresolvedKey,
     fingerprint.computeProjectFingerprint({ projectRoot: root }),
-    "an incomplete nested config graph must produce a nonce instead of a reusable key",
+  );
+  const unreadable = (file: string): string => {
+    if (path.basename(file) === path.basename(missingBase))
+      throw Object.assign(new Error("denied"), { code: "EACCES" });
+    return fs.readFileSync(file, "utf8");
+  };
+  assert.notEqual(
+    computeProjectFingerprint({
+      projectRoot: root,
+      readConfigText: unreadable,
+    }),
+    computeProjectFingerprint({
+      projectRoot: root,
+      readConfigText: unreadable,
+    }),
+    "a config that cannot be read must produce a nonce instead of a reusable key",
   );
   fs.writeFileSync(
     nestedConfig,

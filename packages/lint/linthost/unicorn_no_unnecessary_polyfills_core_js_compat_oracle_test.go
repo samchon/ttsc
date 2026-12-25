@@ -38,7 +38,11 @@ func TestUnicornNoUnnecessaryPolyfillsCoreJsCompatOracle(t *testing.T) {
   if len(fixture.Cases) == 0 {
     t.Fatal("corejs-compat-cases.json has no cases")
   }
-  now := func() time.Time { return time.UnixMilli(polyfillOracleFrozenNowMs) }
+  opts := browserslistOpts{
+    path:  ".",
+    now:   func() time.Time { return time.UnixMilli(polyfillOracleFrozenNowMs) },
+    files: newBrowserslistFiles(ruleInputs{}, ""),
+  }
   for index, testCase := range fixture.Cases {
     // The upstream computation (`coreJsCompat({targets})`) either throws or
     // succeeds; the port distributes that across the JSON parse, the targets
@@ -48,7 +52,7 @@ func TestUnicornNoUnnecessaryPolyfillsCoreJsCompatOracle(t *testing.T) {
     var entries []polyfillTargetEntry
     var list []string
     if err == nil {
-      entries, err = polyfillParseTargets(targets, ".", now)
+      entries, err = polyfillParseTargets(targets, opts)
     }
     if err == nil {
       list, err = polyfillCompatList(entries)

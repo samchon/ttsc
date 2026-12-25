@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHook } from "node:async_hooks";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -20,10 +21,13 @@ import { waitFor } from "../../../../utils/src/internal/waitFor";
  *    run already served, and of a listed one with its sibling still to build.
  * 4. Request that last one through the run directory, as a program's process does,
  *    while the launcher listens.
+ * 5. On Windows, remove the run directory while the launcher listens. Node repeats
+ *    the removal without end until the watch is closed (nodejs/node#61398), so
+ *    the watch closes by itself.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder, deferral, request and watch run on real files. A start is counted by its request for the workers' environment, which it makes once and only with projects to build.
  * @evidence contracts/testing.md#independent-expectations The recorded list has two projects, so what is left after the reported and the served ones follows from the fixture.
- * @evidence contracts/testing.md#distinguishing-cases No compile, the entry's compile, a repeated one, one after the stop, an unlisted dependency, a list with nothing left and a request from the run directory are separate runs.
+ * @evidence contracts/testing.md#distinguishing-cases No compile, the entry's compile, a repeated one, one after the stop, an unlisted dependency, a list with nothing left, a request from the run directory and a removed run directory are separate runs.
  * @evidence contracts/testing.md#execution-ownership The test owns its temporary runs and store, stops every run it prepared and removes them. An inspector option in the worker environment keeps every start from spawning a process.
  */
 export async function test_dependency_prebuild_starts_at_the_first_compile_of_a_run(): Promise<void> {
@@ -105,6 +109,31 @@ export async function test_dependency_prebuild_starts_at_the_first_compile_of_a_
       { turns: 300 },
     );
     assert.equal(requested.starts, 1, "the sibling's worker starts once");
+
+    if (process.platform === "win32") {
+      const open = new Set<number>();
+      const hook = createHook({
+        init: (id, type) => {
+          if (type === "FSEVENTWRAP") open.add(id);
+        },
+        destroy: (id) => {
+          open.delete(id);
+        },
+      }).enable();
+      try {
+        const removed = prepare("removed");
+        removed.prebuild.listen();
+        assert.equal(open.size, 1, "the launcher listens");
+        fs.rmSync(removed.runDir, { recursive: true });
+        await waitFor(
+          () => open.size === 0,
+          "the watch ends with its directory",
+          { turns: 300 },
+        );
+      } finally {
+        hook.disable();
+      }
+    }
   } finally {
     await Promise.all(prepared.map((prebuild) => prebuild()));
     fs.rmSync(root, { force: true, recursive: true });

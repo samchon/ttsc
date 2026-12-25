@@ -64,8 +64,12 @@ var switchExhaustivenessCheckOptionsCache = newRuleOptionsCache(func(rawPayload 
       return resolvedSwitchExhaustivenessCheckOptions{}, err
     }
   }
-  return resolveSwitchExhaustivenessCheckOptions(rawOptions), nil
+  return resolveSwitchExhaustivenessCheckOptions(rawOptions)
 })
+
+func (switchExhaustivenessCheck) ValidateOptions(raw json.RawMessage) error {
+  return validatePatternOptions(raw, "defaultCaseCommentPattern")
+}
 
 func (switchExhaustivenessCheck) Check(ctx *Context, node *shimast.Node) {
   if ctx.Checker == nil {
@@ -141,7 +145,7 @@ func (switchExhaustivenessCheck) Check(ctx *Context, node *shimast.Node) {
 
 func resolveSwitchExhaustivenessCheckOptions(
   raw switchExhaustivenessCheckOptions,
-) resolvedSwitchExhaustivenessCheckOptions {
+) (resolvedSwitchExhaustivenessCheckOptions, error) {
   resolved := resolvedSwitchExhaustivenessCheckOptions{
     allowDefaultCaseForExhaustiveSwitch: true,
     defaultCaseCommentPattern:           switchExhaustivenessCheckDefaultCommentPattern,
@@ -158,12 +162,11 @@ func resolveSwitchExhaustivenessCheckOptions(
   if raw.DefaultCaseCommentPattern != nil {
     pattern, err := regexp.Compile(*raw.DefaultCaseCommentPattern)
     if err != nil {
-      resolved.defaultCaseCommentPattern = nil
-    } else {
-      resolved.defaultCaseCommentPattern = pattern
+      return resolved, err
     }
+    resolved.defaultCaseCommentPattern = pattern
   }
-  return resolved
+  return resolved, nil
 }
 
 // switchExhaustivenessCheckCollectMetadata resolves the discriminant and case

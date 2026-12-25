@@ -40,6 +40,14 @@ type diskMetadata struct {
   changed  int64
 }
 
+// precedes reports whether both stamps are older than a reference of the
+// device. A copy and a rename keep the modification time, so the change time
+// alone tells that the object got its bytes or its path just now
+// (samchon/ttsc#2917).
+func (m diskMetadata) precedes(reference int64) bool {
+  return m.modified < reference && m.changed < reference
+}
+
 // diskWitness answers a file's content hash from its metadata while that
 // metadata stands for the bytes, so an unchanged request reads no content
 // (samchon/ttsc#1975).
@@ -53,11 +61,13 @@ type diskMetadata struct {
 //
 // A nil witness reads every file, as a one-shot dump does.
 type diskWitness struct {
-  root       string
-  temporary  string
-  references map[uint64]int64
-  rows       map[string]diskRow
-  texts      map[string]diskText
+  root string
+  // temporaries are the temporary directories that may hold the clock
+  // directory, the preferred one first.
+  temporaries []string
+  references  map[uint64]int64
+  rows        map[string]diskRow
+  texts       map[string]diskText
 
   // clockParent is the qualified temporary parent of the clock directory, ""
   // when none qualifies, and nil until the first request decides it.
@@ -67,11 +77,12 @@ type diskWitness struct {
   mutex    sync.Mutex
   observed map[string]diskMetadata
 
-  // metadata, read and readlink are the native operations, replaceable by tests.
-  // Workers call them concurrently.
-  metadata func(string) diskMetadata
-  read     func(string) ([]byte, error)
-  readlink func(string) (string, error)
+  // metadata, linkMetadata, read and readlink are the native operations,
+  // replaceable by tests. Workers call them concurrently.
+  metadata     func(string) diskMetadata
+  linkMetadata func(string) diskMetadata
+  read         func(string) ([]byte, error)
+  readlink     func(string) (string, error)
 }
 
 // diskRow is one file's content hash under the metadata it was read with.
@@ -90,13 +101,14 @@ type diskText struct {
 
 func newDiskWitness(root string) *diskWitness {
   return &diskWitness{
-    root:      root,
-    temporary: os.TempDir(),
-    rows:      map[string]diskRow{},
-    texts:     map[string]diskText{},
-    metadata:  readDiskMetadata,
-    read:      os.ReadFile,
-    readlink:  os.Readlink,
+    root:         root,
+    temporaries:  []string{os.TempDir(), configloaderscratch.PlatformTempDir()},
+    rows:         map[string]diskRow{},
+    texts:        map[string]diskText{},
+    metadata:     readDiskMetadata,
+    linkMetadata: readLinkMetadata,
+    read:         os.ReadFile,
+    readlink:     os.Readlink,
   }
 }
 
@@ -112,7 +124,7 @@ func (w *diskWitness) begin() {
   // both fixed, so it is decided once; the directory itself is created again
   // whenever it was removed.
   if w.clockParent == nil {
-    parent := temporaryClockParent(w.root, w.temporary)
+    parent := temporaryClockParent(w.root, w.temporaries)
     w.clockParent = &parent
   }
   if directory := temporaryClockDirectory(*w.clockParent); directory != "" {
@@ -147,8 +159,7 @@ func (w *diskWitness) mint(directory string) {
 // separable reports whether no later write can share the recorded stamps.
 func (w *diskWitness) separable(metadata diskMetadata) bool {
   reference, ok := w.references[metadata.device]
-  return ok && metadata.status == diskFile &&
-    metadata.modified < reference && metadata.changed < reference
+  return ok && metadata.status == diskFile && metadata.precedes(reference)
 }
 
 // observe reads the metadata of paths concurrently for the rest of the request.
@@ -344,15 +355,15 @@ func temporaryClockDirectory(parent string) string {
   return directory
 }
 
-// temporaryClockParent is the system temporary directory that may hold the
+// temporaryClockParent is the first temporary directory that may hold the
 // clock directory of a session at root, or "" when none qualifies. A temporary
 // directory inside the user's repository, even outside root, would put
 // ttscgraph's probes among the repository's untracked files and feed the
 // project's watchers (samchon/ttsc#1888), so the parent passes the same
 // project-boundary check as every other owner of private state
 // (configloaderscratch.PrivateTempBase).
-func temporaryClockParent(root, systemTemp string) string {
-  for _, candidate := range []string{systemTemp, configloaderscratch.PlatformTempDir()} {
+func temporaryClockParent(root string, temporaries []string) string {
+  for _, candidate := range temporaries {
     if parent := configloaderscratch.PrivateTempBase(filepath.Join(root, "tsconfig.json"), candidate); parent != "" {
       return parent
     }

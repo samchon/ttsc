@@ -28,8 +28,9 @@ import (
 // TypeScript units read is compared with the pinned compiler's own.
 //
 //  1. Resolve a present module, a missing file, one in a missing directory, a
-//     missing package, a package without an entry and one without declarations,
-//     in a tree held in memory.
+//     missing package, a package without an entry, one without declarations and
+//     one whose scope is missing, in a tree held in memory. The compiler names
+//     no place of the last one (samchon/ttsc#2906).
 //  2. Compare every traced sentence with the recorded file.
 //  3. Compare the errors that name a missing path reference, one without an
 //     extension, a missing `files` entry and a missing project reference, which
@@ -53,6 +54,7 @@ func TestResolutionTraceKeepsItsSentences(t *testing.T) {
       `import "absent-package";`,
       `import "broken-package";`,
       `import "untyped-package";`,
+      `import "@absent/scoped";`,
       ``,
     }, "\n"),
     "ttsc-trace/project/src/present.ts":                    "export {};\n",

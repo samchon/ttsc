@@ -1,10 +1,10 @@
 package main
 
 import (
-  "bytes"
   "encoding/json"
   "os"
   "path/filepath"
+  "slices"
   "testing"
 )
 
@@ -30,14 +30,13 @@ func writeGraphFile(t *testing.T, path, content string) {
 //
 // 1. Write two functions with an authored call in an owned project.
 // 2. Call prepareDumpCommand through the source helper and capture encoding.
-// 3. Require status zero, nonempty nodes and edges, and wire endpoint/kind keys.
+// 3. Require status zero, both function nodes and their call edge under the raw wire keys.
 //
-// @evidence contracts/testing.md#behavioral-verification The real prepareDumpCommand and encode operations return zero and stream parseable graph JSON with nonempty node/edge arrays and the expected wire endpoint/kind fields. This helper does not execute top-level dispatch.
-// @evidence contracts/testing.md#independent-expectations The literal fixture declares two functions and one call, so a successful dump cannot have empty nodes or edges. Only the first edge's from and kind keys are asserted; the other edge and node fields are not checked here.
-// @evidence contracts/testing.md#distinguishing-cases A successful loaded project contrasts malformed invocation/load cases elsewhere; nonempty graph facts and raw wire keys distinguish a graph document from unrelated or legacy output.
+// @evidence contracts/testing.md#behavioral-verification The real prepareDumpCommand and encode operations return zero and stream parseable graph JSON holding both authored functions and the call between them. This helper does not execute top-level dispatch.
+// @evidence contracts/testing.md#independent-expectations The literal fixture declares main and helper and one call, so the document must hold the ids src/main.ts#main:function and src/main.ts#helper:function and a calls edge from the first to the second. The keys id, from, to and kind are read raw, not through the producer's struct tags.
+// @evidence contracts/testing.md#distinguishing-cases A successful loaded project contrasts malformed invocation/load cases elsewhere; the authored facts under raw wire keys distinguish this project's graph from an unrelated or legacy document.
 // @evidence contracts/testing.md#execution-ownership This Go source-unit entry calls runSourceDumpCommand, which supplies dump and delegates to actual prepareDumpCommand/encode with empty ignore membership. The installed-launcher E2E case_ttscgraph_installed_launcher_preserves_argument_boundary retains real bin/native dispatch; this unit builds or starts no native product.
 func TestRunDumpPrintsTheGraphAsJSON(t *testing.T) {
-  runAlone(t)
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
@@ -56,33 +55,27 @@ export function main(): void {
 }
 `)
 
-  oldStdout, oldStderr := stdout, stderr
-  defer func() { stdout, stderr = oldStdout, oldStderr }()
-  var out, errBuf bytes.Buffer
-  stdout, stderr = &out, &errBuf
-
-  if code := runSourceDumpCommand([]string{"dump", "--cwd", root, "--tsconfig", "tsconfig.json"}); code != 0 {
-    t.Fatalf("run dump exit = %d, want 0; stderr:\n%s", code, errBuf.String())
+  code, output, diagnostics := runSourceDumpCommand([]string{"dump", "--cwd", root, "--tsconfig", "tsconfig.json"})
+  if code != 0 {
+    t.Fatalf("run dump exit = %d, want 0; stderr:\n%s", code, diagnostics)
   }
 
   var dump struct {
     Nodes []map[string]any `json:"nodes"`
     Edges []map[string]any `json:"edges"`
   }
-  if err := json.Unmarshal(out.Bytes(), &dump); err != nil {
-    t.Fatalf("dump output is not valid JSON: %v\n%s", err, out.String())
+  if err := json.Unmarshal([]byte(output), &dump); err != nil {
+    t.Fatalf("dump output is not valid JSON: %v\n%s", err, output)
   }
-  if len(dump.Nodes) == 0 || len(dump.Edges) == 0 {
-    t.Fatalf("expected nodes and edges, got %d/%d", len(dump.Nodes), len(dump.Edges))
+  caller, callee := "src/main.ts#main:function", "src/main.ts#helper:function"
+  for _, id := range []string{caller, callee} {
+    if !slices.ContainsFunc(dump.Nodes, func(node map[string]any) bool { return node["id"] == id }) {
+      t.Fatalf("dump omitted node %s:\n%s", id, output)
+    }
   }
-  // This shape check covers only the first edge's from and kind string fields.
-  // It does not assert their values, a to field, optional evidence, every edge
-  // or whether all relationships were resolved by the checker.
-  edge := dump.Edges[0]
-  if _, ok := edge["from"].(string); !ok {
-    t.Fatalf("edge missing from: %v", edge)
-  }
-  if _, ok := edge["kind"].(string); !ok {
-    t.Fatalf("edge missing kind: %v", edge)
+  if !slices.ContainsFunc(dump.Edges, func(edge map[string]any) bool {
+    return edge["from"] == caller && edge["to"] == callee && edge["kind"] == "calls"
+  }) {
+    t.Fatalf("dump omitted the call of helper by main:\n%s", output)
   }
 }

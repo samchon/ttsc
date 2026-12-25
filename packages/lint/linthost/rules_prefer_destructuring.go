@@ -15,12 +15,14 @@
 // Computed string-literal access (`obj["a"]`) is skipped — that idiom
 // is usually deliberate (e.g. key with hyphens or reserved-word
 // keys). The receiver must be a plain identifier or property access;
-// call expressions and other compound shapes are not flagged because
-// the receiver would be re-evaluated under destructuring.
+// ESLint also flags a call (`const a = f().a`), which this rule leaves
+// alone because the member names the one result that is wanted.
 package linthost
 
 import (
   "fmt"
+  "strconv"
+  "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
@@ -90,7 +92,15 @@ func (preferDestructuring) Check(ctx *Context, node *shimast.Node) {
     if idx == nil || idx.Kind != shimast.KindNumericLiteral || !isArrayIndex(idx) {
       return
     }
-    ctx.Report(node, "Use array destructuring (`"+fmt.Sprintf(arrayForm, nodeText(ctx.File, target))+"`).")
+    // A pattern skips each earlier element by a comma. Beyond a few of them it
+    // is no longer an example.
+    index, err := strconv.Atoi(numericLiteralText(idx))
+    if err != nil || index > 3 {
+      ctx.Report(node, "Use array destructuring.")
+      return
+    }
+    element := strings.Repeat(", ", index) + nodeText(ctx.File, target)
+    ctx.Report(node, "Use array destructuring (`"+fmt.Sprintf(arrayForm, element)+"`).")
   }
 }
 

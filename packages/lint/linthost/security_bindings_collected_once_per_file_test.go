@@ -14,7 +14,7 @@ import (
 // for each of them would take quadratic time in a file of calls.
 //
 //  1. Build three files with 50, 500 and 2000 calls that read `command`.
-//  2. Run two security rules over them with the counter at zero.
+//  2. Run two security rules over them and read the counter around it.
 //  3. Require a finding for each call and one search for each file.
 //
 // @evidence contracts/testing.md#behavioral-verification Engine.Run executes two registered rules over the files, and the counter tells how often they searched one.
@@ -43,11 +43,11 @@ func TestSecurityBindingsCollectedOncePerFile(t *testing.T) {
   })
   engine.SetSerial(true)
 
-  securityWrittenCollectCount.Store(0)
+  before := securityWrittenCollectCount.Load()
   if got := len(engine.Run(files, nil)); got != want {
     t.Errorf("the rules report %d calls, want %d", got, want)
   }
-  if got := securityWrittenCollectCount.Load(); got != int64(len(files)) {
+  if got := securityWrittenCollectCount.Load() - before; got != int64(len(files)) {
     t.Errorf("the rules searched %d files %d times", len(files), got)
   }
 }

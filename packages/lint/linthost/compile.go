@@ -33,6 +33,7 @@ import (
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
 )
 
@@ -69,19 +70,16 @@ func RunCheck(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation shares the actual Program, not a reconstructed observation Program. Loader/resident-rule reuse retains its existing consumed-dependency validation and per-kind fingerprints. Reader observations belong only to the loaded generation; an update invalidates its one-shot observer rather than merging unrelated generations. Publication supplies predicates to downstream current-state validation, not permission to reuse based merely on a key or marker.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Caller writers remain open. The runner closes its checker/Program after publication; per-generation records grow with actually consumed canonical/lexical addresses, byte witnesses and listing sizes, without an independent historical ledger. Contributor ReadFile closes its descriptor before return. The publisher owns one temporary file through write/close/rename and preserves non-missing cleanup errors. Existing config/resident caches retain state under their owners; this command introduces no global byte cap or cancellation deadline.
 func RunCheckWithIO(args []string, stdout, stderr io.Writer) int {
-  return runCheck(args, stdout, stderr, nil)
+  return theProcess.checkProject(args, stdout, stderr, nil, nil)
 }
 
-func runCheck(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery) int {
-  return checkProject(args, stdout, stderr, packages, nil)
-}
-
-func checkProject(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery, files ParsedFiles) int {
+func (p *lintProcess) checkProject(args []string, stdout, stderr io.Writer, packages *pnpmDiscovery, files ParsedFiles) int {
   opts, err := parseSubcommandFlagsWithIO("check", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return 2
   }
+  opts.process = p
   opts.noEmit = true
   opts.diagnosticReport = diagnosticcompletion.Capture("check", args)
   opts.batch = true
@@ -118,15 +116,16 @@ func RunBuild(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation shares its Program across compiler and lint diagnostics and uses the config loader's recorded-dependency evaluation cache. The resident rule cache, when installed by its owner, establishes its own equivalence premises. This entry creates no additional cross-invocation Program/result cache; effectful diagnostics or emission are not replayed merely because flags match.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Command writers remain caller-owned. After successful Program acquisition, runProject defers close to drop the standalone lint checker; Program/config/findings/output become reclaimable when no longer referenced. Config evaluator caches and any installed resident-rule memo retain state under their separate owners. No command history cache, global input/output byte cap or caller cancellation deadline is introduced here.
 func RunBuildWithIO(args []string, stdout, stderr io.Writer) int {
-  return buildProject(args, stdout, stderr, nil)
+  return theProcess.buildProject(args, stdout, stderr, nil)
 }
 
-func buildProject(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
+func (p *lintProcess) buildProject(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
   opts, err := parseSubcommandFlagsWithIO("build", args, stdout, stderr)
   if err != nil {
     fmt.Fprintln(stderr, err)
     return 2
   }
+  opts.process = p
   opts.parsedFiles = files
   return runProject(opts)
 }
@@ -162,10 +161,10 @@ func RunTransform(args []string) int {
 // @evidence contracts/performance.md#reuse-equivalent-work One invocation uses the same Program for compiler/lint diagnostics and target emission. Config evaluation and any installed resident rule memo retain their separate dependency/equivalence premises; this command adds no cross-invocation Program or emitted-output cache. Matching flags or target bytes alone do not justify replaying diagnostics or file writes.
 // @evidence contracts/performance.md#bound-retention-and-release-resources After successful Program acquisition a deferred close drops the standalone lint checker; Program and ordinary command references become reclaimable after their owners release them. The capture retains the last JavaScript string until output and return, and a file write adds a temporary byte conversion. Writers remain caller-owned, config/resident caches retain their own state, and no Program/output-size cap or caller cancellation deadline is established here.
 func RunTransformWithIO(args []string, stdout, stderr io.Writer) int {
-  return transformFile(args, stdout, stderr, nil)
+  return theProcess.transformFile(args, stdout, stderr, nil)
 }
 
-func transformFile(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
+func (p *lintProcess) transformFile(args []string, stdout, stderr io.Writer, files ParsedFiles) int {
   semanticConfigPath := os.Getenv(semanticConfigPathEnv)
   fs := flag.NewFlagSet("transform", flag.ContinueOnError)
   fs.SetOutput(stderr)
@@ -224,6 +223,7 @@ func transformFile(args []string, stdout, stderr io.Writer, files ParsedFiles) i
     tsgoArgs:           tsgoArgs,
     tsgoArgsCwd:        decodeTsgoArgsCwd(*tsgoArgsRaw, tsgoArgs),
     projectIdentity:    projectIdentity,
+    process:            p,
   })
   if err != nil {
     fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
@@ -258,12 +258,15 @@ func transformFile(args []string, stdout, stderr io.Writer, files ParsedFiles) i
     return 2
   }
 
+  // The JavaScript of a file with types alone can be empty, so its text does not
+  // say whether the compiler wrote it (samchon/ttsc#2932).
   var captured string
+  produced := false
   capture := func(name shimtspath.RootedFilePath, text string, _ *shimcompiler.WriteFileData) error {
     if !isJavaScriptOutput(string(name)) {
       return nil
     }
-    captured = text
+    captured, produced = text, true
     return nil
   }
   result := prog.tsProgram.Emit(context.Background(), shimcompiler.TargetedEmitOptions(target, shimcompiler.WriteFile(capture)))
@@ -274,7 +277,7 @@ func transformFile(args []string, stdout, stderr io.Writer, files ParsedFiles) i
   if len(result.Diagnostics) > 0 {
     shimdw.FormatASTDiagnosticsWithColorAndContext(stderr, result.Diagnostics, resolvedCwd)
   }
-  if captured == "" {
+  if !produced {
     fmt.Fprintf(stderr, "@ttsc/lint transform: no output produced for %s\n", absFile)
     return 3
   }
@@ -321,6 +324,7 @@ type subcommandOpts struct {
   settledFormats *settledFormats
   // parsedFiles is what the host shares among its commands; nil shares nothing.
   parsedFiles ParsedFiles
+  process     *lintProcess
   stdout      io.Writer
   stderr      io.Writer
 }
@@ -445,16 +449,14 @@ func parseSubcommandFlagsWithDirectory(name string, args []string, stdout, stder
   }, nil
 }
 
-// tsgoArgsEnv mirrors `driver.TsgoArgsEnv`: the environment channel the ttsc
-// launcher publishes forwarded tsgo argv on. The name is duplicated rather
-// than imported because this host deliberately does not depend on the ttsc
-// driver module (see host.go).
-const tsgoArgsEnv = "TTSC_TSGO_ARGS"
+// tsgoArgsEnv is the environment channel the ttsc launcher publishes forwarded
+// tsgo argv on.
+const tsgoArgsEnv = driver.TsgoArgsEnv
 
 // tsgoArgsCwdEnv is the argument base paired with the launcher payload. It does
 // not change the Program/rule root, and an explicit --tsgo-args (including [])
 // retains its own original cwd instead of inheriting an ancestor's base.
-const tsgoArgsCwdEnv = "TTSC_TSGO_ARGS_CWD"
+const tsgoArgsCwdEnv = driver.TsgoArgsCwdEnv
 
 func decodeTsgoArgsCwd(explicit string, args []string) string {
   if explicit != "" || len(args) == 0 {
@@ -545,6 +547,7 @@ func runProject(opts *subcommandOpts) (code int) {
     tsgoArgsCwd:        opts.tsgoArgsCwd,
     projectIdentity:    opts.projectIdentity,
     batch:              opts.batch,
+    process:            opts.process,
   })
   if err != nil {
     fmt.Fprintf(opts.stderr, "@ttsc/lint: %v\n", err)
@@ -608,16 +611,14 @@ func runProject(opts *subcommandOpts) (code int) {
   return 0
 }
 
-// residentRules is the resident daemon's memo of one project's loaded rule
-// configuration, installed by RunLSPServe and nil in every one-shot process.
+// residentRuleCache is the resident daemon's memo of one project's loaded rule
+// configuration. RunLSPServe owns one; a one-shot command has none.
 //
 // Loading rules evaluates the project's `lint.config.ts`, which means standing
 // up a JavaScript runtime — the dominant cost of a verb that builds no Program
 // at all. A one-shot pays it once and exits; the daemon was paying it per
 // request, which is per document edit for a consumer that asks again whenever a
 // file it watches moves.
-var residentRules *residentRuleCache
-
 type residentRuleCache struct {
   mu             sync.Mutex
   key            string
@@ -662,8 +663,9 @@ type residentRuleConfigSnapshot struct {
   discoveredPath string
 }
 
-// acquireRules returns the loaded rule configuration, reusing the daemon's memo
-// while the complete state it was loaded from is unchanged.
+// acquireRules returns the loaded rule configuration, reusing the memo of the
+// daemon while the complete state it was loaded from is unchanged. Without a
+// memo it loads the configuration.
 //
 // Native JSON configs are validated against their files. Executable configs
 // retain the loader's complete dependency fingerprints, including missing
@@ -671,8 +673,7 @@ type residentRuleConfigSnapshot struct {
 // outside public project watch lists without becoming invisible to the resident
 // memo: an imported package edit can change the resolved rules just as surely
 // as an edit to lint.config.ts itself.
-func acquireRules(pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
-  cache := residentRules
+func acquireRules(cache *residentRuleCache, pluginsJSON, cwd, tsconfigPath string) (RuleResolver, error) {
   if cache == nil {
     return loadRules(pluginsJSON, cwd, tsconfigPath)
   }
@@ -1067,7 +1068,7 @@ func collectScopedDiagnostics(prog *program, engine *Engine, delegateWorkspace b
 
 func collectScopedLint(prog *program, engine *Engine, delegateWorkspace bool, reader *projectInputReader) ([]*Finding, error) {
   prog.workspaceUnknownRules = nil
-  prog.cycleMemo = &cycleMemo{targets: prog.importTargets}
+  prog.cycleMemo = &cycleMemo{targets: prog.importTargets, inputs: prog.inputReader}
   defer func() { prog.cycleMemo = nil }()
   if !delegateWorkspace {
     return prog.runLintCycle(engine), nil

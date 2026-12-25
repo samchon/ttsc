@@ -454,7 +454,11 @@ func bannerScriptConfigLoaderCommand(location string) *exec.Cmd {
 // could not put there is a reason a caller can act on, so that arrives through
 // the payload channel instead, and only a process without one is described by
 // how it ended. The inputs the loader observed come with either error.
+//
+// The answer is the last line of output. A process that the config started may
+// have printed the lines before it (samchon/ttsc#2931).
 func settleBannerConfigLoader(kind, location string, output []byte, failure error) (configevaluations.Evaluation, error) {
+  output = output[bytes.LastIndexByte(output, '\n')+1:]
   loaded, err := decodeBannerConfigLoaderOutput(output)
   if failure != nil {
     if reason := loaderFailureReason(output); reason != "" {
@@ -653,10 +657,8 @@ func typeScriptConfigLoaderTsconfig(loader, location, outDir string) string {
 // One policy in three Go copies: everything between these markers is
 // duplicated verbatim in packages/lint/linthost/config.go,
 // packages/banner/driver/banner.go and packages/strip/driver/config.go. #1169
-// decided against extracting it — the only home the three modules could share
-// is the public `packages/ttsc/driver` seam, and packages/lint's go.mod
-// deliberately requires no in-tree ttsc module — so a change to one copy must
-// be made to all three.
+// decided against extracting it, so a change to one copy must be made to all
+// three.
 //
 // The code between the markers must stay identical. Comments may differ, the
 // `@ttsc/<pkg>:` error prefix may differ, and @ttsc/strip spells each name with

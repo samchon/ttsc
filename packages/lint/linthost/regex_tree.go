@@ -49,6 +49,8 @@ const (
 type regexRegExpNode struct {
   Body  regexNode
   Flags string
+  // steps judges every step of a walk over this tree, when set.
+  steps *regexSteps
 }
 
 // regexCharNode is a single character or character escape.
@@ -291,13 +293,11 @@ func regexGenerateNode(sb *strings.Builder, node regexNode) {
     for i, e := range n.Expressions {
       // SAFETY: regexp-tree prints an unescaped literal `^` even when
       // class sorting moved it to the front, silently negating the
-      // class ([a\^] -> [^a]). Re-escape it in that one position.
-      if i == 0 && !n.Negative {
-        if ch, ok := e.(*regexCharNode); ok && ch.Kind == "simple" &&
-          ch.Value == "^" && !(ch.EscapedState == regexFieldValue && ch.Escaped) {
-          sb.WriteString("\\^")
-          continue
-        }
+      // class ([a\^] -> [^a]). Re-escape it in that one position. A `]`
+      // from outside a class needs no escape there, but would end the
+      // class a transform puts it into.
+      if regexIsPlainSimpleChar(e, "]") || i == 0 && !n.Negative && regexIsPlainSimpleChar(e, "^") {
+        sb.WriteByte('\\')
       }
       regexGenerateNode(sb, e)
     }
@@ -1538,7 +1538,7 @@ func isLowSurrogate(cp int) bool  { return cp >= 0xdc00 && cp <= 0xdfff }
 func regexUTF16Length(s string) int {
   n := 0
   for _, r := range s {
-    n += len(utf16.Encode([]rune{r}))
+    n += utf16.RuneLen(r)
   }
   return n
 }

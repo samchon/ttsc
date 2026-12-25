@@ -333,11 +333,33 @@ export namespace PluginPackageResolution {
     specifier: string,
     projectRoot: string,
   ): string {
+    return selectPluginRequest(specifier, projectRoot).request;
+  }
+
+  /**
+   * Resolve a plugin specifier as {@link resolvePluginRequest} does, and tell by
+   * which conditions a package's `exports` was read.
+   *
+   * @returns The file, and the conditions of ttsc for a package that opts in.
+   *   Without them Node selected the file, or no package was asked.
+   * @evidence contracts/common.md#principled-implementation The conditions come from the branch that selected the file, so a recorder of the lookup never guesses which resolver answered.
+   * @evidence contracts/common.md#clear-and-simple-design One selection answers both questions; the plain request is its first member.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Node's own conditions are left to its resolver instead of being listed here.
+   * @evidence contracts/common.md#meaningful-documentation The result states what missing conditions mean.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path classification, resolution and best-effort realpath preserve caller bases.
+   * @evidence contracts/performance.md#efficient-algorithms The one lookup of the request; the conditions add no work.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Resolution reads current package authority and keeps no answer.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The result belongs to the caller.
+   */
+  export function selectPluginRequest(
+    specifier: string,
+    projectRoot: string,
+  ): { conditions?: readonly string[]; request: string } {
     if (path.isAbsolute(specifier)) {
-      return realPath(specifier);
+      return { request: realPath(specifier) };
     }
     if (isRelativePluginSpecifier(specifier)) {
-      return realPath(path.resolve(projectRoot, specifier));
+      return { request: realPath(path.resolve(projectRoot, specifier)) };
     }
     // A package whose main `.` entry is a runtime barrel cannot double as a
     // plugin descriptor entry: loading it during plugin bootstrap drags the
@@ -348,12 +370,15 @@ export namespace PluginPackageResolution {
     try {
       const conditioned = resolvePluginExportCondition(specifier, projectRoot);
       if (conditioned !== null) {
-        return conditioned;
+        return {
+          conditions: PLUGIN_EXPORT_CONDITIONS,
+          request: conditioned,
+        };
       }
       const projectRequire = createRequire(
         path.join(projectRoot, "package.json"),
       );
-      return realPath(projectRequire.resolve(specifier));
+      return { request: realPath(projectRequire.resolve(specifier)) };
     } catch (error) {
       throw pluginResolutionFailure(specifier, projectRoot, error);
     }

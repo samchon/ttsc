@@ -8,7 +8,6 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // environmentAliasPlugin observes native name identity across a process edit.
@@ -34,7 +33,7 @@ func (plugin environmentAliasPlugin) SourcePreamble(ctx driver.PluginContext) (s
 // @evidence contracts/testing.md#behavioral-verification RunTransform invokes a real linked preamble hook; its reads and emitted environmentInputs must agree on native alias identity, empty values and invalid names.
 // @evidence contracts/testing.md#independent-expectations Literal values are set by t.Setenv; Windows has one case-insensitive name while POSIX has two distinct names.
 // @evidence contracts/testing.md#distinguishing-cases Contrasts case aliases across an environment mutation, POSIX case distinctions, present-empty values, and empty, equals-bearing and NUL-bearing invalid names.
-// @evidence contracts/testing.md#execution-ownership This Go unit calls the utility host in-process over a temporary project; t.Setenv and registry cleanup own all mutable process state.
+// @evidence contracts/testing.md#execution-ownership This Go unit calls the utility host in-process over a temporary project; t.Setenv owns the only process state it changes.
 func TestUtilityEnvironmentReadsShareNativeNameIdentity(t *testing.T) {
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true},"files":["index.ts"]}`)
@@ -47,9 +46,7 @@ func TestUtilityEnvironmentReadsShareNativeNameIdentity(t *testing.T) {
   if runtime.GOOS != "windows" {
     t.Setenv(alias, "distinct")
   }
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  driver.RegisterPlugin(environmentAliasPlugin{read: func(ctx driver.PluginContext) {
+  plugin := environmentAliasPlugin{read: func(ctx driver.PluginContext) {
     if value, ok := ctx.Env(name); !ok || value != "first" {
       t.Fatalf("first read = %q, %v", value, ok)
     }
@@ -71,8 +68,8 @@ func TestUtilityEnvironmentReadsShareNativeNameIdentity(t *testing.T) {
         t.Errorf("invalid name %q = %q, %v", invalid, value, ok)
       }
     }
-  }})
-  code, out, errOut := runRegistered(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`)
+  }}
+  code, out, errOut := runUtility(utilityRunTransform, []string{"--cwd", root, "--plugins-json", `[{"name":"env","stage":"transform","config":{}}]`}, plugin)
   if code != 0 || errOut != "" {
     t.Fatalf("transform = %d, %s", code, errOut)
   }

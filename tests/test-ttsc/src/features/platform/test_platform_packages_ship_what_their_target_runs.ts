@@ -156,7 +156,7 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
         const exe = os === "win32" ? ".exe" : "";
         const commands = graph
           ? ["ttscgraph-7.1"]
-          : ["ttsc", "ttscserver", "ttsc-cache"];
+          : ["ttsc", "ttscserver", "ttsc-cache", "ttsc-compile"];
         const { bin, calls, error, files, manifest } = build({ name });
         assert.equal(error, undefined);
         const builds = calls.filter(({ args }) => args[0] === "build");
@@ -164,7 +164,12 @@ export function test_platform_packages_ship_what_their_target_runs(): void {
           builds.map(({ args }) => args.slice(3)),
           (graph
             ? ["./cmd/ttscgraph"]
-            : ["./cmd/platform", "./cmd/ttscserver", "./cmd/ttsc-cache"]
+            : [
+                "./cmd/platform",
+                "./cmd/ttscserver",
+                "./cmd/ttsc-cache",
+                "./cmd/ttsc-compile",
+              ]
           ).map((from, at) => [
             "-o",
             path.join(bin, `${commands[at]}${exe}`),

@@ -125,13 +125,13 @@ func MainWithFiles(args []string, stdout, stderr io.Writer, files ParsedFiles) i
     return 0
   case "check":
     registerContributorsOnce()
-    return checkProject(args[1:], stdout, stderr, nil, files)
+    return theProcess.checkProject(args[1:], stdout, stderr, nil, files)
   case "build":
     registerContributorsOnce()
-    return buildProject(args[1:], stdout, stderr, files)
+    return theProcess.buildProject(args[1:], stdout, stderr, files)
   case "transform":
     registerContributorsOnce()
-    return transformFile(args[1:], stdout, stderr, files)
+    return theProcess.transformFile(args[1:], stdout, stderr, files)
   default:
     fmt.Fprintf(stderr, "@ttsc/lint: command %q is unavailable in the browser host\n", args[0])
     return 2
@@ -140,13 +140,13 @@ func MainWithFiles(args []string, stdout, stderr io.Writer, files ParsedFiles) i
 
 // run is the package-local dispatcher invoked by Main.
 func run(args []string) int {
-  return runWithIO(args, os.Stdin, os.Stdout, os.Stderr)
+  return theProcess.runWithIO(args, os.Stdin, os.Stdout, os.Stderr)
 }
 
 // runWithIO dispatches every lint subcommand with explicit standard streams so
 // callers and in-process tests can observe output without replacing
 // process-global os.Stdin, os.Stdout or os.Stderr.
-func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func (p *lintProcess) runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
   if stdin == nil {
     stdin = strings.NewReader("")
   }
@@ -175,17 +175,17 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
   registerContributorsOnce()
   switch args[0] {
   case "check":
-    return RunCheckWithIO(args[1:], stdout, stderr)
+    return p.checkProject(args[1:], stdout, stderr, nil, nil)
   case "check-serve":
-    return runCheckServeWithIO(stdin, stdout, stderr, args[1:])
+    return p.runCheckServeWithIO(stdin, stdout, stderr, args[1:])
   case "fix":
-    return runFixWithIO(args[1:], stdout, stderr)
+    return p.runFixWithIO(args[1:], stdout, stderr)
   case "format":
-    return runFormatWithIO(args[1:], stdout, stderr)
+    return p.runFormatWithIO(args[1:], stdout, stderr)
   case "build":
-    return RunBuildWithIO(args[1:], stdout, stderr)
+    return p.buildProject(args[1:], stdout, stderr, nil)
   case "transform":
-    return RunTransformWithIO(args[1:], stdout, stderr)
+    return p.transformFile(args[1:], stdout, stderr, nil)
   case "project-inputs":
     return runProjectInputsWithIO(args[1:], stdout, stderr)
   case "lsp-command-ids":
@@ -193,19 +193,19 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
   case "lsp-code-action-kinds":
     return runLSPCodeActionKindsWithIO(args[1:], stdout, stderr)
   case "lsp-diagnostics":
-    return runLSPDiagnosticsWithIO(args[1:], stdout, stderr)
+    return p.runLSPDiagnosticsWithIO(args[1:], stdout, stderr)
   case "lsp-project-diagnostics":
-    return runLSPProjectDiagnosticsWithIO(args[1:], stdout, stderr)
+    return p.runLSPProjectDiagnosticsWithIO(args[1:], stdout, stderr)
   case "lsp-code-actions":
-    return runLSPCodeActionsWithIO(args[1:], stdout, stderr)
+    return p.runLSPCodeActionsWithIO(args[1:], stdout, stderr)
   case "lsp-execute-command":
-    return runLSPExecuteCommandWithIO(args[1:], stdin, stdout, stderr)
+    return p.runLSPExecuteCommandWithIO(args[1:], stdin, stdout, stderr)
   case "lsp-hints":
-    return runLSPHintsWithIO(args[1:], stdout, stderr)
+    return p.runLSPHintsWithIO(args[1:], stdout, stderr)
   case "graph-nodes":
-    return runGraphNodesWithIO(args[1:], stdout, stderr)
+    return p.runGraphNodesWithIO(args[1:], stdout, stderr)
   case "lsp-serve":
-    return runLSPServeWithIO(stdin, stdout, stderr, args[1:])
+    return p.runLSPServeWithIO(stdin, stdout, stderr, args[1:])
   }
   return 2
 }

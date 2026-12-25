@@ -18,10 +18,17 @@
  * @evidence contracts/common.md#meaningful-documentation Each member identifies which text its pattern matches; comments and properties are separated, and the owning prose names the shared role.
  */
 export interface ITtscLintFunctionalPatternOptions {
-  /** Identifier pattern string(s), matched exactly or as a supported regex. */
+  /**
+   * Identifier pattern string(s), matched exactly or as a Go regular expression
+   * (RE2). An invalid one is a configuration error.
+   */
   ignoreIdentifierPattern?: string | readonly string[];
 
-  /** Trimmed source-code pattern string(s), matched exactly or as a regex. */
+  /**
+   * Trimmed source-code pattern string(s), matched exactly or as a Go regular
+   * expression (RE2). A text that is no valid expression, such as `count++`,
+   * counts as exact code only.
+   */
   ignoreCodePattern?: string | readonly string[];
 }
 
@@ -316,7 +323,10 @@ export interface ITtscLintFunctionalReadonlyTypeRuleOptions {
  * @evidence contracts/common.md#meaningful-documentation Members explain name/regex matching, readonly-required behavior and absent comparison capability; independent topics retain separate comments.
  */
 export interface ITtscLintFunctionalTypeDeclarationImmutabilityRule {
-  /** Type / interface name or regex string(s) this policy applies to. */
+  /**
+   * Type / interface name or Go regular expression (RE2) string(s) this policy
+   * applies to. An invalid one is a configuration error.
+   */
   identifiers: string | readonly string[];
 
   /**

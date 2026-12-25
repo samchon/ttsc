@@ -108,11 +108,16 @@ func objectDeclarationName(property *shimast.Node) (string, bool) {
 
 // appendObjectMemberName keeps lexical member segments distinct from nested
 // ownership. JSON bracket spelling quotes empty keys and reserved dot/bracket
-// characters, so literal text cannot impersonate another ownership boundary.
+// characters, so literal text cannot impersonate another ownership boundary. A
+// byte that is no UTF-8 stays as it is, as in a plain segment: JSON would make
+// two keys equal, and nodeID quotes it.
 func appendObjectMemberName(owner, name string) string {
   if name == "" || strings.ContainsAny(name, ".[]") {
-    encoded, _ := json.Marshal(name)
-    return owner + "[" + string(encoded) + "]"
+    quoted := rewriteText(name, func(run string) string {
+      encoded, _ := json.Marshal(run)
+      return string(encoded[1 : len(encoded)-1])
+    }, func(value byte) string { return string([]byte{value}) })
+    return owner + `["` + quoted + `"]`
   }
   return owner + "." + name
 }

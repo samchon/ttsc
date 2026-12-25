@@ -28,9 +28,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The first load parses the root and the library, an added root is the only new parse, and a deletion leaves nothing to parse.
 // @evidence contracts/testing.md#execution-ownership TestServeSessionReloadsRootFileSet is a Go source-unit entry. snapshotGraphState calls the actual prepareDumpSnapshot state operation and completes its graph projection with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeSessionReloadsRootFileSet(t *testing.T) {
-  runAlone(t)
-  libraryfixture.ParseOwn(t)
   root := graphSessionFixture(t)
+  libraryfixture.ParseOwn(t, root)
   session, err := newGraphSessionWithArtifacts(root, "tsconfig.json", nil, driver.LoadProgramOptions{CountParses: true})
   if err != nil {
     t.Fatal(err)

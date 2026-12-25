@@ -1,5 +1,6 @@
-// unboundMethod reports a property access that names a class instance
-// method but is used as a value instead of being immediately invoked.
+// unboundMethod reports a member access that names a class instance
+// method but is used as a value instead of being immediately invoked, as
+// `obj.method`, `obj["method"]` or `{ method }` taken out of `obj`.
 // JavaScript methods are not bound to their receiver — `obj.method`,
 // once extracted, loses the `this` binding the body relies on, so
 // passing it as a callback (`setTimeout(obj.method, 0)`) or aliasing
@@ -25,6 +26,7 @@ package linthost
 
 import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimchecker "github.com/microsoft/typescript-go/shim/checker"
 )
 
 const unboundMethodMessage = "Avoid referencing an unbound method which may cause unintentional scoping of `this`."
@@ -36,15 +38,60 @@ func (unboundMethod) NeedsTypeChecker() bool {
   return true
 }
 func (unboundMethod) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindPropertyAccessExpression, shimast.KindBindingElement}
+  return []shimast.Kind{
+    shimast.KindPropertyAccessExpression,
+    shimast.KindElementAccessExpression,
+    shimast.KindBindingElement,
+    shimast.KindBinaryExpression,
+  }
 }
 func (unboundMethod) Check(ctx *Context, node *shimast.Node) {
-  if node.Kind == shimast.KindBindingElement {
+  switch node.Kind {
+  case shimast.KindBindingElement:
     checkUnboundMethodBinding(ctx, node)
+  case shimast.KindBinaryExpression:
+    checkUnboundMethodAssignment(ctx, node.AsBinaryExpression())
+  case shimast.KindPropertyAccessExpression:
+    if !unboundMethodSafePosition(node) && unboundMethodSymbolIsClassMethod(ctx.Checker.GetSymbolAtLocation(node.Name())) {
+      ctx.Report(node, unboundMethodMessage)
+    }
+  case shimast.KindElementAccessExpression:
+    // Most keys in brackets are indexes the syntax does not tell.
+    parts, ok := referenceMemberParts(node)
+    if !ok || parts.staticKey == nil || unboundMethodSafePosition(node) {
+      return
+    }
+    object := ctx.Checker.GetNonNullableType(ctx.Checker.GetTypeAtLocation(parts.object))
+    if unboundMethodSymbolIsClassMethod(ctx.Checker.GetPropertyOfType(object, *parts.staticKey)) {
+      ctx.Report(node, unboundMethodMessage)
+    }
+  }
+}
+
+// checkUnboundMethodAssignment reports the keys by which `({ method } = object)`
+// takes methods away, as checkUnboundMethodBinding does for a declaration.
+func checkUnboundMethodAssignment(ctx *Context, assignment *shimast.BinaryExpression) {
+  pattern := assignment.Left
+  if assignment.OperatorToken.Kind != shimast.KindEqualsToken || pattern.Kind != shimast.KindObjectLiteralExpression {
     return
   }
-  if !unboundMethodSafePosition(node) && unboundMethodSymbolIsClassMethod(ctx.Checker.GetSymbolAtLocation(node.Name())) {
-    ctx.Report(node, unboundMethodMessage)
+  var source *shimchecker.Type
+  for _, property := range pattern.AsObjectLiteralExpression().Properties.Nodes {
+    switch property.Kind {
+    case shimast.KindPropertyAssignment, shimast.KindShorthandPropertyAssignment:
+    default:
+      continue
+    }
+    name, known := staticPropertyName(property.Name())
+    if !known {
+      continue
+    }
+    if source == nil {
+      source = ctx.Checker.GetTypeAtLocation(assignment.Right)
+    }
+    if unboundMethodSymbolIsClassMethod(ctx.Checker.GetPropertyOfType(source, name)) {
+      ctx.Report(property.Name(), unboundMethodMessage)
+    }
   }
 }
 
@@ -113,10 +160,12 @@ func unboundMethodSafePosition(node *shimast.Node) bool {
 // unboundMethodRestatesSuper reports `this.method = super.method`, which keeps
 // the receiver.
 func unboundMethodRestatesSuper(target, node *shimast.Node) bool {
-  object, _, _ := propertyAccessParts(target)
-  method, _, _ := propertyAccessParts(node)
-  return object != nil && object.Kind == shimast.KindThisKeyword &&
-    method != nil && method.Kind == shimast.KindSuperKeyword
+  written, ok := referenceMemberParts(target)
+  if !ok || written.object.Kind != shimast.KindThisKeyword {
+    return false
+  }
+  read, ok := referenceMemberParts(node)
+  return ok && read.object.Kind == shimast.KindSuperKeyword
 }
 
 // unboundMethodSymbolIsClassMethod reports whether symbol denotes a

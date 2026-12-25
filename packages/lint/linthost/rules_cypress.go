@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -28,7 +29,7 @@ func (cypressNoAssigningReturnValues) Check(ctx *Context, node *shimast.Node) {
   switch node.Kind {
   case shimast.KindVariableDeclaration:
     decl := node.AsVariableDeclaration()
-    if decl == nil || decl.Initializer == nil || !isCypressCommandChain(decl.Initializer) {
+    if decl == nil || decl.Initializer == nil || !isCypressCommandChain(ctx, decl.Initializer) {
       return
     }
     ctx.Report(node, "Do not assign the return value of a Cypress command.")
@@ -37,7 +38,7 @@ func (cypressNoAssigningReturnValues) Check(ctx *Context, node *shimast.Node) {
     if expr == nil || expr.OperatorToken == nil || expr.OperatorToken.Kind != shimast.KindEqualsToken {
       return
     }
-    if isCypressCommandChain(expr.Right) {
+    if isCypressCommandChain(ctx, expr.Right) {
       ctx.Report(node, "Do not assign the return value of a Cypress command.")
     }
   }
@@ -48,15 +49,14 @@ func (cypressNoUnnecessaryWaiting) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressNoUnnecessaryWaiting) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if call == nil || cypressCallMethod(call) != "wait" || !hasCypressRoot(call.Expression) {
+  if cypressCommandOf(ctx, node) != "wait" {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
-    return
+  time := unwrapReferenceExpression(callArgument(node.AsCallExpression(), 0))
+  if identifierText(time) != "" {
+    time = unwrapReferenceExpression(constantInitializer(ctx, time))
   }
-  first := stripParens(call.Arguments.Nodes[0])
-  if first != nil && first.Kind == shimast.KindNumericLiteral {
+  if time != nil && time.Kind == shimast.KindNumericLiteral {
     ctx.Report(node, "Do not wait for arbitrary time periods.")
   }
 }
@@ -66,12 +66,7 @@ func (cypressNoForce) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressNoForce) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  method := cypressCallMethod(call)
-  if !cypressForceActionMethods[method] || !hasCypressRoot(call.Expression) {
-    return
-  }
-  if callHasForceTrueOption(call) {
+  if cypressForceActionMethods[cypressCommandOf(ctx, node)] && callHasForceTrueOption(node.AsCallExpression()) {
     ctx.Report(node, "Do not use force: true with Cypress action commands.")
   }
 }
@@ -81,8 +76,7 @@ func (cypressNoPause) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressNoPause) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if cypressCallMethod(call) == "pause" && hasCypressRoot(call.Expression) {
+  if cypressCommandOf(ctx, node) == "pause" {
     ctx.Report(node, "Do not leave cy.pause() in committed Cypress specs.")
   }
 }
@@ -92,8 +86,7 @@ func (cypressNoDebug) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressNoDebug) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if cypressCallMethod(call) == "debug" && hasCypressRoot(call.Expression) {
+  if cypressCommandOf(ctx, node) == "debug" {
     ctx.Report(node, "Do not leave cy.debug() in committed Cypress specs.")
   }
 }
@@ -103,12 +96,8 @@ func (cypressUnsafeToChainCommand) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressUnsafeToChainCommand) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  method := cypressCallMethod(call)
-  if method == "" || !hasCypressRoot(call.Expression) || !isUnsafeCypressAction(ctx, method) {
-    return
-  }
-  if cypressCallIsChainedIntoAnotherCommand(node) {
+  if method := cypressCommandOf(ctx, node); method != "" && isUnsafeCypressAction(ctx, method) &&
+    cypressCallIsChainedIntoAnotherCommand(node) {
     ctx.Report(node, "Do not chain further commands after this Cypress action.")
   }
 }
@@ -121,23 +110,25 @@ func (cypressAssertionBeforeScreenshot) Visits() []shimast.Kind {
 }
 func (cypressAssertionBeforeScreenshot) Check(ctx *Context, node *shimast.Node) {
   forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
-    call := child.AsCallExpression()
-    if call == nil || cypressCallMethod(call) != "screenshot" || !hasCypressRoot(call.Expression) {
-      return
-    }
-    if cypressScreenshotHasAssertion(child, call) {
+    if cypressCommandOf(ctx, child) != "screenshot" || cypressScreenshotHasAssertion(ctx, child) {
       return
     }
     ctx.Report(child, "Add a Cypress assertion before taking a screenshot.")
   })
 }
 
-func cypressScreenshotHasAssertion(node *shimast.Node, call *shimast.CallExpression) bool {
-  if call != nil && previousChainHasAnyMethod(call.Expression, "should", "and") {
+func cypressScreenshotHasAssertion(ctx *Context, node *shimast.Node) bool {
+  if slices.ContainsFunc(cypressCommandsBefore(ctx, node), isCypressAssertion) {
     return true
   }
   previous := cypressPreviousStatement(cypressContainingStatement(node))
-  return cypressStatementEndsWithAssertion(previous)
+  return previous != nil && previous.Kind == shimast.KindExpressionStatement &&
+    isCypressAssertion(cypressCommandOf(ctx, unwrapReferenceExpression(previous.Expression())))
+}
+
+// isCypressAssertion reports whether a command checks the subject before it.
+func isCypressAssertion(command string) bool {
+  return command == "should" || command == "and"
 }
 
 func cypressContainingStatement(node *shimast.Node) *shimast.Node {
@@ -167,37 +158,13 @@ func cypressPreviousStatement(stmt *shimast.Node) *shimast.Node {
   return nil
 }
 
-func cypressStatementEndsWithAssertion(stmt *shimast.Node) bool {
-  if stmt == nil || stmt.Kind != shimast.KindExpressionStatement {
-    return false
-  }
-  exprStmt := stmt.AsExpressionStatement()
-  if exprStmt == nil {
-    return false
-  }
-  return cypressExpressionEndsWithAssertion(exprStmt.Expression)
-}
-
-func cypressExpressionEndsWithAssertion(node *shimast.Node) bool {
-  node = unwrapReferenceExpression(node)
-  if node == nil || node.Kind != shimast.KindCallExpression {
-    return false
-  }
-  call := node.AsCallExpression()
-  if call == nil {
-    return false
-  }
-  method := cypressCallMethod(call)
-  return (method == "should" || method == "and") && hasCypressRoot(call.Expression)
-}
-
 func (cypressNoAsyncTests) Name() string { return "cypress/no-async-tests" }
 func (cypressNoAsyncTests) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressNoAsyncTests) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if !isMochaCall(call, "it", "specify", "test") {
+  if !isMochaCall(ctx, node, "it", "specify", "test") {
     return
   }
   if callback := lastFunctionArgument(call); callback != nil && hasAsyncModifier(callback) {
@@ -211,7 +178,7 @@ func (cypressNoAsyncBefore) Visits() []shimast.Kind {
 }
 func (cypressNoAsyncBefore) Check(ctx *Context, node *shimast.Node) {
   call := node.AsCallExpression()
-  if !isMochaCall(call, "before", "beforeEach") {
+  if !isMochaCall(ctx, node, "before", "beforeEach") {
     return
   }
   if callback := lastFunctionArgument(call); callback != nil && hasAsyncModifier(callback) {
@@ -224,13 +191,13 @@ func (cypressNoAnd) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressNoAnd) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if cypressCallMethod(call) != "and" || !hasCypressRoot(call.Expression) {
+  if cypressCommandOf(ctx, node) != "and" {
     return
   }
-  previous := previousCypressMethod(call.Expression)
-  if previous == "should" || previous == "and" || previous == "contains" {
-    return
+  if before := cypressCommandsBefore(ctx, node); len(before) != 0 {
+    if previous := before[len(before)-1]; isCypressAssertion(previous) || previous == "contains" {
+      return
+    }
   }
   ctx.Report(node, "Use .should() to start Cypress assertion chains.")
 }
@@ -240,11 +207,7 @@ func (cypressNoChainedGet) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressNoChainedGet) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if cypressCallMethod(call) != "get" || !hasCypressRoot(call.Expression) {
-    return
-  }
-  if previousChainHasMethod(call.Expression, "get") {
+  if cypressCommandOf(ctx, node) == "get" && slices.Contains(cypressCommandsBefore(ctx, node), "get") {
     ctx.Report(node, "Do not chain cy.get(); use .find() from the previous subject.")
   }
 }
@@ -254,8 +217,7 @@ func (cypressNoXpath) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindCallExpression}
 }
 func (cypressNoXpath) Check(ctx *Context, node *shimast.Node) {
-  call := node.AsCallExpression()
-  if cypressCallMethod(call) == "xpath" && hasCypressRoot(call.Expression) {
+  if cypressCommandOf(ctx, node) == "xpath" {
     ctx.Report(node, "Do not use cy.xpath(); migrate to supported selectors.")
   }
 }
@@ -267,7 +229,7 @@ func (cypressRequireDataSelectors) Visits() []shimast.Kind {
 func (cypressRequireDataSelectors) Check(ctx *Context, node *shimast.Node) {
   forEachFileNode(ctx, shimast.KindCallExpression, func(child *shimast.Node) {
     call := child.AsCallExpression()
-    if cypressCallMethod(call) != "get" || !hasCypressRoot(call.Expression) {
+    if cypressCommandOf(ctx, child) != "get" {
       return
     }
     if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
@@ -281,44 +243,53 @@ func (cypressRequireDataSelectors) Check(ctx *Context, node *shimast.Node) {
   })
 }
 
-func cypressCallMethod(call *shimast.CallExpression) string {
-  if call == nil {
-    return ""
+// cypressImmediateMethods are the methods of `cy` that queue no command. They
+// return their value at once.
+var cypressImmediateMethods = []string{"now", "spy", "state", "stub"}
+
+// cypressCommandsOf returns the names of the commands from `cy` up to the one
+// that node queues, also through a variable that keeps the chain. It returns nil
+// for every other node.
+func cypressCommandsOf(ctx *Context, node *shimast.Node) []string {
+  chain := testChainOf(ctx, cypressTool, node)
+  if len(chain) < 2 || chain[0] != "cy" || slices.Contains(cypressImmediateMethods, chain[1]) {
+    return nil
   }
-  callee := unwrapReferenceExpression(call.Expression)
-  if callee == nil || callee.Kind != shimast.KindPropertyAccessExpression {
-    return ""
-  }
-  return identifierText(callee.Name())
+  return chain[1:]
 }
 
-func hasCypressRoot(node *shimast.Node) bool {
+// cypressCommandOf returns the command that node queues, or "".
+func cypressCommandOf(ctx *Context, node *shimast.Node) string {
+  commands := cypressCommandsOf(ctx, node)
+  if len(commands) == 0 {
+    return ""
+  }
+  return commands[len(commands)-1]
+}
+
+// cypressCommandsBefore returns the commands in the chain in front of the one
+// that node queues.
+func cypressCommandsBefore(ctx *Context, node *shimast.Node) []string {
+  commands := cypressCommandsOf(ctx, node)
+  if len(commands) == 0 {
+    return nil
+  }
+  return commands[:len(commands)-1]
+}
+
+// isCypressCommandChain reports whether the value of node can be a chain of
+// Cypress commands. `cy[name]()` may also return something else.
+func isCypressCommandChain(ctx *Context, node *shimast.Node) bool {
   node = unwrapReferenceExpression(node)
   if node == nil {
     return false
   }
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    return identifierText(node) == "cy"
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    return access != nil && hasCypressRoot(access.Expression)
-  case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    return call != nil && hasCypressRoot(call.Expression)
+  if node.Kind == shimast.KindConditionalExpression {
+    conditional := node.AsConditionalExpression()
+    return isCypressCommandChain(ctx, conditional.WhenTrue) || isCypressCommandChain(ctx, conditional.WhenFalse)
   }
-  return false
-}
-
-// isCypressCommandChain reports whether node queues Cypress commands. `cy.stub()`
-// and `cy.spy()` are no commands: they return the function at once.
-func isCypressCommandChain(node *shimast.Node) bool {
-  node = unwrapReferenceExpression(node)
-  if node == nil || node.Kind != shimast.KindCallExpression {
-    return false
-  }
-  chain := callChain(node)
-  return len(chain) > 1 && chain[0] == "cy" && chain[1] != "stub" && chain[1] != "spy"
+  commands := cypressCommandsOf(ctx, node)
+  return len(commands) != 0 && commands[0] != ""
 }
 
 var cypressForceActionMethods = map[string]bool{
@@ -341,6 +312,7 @@ var cypressUnsafeActionMethods = map[string]bool{
   "each":           true,
   "focus":          true,
   "rightclick":     true,
+  "screenshot":     true,
   "scrollIntoView": true,
   "scrollTo":       true,
   "select":         true,
@@ -408,39 +380,19 @@ func objectLiteralHasBooleanProperty(node *shimast.Node, property string, value 
 }
 
 func cypressCallIsChainedIntoAnotherCommand(node *shimast.Node) bool {
-  _, parent := outsideWrappers(node)
-  return parent != nil && parent.Kind == shimast.KindPropertyAccessExpression && isCalleeOfCall(parent)
-}
-
-func isMochaCall(call *shimast.CallExpression, names ...string) bool {
-  if call == nil || call.Expression == nil {
+  child, parent := outsideWrappers(node)
+  if parent == nil {
     return false
   }
-  callee := mochaRootName(call.Expression)
-  for _, name := range names {
-    if callee == name {
-      return true
-    }
-  }
-  return false
+  member, ok := referenceMemberParts(parent)
+  return ok && member.object == child && isCalleeOfCall(parent)
 }
 
-func mochaRootName(node *shimast.Node) string {
-  node = unwrapReferenceExpression(node)
-  if node == nil {
-    return ""
-  }
-  switch node.Kind {
-  case shimast.KindIdentifier:
-    return identifierText(node)
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return ""
-    }
-    return mochaRootName(access.Expression)
-  }
-  return ""
+// isMochaCall reports whether node calls one of the functions of Mocha, or a
+// member of it such as `it.only`.
+func isMochaCall(ctx *Context, node *shimast.Node, names ...string) bool {
+  chain := testChainOf(ctx, cypressTool, node)
+  return len(chain) != 0 && slices.Contains(names, chain[0])
 }
 
 func lastFunctionArgument(call *shimast.CallExpression) *shimast.Node {
@@ -454,43 +406,6 @@ func lastFunctionArgument(call *shimast.CallExpression) *shimast.Node {
     }
   }
   return nil
-}
-
-func previousCypressMethod(node *shimast.Node) string {
-  node = unwrapReferenceExpression(node)
-  if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
-    return ""
-  }
-  receiver := unwrapReferenceExpression(node.Expression())
-  if receiver == nil || receiver.Kind != shimast.KindCallExpression {
-    return ""
-  }
-  return cypressCallMethod(receiver.AsCallExpression())
-}
-
-func previousChainHasMethod(node *shimast.Node, method string) bool {
-  return previousChainHasAnyMethod(node, method)
-}
-
-func previousChainHasAnyMethod(node *shimast.Node, methods ...string) bool {
-  node = unwrapReferenceExpression(node)
-  for node != nil {
-    switch node.Kind {
-    case shimast.KindCallExpression:
-      current := cypressCallMethod(node.AsCallExpression())
-      for _, method := range methods {
-        if current == method {
-          return true
-        }
-      }
-      node = unwrapReferenceExpression(node.Expression())
-    case shimast.KindPropertyAccessExpression:
-      node = unwrapReferenceExpression(node.Expression())
-    default:
-      return false
-    }
-  }
-  return false
 }
 
 // cypressStaticSelectorText returns the text of a selector that the source tells.

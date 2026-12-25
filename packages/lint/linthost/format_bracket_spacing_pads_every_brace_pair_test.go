@@ -1,6 +1,9 @@
 package linthost
 
-import "testing"
+import (
+  "strings"
+  "testing"
+)
 
 // TestFormatBracketSpacingPadsEveryBracePair verifies the space inside the
 // braces of objects, patterns, imports, attributes and types.
@@ -46,6 +49,14 @@ func TestFormatBracketSpacingPadsEveryBracePair(t *testing.T) {
       src:     "export type J = {alpha:number;bravo:string};\n",
       want:    "export type J = { alpha:number;bravo:string };\n",
     },
+    // The edits are applied once, and ttsc gives up after ten passes (#2955).
+    {
+      name:    "twelve nested objects",
+      options: on,
+      src:     "const a = " + strings.Repeat("{a: ", 12) + "1" + strings.Repeat("}", 12) + ";\n",
+      want:    "const a = " + strings.Repeat("{ a: ", 12) + "1" + strings.Repeat(" }", 12) + ";\n",
+    },
+    {name: "one side", options: on, src: "const a = { x: {y: 1 }};\n", want: "const a = { x: { y: 1 } };\n"},
     {name: "comment", options: on, src: "const b = {/*keep*/};\n", want: "const b = { /*keep*/ };\n"},
     {name: "padded object", options: on, src: "const a = { x: 1 };\n"},
     {name: "padded type literal", options: on, src: "export type J = { alpha: number; bravo: string };\n"},

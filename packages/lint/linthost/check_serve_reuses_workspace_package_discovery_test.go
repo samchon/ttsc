@@ -43,7 +43,7 @@ export { web } from "../../packages/web/src/index";
   writeFile(t, filepath.Join(legacy, "src", "index.ts"), "export var legacy = 1;\n")
   writeFile(t, filepath.Join(web, "src", "index.ts"), "export var web = 1;\n")
   seedLintRules(t, app, map[string]string{"no-var": "error"})
-  base, err := parseSubcommandFlagsWithIO("check-serve", []string{
+  base, err := parseFixtureFlags("check-serve", []string{
     "--cwd", app, "--plugins-json", lintManifest(t), "--workspace-projects",
   }, nil, nil)
   if err != nil {

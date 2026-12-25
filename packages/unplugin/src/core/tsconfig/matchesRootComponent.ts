@@ -13,7 +13,8 @@ import type { IRootPattern } from "./IRootPattern";
  * The expression must come from compile: a whole literal expression has no
  * wildcard, and each token expression matches exactly one literal code point.
  * Leading wildcard components exclude a leading dot; literal dots remain
- * eligible. Package, minified-file and directory rules belong to matches.
+ * eligible. `hidden` lifts that rule, as an `exclude` entry does. Package,
+ * minified-file and directory rules belong to matches.
  *
  * @evidence contracts/common.md#principled-implementation Star epsilon/consuming transitions and one-code-point literal/question transitions recognize the compiled component language. Merging identical token positions preserves every possible match without enumerating partitions; Unicode iteration and u/iu literal predicates retain existing character and case semantics.
  * @evidence contracts/common.md#clear-and-simple-design One component matcher owns token-state traversal; compile owns tokens and matches retains path-level policy and recursive-directory states.
@@ -27,9 +28,14 @@ import type { IRootPattern } from "./IRootPattern";
 export function matchesRootComponent(
   part: string,
   expression: Exclude<IRootPattern["components"][number], string>["expression"],
+  hidden: boolean = false,
 ): boolean {
   if (expression instanceof RegExp) return expression.test(part);
-  if ((expression[0] === "*" || expression[0] === "?") && part.startsWith("."))
+  if (
+    !hidden &&
+    (expression[0] === "*" || expression[0] === "?") &&
+    part.startsWith(".")
+  )
     return false;
   let states = new Set([0]);
   let next = new Set<number>();

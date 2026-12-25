@@ -3,6 +3,7 @@ import path from "node:path";
 import { insideExcludedProjectDirectory } from "../transform/project/insideExcludedProjectDirectory";
 import type { ITtscProjectMembershipPolicy } from "./ITtscProjectMembershipPolicy";
 import { isFile } from "./isFile";
+import { matchesProjectExcludeGlob } from "./matchesProjectExcludeGlob";
 import { matchesProjectRootFile } from "./matchesProjectRootFile";
 import { policyUsesCaseSensitiveFileNames } from "./policyUsesCaseSensitiveFileNames";
 import { readProjectSelectionEntry } from "./readProjectSelectionEntry";
@@ -113,15 +114,19 @@ export function selectReferencedProject(
  * Whether a project's program takes `file` as a root file.
  *
  * TypeScript applies `exclude` to what `include` matched and takes each `files`
- * entry as it is, so a project whose `include` reaches a directory it also
- * excludes does not contain the files below it unless it lists them.
+ * entry as it is. A project therefore does not contain a file that its
+ * `exclude` names, by a directory or by a wildcard, unless `files` lists it.
  */
 function containsRootFile(
   file: string,
   policy: ITtscProjectMembershipPolicy,
 ): boolean {
   if (!matchesProjectRootFile(file, policy, false)) return false;
-  if (!insideExcludedProjectDirectory(file, policy, false)) return true;
+  if (
+    !insideExcludedProjectDirectory(file, policy, false) &&
+    !matchesProjectExcludeGlob(file, policy)
+  )
+    return true;
   const specs = policy.rootFileSpecs;
   return (
     specs !== undefined &&

@@ -146,7 +146,7 @@ func TestCommandFormatPassLimit(t *testing.T) {
   writeFile(t, filepath.Join(root, "panics.ts"), "const panics = 1;\n")
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{"compilerOptions":{"noLib":true},"files":["growing.ts","main.ts","panics.ts"]}`)
   var stderr bytes.Buffer
-  outcome, code := formatCascade(&subcommandOpts{cwd: root, tsconfig: "tsconfig.json"}, engine, &stderr)
+  outcome, code := formatCascade(&subcommandOpts{cwd: root, tsconfig: "tsconfig.json", process: fixtureProcess}, engine, &stderr)
   if code != 0 {
     t.Fatalf("format cascade: code=%d stderr=%q", code, stderr.String())
   }

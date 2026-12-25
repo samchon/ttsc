@@ -38,7 +38,7 @@ func TestCommandCheckPreservesSeverityExitContract(t *testing.T) {
       root := seedLintProject(t, scenario.source)
       seedLintRules(t, root, map[string]string{"no-var": scenario.severity})
       var stdout, stderr bytes.Buffer
-      status := RunCheckWithIO([]string{
+      status := checkFixture([]string{
         "--cwd", root, "--plugins-json", lintManifest(t), "--noEmit",
       }, &stdout, &stderr)
       if status != scenario.status || stdout.Len() != 0 {

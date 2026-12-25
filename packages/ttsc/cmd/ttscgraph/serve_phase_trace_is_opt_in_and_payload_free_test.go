@@ -2,6 +2,7 @@ package main
 
 import (
   "bytes"
+  "io"
   "strings"
   "testing"
 )
@@ -22,13 +23,14 @@ func TestServePhaseTraceIsOptInAndPayloadFree(t *testing.T) {
   runAlone(t)
   root := graphSessionFixture(t)
   request := "{\"id\":17,\"graphSnapshotVersion\":1}\n"
-  oldStderr := stderr
-  defer func() { stderr = oldStderr }()
+  serve := func(trace *bytes.Buffer) int {
+    c := command{stdin: strings.NewReader(request), stdout: io.Discard, stderr: trace}
+    return serveSourceCommand(c, root, "tsconfig.json", nil)
+  }
 
   t.Setenv(graphPhaseTraceEnvironment, "")
   var disabled bytes.Buffer
-  stderr = &disabled
-  if code := serveSourceSnapshots(strings.NewReader(request), &bytes.Buffer{}, root, "tsconfig.json"); code != 0 {
+  if code := serve(&disabled); code != 0 {
     t.Fatalf("disabled trace exited %d", code)
   }
   if disabled.Len() != 0 {
@@ -37,8 +39,7 @@ func TestServePhaseTraceIsOptInAndPayloadFree(t *testing.T) {
 
   t.Setenv(graphPhaseTraceEnvironment, "1")
   var enabled bytes.Buffer
-  stderr = &enabled
-  if code := serveSourceSnapshots(strings.NewReader(request), &bytes.Buffer{}, root, "tsconfig.json"); code != 0 {
+  if code := serve(&enabled); code != 0 {
     t.Fatalf("enabled trace exited %d", code)
   }
   trace := enabled.String()

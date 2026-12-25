@@ -17,8 +17,9 @@ import (
 // The files of that reload are known by then, so it is the last one, whatever
 // stamps the filesystem gives.
 type mappingBasis struct {
-  // started precedes the load by more than any filesystem's tick.
-  started time.Time
+  // started precedes the load by more than any filesystem's tick. It stands in
+  // for the reference of a link's device that has none.
+  started int64
 
   // references are the clock references that precede the load.
   references map[uint64]int64
@@ -42,7 +43,7 @@ func (s *graphSession) beginMapping(baseline map[string]diskState) {
     s.disk.begin()
   }
   s.mapping = mappingBasis{
-    started:    time.Now().Add(-2 * time.Second),
+    started:    diskTime(time.Now().Add(-2 * time.Second)),
     references: s.disk.references,
     known:      map[string]mappingInput{},
   }
@@ -87,16 +88,23 @@ func (m mappingBasis) stands(disk *diskWitness, path string, state diskState) bo
     metadata = disk.metadata(holder)
   }
   reference, ok := m.references[metadata.device]
-  if !ok || metadata.status != diskFile && metadata.status != diskDirectory ||
-    metadata.modified >= reference || metadata.changed >= reference {
+  if !ok || metadata.status != diskFile && metadata.status != diskDirectory || !metadata.precedes(reference) {
     return false
   }
   // The metadata is that of the file a link leads to. A link replaced during
   // the load can lead to an old one.
   for current := path; ; current = filepath.Dir(current) {
     info, err := os.Lstat(current)
-    if err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 && !info.ModTime().Before(m.started) {
-      return false
+    if err == nil && info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+      link := disk.linkMetadata(current)
+      reference, ok := m.references[link.device]
+      if !ok {
+        // macOS keeps the link /var on another device than what it leads to.
+        reference = m.started
+      }
+      if link.status == diskUnknown || link.status == diskMissing || !link.precedes(reference) {
+        return false
+      }
     }
     if filepath.Dir(current) == current {
       return true

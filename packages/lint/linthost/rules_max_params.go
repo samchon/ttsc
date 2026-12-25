@@ -4,7 +4,8 @@
 // ESLint's default is `{ max: 3 }`, which @ttsc/lint mirrors as the
 // only built-in threshold (option-decoding is deferred). Every
 // function-like declaration counts: function declarations, function
-// expressions, arrow functions, methods, accessors, and constructors.
+// expressions, arrow functions, methods, accessors, and constructors. So does
+// a function type, whose calls read the same. `this: void` is no argument.
 // https://eslint.org/docs/latest/rules/max-params
 package linthost
 
@@ -31,6 +32,7 @@ func (maxParams) Visits() []shimast.Kind {
     shimast.KindGetAccessor,
     shimast.KindSetAccessor,
     shimast.KindConstructor,
+    shimast.KindFunctionType,
   }
 }
 func (maxParams) Check(ctx *Context, node *shimast.Node) {
@@ -41,7 +43,14 @@ func (maxParams) Check(ctx *Context, node *shimast.Node) {
   if len(params) <= maxParamsLimit {
     return
   }
-  ctx.Report(node, fmt.Sprintf("Function has too many parameters (%d). Maximum allowed is %d.", len(params), maxParamsLimit))
+  count := len(params)
+  if first := params[0]; identifierText(first.Name()) == "this" && first.Type() != nil && first.Type().Kind == shimast.KindVoidKeyword {
+    count--
+  }
+  if count <= maxParamsLimit {
+    return
+  }
+  ctx.Report(node, fmt.Sprintf("Function has too many parameters (%d). Maximum allowed is %d.", count, maxParamsLimit))
 }
 
 func init() {

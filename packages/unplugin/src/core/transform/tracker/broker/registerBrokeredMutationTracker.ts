@@ -16,7 +16,9 @@ import { openBrokeredWatch } from "./openBrokeredWatch";
  * streams need a delivered probe for drain authority (samchon/ttsc#1453); the
  * sink keeps unproven scopes separately. The opening wait can also end after
  * failure, timeout or explicit closure, so resolution alone does not certify
- * coverage. Closing first fails the tracker and then attempts broker
+ * coverage. A broker that cannot start fails the tracker as well, so its
+ * generation proves itself from its own state instead of being lost
+ * (samchon/ttsc#2890). Closing first fails the tracker and then attempts broker
  * retirement; cleanup failure can still escape.
  *
  * @param tracker The tracker the watches serve.
@@ -24,6 +26,8 @@ import { openBrokeredWatch } from "./openBrokeredWatch";
  * @param allEvents Whether `change` events are wanted, or renames alone.
  * @param filesystem The filesystem the canonical directories are read through.
  * @param options.filters The tracker's event decision (`brokeredTrackerSink`).
+ * @param options.open Opens the registration; with this process's own broker
+ *   when omitted.
  * @param options.probeRoot The project root, below whose tool cache a probe may
  *   prove a location's stream delivered; a location outside it cannot be, and
  *   probe-dependent streams without an eligible probe remain unproven.
@@ -36,9 +40,9 @@ import { openBrokeredWatch } from "./openBrokeredWatch";
  *   This adapter wires one registration into the tracker lifecycle; canonical
  *   paths, child process and timeout state remain owned by openBrokeredWatch.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts
- *   Closure marks coverage failed before native cleanup. Routed opening failure
- *   remains a sink verdict rather than fabricated coverage, while synchronous
- *   setup exceptions propagate without a successful handle transfer.
+ *   Closure marks coverage failed before native cleanup. An opening that fails,
+ *   by a verdict of the sink or by an exception, withdraws the tracker's
+ *   authority rather than fabricating coverage.
  * @evidence contracts/common.md#meaningful-documentation
  *   Native paragraphs and parameter comments explain readiness, filtering and
  *   probe scope under the documentation skill.
@@ -58,8 +62,8 @@ import { openBrokeredWatch } from "./openBrokeredWatch";
  * @evidence contracts/performance.md#bound-retention-and-release-resources
  *   After opening returns a handle, the tracker owns its sink, drain and closer
  *   before readiness is awaited. Close withdraws authority before attempting
- *   removal and last-child retirement. Synchronous opening failure can precede
- *   that transfer; caller cancellation is not implemented. Broker registration,
+ *   removal and last-child retirement. After a synchronous opening failure there
+ *   is no handle to own; caller cancellation is not implemented. Broker registration,
  *   pending scope and namespace populations have no count/byte cap, and native
  *   cleanup or callback failure does not guarantee successful release.
  */
@@ -70,18 +74,26 @@ export async function registerBrokeredMutationTracker(
   filesystem: TtscTransformFilesystemOperations,
   options: {
     filters?: Parameters<typeof brokeredTrackerSink>[1];
+    open?: typeof openBrokeredWatch;
     probeRoot?: string;
   } = {},
 ): Promise<void> {
-  const watch = openBrokeredWatch(locations, {
-    allEvents,
-    drains: true,
-    filesystem,
-    ...(options.probeRoot === undefined
-      ? {}
-      : { probeRoot: options.probeRoot }),
-    sink: brokeredTrackerSink(tracker, options.filters),
-  });
+  const open = options.open ?? openBrokeredWatch;
+  let watch: ReturnType<typeof open>;
+  try {
+    watch = open(locations, {
+      allEvents,
+      drains: true,
+      filesystem,
+      ...(options.probeRoot === undefined
+        ? {}
+        : { probeRoot: options.probeRoot }),
+      sink: brokeredTrackerSink(tracker, options.filters),
+    });
+  } catch {
+    tracker.failed = true;
+    return;
+  }
   tracker.drain = watch.drain;
   tracker.close = () => {
     tracker.failed = true;

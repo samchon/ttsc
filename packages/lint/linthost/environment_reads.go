@@ -14,8 +14,8 @@ import (
 // diagnostics. A check observation lists them, and a consumer that reuses a
 // stored check result (`ttsx`, `@ttsc/unplugin`, `@ttsc/metro`) refuses it once
 // a listed value differs, exactly as it does for a linked plugin's
-// PluginContext.Env reads. The standalone lint module cannot import ttsc's
-// driver, so it keeps its own ledger in the same wire shape.
+// PluginContext.Env reads. A rule has no PluginContext, so the reads of rules
+// have this ledger of their own in the same wire shape.
 //
 // The ledger is process-wide and only grows. A process's environment does not
 // change, and a rule result cached in the process (the polyfill target sets)

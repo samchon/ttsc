@@ -28,7 +28,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Replay an unchanged cycle with zero session runs.
  * 3. Emit a compiler source change on A and require A's session to receive the
  *    exact `changed` path and pass its `programFiles` to topology refresh.
- *    After a watcher's error, the same change is no longer told as complete.
+ *    After a watcher's error, the same change is no longer told as complete and
+ *    asks for a whole Program load.
  * 4. Emit a topology change on A, drop B from A's delegations, and require `{
  *    reload: true }` on A plus closure of both B's topology and session; then
  *    close the watch and verify aggregated shutdown rejection.
@@ -151,7 +152,10 @@ export async function test_workspace_project_watch_runs_resident_sessions_and_pa
     path: aSource,
   });
   assert.equal((await cycle()).stdout, expected);
-  assert.deepEqual(sessionsByConfig.get(a)!.changes[2], { changed: [aSource] });
+  assert.deepEqual(sessionsByConfig.get(a)!.changes[2], {
+    changed: [aSource],
+    invalidate: true,
+  });
   await watch.settle();
 
   // Topology change delivers reload: true; dropping B closes B's topology and session.

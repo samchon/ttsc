@@ -45,10 +45,16 @@ export function parseTtscGraphNodeId(id: string): ITtscGraphNodeId | undefined {
   if (tail === "") return undefined;
   const colon = tail.lastIndexOf(":");
   if (colon === 0 || colon === tail.length - 1) return undefined;
+  const kind = colon < 0 ? undefined : tail.slice(colon + 1);
   return {
-    path: unescapeGraphNodeIdPart(id.slice(0, hash)),
-    name: unescapeGraphNodeIdPart(colon < 0 ? tail : tail.slice(0, colon)),
-    ...(colon < 0 ? {} : { kind: tail.slice(colon + 1) }),
+    path: unescapeGraphNodeIdPart(id.slice(0, hash), true),
+    // The name of a module is the path of its file. An id without a kind is
+    // older than the quoting, so its name may be such a path too.
+    name: unescapeGraphNodeIdPart(
+      colon < 0 ? tail : tail.slice(0, colon),
+      kind === undefined || kind === "module",
+    ),
+    ...(kind === undefined ? {} : { kind }),
   };
 }
 
@@ -97,12 +103,19 @@ function escapeGraphNodeIdPart(value: string): string {
   return value.replaceAll("\\", "\\\\").replaceAll("#", "\\#");
 }
 
-function unescapeGraphNodeIdPart(value: string): string {
+/**
+ * Undo escapeGraphNodeIdPart. Only a path can start like a UNC path of an older
+ * id. Any other name that starts so has a backslash of its own.
+ */
+function unescapeGraphNodeIdPart(value: string, isPath: boolean): string {
   let result = "";
   for (let index = 0; index < value.length; index++) {
     const next = value[index + 1];
     if (value[index] === "\\" && next !== undefined) {
-      if (next === "#" || (next === "\\" && !legacyUNCStart(value, index))) {
+      if (
+        next === "#" ||
+        (next === "\\" && !(isPath && legacyUNCStart(value, index)))
+      ) {
         result += next;
         index++;
         continue;

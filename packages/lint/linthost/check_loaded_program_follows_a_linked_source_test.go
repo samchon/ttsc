@@ -40,9 +40,9 @@ func TestCheckLoadedProgramFollowsALinkedSource(t *testing.T) {
     return index
   }
   index := prepare()
-  replaced := state.followPhysicalPaths(true, []string{filepath.Join(root, "missing", "a.ts")})
-  if replaced == index || len(replaced.directories) != 0 {
-    t.Fatal("a source in an unknown directory kept directory answers")
+  state.followPhysicalPaths(true, []string{filepath.Join(root, "missing", "a.ts")}).prepare([]string{file, kept}, 1)
+  if index.work.listings != 1 {
+    t.Fatal("a source in an unknown directory kept a listing")
   }
 
   index = prepare()

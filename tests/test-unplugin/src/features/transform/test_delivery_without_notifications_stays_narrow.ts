@@ -14,6 +14,7 @@ import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/t
 import { matchesExternalInputRealpaths } from "../../../../../packages/unplugin/src/core/transform/validation/matchesExternalInputRealpaths";
 import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -55,6 +56,7 @@ export async function test_delivery_without_notifications_stays_narrow(): Promis
     }
     for (const file of [fixture.file, second, own, other, sibling])
       fs.utimesSync(file, new Date(0), new Date(0));
+    nextFilesystemTick();
     const work = { other: 0, own: 0, reads: 0, walks: 0 };
     const resolved: string[] = [];
     const metadata = (file: string) => {

@@ -1,6 +1,7 @@
 package main
 
 import (
+  "bytes"
   "io"
   "os"
   "strings"
@@ -12,12 +13,15 @@ import (
 )
 
 // runSourceDumpCommand runs the dump command without a Git command. The leading
-// dispatch word is supplied by these source command fixtures.
-func runSourceDumpCommand(args []string) int {
+// dispatch word is supplied by these source command fixtures. It returns the
+// status and what the command wrote to stdout and stderr.
+func runSourceDumpCommand(args []string) (int, string, string) {
   if len(args) == 0 || strings.TrimSpace(args[0]) != "dump" {
-    return 2
+    return 2, "", ""
   }
-  return runDump(args[1:], noGit)
+  var output, diagnostics bytes.Buffer
+  code := command{stdout: &output, stderr: &diagnostics, getwd: os.Getwd}.runDump(args[1:], noGit)
+  return code, output.String(), diagnostics.String()
 }
 
 // noGit answers for a repository that ignores nothing.
@@ -68,9 +72,14 @@ func snapshotGraphShardStateAs(session *graphSession, compact bool) (*serveGraph
 }
 
 func serveSourceSnapshots(input io.Reader, output io.Writer, cwd, tsconfig string) int {
-  return serveSnapshotRequests(input, output, cwd, tsconfig, nil, sourceServeHost(), driver.LoadProgramOptions{}, residentmemory.New(func() {}, time.Hour))
+  return serveSourceSnapshotsWithArtifacts(input, output, cwd, tsconfig, nil)
 }
 
 func serveSourceSnapshotsWithArtifacts(input io.Reader, output io.Writer, cwd, tsconfig string, artifacts []graph.Artifact) int {
-  return serveSnapshotRequests(input, output, cwd, tsconfig, artifacts, sourceServeHost(), driver.LoadProgramOptions{}, residentmemory.New(func() {}, time.Hour))
+  return serveSourceCommand(command{stdin: input, stdout: output, stderr: os.Stderr}, cwd, tsconfig, artifacts)
+}
+
+// serveSourceCommand answers the requests that c reads, without a Git command.
+func serveSourceCommand(c command, cwd, tsconfig string, artifacts []graph.Artifact) int {
+  return c.serveSnapshotRequests(cwd, tsconfig, artifacts, sourceServeHost(), driver.LoadProgramOptions{}, residentmemory.New(func() {}, time.Hour))
 }

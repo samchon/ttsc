@@ -36,13 +36,13 @@ func TestResidentHostsEndWithTheirStreams(t *testing.T) {
   wrong := writeCheckServeProject(t, "export const value: number = 'text';\n")
   type host func(in io.Reader, out, errOut io.Writer, args []string) int
   serve := func(in io.Reader, out, errOut io.Writer, args []string) int {
-    return serveSources(in, out, errOut, append([]string{"--cwd", root}, args...))
+    return serveSources(in, out, errOut, append([]string{"--cwd", root}, args...), nil, newAnswerMemory())
   }
   check := func(in io.Reader, out, errOut io.Writer, args []string) int {
-    return serveChecks("check-serve", in, out, errOut, append([]string{"--cwd", root}, args...))
+    return serveChecks("check-serve", in, out, errOut, append([]string{"--cwd", root}, args...), nil, newAnswerMemory())
   }
   build := func(in io.Reader, out, errOut io.Writer, args []string) int {
-    return serveChecks("build-serve", in, out, errOut, append([]string{"--cwd", root}, args...))
+    return serveChecks("build-serve", in, out, errOut, append([]string{"--cwd", root}, args...), nil, newAnswerMemory())
   }
   lost := func(text string) io.Reader {
     return io.MultiReader(strings.NewReader(text), iotest.ErrReader(errors.New("lost client")))

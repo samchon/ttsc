@@ -121,7 +121,7 @@ Pass a context to `NewProgram` and handle its error before using the program.
 
 Use `shimast.SymbolNameOf(sym)` for the symbol name and `shimcompiler.ProgramCaseSensitivity(program)` for the path comparison policy.
 
-A plugin that builds its own Program, instead of calling `driver.LoadProgram`, builds its host with `NewProjectHosts(parsed).Host(directory, fs, libraryPath)` after parsing the config, and calls `Close` on the `ProjectHosts` when it drops the Program. On 7.1 a project that declares `contentMappers` and was given `--runExternalCode` then reads its mapped files through those mappers, and `Close` stops the mapper processes. Build each incremental generation's host from the same `ProjectHosts`, so it keeps those processes. `NewHost` alone never runs a content mapper.
+A plugin that builds its own Program, instead of calling `driver.LoadProgram`, builds its host with `NewProjectHosts(parsed).Host(directory, fs, libraryPath)` after parsing the config, and calls `Close` on the `ProjectHosts` when it drops the Program. On 7.1 a project that declares `contentMappers` and was given `--runExternalCode` then reads its mapped files through those mappers, and `Close` stops the mapper processes. Build each incremental generation's host from the same `ProjectHosts`, so it keeps those processes. A test of such a plugin needs no process: `StartMappersWith` on the `ProjectHosts`, or `StartContentMapper` in `driver.LoadProgramOptions`, returns the connection to a mapper that the test serves itself. `NewHost` alone never runs a content mapper.
 
 For a one-shot batch host, call `shimcompiler.BeginBatchOnceForProgram()` before creating the Program. A non-nil callback calls for `BindSourceFiles()` followed by the callback before checking. The existing `BeginBatchOnce()` always returns a callable function, including when the hook is inactive.
 
@@ -522,6 +522,7 @@ When a tsgo method you need is *un*exported, the shim provides a `Checker_*` wra
 - `Checker_resolveEntityName(checker, name, meaning, ignoreErrors, dontResolveAlias, location)`
 - `Checker_getAliasedSymbol(checker, symbol)`
 - `Checker_isArrayType(checker, typ)`
+- `Checker_isTypeIdenticalTo(checker, source, target)`
 - `IsTupleType(typ)`
 - `Type_getTypeNameSymbol(typ)`
 

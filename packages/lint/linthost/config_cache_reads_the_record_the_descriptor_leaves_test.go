@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The production cache loader answers from the authored file, or asks the supplied evaluation, which counts its calls.
 // @evidence contracts/testing.md#independent-expectations The path and the JSON text are spelled out here. test_lint_descriptor_decides_from_supplied_evaluations requires the same key and shape of the factory, so neither side can move alone.
 // @evidence contracts/testing.md#distinguishing-cases A complete record contrasts with a truncated one, one without a proof, one of another version and one whose helper was edited.
-// @evidence contracts/testing.md#execution-ownership The evaluation is a supplied function, so no process starts. The records belong to unique temporary projects and are removed.
+// @evidence contracts/testing.md#execution-ownership The evaluation is a supplied function, so no process starts. The projects and the folder of the records are temporary.
 func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   digest := func(text string) string {
@@ -46,7 +46,8 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
     {name: "another version", version: "v0", want: 1},
     {name: "an edited helper", helper: "// edited\n", want: 1},
   }
-  directory := filepath.Join(os.TempDir(), "ttsc-lint-config-cache")
+  temporary := t.TempDir()
+  directory := filepath.Join(temporary, "ttsc-lint-config-cache")
   if err := os.MkdirAll(directory, 0o755); err != nil {
     t.Fatal(err)
   }
@@ -76,21 +77,13 @@ func TestConfigCacheReadsTheRecordTheDescriptorLeaves(t *testing.T) {
       version = "v14"
     }
     stored := filepath.Join(directory, digest(strings.Join([]string{version, "config-graph", config, text}, "\x00"))+".json")
-    own := configCacheKey("config-graph", config, []byte(text))
-    t.Cleanup(func() {
-      configEvalCacheMu.Lock()
-      delete(configEvalCache, own)
-      configEvalCacheMu.Unlock()
-      _ = os.Remove(stored)
-      _ = os.Remove(filepath.Join(directory, own+".json"))
-    })
     writeFile(t, stored, record)
     if scenario.helper != "" {
       writeFile(t, helper, scenario.helper)
     }
 
     evaluations := 0
-    evaluated, err := loadCachedConfigEvaluation(nil, config, func(string) (evaluatedConfigFile, error) {
+    evaluated, err := loadCachedConfigEvaluation(&configProofs{kept: configEvaluationsIn(temporary)}, config, func(string) (evaluatedConfigFile, error) {
       evaluations++
       return evaluatedConfigFile{
         value:               map[string]any{"rules": map[string]any{"no-var": "off"}},

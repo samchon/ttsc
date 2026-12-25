@@ -4,9 +4,13 @@
 // they can resolve the consuming project's `typescript` and
 // plugin descriptors. This binary supplies version/platform metadata and the
 // hidden commands the launchers start. `__watch` is the native Linux and Windows
-// directory notification helper, `__source-process` owns the processes that
-// build a plugin, and `__compile-serve` answers a watch's compiler runs from a
-// Program that stays loaded.
+// directory notification helper, and `__source-process` owns the processes that
+// build a plugin.
+//
+// Both rest for as long as a watch or a build runs, so this program must not
+// link TypeScript-Go: every process of it would hold what the compiler's
+// packages initialize (samchon/ttsc#2902). The command that needs the compiler
+// is `cmd/ttsc-compile`.
 package main
 
 import (
@@ -16,7 +20,6 @@ import (
   "runtime"
   "strings"
 
-  "github.com/samchon/ttsc/packages/ttsc/internal/compileserve"
   "github.com/samchon/ttsc/packages/ttsc/internal/sourceprocess"
   "github.com/samchon/ttsc/packages/ttsc/internal/watchhelper"
 )
@@ -29,51 +32,48 @@ var (
   date    = "unknown"
 )
 
-var (
-  // Package-level streams keep CLI tests simple and avoid global os.Stdin /
-  // os.Stdout / os.Stderr patching.
-  stdin  io.Reader = os.Stdin
-  stdout io.Writer = os.Stdout
-  stderr io.Writer = os.Stderr
-)
+// command holds the streams of one invocation. main passes those of the process.
+type command struct {
+  stdin  io.Reader
+  stdout io.Writer
+  stderr io.Writer
+}
 
 func main() {
-  os.Exit(run(os.Args[1:]))
+  os.Exit(command{stdin: os.Stdin, stdout: os.Stdout, stderr: os.Stderr}.run(os.Args[1:]))
 }
 
 // run dispatches CLI arguments for the platform helper binary. With no
 // arguments it prints the help text. build/check print an explanatory error
 // directing users to the JavaScript launcher instead of failing silently.
-func run(args []string) int {
+func (c command) run(args []string) int {
   if len(args) == 0 {
-    printHelp(stdout)
+    printHelp(c.stdout)
     return 0
   }
 
   switch args[0] {
   case "-h", "--help", "help":
-    printHelp(stdout)
+    printHelp(c.stdout)
     return 0
   case "-v", "--version", "version":
-    printVersion(stdout)
+    printVersion(c.stdout)
     return 0
   case "__watch":
     // Hidden: it speaks a JSON protocol over stdio, not a CLI.
-    return watchhelper.Run(stdin, stdout, stderr)
+    return watchhelper.Run(c.stdin, c.stdout, c.stderr)
   case "__source-process":
-    return sourceprocess.Run(args[1:], stdin, stdout, stderr)
-  case "__compile-serve":
-    return compileserve.Run(args[1:], stdin, stdout, stderr)
+    return sourceprocess.Run(args[1:], c.stdin, c.stdout, c.stderr)
   case "build", "check":
     fmt.Fprintf(
-      stderr,
+      c.stderr,
       "ttsc platform helper: %s is provided by the JavaScript ttsc CLI using the consuming project's typescript, or by a plugin-selected native sidecar.\n",
       args[0],
     )
     return 2
   default:
-    fmt.Fprintf(stderr, "ttsc platform helper: unknown command %q\n", args[0])
-    fmt.Fprintln(stderr, `ttsc platform helper: run "ttsc --help" through the JavaScript CLI for compiler usage.`)
+    fmt.Fprintf(c.stderr, "ttsc platform helper: unknown command %q\n", args[0])
+    fmt.Fprintln(c.stderr, `ttsc platform helper: run "ttsc --help" through the JavaScript CLI for compiler usage.`)
     return 2
   }
 }

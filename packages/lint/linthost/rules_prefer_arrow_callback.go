@@ -105,10 +105,19 @@ func canBecomeArrow(ctx *Context, fn *shimast.Node, bindsThis bool) bool {
       }
       return binding != nil && binding.declaration == fn
     }
-    if isFunctionLikeKind(node) && node.Kind != shimast.KindArrowFunction {
-      own = false
+    if !isFunctionLikeKind(node) || node.Kind == shimast.KindArrowFunction {
+      return node.ForEachChild(func(child *shimast.Node) bool { return uses(child, own) })
     }
-    return node.ForEachChild(func(child *shimast.Node) bool { return uses(child, own) })
+    return node.ForEachChild(func(child *shimast.Node) bool {
+      // The code around a nested function evaluates its decorators and its
+      // computed name.
+      if child.Kind == shimast.KindDecorator || child.Kind == shimast.KindComputedPropertyName {
+        return uses(child, own)
+      }
+      // The rest can use nothing but the name. Without one, nested callbacks
+      // are not read again for each callback around them.
+      return innerName != "" && uses(child, false)
+    })
   }
   for _, parameter := range fn.Parameters() {
     // A declared `this` parameter has no counterpart in an arrow.

@@ -9,6 +9,13 @@ import (
 // as its configuration entries combine into.
 const ruleTableLimit = 128
 
+// contextBlock is the number of Contexts a walk allocates at a time. A check of
+// a large project makes about a million, which die with their walks. Allocated
+// one by one, they share the heap's spans with small objects that a resident
+// host keeps, and one such object holds its whole span after the Contexts beside
+// it are gone.
+const contextBlock = 16
+
 // boundRule is one subscription of an active rule to a node kind.
 type boundRule struct {
   rule Rule
@@ -50,6 +57,8 @@ type ruleBinding struct {
   collect  func(*Finding)
   checker  *shimchecker.Checker
   contexts []*Context
+  // block holds the Contexts of the walk that no rule has yet.
+  block []Context
   // memo is shared by every Context of the walk, so file-invariant tables
   // (security bindings, declared JSX names) are built once per walk. The two
   // walks of a file can overlap, so they share fileLint.shared instead.
@@ -166,7 +175,12 @@ func (b *ruleBinding) context(bound *boundRule) *Context {
     // options, their file-agnostic RuleOptions method remains active.
     options = lint.engine.config.RuleOptions(er.name)
   }
-  ctx := &Context{
+  if len(b.block) == 0 {
+    b.block = make([]Context, min(contextBlock, len(b.contexts)))
+  }
+  ctx := &b.block[0]
+  b.block = b.block[1:]
+  *ctx = Context{
     File:             b.file.file,
     CurrentDirectory: lint.currentDirectory,
     Severity:         resolved.ruleSeverity(er.name),
@@ -184,7 +198,7 @@ func (b *ruleBinding) context(bound *boundRule) *Context {
     patterns:         lint.engine.patterns,
   }
   if er.needsChecker {
-    ctx.Checker = b.checker
+    ctx.Checker, ctx.compiler = b.checker, lint.compiler
   }
   b.contexts[bound.slot] = ctx
   return ctx

@@ -40,8 +40,8 @@ interface IProgram {
  *
  * 1. Evaluate each export and compare the one JSON answer with its recorded
  *    inputs.
- * 2. Evaluate a config that resolves while it runs, and require the order of the
- *    recorder's steps.
+ * 2. Evaluate a config that prints and one that resolves while it runs, and
+ *    require the text on stderr and the order of the recorder's steps.
  * 3. Fail the import, the function, the recorder and the export's shape, and
  *    require the reason, the stack and the exit.
  * 4. Import a real config file named by the first argument.
@@ -114,7 +114,7 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
     return { code: host.exitCode, steps };
   };
   const answer = (value: unknown): string =>
-    `stdout 0 ${JSON.stringify({ value, ...observations })}`;
+    `stdout 0 \n${JSON.stringify({ value, ...observations })}`;
 
   // Unwrapping ends even where every default has another.
   const endless: { default?: unknown } = {};
@@ -155,6 +155,31 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
       { code: undefined, steps: ["observe", "finish", answer(value)] },
       label,
     );
+
+  // Standard output is the answer's alone, whenever the config prints.
+  assert.deepEqual(
+    await evaluate((resolutions, host) =>
+      program.runBannerConfigLoader(resolutions, host, async () => {
+        host.stdout.write("imported");
+        return {
+          default: () => {
+            host.stdout.write("called");
+            return { text: "printed" };
+          },
+        };
+      }),
+    ),
+    {
+      code: undefined,
+      steps: [
+        "observe",
+        "stderr imported",
+        "stderr called",
+        "finish",
+        answer({ text: "printed" }),
+      ],
+    },
+  );
 
   const order: string[] = [];
   const phased = await evaluate((resolutions, host) =>
@@ -206,7 +231,7 @@ export async function test_banner_config_evaluation_answers_for_every_export(): 
     // The inputs of a failure decide when it is worth another evaluation. Only
     // an evaluation without a recorder has none.
     assert.deepEqual(rest, [
-      `stdout 1 ${JSON.stringify({
+      `stdout 1 \n${JSON.stringify({
         __ttscLoaderError: reason,
         ...(broken ? {} : observations),
       })}`,

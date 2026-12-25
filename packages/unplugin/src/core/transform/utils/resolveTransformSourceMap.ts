@@ -45,9 +45,9 @@ import { pathIdentityKey } from "../filesystem/pathIdentityKey";
  *   shared identity transaction observes aliases and directory case policy;
  *   forward slashes provide source-map spelling without universal case folding.
  * @evidence contracts/performance.md#efficient-algorithms
- *   One source-list map normalizes all path spellings; findIndex stops at the
- *   first module identity match. Work grows with source-path lengths and the
- *   resolver's ancestor/listing observations; the normalized list is the output.
+ *   Two linear passes resolve and normalize the source spellings. An equal
+ *   spelling settles the module by text alone; only a differently spelled source
+ *   costs the resolver's ancestor and listing observations, up to the first match.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   All module/source identity queries share one synchronous filesystem
  *   transaction, whose maps reuse repeated path and case observations only
@@ -63,14 +63,20 @@ export function resolveTransformSourceMap(
   map: ITtscCompilerTransformation.ISourceMap,
 ): ITtscCompilerTransformation.ISourceMap | undefined {
   const directory = path.dirname(file);
-  const sources = map.sources.map((entry) =>
-    path.resolve(directory, map.sourceRoot ?? "", entry).replace(/\\/g, "/"),
+  const resolved = map.sources.map((entry) =>
+    path.resolve(directory, map.sourceRoot ?? "", entry),
   );
-  const identities = createHostPathIdentityContext();
-  const module = pathIdentityKey(file, identities);
-  const own = sources.findIndex(
-    (entry) => pathIdentityKey(entry, identities) === module,
-  );
+  const sources = resolved.map((entry) => entry.replace(/\\/g, "/"));
+  // One spelling names one file, so only a map that spells the module another
+  // way has to ask the filesystem.
+  let own = resolved.indexOf(path.resolve(file));
+  if (own < 0) {
+    const identities = createHostPathIdentityContext();
+    const module = pathIdentityKey(file, identities);
+    own = sources.findIndex(
+      (entry) => pathIdentityKey(entry, identities) === module,
+    );
+  }
   if (own < 0 || map.sourcesContent?.[own] !== source) {
     return undefined;
   }

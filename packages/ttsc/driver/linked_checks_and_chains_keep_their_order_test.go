@@ -134,13 +134,11 @@ func TestLinkedChecksAndChainsKeepTheirOrder(t *testing.T) {
     t.Errorf("a plugin without an emit transform left %+v, %v", transforms, err)
   }
 
-  // No test registers this many plugins.
-  missing := newState(slices.Repeat([]PluginEntry{entry("linked", "transform")}, 64)...)
-  missing.entries = append(missing.entries, PluginEntry{Name: "missing", Stage: "transform"})
+  missing := newState(entry("linked", "transform"), PluginEntry{Name: "missing", Stage: "transform"})
   _, preambleErr := missing.sourcePreamble()
   _, emitErr := missing.emitTransforms(program, nil)
   for hook, err := range map[string]error{"preamble": preambleErr, "apply": missing.apply(program), "check": missing.check(program), "emit": emitErr} {
-    if err == nil || !strings.Contains(err.Error(), "linked plugin entry 64 was requested") {
+    if err == nil || !strings.Contains(err.Error(), "linked plugin entry 1 was requested") {
       t.Errorf("%s of an unregistered plugin answered %v", hook, err)
     }
   }

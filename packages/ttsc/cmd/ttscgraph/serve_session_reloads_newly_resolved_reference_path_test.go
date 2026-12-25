@@ -11,11 +11,11 @@ import (
 //
 // 1. Load a triple-slash path reference to missing generated/types.d.ts.
 // 2. Create the referenced Generated interface.
-// 3. Require a changed reload dump.
+// 3. Require a changed reload dump containing Generated.
 //
-// @evidence contracts/testing.md#behavioral-verification Creating the file named by a triple-slash path reference reloads a resident session even though the reference is not an AST statement.
-// @evidence contracts/testing.md#independent-expectations The expectation is literal: src/index.ts references ../generated/types.d.ts, which is absent, and creating it must yield mode reload, changed, with a dump. The new interface node is not asserted.
-// @evidence contracts/testing.md#distinguishing-cases Load a triple-slash path reference to missing generated/types.d.ts. Create the referenced Generated interface. Require a changed reload dump.
+// @evidence contracts/testing.md#behavioral-verification Creating the file named by a triple-slash path reference reloads a resident session with its interface even though the reference is not an AST statement.
+// @evidence contracts/testing.md#independent-expectations The expectation is literal: src/index.ts references ../generated/types.d.ts, which is absent, and creating it must yield mode reload, changed, and the Generated node that value's annotation names. A reload that left the file out of the program lacks the node.
+// @evidence contracts/testing.md#distinguishing-cases Load a triple-slash path reference to missing generated/types.d.ts. Create the referenced Generated interface. Require a changed reload dump containing Generated.
 // @evidence contracts/testing.md#execution-ownership TestServeSessionReloadsNewlyResolvedReferencePath is a Go source-unit entry. snapshotGraphState calls the actual prepareDumpSnapshot state operation and completes its graph projection with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeSessionReloadsNewlyResolvedReferencePath(t *testing.T) {
   root := t.TempDir()
@@ -45,7 +45,7 @@ func TestServeSessionReloadsNewlyResolvedReferencePath(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  if dump == nil || mode != "reload" || !changed {
+  if dump == nil || mode != "reload" || !changed || !hasDumpNodeAt(*dump, "Generated", "generated/types.d.ts") {
     t.Fatalf("new reference path = dump:%v mode:%q changed:%v", dump != nil, mode, changed)
   }
 }

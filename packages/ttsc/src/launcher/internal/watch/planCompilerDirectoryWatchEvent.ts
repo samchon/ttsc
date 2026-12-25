@@ -353,6 +353,8 @@ function listedAsItIs(
  * with. Both times come from the same clock, which a filesystem served by
  * another machine with a skewed clock does not guarantee.
  *
+ * @param fine The slack of a finer time, for a caller that asks so soon after a
+ *   change that the default would doubt what it knows was read.
  * @evidence contracts/common.md#principled-implementation The slack follows the granularity the file time itself shows; every time that cannot prove the read saw it answers that it changed.
  * @evidence contracts/common.md#clear-and-simple-design One comparison serves every caller deciding from a read's start.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No platform or filesystem name decides the slack; a time that cannot prove the read saw the write keeps the coarse slack.
@@ -365,12 +367,10 @@ function listedAsItIs(
 export function changedBeforeRead(
   changedAt: number | undefined,
   since: number,
+  fine: number = FINE_FILE_TIME_SLACK_MS,
 ): boolean {
   if (changedAt === undefined) return false;
-  const slack =
-    changedAt % 1_000 === 0
-      ? COARSE_FILE_TIME_SLACK_MS
-      : FINE_FILE_TIME_SLACK_MS;
+  const slack = changedAt % 1_000 === 0 ? COARSE_FILE_TIME_SLACK_MS : fine;
   return changedAt < since - slack;
 }
 

@@ -10,18 +10,13 @@ import (
 // parallel tests, or alone.
 var settledTests sync.Map
 
-// contributedRules is the size of both rule registries after the contributor
-// bootstrap. TestMain sets it before the first test.
-var contributedRules int
-
 // runBesideOthers lets the calling test run in parallel. The shared fixture
 // helpers call it, so a test that owns only its fixture needs no line of its
 // own, and further calls of the same test change nothing.
 //
 // Go holds a parallel test back until every sequential test has ended. A test
-// that changes the environment, the working directory or a rule registry
-// therefore never overlaps one, provided it stays sequential itself: runAlone
-// says so, and a changed registry is noticed here.
+// that changes the environment or the working directory therefore never overlaps
+// one, provided it stays sequential itself, which runAlone says.
 //
 // A subtest stays in the order of its parent, whose variables it may share.
 //
@@ -30,9 +25,6 @@ var contributedRules int
 func runBesideOthers(t *testing.T) {
   t.Helper()
   if strings.Contains(t.Name(), "/") || !settle(t) {
-    return
-  }
-  if len(registered.rules)+len(registeredProjectRules) != contributedRules {
     return
   }
   t.Parallel()

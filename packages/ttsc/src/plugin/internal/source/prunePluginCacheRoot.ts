@@ -47,10 +47,6 @@ import { removeStagingLeftovers } from "./removeStagingLeftovers";
  * lease and preserves live or unknown consumers, including after a producer has
  * completed and released its build lease.
  *
- * Pending, unknown or malformed native guards protect both payload and lock
- * history independently of owner PID or age. Older compiler versions do not
- * implement this protection and cannot safely share quarantined roots.
- *
  * Binary eviction preserves coordination roots. A v3 retired generation is
  * reclaimed only after its holder and every registered observer ended; their
  * tokens may otherwise still act on that generation. A later pass removes the
@@ -407,7 +403,6 @@ function removeCacheEntry(entry: PluginCacheEntry): boolean {
   const lockDir = `${entry.dir}.lock`;
   let lease: PluginBuildLockLease | null = null;
   try {
-    // A key with a native guard is not acquired, and only its holder adds one.
     lease = acquireForRemoval(lockDir);
     if (
       lease === null ||
@@ -513,7 +508,6 @@ function pruneRetiredLockGenerations(protocolRoot: string): void {
       allObserversGone = (error as NodeJS.ErrnoException).code === "ENOENT";
     }
     if (!allObserversGone) continue;
-    if (SourceNativeRetirement.isProtected(protocolRoot)) continue;
     try {
       fs.rmSync(location, { recursive: true, force: true });
       LockHolder.drop(protocolRoot, tombstone);
@@ -534,6 +528,10 @@ function pruneRetiredLockGenerations(protocolRoot: string): void {
  * its tombstone then delays the removal to a pass of a later process. What a
  * process killed after the rename leaves has the name of an unpublished
  * candidate and ends as one (`removeLockLeftovers`).
+ *
+ * The file that proves this holder alive stays open until the root is aside.
+ * Closed earlier, it told a build that the holder had ended, and the build took
+ * the key over right before the rename moved it away (samchon/ttsc#2909).
  *
  * Two checks follow the acquisition, and neither covers the other. The first
  * sees a build that took and released the key since the look before it. The
@@ -559,8 +557,7 @@ function removeUnusedLockRoot(
         PluginBuildLockProtocol.PLUGIN_BUILD_LOCK_RETIRED_DIR,
       ),
     ).length === 0 &&
-    SourceNativeRetirement.canRelease() &&
-    !SourceNativeRetirement.isProtected(protocolRoot);
+    SourceNativeRetirement.canRelease();
   let lease: PluginBuildLockLease | null = null;
   try {
     if (!unused()) return;
@@ -577,13 +574,14 @@ function removeUnusedLockRoot(
       ) !== lease.generation
     )
       return;
-    // Windows moves no directory with an open file in it, and a scoped task
-    // cannot forget a root that is gone.
-    LockHolder.drop(protocolRoot, lease.generation);
-    SourceNativeRetirement.forget(protocolRoot, lease.generation);
-    const aside = `${protocolRoot}.candidate-${lease.generation}`;
+    const { generation } = lease;
+    const aside = `${protocolRoot}.candidate-${generation}`;
+    // Windows moves no directory with an open file in it. There the open file
+    // of a build that took the key over refuses the rename.
+    if (process.platform === "win32") LockHolder.drop(protocolRoot, generation);
     fs.renameSync(protocolRoot, aside);
     lease = null;
+    LockHolder.drop(aside, generation);
     fs.rmSync(aside, { force: true, recursive: true });
   } catch {
     // Left for a later pass.

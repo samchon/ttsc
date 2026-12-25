@@ -94,10 +94,6 @@ func TestGraphChecksAgainWhatNoReadCanProve(t *testing.T) {
       }, processes: 1},
   } {
     t.Run(c.name, func(t *testing.T) {
-      isolateSwaggerCache(t)
-      previous := prismaSchemas
-      prismaSchemas = newPrismaCache()
-      t.Cleanup(func() { prismaSchemas = previous })
       g := newResidentGraph(t)
       if c.link {
         g.root, g.files = linkedPopulationWorkspace(t), nil

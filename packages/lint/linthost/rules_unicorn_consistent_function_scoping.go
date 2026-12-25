@@ -250,12 +250,6 @@ func unicornConsistentFunctionScopingIsSemanticReferenceIdentifier(node *shimast
   }
   parent := node.Parent
   switch parent.Kind {
-  case shimast.KindJsxOpeningElement,
-    shimast.KindJsxSelfClosingElement,
-    shimast.KindJsxClosingElement:
-    if parent.TagName() == node && shimscanner.IsIntrinsicJsxName(identifierText(node)) {
-      return false
-    }
   case shimast.KindJsxAttribute,
     shimast.KindNamedTupleMember,
     shimast.KindImportAttribute,

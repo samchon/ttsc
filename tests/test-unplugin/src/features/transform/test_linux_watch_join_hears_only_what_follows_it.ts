@@ -33,7 +33,10 @@ import { syncLinuxWatchHelper } from "../../../../../packages/unplugin/src/core/
  * 3. Join once more and end the sync unanswered, and assert the joiner is not
  *    live, is told of the error once and hears nothing more while the others
  *    still do. Assert that a sync gives up after its own wait.
- * 4. Close every subscriber and assert the watches are removed.
+ * 4. Join two directories in one turn and assert one sync, whose answer opens both
+ *    and whose loss fails both. Join in a later turn and assert a sync of its
+ *    own.
+ * 5. Close every subscriber and assert the watches are removed.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls subscribeLinuxDirectoryWatch and routeLinuxWatchHelperLine with a scripted helper; asserts one underlying watch, sync-gated joining, exact subscribers before/after sync, unanswered-join failure and final watch removal.
  * @evidence contracts/testing.md#independent-expectations A join cannot inherit events queued before its own sync acknowledgment. Explicit line ordering and literal subscriber lists specify the temporal contract independently of subscription state computation.
@@ -144,7 +147,44 @@ export async function test_linux_watch_join_hears_only_what_follows_it(): Promis
       "joiner change d.ts",
     ]);
 
-    // 4. The last subscriber of a directory takes its watch along.
+    // 4. The joiners of one turn share a sync, and a later one sends its own.
+    const pair = [subscribe("first", source), subscribe("second", types)];
+    assert.deepEqual(sent.splice(0), [{ id: 7, op: "sync" }]);
+    route({ id: 1, name: "e.ts", type: "change" });
+    assert.deepEqual(heard.splice(0), [
+      "opener change e.ts",
+      "joiner change e.ts",
+    ]);
+    route({ id: 7, synced: true });
+    route({ id: 1, name: "f.ts", type: "change" });
+    route({ id: 3, name: "g.d.ts", type: "change" });
+    assert.deepEqual(heard.splice(0), [
+      "opener change f.ts",
+      "joiner change f.ts",
+      "first change f.ts",
+      "early change g.d.ts",
+      "late change g.d.ts",
+      "second change g.d.ts",
+    ]);
+    assert.deepEqual(await Promise.all(pair.map((each) => each.ready)), [
+      true,
+      true,
+    ]);
+    const later = subscribe("later", source);
+    assert.deepEqual(sent.splice(0), [{ id: 8, op: "sync" }]);
+    route({ id: 8, synced: true });
+    assert.equal(await later.ready, true);
+    for (const subscription of [...pair, later]) subscription.close();
+    const lost = [subscribe("lost", source), subscribe("gone", types)];
+    assert.deepEqual(sent.splice(0), [{ id: 9, op: "sync" }]);
+    helper.syncs.get(9)!(false);
+    assert.deepEqual(await Promise.all(lost.map((each) => each.ready)), [
+      false,
+      false,
+    ]);
+    assert.deepEqual(errors, ["unanswered", "lost", "gone"]);
+
+    // 5. The last subscriber of a directory takes its watch along.
     for (const subscription of [opener, joiner, early, late, unanswered]) {
       subscription.close();
     }

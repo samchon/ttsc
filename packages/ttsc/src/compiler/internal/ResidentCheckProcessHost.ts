@@ -34,19 +34,30 @@ import { parseWorkspaceCheckConfigs } from "./parseWorkspaceCheckConfigs";
  * bounds; synchronous blocking or callback starvation can postpone their
  * delivery.
  *
+ * A plugin's own host can name every Program file for every edit. The owner
+ * keeps the last list of each project as the host spelled it, and answers an
+ * equal one with `programFilesHeld`, so nothing resolves, copies or compares
+ * thousands of paths for one edit (samchon/ttsc#2903). What it keeps follows
+ * the replies exactly as the client's lists do.
+ *
  * @evidence contracts/common.md#principled-implementation One positional reply consumes one queued cycle; invalid framing or shape retires the stream so a delayed reply cannot answer a different cycle.
  * @evidence contracts/common.md#clear-and-simple-design One client owns its child, line reader, FIFO and failure state; private parsing and settlement keep transport policy separate from the watch coordinator's fallback.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Protocol validation uses the declared reply fields, and transport failure is rejection rather than a fabricated successful check or a consumer-specific recovery.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain FIFO ownership, retirement, caller disposal and the absence of request bounds, following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Node spawns the supplied native executable with an argv array and pipe streams, without shell quoting; cwd and environment retain caller-provided native semantics.
  * @evidence contracts/performance.md#efficient-algorithms A head cursor consumes replies with amortized constant queue work and failure drains outstanding requests once. Writing and decoding visit line bytes; caller-defined serialization belongs to the client. Stderr decoding and concatenation scan the new chunk plus retained tail before truncation. Native spawn, check execution and shutdown completion remain delegated and event-loop scheduled.
- * @evidence contracts/performance.md#reuse-equivalent-work One startup-selected child is shared across FIFO cycles, but its native session can update or reconstruct Program generations. Changed/external paths travel with each request and the watch owner replaces the process on configuration/plugin identity changes; the client does not reuse a response or certify every custom host's internal Program cache.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each settled slot releases its request; retirement clears the queue, stops line assembly and drains raw output until actual close or the failed join deadline. That deadline releases owned transport handles and callbacks without claiming the physical child or unrelated descendants joined; live request count and line bytes have no fixed cap.
+ * @evidence contracts/performance.md#reuse-equivalent-work One startup-selected child is shared across FIFO cycles, but its native session can update or reconstruct Program generations. Changed/external paths travel with each request and the watch owner replaces the process on configuration/plugin identity changes; the client does not reuse a response or certify every custom host's internal Program cache. A file list equal to the project's last one is neither resolved nor copied again.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each settled slot releases its request, and one file list is kept per project until its release or the host's end; retirement clears the queue, stops line assembly and drains raw output until actual close or the failed join deadline. That deadline releases owned transport handles and callbacks without claiming the physical child or unrelated descendants joined; live request count and line bytes have no fixed cap.
  */
 export class ResidentCheckProcessHost {
   private readonly child: ChildProcess;
   private readonly pending: (PendingRequest | undefined)[] = [];
   private pendingHead = 0;
+  /**
+   * The last file list of each project the client holds, as the host spelled
+   * it.
+   */
+  private readonly listed = new Map<string, readonly string[]>();
   private readonly reader: Interface;
   private failure: Error | undefined;
   private stderr = "";
@@ -157,6 +168,9 @@ export class ResidentCheckProcessHost {
    * The client serializes before crossing the worker boundary. A closed input
    * retires the host and rejects its other pending calls.
    *
+   * @param line The serialized request.
+   * @param project What the client keeps the reply's file list under.
+   * @param release Whether the reply ends that project's list.
    * @evidence contracts/common.md#principled-implementation The caller supplies one serialized line, and each successfully enqueued call keeps its own FIFO slot until a validated reply or shared retirement settles it.
    * @evidence contracts/common.md#clear-and-simple-design Pre-write validation remains local; write failures use the same settlement and retirement operations as pipe and protocol failure.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A closed pipe retires all pending requests rather than treating the host as healthy with one exceptional caller.
@@ -166,7 +180,11 @@ export class ResidentCheckProcessHost {
    * @evidence contracts/performance.md#reuse-equivalent-work Each cycle is sent to the existing fixed-configuration Program owner; changes are effectful transitions and are not coalesced merely because request values match.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The transport retains one resolver pair and its queued line per outstanding call until reply or retirement; live requests wait without an implicit timeout or population limit.
    */
-  public request(line: string): Promise<HostResult> {
+  public request(
+    line: string,
+    project: string = "",
+    release: boolean = false,
+  ): Promise<HostResult> {
     if (this.failure !== undefined) return Promise.reject(this.failure);
     const stdin = this.child.stdin;
     if (stdin === null || stdin.destroyed) {
@@ -175,7 +193,13 @@ export class ResidentCheckProcessHost {
       return Promise.reject(error);
     }
     return new Promise<HostResult>((resolve, reject) => {
-      const pending: PendingRequest = { reject, resolve, settled: false };
+      const pending: PendingRequest = {
+        project,
+        reject,
+        release,
+        resolve,
+        settled: false,
+      };
       this.pending.push(pending);
       try {
         stdin.write(line, (error) => {
@@ -320,8 +344,8 @@ export class ResidentCheckProcessHost {
         if (host === undefined) port.close();
         else host.dispose();
       } else {
-        const { id } = command;
-        void host!.request(command.line).then(
+        const { id, line, project, release } = command;
+        void host!.request(line, project, release).then(
           (result) => reply({ kind: "result", id, result }),
           (error: Error) => reply({ kind: "error", id, error }),
         );
@@ -350,7 +374,33 @@ export class ResidentCheckProcessHost {
       this.fail(error);
       return;
     }
-    this.settle(pending, result);
+    this.settle(pending, this.nameFilesOnce(pending, result));
+  }
+
+  /** Keep a reply's file list, or say that the client holds an equal one. */
+  private nameFilesOnce(
+    { project, release }: PendingRequest,
+    result: HostResult,
+  ): HostResult {
+    if (release) this.listed.delete(project);
+    const { programFiles, ...rest } = result;
+    if (programFiles === undefined) {
+      if (result.programFilesHeld === false) this.listed.delete(project);
+      return result;
+    }
+    const last = this.listed.get(project);
+    if (
+      last?.length === programFiles.length &&
+      last.every((file, index) => file === programFiles[index])
+    )
+      return { ...rest, programFilesHeld: true };
+    this.listed.set(project, programFiles);
+    return {
+      ...rest,
+      programFiles: programFiles.map((file) =>
+        file.startsWith(BUNDLED_LIBRARY_PREFIX) ? file : path.resolve(file),
+      ),
+    };
   }
 
   private settle(pending: PendingRequest, result: Error | HostResult): void {
@@ -370,6 +420,7 @@ export class ResidentCheckProcessHost {
   private fail(error: Error): void {
     if (this.failure !== undefined) return;
     this.failure = error;
+    this.listed.clear();
     const pending = this.pending.splice(0);
     this.pendingHead = 0;
     for (const request of pending) {
@@ -474,7 +525,9 @@ type HostResult = Extract<
 >["result"];
 
 type PendingRequest = {
+  project: string;
   reject(reason: Error): void;
+  release: boolean;
   resolve(result: HostResult): void;
   settled: boolean;
 };
@@ -509,8 +562,9 @@ function parseResidentCheckResult(line: string): HostResult | undefined {
   ) {
     return undefined;
   }
-  // Optional: the resident Program's files, as absolute native paths or the
-  // compiler's bundled default-library names. The session maps the latter to
+  // Optional: the resident Program's files, as absolute paths in the host's own
+  // spelling or the compiler's bundled default-library names. `nameFilesOnce`
+  // makes the former native, and the session maps the latter to
   // the selected compiler's own files. Without a list, or with anything else,
   // the topology lists the project itself, unless the client still holds the
   // host's last list. A host whose list was refused believes it is held, so the
@@ -529,9 +583,7 @@ function parseResidentCheckResult(line: string): HostResult | undefined {
         typeof file === "string" &&
         (path.isAbsolute(file) || file.startsWith(BUNDLED_LIBRARY_PREFIX)),
     )
-      ? (value.programFiles as string[]).map((file) =>
-          file.startsWith(BUNDLED_LIBRARY_PREFIX) ? file : path.resolve(file),
-        )
+      ? (value.programFiles as string[])
       : undefined;
   // Workspace ownership a --workspace-projects host decided for this request.
   // A malformed report is a protocol failure, like a malformed status.
@@ -558,7 +610,13 @@ function parseResidentCheckResult(line: string): HostResult | undefined {
     ...(value.answersCandidates === true
       ? { answersCandidates: true as const }
       : {}),
+    ...(value.answersLookups === true ? { answersLookups: true as const } : {}),
     ...(value.declined === true ? { declined: true as const } : {}),
+    ...(isRecord(value.lookups) &&
+    isTextList(value.lookups.files) &&
+    isTextList(value.lookups.lines)
+      ? { lookups: { files: value.lookups.files, lines: value.lookups.lines } }
+      : {}),
     ...(value.membership === "moved" ||
     value.membership === "same" ||
     value.membership === "unknown"
@@ -623,6 +681,12 @@ const BUNDLED_LIBRARY_PREFIX = "bundled:///libs/";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isTextList(value: unknown): value is string[] {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
 }
 
 function echoLine(line: string): string {

@@ -30,11 +30,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Reject both appearances, contrast directory appearance, and require actual
  *    removal to restore the original absence proof.
  * 4. Capture fresh readable candidate bytes, then withhold only lexical lstat
- *    metadata through EIO/EACCES. Admission may decline this uncertainty or
- *    keep a readable entry without a signature, but cannot call it absent.
+ *    metadata through EIO/EACCES. Admission declines this uncertainty and names
+ *    the candidate whose absence it could not prove.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual selectExternalInputPaths, captureExternalInputSnapshot and captureUniversalHostInputValidation establish the generation before matchesCompleteInputSnapshot consumes it. Full fallback must reject an absent host candidate that becomes present even if EACCES leaves its byte hash unavailable. Fresh readable candidate capture additionally forbids grouped/exact absence after only lexical metadata becomes unavailable.
- * @evidence contracts/testing.md#independent-expectations Real native creation/stat/realpath establish presence independently of the validator; only reading that exact file throws authored EACCES. Literal false distinguishes existence from unavailable bytes, while unchanged absence and recovered absence require true. Capture records setup facts and does not compute the expected verdict. Node SHA-256 independently supplies the readable host-byte witness; healthy admission must retain a present entry, while EIO/EACCES may conservatively decline or retain only a readable entry without metadata reuse.
+ * @evidence contracts/testing.md#independent-expectations Real native creation/stat/realpath establish presence independently of the validator; only reading that exact file throws authored EACCES. Literal false distinguishes existence from unavailable bytes, while unchanged absence and recovered absence require true. Capture records setup facts and does not compute the expected verdict. Node SHA-256 independently supplies the readable host-byte witness; healthy admission must retain a present entry, while the natively present file behind EIO/EACCES can prove neither its metadata nor an absence, so admission must decline for that one candidate.
  * @evidence contracts/testing.md#distinguishing-cases Unchanged absent, readable file appearance, unreadable file appearance, directory appearance and removal recovery exercise distinct state transitions. The candidate remains in the actual external selection and universal manifest; it lies below excluded node_modules so project source membership cannot incidentally detect its creation. Fresh healthy/EIO/EACCES captures keep actual external selection and recorded bytes, distinguishing metadata observation failure from native absence. A separate native scratch/config alias row uses actual selector and capture owners; scratch deletion leaves external and exact watch lists plus complete proof unchanged, while a real descriptor edit rejects it. Native hashes are setup observations, not compiler certification.
  * @evidence contracts/testing.md#execution-ownership A single source entry directly runs owning selectors/capture/complete validation over real temporary files through the result's existing filesystem registration. The envelope is authored without compiler output planting or tracker authority mutation; no native compiler, watcher, process or consumer installation runs.
  */
@@ -225,39 +225,30 @@ export function test_complete_snapshot_reproves_unreadable_candidate_appearance(
           file,
           {},
         );
-        assert.equal(
-          admission.validation?.missing
-            .get(path.dirname(candidate))
-            ?.has("candidate.json") ?? false,
-          false,
-          "metadata uncertainty cannot become a grouped absence proof",
-        );
-        assert.equal(
-          admission.validation?.directMissing?.has(candidate) ?? false,
-          false,
-          "metadata uncertainty cannot become an exact absence proof",
-        );
-        if (error === undefined || admission.validation !== undefined) {
-          assert.ok(admission.validation);
+        if (error === undefined) {
           assert.deepEqual(admission.failures.entries, []);
-          assert.equal(admission.validation.entries.has(candidate), true);
+          assert.ok(admission.validation);
           assert.equal(
             admission.validation.entries.get(candidate)?.readable,
             true,
           );
-          if (error !== undefined) {
-            assert.equal(
-              admission.validation.entries.get(candidate)?.signature,
-              undefined,
-            );
-          }
+          assert.equal(admission.validation.missing.size, 0);
+          assert.equal(admission.validation.directMissing?.size, 0);
         } else {
           assert.equal(
-            admission.failures.entries.some(
-              (failure) =>
-                failure.domain === "host" && failure.path === candidate,
-            ),
-            true,
+            admission.validation,
+            undefined,
+            "metadata uncertainty cannot become an absence proof",
+          );
+          assert.deepEqual(
+            admission.failures.entries,
+            [
+              {
+                domain: "host",
+                kind: "absence-proof-unavailable",
+                path: candidate,
+              },
+            ],
             "declined manifest reports the unavailable candidate proof",
           );
         }

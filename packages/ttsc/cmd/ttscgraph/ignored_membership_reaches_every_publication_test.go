@@ -34,9 +34,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real dump command and the resident adapters build their graphs with TypeScript-Go and publish them; the encoded dump and the committed shard store are read back after each request.
 // @evidence contracts/testing.md#independent-expectations The names in .gitignore state which nodes must be ignored. The modes and the number of questions follow from each edit: unmoved rules need no question, and rules that moved without a different answer publish nothing.
 // @evidence contracts/testing.md#distinguishing-cases Full, incremental, restored, unchanged, failed and recovered generations are contrasted with rules reworded, an index written and rules that select another source, with and without a source edit in the same request.
-// @evidence contracts/testing.md#execution-ownership The test answers for Git from the fixture's .gitignore, in process, so no Git or built command starts. The subtests close their sessions and restore the swapped output streams.
+// @evidence contracts/testing.md#execution-ownership The test answers for Git from the fixture's .gitignore, in process, so no Git or built command starts. The subtests close their sessions.
 func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
-  runAlone(t)
   root := t.TempDir()
   config := `{"compilerOptions":{"lib":["es5"],"skipLibCheck":true,"target":"ES2022","module":"commonjs","strict":true},"include":["src"]}`
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), config)
@@ -133,10 +132,7 @@ func TestIgnoredMembershipReachesEveryPublication(t *testing.T) {
 
   t.Run("dump command", func(t *testing.T) {
     var output, diagnostics bytes.Buffer
-    priorOut, priorErr := stdout, stderr
-    defer func() { stdout, stderr = priorOut, priorErr }()
-    stdout, stderr = &output, &diagnostics
-    if code := runDump([]string{"--cwd", root, "--tsconfig", "tsconfig.json"}, git); code != 0 {
+    if code := (command{stdout: &output, stderr: &diagnostics}).runDump([]string{"--cwd", root, "--tsconfig", "tsconfig.json"}, git); code != 0 {
       t.Fatalf("dump status=%d: %s", code, diagnostics.String())
     }
     var dump graph.Dump

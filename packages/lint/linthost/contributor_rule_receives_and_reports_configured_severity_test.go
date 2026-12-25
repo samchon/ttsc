@@ -25,17 +25,17 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Engine.Run dispatches the registered contributor rule once per run; the public Context it receives carries rule.SeverityWarn for the warn run and rule.SeverityError for the error run, and the single collected finding is a file-anchored finding of that rule at SeverityWarn or SeverityError respectively.
 // @evidence contracts/testing.md#independent-expectations The expected severities are the configured literals of each run, taken from the test table rather than read back from the engine; the observed value is compared across the adapter boundary against the public constants.
 // @evidence contracts/testing.md#distinguishing-cases The warn and error runs are adjacent configurations of the same rule over the same source, so a swapped or shifted severity mapping fails one of them; the off severity is not exercised here.
-// @evidence contracts/testing.md#execution-ownership Unit entry TestContributorRuleReceivesAndReportsConfiguredSeverity builds an in-process Engine over one parsed virtual source and a test-double contributor registration restored on cleanup; it starts no host, compiler program or native build.
+// @evidence contracts/testing.md#execution-ownership Unit entry TestContributorRuleReceivesAndReportsConfiguredSeverity builds an in-process Engine over one parsed virtual source and a registry of its own with a test-double contributor; it starts no host, compiler program or native build.
 func TestContributorRuleReceivesAndReportsConfiguredSeverity(t *testing.T) {
   const ruleName = "severity-test/contributor"
   var observed publicrule.Severity
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+  registry := contributedRegistry(t, []publicrule.Rule{projectResultFileRuleTestDouble{
     name: ruleName,
     check: func(ctx *publicrule.Context) {
       observed = ctx.Severity
       ctx.Report(ctx.File.AsNode(), "contributor finding")
     },
-  })
+  }})
 
   for _, run := range []struct {
     name    string
@@ -48,7 +48,7 @@ func TestContributorRuleReceivesAndReportsConfiguredSeverity(t *testing.T) {
   } {
     t.Run(run.name, func(t *testing.T) {
       observed = publicrule.SeverityOff
-      engine := NewEngine(RuleConfig{ruleName: run.config})
+      engine := registry.newEngine(RuleConfig{ruleName: run.config}, false)
       if err := engine.ConfigError(); err != nil {
         t.Fatal(err)
       }

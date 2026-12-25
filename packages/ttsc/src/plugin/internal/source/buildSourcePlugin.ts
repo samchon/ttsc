@@ -15,7 +15,6 @@ import type { ITtscBuildContributor } from "./ITtscBuildContributor";
 import { NativeSourcePackages } from "./NativeSourcePackages";
 import { PluginBinaryUse } from "./PluginBinaryUse";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
-import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
 import { SourceBuildCachePreparation } from "./SourceBuildCachePreparation";
@@ -441,10 +440,6 @@ function buildSourcePluginAttempt(
           opts.baseDir,
           [dir, ...overlayDirs, ...contributors.map((input) => input.source)],
         );
-        SourceNativeRetirement.register({
-          fenceRoot: preparedDirectory,
-          retainedPaths: [preparedDirectory],
-        });
         prepareSourceWorkspace(
           {
             projectRoot: opts.baseDir,
@@ -535,16 +530,8 @@ function buildSourcePluginAttempt(
     if (managePluginCache) createEntry();
     const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
     const binaryPath = path.join(cacheDir, binaryName);
-    const retirementRoot = PluginBuildLockProtocol.pluginBuildLockProtocolDir(
-      `${cacheDir}.lock`,
-    );
-    SourceNativeRetirement.assertAvailable(retirementRoot);
     OwnedSynchronousProcess.checkpoint();
-    if (
-      !SourceNativeRetirement.isProtected(retirementRoot) &&
-      fs.existsSync(binaryPath) &&
-      PluginBinaryUse.holds(cacheDir)
-    ) {
+    if (fs.existsSync(binaryPath) && PluginBinaryUse.holds(cacheDir)) {
       requireBuildEnvironment(
         environmentWitness,
         opts.pluginName,
@@ -900,20 +887,6 @@ function compileSourcePlugin(opts: {
   let taskFailure: { error: unknown } | undefined;
   try {
     opts.claimPreparedDirectory?.();
-    SourceNativeRetirement.register({
-      fenceRoot: scratchDir,
-      retainedPaths: [scratchDir],
-    });
-    SourceNativeRetirement.register({
-      fenceRoot: opts.cacheDir,
-      retainedPaths: [opts.cacheDir],
-    });
-    SourceNativeRetirement.register({
-      fenceRoot: PluginBuildLockProtocol.pluginBuildLockProtocolDir(
-        `${opts.cacheDir}.lock`,
-      ),
-      retainedPaths: [scratchDir, opts.cacheDir, opts.goBuildCacheRoot],
-    });
     OwnedSynchronousProcess.checkpoint();
     if (opts.preparedDirectory === undefined)
       prepareSourceWorkspace(opts, scratchDir);
@@ -1109,7 +1082,7 @@ function compileSourcePlugin(opts: {
     taskFailure = { error };
     throw error;
   } finally {
-    releaseSourceWorkspace(scratchDir, taskFailure, opts.cacheDir);
+    releaseSourceWorkspace(scratchDir, taskFailure);
   }
 }
 
@@ -1148,23 +1121,19 @@ function selectedPackage(
   );
 }
 
-/** Remove an owned workspace only after native retirement authorizes release. */
+/** Remove an owned workspace, unless a lost command may still read it. */
 function releaseSourceWorkspace(
   scratchDir: string,
   taskFailure?: { error: unknown },
-  cacheDir?: string,
 ): void {
-  SourceNativeRetirement.releaseResource(
-    scratchDir,
-    () => {
+  SourceNativeRetirement.release(
+    () =>
       fs.rmSync(scratchDir, {
         recursive: true,
         force: true,
         maxRetries: 10,
         retryDelay: 100,
-      });
-      if (cacheDir !== undefined) SourceNativeRetirement.forget(cacheDir);
-    },
+      }),
     taskFailure,
   );
 }

@@ -276,7 +276,7 @@ export async function test_plugin_load_prepares_shared_work_once(): Promise<void
       }),
     );
     assert.equal(
-      (await taken())("PluginPackageResolution", "resolvePluginRequest"),
+      (await taken())("PluginPackageResolution", "selectPluginRequest"),
       plugins.length,
     );
     AuthoredGoTool.settle();

@@ -14,6 +14,7 @@ import {
   captureWatchInputBaseline,
 } from "../../../../packages/unplugin/src/api";
 import { DEFAULT_FILESYSTEM_OPERATIONS } from "../../../../packages/unplugin/src/core/transform/filesystem/DEFAULT_FILESYSTEM_OPERATIONS";
+import { nextFilesystemTick } from "../../../utils/src/internal/nextFilesystemTick";
 
 interface MemoryStore {
   /** Encoded values by hexadecimal key. */
@@ -95,6 +96,7 @@ async function assertSharedFacts(root: string): Promise<void> {
     path.join(root, "set-a", "linked.ts"),
     path.join(root, "set-b", "linked.ts"),
   );
+  nextFilesystemTick();
   fs.symlinkSync(
     path.join(root, "set-a"),
     path.join(root, "current"),

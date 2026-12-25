@@ -138,7 +138,7 @@ func prepareSelectedPack(ctx context.Context, store *artifactStore, pack package
     select {
     case <-ctx.Done():
       return false, ctx.Err()
-    case <-time.After(50 * time.Millisecond):
+    case <-store.lookAgain():
     }
   }
 }

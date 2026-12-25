@@ -1,5 +1,4 @@
 import { OwnedSynchronousProcess } from "../../../internal/OwnedSynchronousProcess";
-import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import { GoBuildCacheCoordination } from "./GoBuildCacheCoordination";
 import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 
@@ -11,25 +10,22 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  * retries; one that arrives second sees the lease and yields. That ordering
  * closes the scan/start race without serializing independent Go builds.
  *
- * Owned native tasks also register lifetime guards, including caller-selected
- * unmanaged Go caches. Such guards protect inputs from clean/GC without
- * granting eviction ownership or preventing independent shared-cache builds.
- * Unknown closure defers record cleanup; ordinary synchronous callers acquire
- * no new native-retirement metadata.
+ * A cache the caller selected is never collected, so its builds publish
+ * nothing.
  *
- * Protection for unguarded calls assumes the coordination heartbeat stays
- * within its freshness grace; a later suspension or refresh failure is not
- * process-absence proof. The lease covers the synchronous callback invocation,
- * not later asynchronous work it might return. Finish requests refresher
- * shutdown and record cleanup; this synchronous function does not join
- * termination or guarantee native removal. An opted-in asynchronous owner joins
- * tracked heartbeat exit/close and receives termination failures after this
- * operation unwinds. Scoped cancellation checks admission and callback
- * completion and interrupts contention sleeps. Every acquired record still
- * requests finish before cancellation leaves this operation.
+ * The protection assumes the coordination heartbeat stays within its freshness
+ * grace; a later suspension or refresh failure is not process-absence proof.
+ * The lease covers the synchronous callback invocation, not later asynchronous
+ * work it might return. Finish requests refresher shutdown and record cleanup;
+ * this synchronous function does not join termination or guarantee native
+ * removal. An opted-in asynchronous owner joins tracked heartbeat exit/close
+ * and receives termination failures after this operation unwinds. Scoped
+ * cancellation checks admission and callback completion and interrupts
+ * contention sleeps. Every acquired record still requests finish before
+ * cancellation leaves this operation.
  *
  * @evidence contracts/common.md#principled-implementation Publishing before scanning maintenance makes either ordering visible to the other participant under the coordination freshness premise; startup acknowledgment does not prove continued heartbeat progress, and lease cleanup covers the scan and callback.
- * @evidence contracts/common.md#clear-and-simple-design Unmanaged caches bypass heartbeat/eviction coordination but owned native tasks register lifetime guards; one retry loop owns managed lease acquisition, maintenance negotiation and finally release.
+ * @evidence contracts/common.md#clear-and-simple-design Unmanaged caches bypass heartbeat/eviction coordination; one retry loop owns managed lease acquisition, maintenance negotiation and finally release.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Maintenance uses the shared live-record protocol instead of assuming no other process writes the cache; contention retries address the actual arbitration requirement.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains the two possible arrival orders and why independent builds remain concurrent, with distinct acknowledgment tags.
  * @evidence contracts/portability.md#os-neutral-implementation Managed roots are physically canonicalized and Node-backed lease/heartbeat operations isolate native coordination details.
@@ -37,7 +33,7 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A lease protects an individual effectful build; equivalent binary reuse belongs to the outer plugin-key build owner.
  *
- * @evidence contracts/performance.md#bound-retention-and-release-resources Each attempt owns one published record and, after successful startup, one refresher capability. Finally calls finish after scan/startup failure or synchronous callback completion; unresolved native boundaries defer record completion until qualified recovery; this synchronous operation does not join termination, but an opted-in asynchronous owner joins tracked exit/close and receives termination failures. Record/ready-file cleanup is best-effort. A failed worker startup may overlap its requested termination with child fallback; leftover records follow freshness/uncertainty policy rather than a guaranteed removal bound. A returned asynchronous task is outside this callback-invocation lease.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each attempt owns one published record and, after successful startup, one refresher capability. Finally calls finish after scan/startup failure or synchronous callback completion; the record of a lost command ends with its age; this synchronous operation does not join termination, but an opted-in asynchronous owner joins tracked exit/close and receives termination failures. Record/ready-file cleanup is best-effort. A failed worker startup may overlap its requested termination with child fallback; leftover records follow freshness/uncertainty policy rather than a guaranteed removal bound. A returned asynchronous task is outside this callback-invocation lease.
  */
 export function withGoBuildCacheLease<T>(
   root: string,
@@ -46,14 +42,9 @@ export function withGoBuildCacheLease<T>(
 ): T {
   OwnedSynchronousProcess.checkpoint();
   if (!managed) {
-    SourceNativeRetirement.registerSharedRoot(root);
-    try {
-      const result = callback(root);
-      OwnedSynchronousProcess.checkpoint();
-      return result;
-    } finally {
-      SourceNativeRetirement.release(() => SourceNativeRetirement.forget(root));
-    }
+    const result = callback(root);
+    OwnedSynchronousProcess.checkpoint();
+    return result;
   }
   const cacheRoot = GoBuildCacheCoordination.canonicalGoBuildCacheRoot(root);
   const started = performance.now();

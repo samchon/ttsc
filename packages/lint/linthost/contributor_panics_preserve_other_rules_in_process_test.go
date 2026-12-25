@@ -12,19 +12,20 @@ import (
 // TestContributorPanicsPreserveOtherRulesInProcess verifies the original public
 // contributor panic fixture continues through healthy and built-in checks.
 //
-// The sole cold TestMain bootstrap owns the exact metadata boom rejection warning.
-// This entry owns Check panic recovery, public Report transport and builtin no-var
-// over the unchanged var/void source, without compiling a contributor host.
+// It covers the rejection of a rule whose name panics, Check panic recovery,
+// public Report transport and builtin no-var over the unchanged var/void source,
+// without compiling a contributor host.
 //
-// 1. Load the original source with the in-process Program checker.
-// 2. Enable the original Check-panicking, healthy and builtin rule identities.
-// 3. Require exactly three error findings and the authored callback messages.
-// 4. Disable only the bomb and require the other two findings to remain.
+//  1. Load the original source with the in-process Program checker, and install
+//     the three contributors. The one without a name is refused.
+//  2. Enable the original Check-panicking, healthy and builtin rule identities.
+//  3. Require exactly three error findings and the authored callback messages.
+//  4. Disable only the bomb and require the other two findings to remain.
 //
-// @evidence contracts/testing.md#behavioral-verification The cold bootstrap rejects Name's metadata boom; Engine recovers check boom as an error while the public healthy contributor reports healthy contributor ran and builtin no-var reports on the original var/void source.
+// @evidence contracts/testing.md#behavioral-verification The installation rejects Name's metadata boom with its warning; Engine recovers check boom as an error while the public healthy contributor reports healthy contributor ran and builtin no-var reports on the original var/void source.
 // @evidence contracts/testing.md#independent-expectations Authored callbacks supply the literal panic and healthy messages; no-var rejects the original var declaration. Exactly three named errors, and two when the bomb is off, detect abortion or silent suppression.
-// @evidence contracts/testing.md#distinguishing-cases Owns rejected public metadata followed by two public adapters and a builtin, actual panic versus disabled-panic control, and surviving public report transport. TestMain checks the cold warning and absence of a raw metadata panic stack; quarantine units own repeated nodes and later files.
-// @evidence contracts/testing.md#execution-ownership This selected Go unit uses one in-process loadProgram checker and the immutable public registrations published by the sole cold TestMain bootstrap, without consumer installation, native compilation or a product process. Native static init/link startup remains a shared contributor boundary.
+// @evidence contracts/testing.md#distinguishing-cases Owns rejected public metadata followed by two public adapters and a builtin, actual panic versus disabled-panic control, and surviving public report transport. The bootstrap test owns the other metadata panics; quarantine units own repeated nodes and later files.
+// @evidence contracts/testing.md#execution-ownership This selected Go unit uses one in-process loadProgram checker and a registry of its own, without consumer installation, native compilation or a product process. Native static init/link startup remains a shared contributor boundary.
 func TestContributorPanicsPreserveOtherRulesInProcess(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), "{\"compilerOptions\":{\"target\":\"ES2022\",\"module\":\"commonjs\",\"strict\":true,\"noEmit\":true},\"files\":[\"src/main.ts\"]}")
@@ -37,12 +38,20 @@ func TestContributorPanicsPreserveOtherRulesInProcess(t *testing.T) {
   if prog.checker == nil {
     t.Fatal("unmarked public contributors require a real checker")
   }
+  rules := fixtureRegistry()
+  var refused strings.Builder
+  rules.installContributors([]publicrule.Rule{
+    originalMetadataPanicContributor{}, originalCheckPanicContributor{}, originalHealthyContributor{},
+  }, &refused)
+  if want := "@ttsc/lint: contributor linthost.originalMetadataPanicContributor metadata panicked: metadata boom; dropping contributor entry\n"; refused.String() != want {
+    t.Fatalf("installation warned %q, want %q", refused.String(), want)
+  }
   for _, bombSeverity := range []Severity{SeverityError, SeverityOff} {
-    engine := NewEngine(RuleConfig{
+    engine := rules.newEngine(RuleConfig{
       "broken/check-panic": bombSeverity,
       "broken/healthy":     SeverityError,
       "no-var":             SeverityError,
-    })
+    }, false)
     if err := engine.ConfigError(); err != nil {
       t.Fatalf("contributor binding: %v", err)
     }
@@ -75,13 +84,6 @@ func TestContributorPanicsPreserveOtherRulesInProcess(t *testing.T) {
       t.Fatalf("disabled bomb must not report: %+v", findings)
     }
   }
-}
-
-// The original three public callbacks join the existing single cold bootstrap.
-func init() {
-  publicrule.Register(originalMetadataPanicContributor{})
-  publicrule.Register(originalCheckPanicContributor{})
-  publicrule.Register(originalHealthyContributor{})
 }
 
 type originalMetadataPanicContributor struct{}

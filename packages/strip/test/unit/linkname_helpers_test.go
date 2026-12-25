@@ -96,6 +96,7 @@ func stripLoadStripConfigMap(pluginConfig map[string]any, cwd, tsconfigPath stri
 type stripRewriter struct {
   calls         []stripCallPattern
   stripDebugger bool
+  check         func()
 }
 
 type stripCallPattern struct {
@@ -130,11 +131,11 @@ func stripShouldStripStatement(node *shimast.Node, strip *stripRewriter) bool
 //go:linkname stripFilterChildStatements github.com/samchon/ttsc/packages/strip/driver.filterChildStatements
 func stripFilterChildStatements(node *shimast.Node, strip *stripRewriter)
 
-// registeredPlugin reads one registration of this test process. The strip
+// registeredPlugins reads the registrations of this test process. The strip
 // driver is the first, because this package imports it.
 //
-//go:linkname registeredPlugin github.com/samchon/ttsc/packages/ttsc/driver.registeredPlugin
-func registeredPlugin(index int) (any, bool)
+//go:linkname registeredPlugins github.com/samchon/ttsc/packages/ttsc/driver.registeredPlugins
+func registeredPlugins() []any
 
 //go:linkname stripStringArrayConfig github.com/samchon/ttsc/packages/strip/driver.stringArrayConfig
 func stripStringArrayConfig(config map[string]any, key string) ([]string, error)

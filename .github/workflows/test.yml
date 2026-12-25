@@ -279,6 +279,11 @@ jobs:
           "TTSC_CI_SECOND_GO_VERSION=$second" >> $env:GITHUB_ENV
       - run: pnpm run build --host
         shell: pwsh
+      - name: Allow a process descriptors above the spawn limit of macOS
+        # `unplugin.high-descriptors` opens more than the default of 10240.
+        if: ${{ matrix.cell == 'darwin-arm64' }}
+        shell: pwsh
+        run: sudo sysctl -w kern.maxfilesperproc=20480
       - name: Run compatibility boundaries
         id: compatibility
         uses: ./.github/actions/run-test-boundaries

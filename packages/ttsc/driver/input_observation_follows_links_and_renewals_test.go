@@ -24,7 +24,8 @@ import (
 //     new text everywhere. Retarget the link and require a contradiction.
 //  3. Join a replay that saw two texts, and require its failure to stay, also
 //     after the first text came back.
-//  4. Forget all but the first answer, take one back, and require exactly those.
+//  4. Forget all answers but a copy of the first, also a later one about the same
+//     path. Take one back, and require exactly those (samchon/ttsc#2884).
 //
 // @evidence contracts/testing.md#behavioral-verification Calls the observing filesystem's reads, reread, merge, renewal and adoption, and reads its proofs.
 // @evidence contracts/testing.md#independent-expectations The digests are hashed from the authored letters, and the authored links state which names are one file.
@@ -93,14 +94,24 @@ func TestInputObservationFollowsLinksAndRenewals(t *testing.T) {
     t.Errorf("a contradiction followed by the first text became %q", failure)
   }
 
-  _, observed = open()
-  replaced := observed.renew(1)
-  if kept, before := observed.observedPaths(), replaced.observedPaths(); !slices.Equal(kept, []string{native("link.ts")}) || !slices.Equal(before, []string{native("link.ts"), native("second.ts"), native("b.ts")}) {
+  disk = newLinkedDisk(root)
+  observed = newInputObservationFS(disk)
+  observed.ReadFile(file("link.ts"))
+  configured := observed.answered()
+  observed.ReadFile(file("b.ts"))
+  // A resolver asks whether the kept path is a directory, too.
+  observed.DirectoryExists(shimtspath.RootedDirectoryPath(root + "/link.ts"))
+  replaced := observed.renew(configured)
+  if kept, before := observed.observedPaths(), replaced.observedPaths(); !slices.Equal(kept, []string{native("link.ts")}) || !slices.Equal(before, []string{native("link.ts"), native("b.ts")}) {
     t.Errorf("a renewal kept %q of %q", kept, before)
   }
   expect("a kept link", observed, map[string]string{"link.ts": "a", "a.ts": "a"})
+  key := observed.observationKey(native("link.ts"))
+  if proof, _ := observed.predicateProof(native("link.ts")); proof.DirectoryExists != nil || observed.observations[key].noDirectory || !replaced.observations[key].noDirectory {
+    t.Errorf("a renewal kept a later answer about a kept path: %+v", proof)
+  }
   observed = replaced
-  replaced = observed.renew(0)
+  replaced = observed.renew(nil)
   observed.adopt([]string{native("link.ts")}, replaced)
   if adopted := observed.observedPaths(); !slices.Equal(adopted, []string{native("link.ts")}) {
     t.Errorf("an adoption took %q", adopted)

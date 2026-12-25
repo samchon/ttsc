@@ -13,8 +13,8 @@ import (
 )
 
 // recordedTypeRule is a type-scoped contributor rule that reports nothing and
-// tells the recorder of the project which files it runs on. TestMain registers
-// it once: a test that registered a rule of its own could not run beside others.
+// tells the recorder of the project which files it runs on, so many tests can
+// share it.
 type recordedTypeRule struct{}
 
 const recordedTypeRuleName = "test/recorded-type-rule"
@@ -43,8 +43,8 @@ func (recordedTypeRule) Check(ctx *publicrule.Context, _ *shimast.Node) {
 }
 
 // siblingProjectWitnessRule is a project rule that names each project it runs
-// for, or tells that it got no checker. It holds nothing, so TestMain registers
-// it for every test.
+// for, or tells that it got no checker. It holds nothing, so any test can use
+// it.
 type siblingProjectWitnessRule struct{}
 
 const siblingProjectWitnessRuleName = "test/single-program-sibling-project-witness"
@@ -61,20 +61,9 @@ func (siblingProjectWitnessRule) Check(ctx *publicrule.ProjectContext) {
   ctx.Report("sibling-project:" + filepath.Base(ctx.Identity.LogicalProjectRoot))
 }
 
-// registerSharedTestRules adds the rules above to the registries.
-func registerSharedTestRules() error {
-  meta, err := inspectContributor(recordedTypeRule{})
-  if err != nil {
-    return err
-  }
-  witness, err := inspectProjectContributor(siblingProjectWitnessRule{})
-  if err != nil {
-    return err
-  }
-  registered.rules[recordedTypeRuleName] = newContributorAdapter(meta)
-  registeredProjectRules[siblingProjectWitnessRuleName] = witness
-  invalidateRuntimeRuleCodes()
-  return nil
+func init() {
+  publicrule.Register(recordedTypeRule{})
+  publicrule.RegisterProject(siblingProjectWitnessRule{})
 }
 
 // typeRuleRecorders holds the running recorders by the root of their project.
@@ -136,7 +125,7 @@ func newResidentLint(t *testing.T, root string) *residentLint {
   recorder := recordTypeRule(t, root)
   writeFile(t, filepath.Join(root, "lint.config.json"), `{"rules":{"typescript/await-thenable":"error","`+recordedTypeRuleName+`":"error"}}`)
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
-  base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
+  base, err := parseFixtureFlags("check-serve", args, nil, nil)
   if err != nil {
     t.Fatal(err)
   }
@@ -153,7 +142,7 @@ func (r *residentLint) cycle(label string, request serveCheckRequest) []string {
   reply := r.state.run(r.base, r.state.apply(request))
   files := r.recorder.take()
   var out, errOut bytes.Buffer
-  code := runCheck(r.args, &out, &errOut, suppliedPackages())
+  code := fixtureProcess.checkProject(r.args, &out, &errOut, suppliedPackages(), nil)
   r.recorder.take()
   if reply.Status != code || reply.Stdout != out.String() || reply.Stderr != errOut.String() {
     r.t.Fatalf("%s: resident/cold mismatch\nresident=(%d,%q,%q)\ncold=(%d,%q,%q)", label, reply.Status, reply.Stdout, reply.Stderr, code, out.String(), errOut.String())

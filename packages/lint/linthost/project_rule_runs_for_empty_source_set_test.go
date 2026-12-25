@@ -20,11 +20,11 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual Engine project evaluation runs one enabled project callback despite no user sources, retains zero Sources, requests the conservative checker lane and collects one detached ordinary warning with the original message.
 // @evidence contracts/testing.md#independent-expectations Literal one call, zero sources and empty project checked message independently specify empty-project behavior; warn severity and engineFailure absence distinguish the legitimate report from panic recovery.
 // @evidence contracts/testing.md#distinguishing-cases No source-file callback can trigger this result; the detached finding and real project callback counts distinguish project execution from first-file dispatch, while sourceful project units cover populated cycles.
-// @evidence contracts/testing.md#execution-ownership The actual Engine project lifecycle executes an in-process project-rule fixture with registration restoration and no supplied checker; checker requirement is observed as a decision, not as real allocation, native build or installation.
+// @evidence contracts/testing.md#execution-ownership The actual Engine project lifecycle executes an in-process project-rule fixture from a registry of the case and no supplied checker; checker requirement is observed as a decision, not as real allocation, native build or installation.
 func TestProjectRuleRunsForEmptySourceSet(t *testing.T) {
   const name = "project-test/empty-program"
   calls := 0
-  installProjectRuleTestDouble(t, projectRuleTestDouble{
+  registry := contributedRegistry(t, nil, projectRuleTestDouble{
     name: name,
     check: func(ctx *publicrule.ProjectContext) {
       calls++
@@ -35,7 +35,7 @@ func TestProjectRuleRunsForEmptySourceSet(t *testing.T) {
     },
   })
 
-  engine := NewEngine(RuleConfig{name: SeverityWarn})
+  engine := registry.newEngine(RuleConfig{name: SeverityWarn}, false)
   if !engine.NeedsTypeChecker() {
     t.Fatal("enabled project rule should request the Program checker")
   }

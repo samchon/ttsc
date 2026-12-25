@@ -1,13 +1,6 @@
-// Extended ESLint-core rules — AST-only correctness checks the
-// recommended preset ships but that the original @ttsc/lint port
-// hadn't migrated yet.
-//
-// Implemented here:
-//   - no-await-in-loop: explicit or implicit await in a repeated loop position
-//   - no-dupe-class-members: duplicate class member declarations
-//   - no-this-before-super: `this` (or `super.x`) before `super()` in
-//     derived constructors
-//   - prefer-object-spread: `Object.assign({}, x, y)` → `{ ...x, ...y }`
+// More ESLint core rules: classes and constructors, getters, awaits in loops,
+// optional chains, coercions, and the modern forms of some `Object` calls. None
+// asks for a type. The ones that name a global ask the scopes of the file.
 package linthost
 
 import (
@@ -200,9 +193,9 @@ func classMemberSlot(member *shimast.Node) (string, string, bool) {
 }
 
 // noThisBeforeSuper reports a derived constructor that references
-// `this` (or `super.x`) before the first reachable `super()` call. ES
+// `this` (or `super.x`) in front of the first `super()` call in its text. ES
 // throws a ReferenceError at runtime; the lint rule catches it before
-// the program ever runs.
+// the program ever runs. It does not follow the paths through the constructor.
 // https://eslint.org/docs/latest/rules/no-this-before-super
 //
 // Trigger: the class declaration has a `HeritageClause` of kind
@@ -380,22 +373,75 @@ func objectLiteralIsEmpty(node *shimast.Node) bool {
 // getterReturn reports a `get` accessor whose body completes without
 // returning a value. The runtime returns `undefined` from such a
 // getter; in practice that is always a bug — the caller expects the
-// property to have a value.
+// property to have a value. The `get` of a property descriptor is a getter, too.
 // https://eslint.org/docs/latest/rules/getter-return
 type getterReturn struct{}
 
 func (getterReturn) Name() string { return "getter-return" }
 func (getterReturn) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindGetAccessor}
+  return []shimast.Kind{shimast.KindGetAccessor, shimast.KindPropertyAssignment, shimast.KindMethodDeclaration}
 }
 func (getterReturn) Check(ctx *Context, node *shimast.Node) {
-  accessor := node.AsGetAccessorDeclaration()
-  if accessor == nil || accessor.Body == nil {
+  getter := node
+  if node.Kind != shimast.KindGetAccessor {
+    getter = descriptorFunction(ctx, node, "get")
+  }
+  if getter == nil {
     return
   }
-  if getterMayReturnUndefined(accessor.Body) {
+  // An arrow function without a block returns its expression.
+  if body := getter.Body(); body != nil && body.Kind == shimast.KindBlock && getterMayReturnUndefined(body) {
     ctx.Report(node, "Getter must return a value.")
   }
+}
+
+// descriptorFunction returns the function that member, a property or a method,
+// gives a property descriptor as its `get` or `set`, or nil.
+func descriptorFunction(ctx *Context, member *shimast.Node, key string) *shimast.Node {
+  if member.Parent.Kind != shimast.KindObjectLiteralExpression || !namesKey(member.Name(), key) {
+    return nil
+  }
+  function := member
+  if member.Kind == shimast.KindPropertyAssignment {
+    function = stripParens(member.Initializer())
+    if function == nil || function.Kind != shimast.KindFunctionExpression && function.Kind != shimast.KindArrowFunction {
+      return nil
+    }
+  }
+  if !isPropertyDescriptor(ctx, member.Parent) {
+    return nil
+  }
+  return function
+}
+
+// isPropertyDescriptor reports whether an object literal describes a property:
+// it is the third argument of `Object.defineProperty` or
+// `Reflect.defineProperty`, or a value in the second one of
+// `Object.defineProperties` or `Object.create`.
+func isPropertyDescriptor(ctx *Context, object *shimast.Node) bool {
+  value, property := outsideWrappers(object)
+  if isGlobalMethodArgument(ctx, value, 2, "Object", "defineProperty") ||
+    isGlobalMethodArgument(ctx, value, 2, "Reflect", "defineProperty") {
+    return true
+  }
+  if property.Kind != shimast.KindPropertyAssignment || property.Parent.Kind != shimast.KindObjectLiteralExpression {
+    return false
+  }
+  descriptors, _ := outsideWrappers(property.Parent)
+  return isGlobalMethodArgument(ctx, descriptors, 1, "Object", "defineProperties") ||
+    isGlobalMethodArgument(ctx, descriptors, 1, "Object", "create")
+}
+
+// isGlobalMethodArgument reports whether node is the argument at index of a call
+// of a method of the global named object.
+func isGlobalMethodArgument(ctx *Context, node *shimast.Node, index int, object, method string) bool {
+  call := node.Parent
+  if call == nil || call.Kind != shimast.KindCallExpression {
+    return false
+  }
+  arguments := call.Arguments()
+  return index < len(arguments) && arguments[index] == node &&
+    readsGlobalMember(ctx, call.Expression(), object, method)
 }
 
 // noNewSymbol reports `new Symbol(...)`. `Symbol` is a function but not
@@ -451,9 +497,9 @@ func (noConstructorReturn) Check(ctx *Context, node *shimast.Node) {
 // noUnsafeOptionalChaining reports a use of an optional chain that throws on
 // undefined: access or a call after the parentheses that end the chain, `new`,
 // a template tag, a spread into an array or call, the right side of `in` and
-// `instanceof`, `for-of`, `extends` and destructuring. Contiguous chains such as
-// obj?.foo().bar short-circuit together; parentheses end that protection, as in
-// (obj?.foo()).bar.
+// `instanceof`, `for-of`, `with`, `extends` and destructuring. Contiguous chains
+// such as obj?.foo().bar short-circuit together; parentheses end that protection,
+// as in (obj?.foo()).bar.
 // Erased TypeScript assertions do not protect an undefined receiver at runtime.
 // https://eslint.org/docs/latest/rules/no-unsafe-optional-chaining
 type noUnsafeOptionalChaining struct{}
@@ -472,6 +518,7 @@ func (noUnsafeOptionalChaining) Visits() []shimast.Kind {
     shimast.KindParameter,
     shimast.KindBindingElement,
     shimast.KindForOfStatement,
+    shimast.KindWithStatement,
     shimast.KindHeritageClause,
   }
 }
@@ -534,6 +581,8 @@ func optionalChainForbiddenOperand(node *shimast.Node) *shimast.Node {
     return node.AsSpreadElement().Expression
   case shimast.KindForOfStatement:
     return node.AsForInOrOfStatement().Expression
+  case shimast.KindWithStatement:
+    return node.AsWithStatement().Expression
   case shimast.KindVariableDeclaration, shimast.KindParameter, shimast.KindBindingElement:
     // An array hole is a binding element without a name.
     if name := node.Name(); name != nil && name.Kind != shimast.KindIdentifier {
@@ -635,8 +684,9 @@ func (preferObjectHasOwn) Check(ctx *Context, node *shimast.Node) {
   ctx.Report(node, "Prefer `Object.hasOwn(obj, key)` over `Object.prototype.hasOwnProperty.call(obj, key)`.")
 }
 
-// noImplicitCoercion expresses a preference for named conversions over !!x,
-// +x and empty-string concatenation. It supplies no automatic edits and does
+// noImplicitCoercion expresses a preference for named conversions over `!!x`,
+// `+x`, `-(-x)`, `x * 1`, `x - 0`, empty-string concatenation, and over
+// `~s.indexOf(x)` for a comparison. It supplies no automatic edits and does
 // not prove equivalent coercion: Number accepts BigInt while unary + throws,
 // and String uses a string primitive hint instead of concatenation's default
 // hint. Authors must choose the conversion whose behavior they intend.
@@ -651,50 +701,137 @@ func (noImplicitCoercion) Visits() []shimast.Kind {
   }
 }
 func (noImplicitCoercion) Check(ctx *Context, node *shimast.Node) {
-  switch node.Kind {
-  case shimast.KindPrefixUnaryExpression:
+  if node.Kind == shimast.KindPrefixUnaryExpression {
     prefix := node.AsPrefixUnaryExpression()
-    if prefix == nil || prefix.Operand == nil {
-      return
-    }
+    operand := stripParens(prefix.Operand)
     switch prefix.Operator {
     case shimast.KindExclamationToken:
-      // `!!x` → Boolean(x). The inner expression must be another `!`.
-      inner := stripParens(prefix.Operand)
-      if inner == nil || inner.Kind != shimast.KindPrefixUnaryExpression {
-        return
+      if value := repeatedPrefixOperand(operand, prefix.Operator); value != nil {
+        reportImplicitCoercion(ctx, node, conversionCall(ctx, "Boolean", value))
       }
-      innerPrefix := inner.AsPrefixUnaryExpression()
-      if innerPrefix != nil && innerPrefix.Operator == shimast.KindExclamationToken {
-        ctx.Report(node, "Prefer `Boolean(x)` over `!!x` for explicit boolean coercion.")
+    case shimast.KindMinusToken:
+      if value := repeatedPrefixOperand(operand, prefix.Operator); value != nil && !isNumericExpression(ctx, value) {
+        reportImplicitCoercion(ctx, node, conversionCall(ctx, "Number", value))
       }
     case shimast.KindPlusToken:
-      // `+x` where x is not a numeric literal → Number(x). Skip
-      // numeric literals because `+0` / `+1` are the canonical form
-      // for explicit positive numbers.
-      operand := stripParens(prefix.Operand)
-      if operand == nil || operand.Kind == shimast.KindNumericLiteral {
+      if !isNumericExpression(ctx, operand) {
+        reportImplicitCoercion(ctx, node, conversionCall(ctx, "Number", operand))
+      }
+    case shimast.KindTildeToken:
+      if callsIndexOf(operand) {
+        comparison := " !== -1"
+        if operand.Flags&shimast.NodeFlagsOptionalChain != 0 {
+          // `undefined !== -1` would say that a missing list holds the element.
+          comparison = " >= 0"
+        }
+        reportImplicitCoercion(ctx, node, nodeText(ctx.File, operand)+comparison)
+      }
+    }
+    return
+  }
+  binary := node.AsBinaryExpression()
+  left, right := stripParens(binary.Left), stripParens(binary.Right)
+  switch binary.OperatorToken.Kind {
+  case shimast.KindAsteriskToken:
+    if !isNumberLiteral(right, "1") && !isNumberLiteral(left, "1") || multipliesByFraction(node, right) {
+      return
+    }
+    for _, factor := range [...]*shimast.Node{right, left} {
+      // A calculation gives a number already.
+      if !isBinaryCalculation(factor) && !isNumericExpression(ctx, factor) {
+        reportImplicitCoercion(ctx, node, conversionCall(ctx, "Number", factor))
         return
       }
-      ctx.Report(node, "Prefer `Number(x)` over `+x` for explicit number coercion.")
     }
-  case shimast.KindBinaryExpression:
-    bin := node.AsBinaryExpression()
-    if bin == nil || bin.OperatorToken == nil || bin.OperatorToken.Kind != shimast.KindPlusToken {
-      return
+  case shimast.KindMinusToken:
+    if isNumberLiteral(right, "0") && !isNumericExpression(ctx, left) {
+      reportImplicitCoercion(ctx, node, conversionCall(ctx, "Number", left))
     }
-    // `"" + x` or `x + ""` → String(x).
-    left := stripParens(bin.Left)
-    right := stripParens(bin.Right)
+  case shimast.KindPlusToken:
     // Joining an empty string to another string converts nothing.
-    if isEmptyStringLiteral(left) && right != nil && !isStringExpression(ctx, right) {
-      ctx.Report(node, "Prefer `String(x)` over `\"\" + x` for explicit string coercion.")
-      return
+    if isEmptyStringLiteral(left) && !isStringExpression(ctx, right) {
+      reportImplicitCoercion(ctx, node, conversionCall(ctx, "String", right))
+    } else if isEmptyStringLiteral(right) && !isStringExpression(ctx, left) {
+      reportImplicitCoercion(ctx, node, conversionCall(ctx, "String", left))
     }
-    if isEmptyStringLiteral(right) && left != nil && !isStringExpression(ctx, left) {
-      ctx.Report(node, "Prefer `String(x)` over `x + \"\"` for explicit string coercion.")
+  case shimast.KindPlusEqualsToken:
+    if isEmptyStringLiteral(right) {
+      target := nodeText(ctx.File, left)
+      reportImplicitCoercion(ctx, node, target+" = String("+target+")")
     }
   }
+}
+
+func reportImplicitCoercion(ctx *Context, node *shimast.Node, recommendation string) {
+  ctx.Report(node, "Unexpected implicit coercion encountered. Use `"+recommendation+"` instead.")
+}
+
+// conversionCall spells the call that converts value by name. A comma expression
+// keeps parentheses, because its commas would part arguments.
+func conversionCall(ctx *Context, name string, value *shimast.Node) string {
+  text := nodeText(ctx.File, value)
+  if value.Kind == shimast.KindBinaryExpression &&
+    value.AsBinaryExpression().OperatorToken.Kind == shimast.KindCommaToken {
+    text = "(" + text + ")"
+  }
+  return name + "(" + text + ")"
+}
+
+// repeatedPrefixOperand returns what node applies the operator to, or nil when
+// node is another expression.
+func repeatedPrefixOperand(node *shimast.Node, operator shimast.Kind) *shimast.Node {
+  if node == nil || node.Kind != shimast.KindPrefixUnaryExpression {
+    return nil
+  }
+  if prefix := node.AsPrefixUnaryExpression(); prefix.Operator == operator {
+    return stripParens(prefix.Operand)
+  }
+  return nil
+}
+
+// callsIndexOf reports whether node calls a method named `indexOf` or
+// `lastIndexOf`.
+func callsIndexOf(node *shimast.Node) bool {
+  if node == nil || node.Kind != shimast.KindCallExpression {
+    return false
+  }
+  member, ok := referenceMemberParts(stripParens(node.Expression()))
+  return ok && member.staticKey != nil && !member.private &&
+    (*member.staticKey == "indexOf" || *member.staticKey == "lastIndexOf")
+}
+
+// multipliesByFraction reports whether node is the `x * 1` of `x * 1 / y`, which
+// reads as x times one y-th.
+func multipliesByFraction(node, factor *shimast.Node) bool {
+  if !isNumberLiteral(factor, "1") || node.Parent.Kind != shimast.KindBinaryExpression {
+    return false
+  }
+  parent := node.Parent.AsBinaryExpression()
+  return parent.OperatorToken.Kind == shimast.KindSlashToken && parent.Left == node
+}
+
+// isBinaryCalculation reports whether an arithmetic, bitwise or comparing
+// operator computes node. A logical operator, an assignment and a comma give one
+// of their operands instead.
+func isBinaryCalculation(node *shimast.Node) bool {
+  return node.Kind == shimast.KindBinaryExpression && yieldsPrimitive(node)
+}
+
+// isNumberLiteral reports whether node is the number that text writes shortest.
+func isNumberLiteral(node *shimast.Node, text string) bool {
+  return node != nil && node.Kind == shimast.KindNumericLiteral && numericLiteralText(node) == text
+}
+
+// isNumericExpression reports whether the syntax alone shows a number: a numeric
+// literal, or a call of `Number`, `parseInt` or `parseFloat`.
+func isNumericExpression(ctx *Context, node *shimast.Node) bool {
+  switch node.Kind {
+  case shimast.KindNumericLiteral:
+    return true
+  case shimast.KindCallExpression:
+    return readsGlobal(ctx, node.Expression(), "Number", "parseInt", "parseFloat") != ""
+  }
+  return false
 }
 
 // isStringExpression reports whether the syntax alone shows a string: a string

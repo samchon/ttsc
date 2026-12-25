@@ -26,6 +26,7 @@ import (
 //
 //   - `>` the editor, and the server receives the same bytes;
 //   - `<` the server, and the editor receives the same bytes;
+//   - `|` the server, and the editor receives what the proxy makes of it;
 //   - `?` the editor, and `^` the server receives these bytes later;
 //   - `=` the proxy, to the editor;
 //   - `.` nobody, for a second;
@@ -41,12 +42,13 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The real Proxy.Run reads and writes both pairs of streams; each frame is compared whole and the calls of the source are counted.
 // @evidence contracts/testing.md#independent-expectations Every publication is an authored literal, and the source writes the version it was asked for into its findings.
-// @evidence contracts/testing.md#distinguishing-cases Each change that revokes a finding stands beside one that does not, an explicit empty publication beside silence, and a document beside the project.
+// @evidence contracts/testing.md#distinguishing-cases Each change that revokes a finding stands beside one that does not, an explicit empty publication beside silence, a document beside the project, and a configuration the server spells as the project does beside one it escapes.
 // @evidence contracts/testing.md#execution-ownership This Go unit runs the proxy over in-memory pipes with an authored source and a clock of its own; no editor, server or plugin process starts.
 func TestLSPProxyPublishesFindingsOfTheCurrentText(t *testing.T) {
   const (
     a, b          = "file:///ttsc-no-such-folder/a.ts", "file:///ttsc-no-such-folder/b.ts"
     config, other = "file:///project/tsconfig.json", "file:///other/tsconfig.json"
+    escaped       = "file:///project/%74sconfig.json" // config, as a server may write it
     input         = "file:///project/spec.md"
     servers       = `{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":1}},"message":"server"}`
   )
@@ -171,6 +173,31 @@ func TestLSPProxyPublishesFindingsOfTheCurrentText(t *testing.T) {
     {name: "a project beside the server's", documents: []answer{none, {config: config, project: "rule"}}, conversation: []string{
       "<" + publish(config, "", servers), ">" + save(a, "1"), "=" + publish(config, "", servers, project("rule")),
     }},
+    // The server publishes a configuration with every load of its project, and
+    // speaks for its own findings alone (samchon/ttsc#2927).
+    {name: "the server's beside a project", documents: []answer{{config: config, project: "rule"}, none, none}, conversation: []string{
+      ">" + save(a, "1"), "=" + publish(config, "", project("rule")),
+      "|" + publish(config, ""), "=" + publish(config, "", project("rule")),
+      "|" + publish(config, "", servers), "=" + publish(config, "", servers, project("rule")),
+    }},
+    {name: "the server's under another spelling", documents: []answer{{config: config, project: "rule"}, none, none}, conversation: []string{
+      ">" + save(a, "1"), "=" + publish(config, "", project("rule")),
+      "|" + publish(escaped, "", servers), "=" + publish(config, "", servers, project("rule")),
+      "|" + publish(escaped, ""), "=" + publish(config, "", project("rule")),
+    }},
+    {name: "a project after the server's under another spelling", documents: []answer{none, {config: config, project: "rule"}}, conversation: []string{
+      "<" + publish(escaped, "", servers), ">" + save(a, "1"),
+      "=" + publish(escaped, ""), "=" + publish(config, "", servers, project("rule")),
+    }},
+    {name: "an edited configuration keeps its project's", documents: []answer{{document: "own", config: config, project: "rule"}}, conversation: []string{
+      ">" + save(config, "1"), "=" + publish(config, "1", found("own@1")), "=" + publish(config, "", found("own@1"), project("rule")),
+      "?" + change(config, "2"), "=" + publish(config, "2", project("rule")), "^" + change(config, "2"),
+    }},
+    {name: "a closed configuration keeps the server's", documents: []answer{{config: config, project: "rule"}, none, {config: config}}, conversation: []string{
+      ">" + save(a, "1"), "=" + publish(config, "", project("rule")),
+      "|" + publish(config, "", servers), "=" + publish(config, "", servers, project("rule")),
+      ">" + shut(config), ">" + save(b, "1"), "=" + publish(config, "", servers),
+    }},
     {name: "a late project after a newer one", documents: []answer{{held: true, config: config, project: "late"}, {config: config, project: "rule"}}, conversation: []string{
       ">" + save(a, "1"), ">" + save(b, "1"), "=" + publish(config, "", project("rule")), "~",
     }},
@@ -263,7 +290,7 @@ func TestLSPProxyPublishesFindingsOfTheCurrentText(t *testing.T) {
         for _, line := range row.conversation {
           message := address.Replace(line[1:])
           switch line[0] {
-          case '>', '?', '<':
+          case '>', '?', '<', '|':
             // The calls the last message started have begun.
             synctest.Wait()
           }
@@ -278,6 +305,8 @@ func TestLSPProxyPublishesFindingsOfTheCurrentText(t *testing.T) {
             if got := string(h.recvEditor()); got != message {
               t.Fatalf("the editor received:\n%s\nwant:\n%s", got, message)
             }
+          case '|':
+            h.sendUpstream([]byte(message))
           case '?':
             h.sendEditor([]byte(message))
           case '^':

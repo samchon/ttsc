@@ -39,7 +39,6 @@ export function test_plugincontentidentities_settles_a_write_before_the_next_ref
     PluginContentIdentities.separable(
       PluginContentIdentities.mintReference(root),
       fs.lstatSync(file, { bigint: true }),
-      true,
     );
 
   // 1. A fresh write settles.

@@ -7,7 +7,8 @@
 // `CallExpression` whose callee is a `PropertyAccess(_, filter)` and the
 // index argument must be the numeric literal `0`. Reports on the element
 // access so editors highlight the whole `.filter(...)[0]` chain. A write to
-// the element has no `find` form.
+// the element has no `find` form. `unicornFiltersByCallback` tells an array's
+// `filter` by its spelling.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-array-find.md
 package linthost
 
@@ -32,16 +33,10 @@ func (unicornPreferArrayFind) Check(ctx *Context, node *shimast.Node) {
     return
   }
   receiver := stripParens(access.Expression)
-  if receiver == nil || receiver.Kind != shimast.KindCallExpression {
+  if !unicornFiltersByCallback(receiver) || len(receiver.Arguments()) > 2 {
     return
   }
-  call := receiver.AsCallExpression()
-  if call == nil || call.Expression == nil ||
-    call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return
-  }
-  prop := call.Expression.AsPropertyAccessExpression()
-  if prop == nil || identifierText(prop.Name()) != "filter" || isWrittenReference(node) {
+  if target, _ := outsideWrappers(node); isWrittenReference(target) {
     return
   }
   ctx.Report(node, "Prefer `Array#find()` over `Array#filter(...)[0]`.")

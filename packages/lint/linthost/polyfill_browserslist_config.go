@@ -1,21 +1,92 @@
 // Config and custom-stats discovery for the browserslist port
 // (`polyfill_browserslist.go`): a transliteration of browserslist 4.28.6
 // `node.js` — `loadConfig`, `findConfig(File)`, `parseConfig`,
-// `parsePackage`, `pickEnv`, `getStat`, and `normalizeStats` — minus the
-// process-level caches (every lookup re-reads the filesystem so long-lived
-// hosts never serve stale config) and minus `extends` / regional loaders,
-// which need a JS runtime or data ttsc does not embed.
+// `parsePackage`, `pickEnv`, `getStat`, and `normalizeStats` — with caches of
+// one cycle instead of the process (so long-lived hosts never serve stale
+// config) and minus `extends` / regional loaders, which need a JS runtime or
+// data ttsc does not embed.
 package linthost
 
 import (
   "encoding/json"
   "fmt"
-  "os"
   "path/filepath"
   "regexp"
   "sort"
   "strings"
+  "sync"
+  "sync/atomic"
 )
+
+// browserslistFiles answers what the resolver asks about files. Each folder with
+// a polyfill walks to the root for a configuration, for statistics and for a
+// package.json, so the files of a project share one value within a cycle and
+// each path is asked once.
+type browserslistFiles struct {
+  inputs ruleInputs
+  // directory is the project's. A relative path starts there, or at the
+  // directory of the process when it is empty.
+  directory string
+  // answers holds a function for each browserslistQuestion.
+  answers sync.Map
+  // asked counts the questions that reached the disk.
+  asked atomic.Int64
+}
+
+// browserslistQuestion names what was asked about a path.
+type browserslistQuestion struct{ about, path string }
+
+func newBrowserslistFiles(inputs ruleInputs, directory string) *browserslistFiles {
+  return &browserslistFiles{inputs: inputs, directory: directory}
+}
+
+// browserslistAnswer returns what ask said about path, and calls it only once.
+func browserslistAnswer[T any](f *browserslistFiles, about, path string, ask func() (T, error)) (T, error) {
+  question := browserslistQuestion{about: about, path: path}
+  known, ok := f.answers.Load(question)
+  if !ok {
+    known, _ = f.answers.LoadOrStore(question, sync.OnceValues(ask))
+  }
+  return known.(func() (T, error))()
+}
+
+// kind returns what path leads to: a file, a directory, or neither.
+func (f *browserslistFiles) kind(path string) entryKind {
+  kind, _ := browserslistAnswer(f, "kind", path, func() (entryKind, error) {
+    f.asked.Add(1)
+    info, err := f.inputs.Stat(path)
+    switch {
+    case err != nil:
+      return entryMissing, err
+    case info.IsDir():
+      return entryDirectory, nil
+    case info.Mode().IsRegular():
+      return entryFile, nil
+    }
+    return entryMissing, nil
+  })
+  return kind
+}
+
+// read returns the content of path. No caller may change it.
+func (f *browserslistFiles) read(path string) ([]byte, error) {
+  return browserslistAnswer(f, "content", path, func() ([]byte, error) {
+    f.asked.Add(1)
+    return f.inputs.ReadFile(path)
+  })
+}
+
+// absolute mirrors path.resolve(name) with the project's directory as the
+// current one.
+func (f *browserslistFiles) absolute(name string) string {
+  if f.directory != "" && !filepath.IsAbs(name) {
+    name = filepath.Join(f.directory, name)
+  }
+  if absolute, err := filepath.Abs(name); err == nil {
+    return absolute
+  }
+  return filepath.Clean(name)
+}
 
 // browserslistSectionValue is one config section: either a query array or the
 // raw string form package.json allows (`"browserslist": "query"`), whose JS
@@ -46,14 +117,14 @@ func browserslistLoadConfig(opts browserslistOpts) (queries []string, found bool
     return []string{value}, true, nil
   }
   if file := lintGetenv("BROWSERSLIST_CONFIG"); file != "" {
-    config, parseErr := browserslistParsePackageOrReadConfig(file)
+    config, parseErr := browserslistParsePackageOrReadConfig(opts.files, opts.files.absolute(file))
     if parseErr != nil {
       return nil, false, parseErr
     }
     return browserslistPickEnv(config, opts)
   }
   if opts.path != "" {
-    config, findErr := browserslistFindConfig(opts.path)
+    config, findErr := browserslistFindConfig(opts.files, opts.path)
     if findErr != nil {
       return nil, false, findErr
     }
@@ -105,19 +176,21 @@ func browserslistSectionFalsy(section browserslistSectionValue) bool {
   return section.isString && section.str == ""
 }
 
-func browserslistParsePackageOrReadConfig(file string) (*browserslistPackageConfig, error) {
-  if filepath.Base(file) == "package.json" {
-    return browserslistParsePackage(file)
-  }
-  return browserslistReadConfig(file)
+func browserslistParsePackageOrReadConfig(files *browserslistFiles, file string) (*browserslistPackageConfig, error) {
+  return browserslistAnswer(files, "config", file, func() (*browserslistPackageConfig, error) {
+    if filepath.Base(file) == "package.json" {
+      return browserslistParsePackage(files, file)
+    }
+    return browserslistReadConfig(files, file)
+  })
 }
 
 // browserslistParsePackage mirrors parsePackage. Config-shape problems come
 // back as *browserslistConfigError (findConfigFile re-throws those) while
 // unreadable / unparsable JSON comes back as a generic error (findConfigFile
 // treats the directory as config-free, like upstream's warn-and-ignore).
-func browserslistParsePackage(file string) (*browserslistPackageConfig, error) {
-  text, err := os.ReadFile(file)
+func browserslistParsePackage(files *browserslistFiles, file string) (*browserslistPackageConfig, error) {
+  text, err := files.read(file)
   if err != nil {
     return nil, fmt.Errorf("could not read %s: %w", file, err)
   }
@@ -274,39 +347,26 @@ func browserslistParseConfig(text string) (*browserslistPackageConfig, error) {
   return config, nil
 }
 
-func browserslistReadConfig(file string) (*browserslistPackageConfig, error) {
-  if !browserslistIsFile(file) {
+func browserslistReadConfig(files *browserslistFiles, file string) (*browserslistPackageConfig, error) {
+  if files.kind(file) != entryFile {
     return nil, newBrowserslistError("Can't read %s config", file)
   }
-  text, err := os.ReadFile(file)
+  text, err := files.read(file)
   if err != nil {
     return nil, newBrowserslistError("Can't read %s config", file)
   }
-  return browserslistParseConfig(string(text))
-}
-
-func browserslistIsFile(path string) bool {
-  stat, err := os.Stat(path)
-  return err == nil && stat.Mode().IsRegular()
-}
-
-func browserslistIsDirectory(path string) bool {
-  stat, err := os.Stat(path)
-  return err == nil && stat.IsDir()
+  // JavaScript's trim, which upstream applies to each line, removes the mark.
+  return browserslistParseConfig(strings.TrimPrefix(string(text), "\uFEFF"))
 }
 
 // browserslistPathInRoot mirrors pathInRoot: BROWSERSLIST_ROOT_PATH bounds
 // upward walks.
-func browserslistPathInRoot(p string) bool {
+func browserslistPathInRoot(files *browserslistFiles, p string) bool {
   root := lintGetenv("BROWSERSLIST_ROOT_PATH")
   if root == "" {
     return true
   }
-  rootAbs, err := filepath.Abs(root)
-  if err != nil {
-    return true
-  }
-  relative, err := filepath.Rel(rootAbs, p)
+  relative, err := filepath.Rel(files.absolute(root), p)
   if err != nil {
     // Different volumes: node's path.relative returns the target itself,
     // which never starts with "..".
@@ -315,25 +375,18 @@ func browserslistPathInRoot(p string) bool {
   return !strings.HasPrefix(relative, "..")
 }
 
-// browserslistEachParent mirrors eachParent without the process cache: walk
-// from `file` to the filesystem root, invoking the callback on directories.
-func browserslistEachParent(file string, callback func(dir string) (string, bool, error)) (string, error) {
-  loc, err := filepath.Abs(file)
-  if err != nil {
-    return "", nil
-  }
-  loc = filepath.Clean(loc)
+// browserslistEachParent mirrors eachParent: walk from `file` to the filesystem
+// root, or to the one of BROWSERSLIST_ROOT_PATH when bounded, invoking the
+// callback on directories until it returns a path.
+func browserslistEachParent(files *browserslistFiles, file string, bounded bool, callback func(dir string) (string, error)) (string, error) {
+  loc := files.absolute(file)
   for {
-    if !browserslistPathInRoot(loc) {
+    if bounded && !browserslistPathInRoot(files, loc) {
       return "", nil
     }
-    if browserslistIsDirectory(loc) {
-      result, done, callbackErr := callback(loc)
-      if callbackErr != nil {
-        return "", callbackErr
-      }
-      if done {
-        return result, nil
+    if files.kind(loc) == entryDirectory {
+      if result, err := callback(loc); err != nil || result != "" {
+        return result, err
       }
     }
     parent := filepath.Dir(loc)
@@ -346,18 +399,18 @@ func browserslistEachParent(file string, callback func(dir string) (string, bool
 
 // browserslistFindConfigFile mirrors findConfigFile, including the
 // conflicting-config errors and the "ignore unparsable package.json" rule.
-func browserslistFindConfigFile(from string) (string, error) {
-  return browserslistEachParent(from, func(dir string) (string, bool, error) {
+func browserslistFindConfigFile(files *browserslistFiles, from string) (string, error) {
+  return browserslistEachParent(files, from, true, func(dir string) (string, error) {
     config := filepath.Join(dir, "browserslist")
     pkg := filepath.Join(dir, "package.json")
     rc := filepath.Join(dir, ".browserslistrc")
 
     var pkgBrowserslist *browserslistPackageConfig
-    if browserslistIsFile(pkg) {
-      parsed, err := browserslistParsePackage(pkg)
+    if files.kind(pkg) == entryFile {
+      parsed, err := browserslistParsePackageOrReadConfig(files, pkg)
       if err != nil {
         if _, isBrowserslistError := err.(*browserslistConfigError); isBrowserslistError {
-          return "", false, err
+          return "", err
         }
         // Upstream warns and ignores package.json files it cannot parse.
       } else {
@@ -365,79 +418,93 @@ func browserslistFindConfigFile(from string) (string, error) {
       }
     }
 
-    configIsFile := browserslistIsFile(config)
-    rcIsFile := browserslistIsFile(rc)
+    configIsFile := files.kind(config) == entryFile
+    rcIsFile := files.kind(rc) == entryFile
     switch {
     case configIsFile && pkgBrowserslist != nil:
-      return "", false, newBrowserslistError(
+      return "", newBrowserslistError(
         "%s contains both browserslist and package.json with browsers", dir)
     case rcIsFile && pkgBrowserslist != nil:
-      return "", false, newBrowserslistError(
+      return "", newBrowserslistError(
         "%s contains both .browserslistrc and package.json with browsers", dir)
     case configIsFile && rcIsFile:
-      return "", false, newBrowserslistError(
+      return "", newBrowserslistError(
         "%s contains both .browserslistrc and browserslist", dir)
     case configIsFile:
-      return config, true, nil
+      return config, nil
     case rcIsFile:
-      return rc, true, nil
+      return rc, nil
     case pkgBrowserslist != nil:
-      return pkg, true, nil
+      return pkg, nil
     }
-    return "", false, nil
+    return "", nil
   })
 }
 
-func browserslistFindConfig(from string) (*browserslistPackageConfig, error) {
-  configFile, err := browserslistFindConfigFile(from)
+func browserslistFindConfig(files *browserslistFiles, from string) (*browserslistPackageConfig, error) {
+  configFile, err := browserslistFindConfigFile(files, from)
   if err != nil || configFile == "" {
     return nil, err
   }
-  return browserslistParsePackageOrReadConfig(configFile)
+  return browserslistParsePackageOrReadConfig(files, configFile)
 }
 
 // --- custom usage stats -------------------------------------------------------
 
-// browserslistGetStat mirrors getStat + normalizeStats + fillUsage: locate a
-// browserslist-stats.json (env override or upward walk), then flatten it into
-// "browser version" usage keys preserving JS object iteration order. JSON
-// null usage values are tracked separately because they skip percentage
-// filters yet still occupy coverage slots.
-func browserslistGetStat(opts browserslistOpts) (map[string]float64, []string, map[string]bool, error) {
+// browserslistStats is a table of usage by "browser version" in the order JS
+// iterates it. JSON null usage values are stored as 0 and tracked separately
+// because they skip percentage filters yet still occupy coverage slots.
+type browserslistStats struct {
+  usage map[string]float64
+  order []string
+  nulls map[string]bool
+}
+
+// browserslistGetStat mirrors getStat: locate a browserslist-stats.json (env
+// override or upward walk) and read it. It returns nil when there is none.
+func browserslistGetStat(opts browserslistOpts) (*browserslistStats, error) {
   statsPath := lintGetenv("BROWSERSLIST_STATS")
-  if statsPath == "" && opts.path != "" {
-    found, err := browserslistEachParent(opts.path, func(dir string) (string, bool, error) {
-      candidate := filepath.Join(dir, "browserslist-stats.json")
-      if browserslistIsFile(candidate) {
-        return candidate, true, nil
+  if statsPath != "" {
+    statsPath = opts.files.absolute(statsPath)
+  } else if opts.path != "" {
+    found, err := browserslistEachParent(opts.files, opts.path, true, func(dir string) (string, error) {
+      if candidate := filepath.Join(dir, "browserslist-stats.json"); opts.files.kind(candidate) == entryFile {
+        return candidate, nil
       }
-      return "", false, nil
+      return "", nil
     })
     if err != nil {
-      return nil, nil, nil, err
+      return nil, err
     }
     statsPath = found
   }
   if statsPath == "" {
-    return nil, nil, nil, nil
+    return nil, nil
   }
-  content, err := os.ReadFile(statsPath)
+  return browserslistAnswer(opts.files, "stats", statsPath, func() (*browserslistStats, error) {
+    return browserslistReadStats(opts.files, statsPath)
+  })
+}
+
+// browserslistReadStats mirrors normalizeStats + fillUsage over one file.
+func browserslistReadStats(files *browserslistFiles, statsPath string) (*browserslistStats, error) {
+  content, err := files.read(statsPath)
   if err != nil {
-    return nil, nil, nil, newBrowserslistError("Can't read %s", statsPath)
+    return nil, newBrowserslistError("Can't read %s", statsPath)
   }
   root, err := browserslistParseOrderedJSON(content)
   if err != nil {
-    return nil, nil, nil, newBrowserslistError("Can't read %s", statsPath)
+    return nil, newBrowserslistError("Can't read %s", statsPath)
   }
   stats, ok := root.(*browserslistOrderedObject)
   if !ok {
     // `'dataByBrowser' in stats` throws on JSON null / scalars upstream.
-    return nil, nil, nil, newBrowserslistError("Can't read %s", statsPath)
+    return nil, newBrowserslistError("Can't read %s", statsPath)
   }
   if inner, has := stats.get("dataByBrowser"); has {
     innerObject, isObject := inner.(*browserslistOrderedObject)
     if !isObject {
-      return nil, nil, nil, nil
+      return nil, nil
     }
     stats = innerObject
   }
@@ -466,7 +533,7 @@ func browserslistGetStat(opts browserslistOpts) (map[string]float64, []string, m
       browserslistAppendStat(values, &order, nulls, key, browserStats.values[version])
     }
   }
-  return values, order, nulls, nil
+  return &browserslistStats{usage: values, order: order, nulls: nulls}, nil
 }
 
 func browserslistAppendStat(values map[string]float64, order *[]string, nulls map[string]bool, key string, value interface{}) {

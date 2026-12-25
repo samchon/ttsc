@@ -111,7 +111,7 @@ void _empty;
   }
 
   var stdout, stderr bytes.Buffer
-  status := RunCheckWithIO([]string{
+  status := checkFixture([]string{
     "--cwd", root, "--plugins-json", lintManifest(t), "--noEmit",
   }, &stdout, &stderr)
   rendered := ansiControlSequencePattern.ReplaceAllString(stderr.String(), "")

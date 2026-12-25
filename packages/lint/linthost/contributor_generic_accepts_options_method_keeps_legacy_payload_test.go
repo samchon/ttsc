@@ -25,22 +25,15 @@ import (
 // @evidence contracts/testing.md#behavioral-verification A real adapted contributor with unrelated AcceptsOptions:false still receives and decodes mode strict exactly once, and the unrelated method is never invoked as a host capability.
 // @evidence contracts/testing.md#independent-expectations Literal strict, one Check callback and zero generic calls independently define backward compatibility; the fixture records real dispatch and decoder results instead of reading adapter flags as its oracle.
 // @evidence contracts/testing.md#distinguishing-cases A structurally tempting generic method returning false contrasts with the domain-specific optionless marker test; populated options and a real SourceFile callback distinguish accepted configuration from inert dispatch.
-// @evidence contracts/testing.md#execution-ownership Actual contributor inspection, adapter and Engine.Run execute over a parsed source in-process with registration cleanup; no native producer, installed host or source-method existence assertion runs.
+// @evidence contracts/testing.md#execution-ownership Actual contributor inspection, adapter and Engine.Run execute over a parsed source in-process with a registry of the test; no native producer, installed host or source-method existence assertion runs.
 func TestContributorGenericAcceptsOptionsMethodKeepsLegacyPayload(t *testing.T) {
   contributor := &legacyGenericOptionsFileContributor{}
-  metadata, err := inspectContributor(contributor)
-  if err != nil {
-    t.Fatal(err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  t.Cleanup(func() { delete(registered.rules, metadata.name) })
-
-  engine := NewEngineWithResolver(InlineRuleResolver{
-    Rules: RuleConfig{metadata.name: SeverityError},
+  engine := contributedRegistry(t, []publicrule.Rule{contributor}).newEngine(InlineRuleResolver{
+    Rules: RuleConfig{contributor.Name(): SeverityError},
     Options: RuleOptionsMap{
-      metadata.name: json.RawMessage(`{"mode":"strict"}`),
+      contributor.Name(): json.RawMessage(`{"mode":"strict"}`),
     },
-  })
+  }, false)
   if err := engine.ConfigError(); err != nil {
     t.Fatalf("legacy generic method rejected contributor options: %v", err)
   }

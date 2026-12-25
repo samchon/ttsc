@@ -8,7 +8,8 @@
 // The `.flat(...)` call must be argument-less or explicitly `.flat(1)`
 // — `.map(fn).flat(2)` is NOT equivalent to `.flatMap(fn)` because the
 // latter only flattens one level. The diagnostic anchors on the outer
-// call so editors highlight the whole `.map(...).flat(...)` chain.
+// call so editors highlight the whole `.map(...).flat(...)` chain. An optional
+// call such as `flat?.()` may not run, and `React.Children` has no `flatMap`.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-array-flat-map.md
 package linthost
 
@@ -52,10 +53,18 @@ func (unicornPreferArrayFlatMap) Check(ctx *Context, node *shimast.Node) {
     return
   }
   innerAccess := innerCall.Expression.AsPropertyAccessExpression()
-  if innerAccess == nil || identifierText(innerAccess.Name()) != "map" {
+  if innerAccess == nil || identifierText(innerAccess.Name()) != "map" ||
+    hasQuestionDot(node) || hasQuestionDot(receiver) || unicornPreferArrayFlatMapIsReactChildren(innerAccess.Expression) {
     return
   }
   ctx.Report(node, "Prefer `Array#flatMap` over `Array#map().flat()`.")
+}
+
+// unicornPreferArrayFlatMapIsReactChildren reports whether receiver is the
+// `Children` of React, which has a `map` and no `flatMap`.
+func unicornPreferArrayFlatMapIsReactChildren(receiver *shimast.Node) bool {
+  receiver = stripParens(receiver)
+  return identifierText(receiver) == "Children" || isMatchingPropertyAccess(receiver, "React", "Children")
 }
 
 func init() {

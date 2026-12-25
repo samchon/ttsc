@@ -113,24 +113,33 @@ export namespace RuntimeInputContents {
      *   times and leaves the parent alone. That is accepted, since a program
      *   may write files beside its sources. A folder is refused when its change
      *   time moved alone, or when its parent's entries moved as well. The
-     *   second also refuses a folder and a parent that each gained an entry,
-     *   which costs that build its record and nothing else.
+     *   second also refuses a folder and a parent that each gained an entry
+     *   from another process during the compile, since the times cannot tell
+     *   the two apart. A build in doubt is not recorded, and the next launch
+     *   compiles once more.
+     * - A folder of the session's `inPlace` stood there when the compile ended.
+     *   The program writes after that, so what moved since says nothing about
+     *   the compile (samchon/ttsc#2897). It may have been away for a read of
+     *   this session, so every witness is taken again while the folder holds
+     *   still.
      *
      * Call it once, after the last batch: a path that has not moved by then did
      * not move during the compile or between two batches either. A component on
      * a device without a reference, such as macOS's sealed `/var`, is ordered
      * before the earliest reference of the session.
      *
-     * @evidence contracts/common.md#principled-implementation Pointing a link elsewhere replaces its entry and so its stamps, and a rename moves a folder's change time and its parent's entries; every component of each spelling and of each link's target is ordered.
+     * @param relisted Whether every listing the caller took reads the same
+     *   again. It is asked only when a folder of `inPlace` moved.
+     * @evidence contracts/common.md#principled-implementation Pointing a link elsewhere replaces its entry and so its stamps, and a rename moves a folder's change time and its parent's entries; every component of each spelling and of each link's target is ordered, by the reference or by the end of the compile.
      * @evidence contracts/common.md#clear-and-simple-design One walk after the last read orders every component; no batch needs its own check.
-     * @evidence contracts/common.md#prohibited-implementation-shortcuts A component that moved is refused even when the bytes below it are unchanged, because what it held earlier is unknown, and an ambiguous folder is refused too.
-     * @evidence contracts/common.md#meaningful-documentation The prose states what the other checks miss, each rule, its limit, the call order and the device exception.
+     * @evidence contracts/common.md#prohibited-implementation-shortcuts A component that moved during the compile is refused even when the bytes below it are unchanged, because what it held earlier is unknown, and an ambiguous folder is refused too. A folder that moved later needs its identity and every witness again.
+     * @evidence contracts/common.md#meaningful-documentation The prose states what the other checks miss, each rule, the call order and the device exception.
      * @evidence contracts/portability.md#os-neutral-implementation Native lstat, readlink and realpath cover symbolic links and Windows junctions; stamps are compared per device.
-     * @evidence contracts/performance.md#efficient-algorithms One metadata request per distinct path component above the inputs, far fewer than the inputs themselves, and one more for each folder whose entries moved.
+     * @evidence contracts/performance.md#efficient-algorithms One metadata request per distinct path component above the inputs, far fewer than the inputs themselves, and one more for each folder whose entries moved. Only a folder the program wrote to costs one more request per witness.
      * @evidenceExclude contracts/performance.md#reuse-equivalent-work The check grants no reuse; the recorded witnesses do.
      * @evidence contracts/performance.md#bound-retention-and-release-resources The walked paths live for the call and the linked inputs for the session.
      */
-    settlePaths(): void;
+    settlePaths(relisted?: () => boolean): void;
 
     /**
      * Publish the record when a row changed, and report the capture's content
@@ -179,6 +188,9 @@ export namespace RuntimeInputContents {
    *   selects, such as the compiler's own library. Their rows lie in one record
    *   per store under the same proof rules, so the next project reads none of
    *   them again (samchon/ttsc#2205).
+   * @param inPlace What {@link foldersInPlace} answered when the compile ended,
+   *   for {@link Session.settlePaths}. An absent input it names is refused with
+   *   {@link UnsettledInput}, since the compile may have read it.
    * @evidence contracts/common.md#principled-implementation A non-link entry's physical path is its directory's physical path plus its own name, so one resolution per directory states what a resolution per file stated; link entries keep their own resolution. A read is bracketed by equal metadata and physical observations, and a row is recorded only when both were separable.
    * @evidence contracts/common.md#clear-and-simple-design Record reading, per-path witnessing and publication are the session's three steps; the identity store keeps location, version and collection.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing, foreign or malformed records and rows mean a real read, never an empty or guessed hash; a non-missing native error never becomes absence.
@@ -194,6 +206,7 @@ export namespace RuntimeInputContents {
     codec: Codec = RAW,
     stamped: boolean | ReadonlyMap<bigint, bigint> = false,
     shared?: string,
+    inPlace?: ReadonlyMap<string, string>,
   ): Session {
     const ledger = (subject: string): Ledger => {
       const location =
@@ -223,6 +236,8 @@ export namespace RuntimeInputContents {
     const observed = new Map<string, Row>();
     /** Inputs that are links themselves, for `settlePaths` to walk. */
     const linked = new Set<string>();
+    /** Each witnessed file's signature, or null for an absent one. */
+    const signatures = new Map<string, string | null>();
     let contentReads = 0;
 
     /** The clock references a stamped session orders its inputs against. */
@@ -265,8 +280,18 @@ export namespace RuntimeInputContents {
     };
     const witness = (file: string): Row => {
       const before = stat(file);
-      if (before === null) return [file, null, null];
+      if (before === null) {
+        // The compile may have read what left since.
+        if (stamped !== false && inPlace?.has(file) === true)
+          throw new UnsettledInput(
+            `Input left after the reference: ${file}`,
+            false,
+          );
+        signatures.set(file, null);
+        return [file, null, null];
+      }
       const state = signature(before.stats, store);
+      signatures.set(file, state.signature);
       if (stamped !== false) {
         const references = clock();
         if (!references.has(before.stats.dev))
@@ -274,7 +299,7 @@ export namespace RuntimeInputContents {
             `No clock reference for the device of ${file}`,
             true,
           );
-        if (!PluginContentIdentities.separable(references, before.stats, true))
+        if (!PluginContentIdentities.separable(references, before.stats))
           throw new UnsettledInput(
             `Input moved after the reference: ${file}`,
             false,
@@ -331,48 +356,46 @@ export namespace RuntimeInputContents {
             `No clock reference for the device of ${location}`,
             true,
           );
-        if (!PluginContentIdentities.separable(references, stats, true))
+        if (!PluginContentIdentities.separable(references, stats))
           throw new UnsettledInput(
             `Directory moved after the reference: ${location}`,
             false,
           );
       },
-      settlePaths: () => {
+      settlePaths: (relisted) => {
         if (stamped === false) return;
         const references = clock();
-        const walked = new Set<string>();
-        const walk = (location: string): void => {
-          const parent = path.dirname(location);
-          if (parent === location || walked.has(location)) return;
-          walked.add(location);
-          walk(parent);
-          const entry = fs.lstatSync(location, { bigint: true });
-          const minted =
-            references.get(entry.dev) ??
-            [...references.values()].reduce((a, b) => (a < b ? a : b));
-          const isLink = entry.isSymbolicLink();
-          if (
-            isLink
-              ? entry.mtimeNs >= minted || entry.ctimeNs >= minted
-              : entry.ctimeNs >= minted &&
-                (entry.mtimeNs < minted ||
-                  fs.statSync(parent, { bigint: true }).mtimeNs >= minted)
-          )
-            throw new UnsettledInput(
-              `Path moved after the reference: ${location}`,
-              false,
-            );
-          // A relative target starts at the physical folder of its link.
-          if (isLink)
-            walk(
-              path.resolve(
-                fs.realpathSync.native(parent),
-                fs.readlinkSync(location),
-              ),
-            );
+        const refuse = (location: string): never => {
+          throw new UnsettledInput(
+            `Path moved after the reference: ${location}`,
+            false,
+          );
         };
-        for (const location of [...directories.keys(), ...linked])
-          walk(location);
+        /** Folders the program wrote to, with their change times. */
+        const written = new Map<string, bigint>();
+        climb(
+          [...directories.keys(), ...linked],
+          new Set(),
+          (location, entry) => {
+            if (!movedSince(references, location, entry)) return;
+            if (inPlace?.get(location) !== identity(entry)) refuse(location);
+            written.set(location, entry.ctimeNs);
+          },
+        );
+        if (written.size === 0) return;
+        for (const [file, before] of signatures) {
+          const now = stat(file);
+          if (
+            before !==
+            (now === null ? null : signature(now.stats, store).signature)
+          )
+            refuse(file);
+        }
+        if (relisted?.() === false) refuse(subject);
+        // The folder stayed for the second reading, which so went through it.
+        for (const [location, changed] of written)
+          if (fs.lstatSync(location, { bigint: true }).ctimeNs !== changed)
+            refuse(location);
       },
       observe: (inputs) =>
         inputs.map((file) => {
@@ -400,6 +423,90 @@ export namespace RuntimeInputContents {
         });
       },
     };
+  }
+
+  /**
+   * The folders above `files` that no rename has touched since `references`,
+   * each with its device and inode.
+   *
+   * Ask it when a compile ends and before the program it built starts. The
+   * files are hashed later, and by then the program may have added entries to a
+   * folder and to its parent. Those stamps look like a rename
+   * ({@link Session.settlePaths}), which this answer rules out for the compile.
+   * A file that is gone, or a folder on the way that cannot be read, is left
+   * out.
+   *
+   * The answer also names each unreported file the compile may have read. That
+   * is one standing there, or one absent from a folder whose entries moved
+   * since the references. The program may delete it before the hashing, which
+   * would then record that the compile found nothing.
+   *
+   * @param files Absolute paths of files the compile read.
+   * @param references The clock references minted before the compile.
+   * @param unreported Files the compile reads without saying so, and which of
+   *   them were absent before it.
+   * @evidence contracts/common.md#principled-implementation The same order rule judges each folder at the one instant that separates the compile from the program; device and inode name the folder afterwards.
+   * @evidence contracts/common.md#clear-and-simple-design It walks and judges with the steps settlePaths uses, and returns a plain map.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A link is never listed, because pointing it elsewhere after the compile makes the later reads read other files. A folder that moved during the compile is not listed either.
+   * @evidence contracts/common.md#meaningful-documentation The prose states when to ask, why, and what is left out.
+   * @evidence contracts/portability.md#os-neutral-implementation Native lstat and bigint identities; stamps are compared per device.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata request per distinct folder above the files, one per unreported file, and one more for the folder of an absent one.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each compile ends at its own instant.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the map, one short row per folder and file, until the build is recorded.
+   */
+  export function foldersInPlace(
+    files: Iterable<string>,
+    references: ReadonlyMap<bigint, bigint>,
+    unreported?: { files: Iterable<string>; absent: ReadonlySet<string> },
+  ): Map<string, string> {
+    const folders = new Map<string, string>();
+    const walked = new Set<string>();
+    for (const file of files)
+      try {
+        climb([path.dirname(file)], walked, (location, entry) => {
+          const folder = identity(entry);
+          if (folder !== null && !movedSince(references, location, entry))
+            folders.set(location, folder);
+        });
+      } catch {
+        // The later reading refuses what it cannot reach.
+      }
+    for (const file of unreported?.files ?? [])
+      if (!isAbsent(file)) folders.set(file, UNREPORTED);
+      else if (!unreported!.absent.has(file)) {
+        const folder = path.dirname(file);
+        try {
+          const { dev, mtimeNs } = fs.statSync(folder, { bigint: true });
+          if (mtimeNs >= mintedFor(references, dev))
+            folders.set(file, UNREPORTED);
+        } catch {
+          folders.set(file, UNREPORTED);
+        }
+      }
+    return folders;
+  }
+
+  /**
+   * Whether nothing stands at `file`. A path that cannot be asked about is not
+   * known to be absent.
+   *
+   * @param file Absolute path.
+   * @evidence contracts/common.md#principled-implementation It is the absence rule a session's own witness follows.
+   * @evidence contracts/common.md#clear-and-simple-design One request and one error test.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Only native missing-path errors mean absence; existsSync would hide every other failure as one.
+   * @evidence contracts/common.md#meaningful-documentation The prose states the answer for a failed request.
+   * @evidence contracts/portability.md#os-neutral-implementation Native stat follows a link, so one that leads nowhere is absent, as it is to the compiler.
+   * @evidence contracts/performance.md#efficient-algorithms One metadata request.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is that of its instant.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Nothing is retained.
+   */
+  export function isAbsent(file: string): boolean {
+    try {
+      fs.statSync(file);
+      return false;
+    } catch (error) {
+      return missing(error);
+    }
   }
 
   /**
@@ -486,6 +593,66 @@ export namespace RuntimeInputContents {
     current: Map<string, StoredRow>;
     changed: boolean;
     reused: boolean;
+  }
+
+  /** Visit each link and folder on the way to `locations` once, parents first. */
+  function climb(
+    locations: Iterable<string>,
+    walked: Set<string>,
+    visit: (location: string, entry: fs.BigIntStats) => void,
+  ): void {
+    const walk = (location: string): void => {
+      const parent = path.dirname(location);
+      if (parent === location || walked.has(location)) return;
+      walked.add(location);
+      walk(parent);
+      const entry = fs.lstatSync(location, { bigint: true });
+      visit(location, entry);
+      // A relative target starts at the physical folder of its link.
+      if (entry.isSymbolicLink())
+        walk(
+          path.resolve(
+            fs.realpathSync.native(parent),
+            fs.readlinkSync(location),
+          ),
+        );
+    };
+    for (const location of locations) walk(location);
+  }
+
+  /** Whether a link or folder may have come to `location` since the clock. */
+  function movedSince(
+    references: ReadonlyMap<bigint, bigint>,
+    location: string,
+    entry: fs.BigIntStats,
+  ): boolean {
+    const minted = mintedFor(references, entry.dev);
+    if (entry.isSymbolicLink())
+      return entry.mtimeNs >= minted || entry.ctimeNs >= minted;
+    return (
+      entry.ctimeNs >= minted &&
+      (entry.mtimeNs < minted ||
+        fs.statSync(path.dirname(location), { bigint: true }).mtimeNs >= minted)
+    );
+  }
+
+  /** The device's clock reference, or the earliest one where it has none. */
+  function mintedFor(
+    references: ReadonlyMap<bigint, bigint>,
+    device: bigint,
+  ): bigint {
+    return (
+      references.get(device) ??
+      [...references.values()].reduce((a, b) => (a < b ? a : b))
+    );
+  }
+
+  /** Marks a file the compile may have read; no folder's identity equals it. */
+  const UNREPORTED = "unreported";
+
+  /** The folder itself, wherever it lies; a link has none that counts. */
+  function identity(entry: fs.BigIntStats): string | null {
+    return entry.isSymbolicLink() ? null : `${entry.dev}:${entry.ino}`;
   }
 
   /** Write a ledger whose rows changed, or stamp the use of an unchanged one. */

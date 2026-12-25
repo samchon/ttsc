@@ -6,6 +6,7 @@ import path from "node:path";
 
 import { RuntimeInputContents } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeInputContents";
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies selected-input witnesses preserve byte and physical freshness across
@@ -28,9 +29,13 @@ export function test_runtimeinputcontents_reuses_proven_bytes_and_tracks_identit
     const subject = path.join(root, "tsconfig.json");
     fs.writeFileSync(source, "export const a = 1;");
     fs.writeFileSync(subject, "{}");
-    const old = new Date(1000);
-    fs.utimesSync(source, old, old);
-    fs.utimesSync(subject, old, old);
+    // Only a file whose change left the tick of the store's reference is kept.
+    const age = (file: string) => {
+      fs.utimesSync(file, new Date(1000), new Date(1000));
+      nextFilesystemTick();
+    };
+    age(subject);
+    age(source);
     const capture = () => {
       const session = RuntimeInputContents.open(
         subject,
@@ -60,7 +65,7 @@ export function test_runtimeinputcontents_reuses_proven_bytes_and_tracks_identit
       [absent, null, null],
     ]);
     fs.writeFileSync(source, "export const b = 2;");
-    fs.utimesSync(source, old, old);
+    age(source);
     assert.deepEqual(capture()[0], expected("export const b = 2;"));
     fs.writeFileSync(absent, "candidate");
     assert.deepEqual(capture()[1], [
@@ -71,7 +76,7 @@ export function test_runtimeinputcontents_reuses_proven_bytes_and_tracks_identit
     fs.unlinkSync(absent);
     fs.unlinkSync(source);
     fs.writeFileSync(source, "export const a = 1;");
-    fs.utimesSync(source, old, old);
+    age(source);
     assert.deepEqual(capture(), [
       expected("export const a = 1;"),
       [absent, null, null],

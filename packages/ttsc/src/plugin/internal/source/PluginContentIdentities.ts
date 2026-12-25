@@ -61,7 +61,7 @@ import { ttscBuildLabel } from "./ttscBuildLabel";
  * @evidence contracts/portability.md#os-neutral-implementation References are keyed by the native device that minted them and stamps are compared per device.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The namespace groups operations; each member states its own work.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Members define the reuse identity and its validity.
- * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Members define what they retain; the namespace holds no state.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Members define what they retain and when it is released.
  */
 export namespace PluginContentIdentities {
   /**
@@ -138,22 +138,32 @@ export namespace PluginContentIdentities {
    * build rejects such a cache (`SourcePluginAdmission`), and a record written
    * there would change the very source it describes.
    *
+   * The first store of a root creates its folders, up to `node_modules` of the
+   * project. Only a recorded `ttsx` build asks whether the project's own folder
+   * is older than the reference (samchon/ttsc#2897). Its store, the `ordered`
+   * one, is minted once the clock tick of those folders has ended, or after 50
+   * ms on a coarser clock. Every other store judges files and waits for
+   * nothing, so a plain `ttsc` launch does not pay for that order.
+   *
    * @param props.projectRoot Project whose cache root is selected.
    * @param props.cache The load's shared selection for the same project,
    *   `cacheDir` and environment; without it the root is selected here.
    * @param props.cacheDir Explicit caller cache root, when one was given.
    * @param props.env Effective environment selecting `TTSC_CACHE_DIR`.
    * @param props.sources Plugin source directories the root must lie outside.
+   * @param props.ordered Whether the caller orders folders by the reference, so
+   *   it must follow the folders that this process created for the root.
    * @param temporary Mints the other references, given the devices the cache
    *   root's own probe covers.
+   * @param settled Waits until folders created here are older than a reference.
    * @evidence contracts/common.md#principled-implementation The root is marked before its first default write and an owned probe provides its reference. Cross-device proofs lazily mint the other references with owned precedence and union listing semantics.
    * @evidence contracts/common.md#clear-and-simple-design Root selection and probe creation delegate to their existing owners.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No wall clock or historical stamp substitutes for the minted reference.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs describe root selection, marker ordering, the lazy probe and the undefined fallback.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and device identities carry filesystem semantics. Environment names use the shared reader.
-   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. The optional second step validates each temporary root, its device and directory owner before it writes.
+   * @evidence contracts/performance.md#efficient-algorithms Opening mints one owned probe and reads no plugin source. The first ordered store after this process created the root waits for what is left of one clock tick, and no other store waits. The optional second step validates each temporary root, its device and directory owner before it writes.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each load needs a freshly minted reference; reusing an older one would defeat the separation premise.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each probe is removed in its owner's finally and the empty per-user temporary directories remain stable across loads. The store retains one reference per device. The private WeakMap entry drops with the store. The process keeps the path of each root it created until an ordered store takes it.
    */
   export function open(
     props: {
@@ -162,8 +172,10 @@ export namespace PluginContentIdentities {
       cacheDir?: string;
       env: NodeJS.ProcessEnv;
       sources?: readonly string[];
+      ordered?: boolean;
     },
     temporary: typeof temporaryReference = temporaryReference,
+    settled: typeof settle = settle,
   ): Store | undefined {
     try {
       const { root: selected } =
@@ -178,9 +190,23 @@ export namespace PluginContentIdentities {
         props.cacheDir || SidecarEnvironment.read(props.env, "TTSC_CACHE_DIR")
           ? selected
           : SourceBuildCacheLayout.markDefaultWorkspaceCacheRoot(selected);
-      const owned = mint(
-        path.join(root, SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME),
+      const identities = path.join(
+        root,
+        SourceBuildCacheLayout.IDENTITY_CACHE_DIRNAME,
       );
+      if (!fs.existsSync(identities)) {
+        fs.mkdirSync(identities, { recursive: true });
+        createdRoots.add(fs.realpathSync.native(root));
+      }
+      // Creating the cache added an entry to the project's own folder. In the
+      // reference's tick, that would read as a folder that moved after it.
+      if (
+        props.ordered === true &&
+        createdRoots.size !== 0 &&
+        createdRoots.delete(fs.realpathSync.native(root))
+      )
+        settled(root, identities, 50);
+      const owned = mint(identities);
       if (owned.references.size === 0) return undefined;
       // The cache root's device covers the project, its installed plugins and
       // the toolchain bundled with them. A runtime or SDK installed elsewhere,
@@ -516,7 +542,7 @@ export namespace PluginContentIdentities {
   ): Observation | undefined {
     if (!stats.isFile()) return undefined;
     return {
-      separable: separable(references, stats, true),
+      separable: separable(references, stats),
       signature: [
         stats.dev,
         stats.ino,
@@ -557,16 +583,18 @@ export namespace PluginContentIdentities {
   }
 
   /**
-   * Whether a stamp is strictly older than the reference its device minted.
+   * Whether both stamps of an entry are strictly older than the reference its
+   * device minted.
+   *
+   * An archive or a copy keeps the modification stamp of its source, so only
+   * the change stamp tells that such a file was written just now.
    *
    * @param references The store's device references.
    * @param stats Observed metadata.
-   * @param separateChangeTime Whether both modification and change ticks must
-   *   have ended.
-   * @evidence contracts/common.md#principled-implementation A strictly newer same-device reference separates the modification tick and, when requested, the change tick; restoring an old mtime cannot separate a fresh ctime.
-   * @evidence contracts/common.md#clear-and-simple-design One lookup supplies the reference for the requested stamp comparisons.
+   * @evidence contracts/common.md#principled-implementation A strictly newer same-device reference separates the modification tick and the change tick; restoring an old mtime cannot separate a fresh ctime.
+   * @evidence contracts/common.md#clear-and-simple-design One lookup supplies the reference for both stamp comparisons, and no caller can ask for less.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing reference is never replaced by wall time.
-   * @evidence contracts/common.md#meaningful-documentation Native prose states the strict ordering.
+   * @evidence contracts/common.md#meaningful-documentation Native prose states the strict ordering and why one stamp is not enough.
    * @evidence contracts/portability.md#os-neutral-implementation References are matched by native device identifier.
    * @evidence contracts/performance.md#efficient-algorithms One map lookup and at most two bigint comparisons.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work A scalar predicate.
@@ -575,13 +603,10 @@ export namespace PluginContentIdentities {
   export function separable(
     references: ReadonlyMap<bigint, bigint>,
     stats: fs.BigIntStats,
-    separateChangeTime = false,
   ): boolean {
     const minted = references.get(stats.dev);
     return (
-      minted !== undefined &&
-      stats.mtimeNs < minted &&
-      (!separateChangeTime || stats.ctimeNs < minted)
+      minted !== undefined && stats.mtimeNs < minted && stats.ctimeNs < minted
     );
   }
 
@@ -637,7 +662,7 @@ export namespace PluginContentIdentities {
    *   probe.
    * @param limit The most milliseconds to wait.
    * @returns Whether the file is separable from the last probe.
-   * @evidence contracts/common.md#principled-implementation The predicate is the same strict separation (`separable`, both stamps) every bracketed proof applies, against a real probe minted after the write; the loop ends when that holds or the bound passes.
+   * @evidence contracts/common.md#principled-implementation The predicate is the same strict separation (`separable`) every bracketed proof applies, against a real probe minted after the write; the loop ends when that holds or the bound passes.
    * @evidence contracts/common.md#clear-and-simple-design One loop composes the existing probe and predicate with the shared blocking wait; callers name only the file, the probe directory and an optional bound.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No stamp is rewritten and no wall time stands in for a reference: only a probe the device stamped decides.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the refused tick, the writer that meets it and the bound.
@@ -663,7 +688,7 @@ export namespace PluginContentIdentities {
       const references = mint(directory).references;
       // A refused probe, or one on another device, can never separate it.
       if (!references.has(stats.dev)) return false;
-      if (separable(references, stats, true)) return true;
+      if (separable(references, stats)) return true;
       const remaining = deadline - performance.now();
       if (remaining <= 0) return false;
       HeldTerminationSignals.wait(cell, 0, 0, Math.min(1, remaining));
@@ -730,7 +755,7 @@ export namespace PluginContentIdentities {
   }
 
   /**
-   * One plugin source file's metadata signature, and whether its stamp is
+   * One plugin source file's metadata signature, and whether its stamps are
    * separable from `references`, for `pluginSourceFilesSignature`.
    *
    * The files the digest reads are regular files (`collectPluginSourceFiles`),
@@ -739,7 +764,7 @@ export namespace PluginContentIdentities {
    * itself a content hash or proof against arbitrary timestamp restoration.
    *
    * @param references The clock references minted for this proof.
-   * @evidence contracts/common.md#principled-implementation lstat device/inode/link/mode/size/timestamps form the regular-file metadata signature; strict mtime-before-reference marks separation for a matching device under the native metadata policy, without observing content.
+   * @evidence contracts/common.md#principled-implementation lstat device/inode/link/mode/size/timestamps form the regular-file metadata signature; both stamps strictly before the reference mark separation for a matching device under the native metadata policy, without observing content.
    * @evidence contracts/common.md#clear-and-simple-design A closure carries one proof's device references and maps each requested file to signature/separation together.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable files return no witness, and unmatched device or same/newer stamps cannot authorize digest reuse.
    * @evidence contracts/common.md#meaningful-documentation Native JSDoc states the regular-file premise and reference origin, with separate acknowledgment prose following the documentation skill.
@@ -790,6 +815,14 @@ export namespace PluginContentIdentities {
    * subject's metadata is still observed on every request.
    */
   const heldRecords = new WeakMap<Store, Map<string, IRecord>>();
+
+  /**
+   * Physical roots whose folders this process created before any ordered store
+   * of theirs. A `ttsx` launch opens plain stores first, so part of the tick
+   * has ended when its ordered store asks. That store names its root by the
+   * runtime directory, which spells a linked installation in another way.
+   */
+  const createdRoots = new Set<string>();
 
   interface IRecord {
     format: string;

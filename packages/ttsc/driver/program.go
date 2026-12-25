@@ -30,8 +30,6 @@ import (
 // Program's semantic project root.
 const SemanticConfigPathEnv = "TTSC_SEMANTIC_CONFIG_PATH"
 
-var beginBatchOnce = shimcompiler.BeginBatchOnceForProgram
-
 // Diagnostic is the compilation diagnostic shape ttsc passes around. Its public
 // data members use plain values; private native anchors support richer rendering.
 //
@@ -347,9 +345,9 @@ type Program struct {
   compilationSnapshot *compilationSnapshotFS
   snapshotWrites      int
   inputObserver       *inputObservationFS
-  // configInputs is how many paths inputObserver was asked about before the
-  // compiler Program was built.
-  configInputs int
+  // configInputs are the answers inputObserver held before the compiler Program
+  // was built.
+  configInputs *inputObservationFS
   // replacedInputs holds the answers a reconstruction by AdvanceContent
   // withdrew, until the graph takes those of the files it does not replay.
   replacedInputs    *inputObservationFS
@@ -390,6 +388,9 @@ type Program struct {
   // generation answers once and repeats that answer.
   wholeDiagnostics   []*ast.Diagnostic
   wholeDiagnosticsOf *shimcompiler.Program
+  // resolved names the generation whose checked files have their imports
+  // resolved, so that resolveImports skips them. It keeps no Program alive.
+  resolved weak.Pointer[shimcompiler.Program]
   // Linked checks also read external inputs outside the AST generation.
   linkedDiagnostics        []Diagnostic
   linkedDiagnosticsCurrent bool
@@ -516,6 +517,12 @@ type LoadProgramOptions struct {
 
   // CountParses enables source load telemetry for resident transforms.
   CountParses bool
+
+  // StartContentMapper opens the connection to each content mapper of this
+  // Program and of the Programs that follow it in a Session. It receives the
+  // command a mapper package declares, the package's directory and the writer of
+  // the mapper's messages. nil starts the command as a process.
+  StartContentMapper func(command []string, directory string, stderr io.Writer) (io.ReadWriteCloser, error)
 }
 
 // lend wraps host so a Program built over it takes the files p parsed that
@@ -902,10 +909,14 @@ func (p *Program) requireSingleCheckerForEmit() error {
 // @evidence contracts/performance.md#reuse-equivalent-work Each invocation snapshot shares first reads across stages. A serial source host can retain a checked Program when fresh compiler options, root order and replayed observations agree. Failed replay feeds the same snapshot into construction.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Errors before checker acquisition return no lease; an optional synchronous sink receives call-owned recovery metadata once after observation starts. Successful loading transfers checker and mapper ownership plus input/plugin ledgers to Program; Close releases owned native resources and detaches snapshot publication; FS/caller reachability controls captured-memory lifetime, and the invocation coordinator removes transport storage.
 func LoadProgram(cwd, tsconfigPath string, options LoadProgramOptions) (program *Program, diagnostics []Diagnostic, loadError error) {
-  return loadProgram(cwd, tsconfigPath, options, true)
+  return loadProgram(cwd, tsconfigPath, options, registeredPlugins(), shimcompiler.BeginBatchOnceForProgram)
 }
 
-func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatch bool) (program *Program, diagnostics []Diagnostic, loadError error) {
+// loadProgram is LoadProgram over the plugins and the batch gate of its caller.
+// The registry answers the manifest entries that carry no plugin of their own.
+// A resident host passes no gate, and its load takes no part in a batch.
+func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, registry []any, beginBatch func() func()) (program *Program, diagnostics []Diagnostic, loadError error) {
+  allowBatch := beginBatch != nil
   if !filepath.IsAbs(cwd) {
     if abs, err := filepath.Abs(cwd); err == nil {
       cwd = abs
@@ -916,7 +927,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if err != nil {
     return nil, nil, err
   }
-  pluginState, err := loadLinkedPluginState(cwd, tsconfigPath, options.LinkedPlugins)
+  pluginState, err := loadLinkedPluginState(cwd, tsconfigPath, options.LinkedPlugins, registry)
   if err != nil {
     return nil, nil, err
   }
@@ -1053,14 +1064,16 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
     forceSingleChecker(parsed)
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
-  configInputs := len(inputObserver.observationOrder)
+  if options.StartContentMapper != nil {
+    hosts.StartMappersWith(options.StartContentMapper)
+  }
+  configInputs := inputObserver.answered()
   var sourceTransforms []sourceTransformSlot
   // Content mappers stay off this path. Their host replaces file text after
   // the snapshot read, and a retained Program releases those processes, so a
   // later generation cannot prove the mapped text from the snapshot
-  // (samchon/ttsc#2161). Project references are ordinary reads of this host,
-  // so an unchanged reference keeps the Program and a changed one fails the
-  // snapshot comparison.
+  // (samchon/ttsc#2161). The config of a project reference is an ordinary read
+  // of this host, so a changed one fails the snapshot comparison.
   if options.SourceOutput && allowBatch && !pooled && hosts == nil && snapshot != nil {
     sourceTransforms = pluginState.sourceTransforms()
   }
@@ -1086,7 +1099,7 @@ func loadProgram(cwd, tsconfigPath string, options LoadProgramOptions, allowBatc
   if !reused {
     var onProgramBound func()
     if allowBatch {
-      onProgramBound = beginBatchOnce()
+      onProgramBound = beginBatch()
     }
     constructionHost := countSourceLoads(host, parses)
     if options.ParsedFiles != nil || options.LendFrom != nil {
@@ -1383,13 +1396,16 @@ func (p *Program) sourceFilesRaw() []*ast.SourceFile {
 // the half-applied program as if nothing failed.
 // A generation that borrowed trees for read-only checks rejects mutating hooks.
 // Calls from linked analysis hooks return without starting the apply pass.
+// The checker resolves every import of the sources before the first hook runs,
+// so a hook that rewrites a specifier leaves the same types with a check and
+// without one (samchon/ttsc#2911).
 //
 // @evidence contracts/common.md#principled-implementation Completed dispatch success or failure is latched for later serial consumers of that Program; setting applied before callbacks prevents reentrant redispatch without pretending reentry waits for the final outcome.
 // @evidence contracts/common.md#clear-and-simple-design One applied bit and stored error define the once-only transition. A separate analysis guard defers it until an apply consumer asks outside analysis.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Failure is neither retried through compensating mutations nor converted to later success.
 // @evidence contracts/common.md#meaningful-documentation Native prose explains latching and lookup/emit consequences following the documentation skill.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work.
+// @evidence contracts/performance.md#efficient-algorithms Nil, already-applied and analysis calls perform no entry traversal. First dispatch scans linked entries until failure, performs registry/interface checks and creates per-hook input/declaration contexts; callbacks can do arbitrary work. A ProgramPlugin adds resolveImports, which states its cost.
 // @evidence contracts/performance.md#reuse-equivalent-work Setting the bit before dispatch prevents reentrant or later repeated mutation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Applied/error state remains on the caller-owned Program; per-hook input scopes/declarations created by dispatch join that generation's ledger and can grow with reported inputs. Separately retained returned errors or plugin-held context callbacks can outlive the Program reference. This scheduler imposes no report-byte/population cap or automatic caller-lifetime reclamation policy.
 func (p *Program) ApplyLinkedPlugins() error {
@@ -1414,6 +1430,9 @@ func (p *Program) ApplyLinkedPlugins() error {
   if p.sourceInputs != nil {
     p.pluginsApplyErr = p.projectSources()
   } else {
+    if p.plugins.hasProgramPlugins() {
+      p.resolveImports()
+    }
     finish := p.resolveReexports()
     if p.pluginsApplyErr = p.plugins.apply(p); p.pluginsApplyErr == nil {
       finish()
@@ -1425,7 +1444,8 @@ func (p *Program) ApplyLinkedPlugins() error {
 // CheckLinkedPlugins runs the linked plugins' analysis outcome for this
 // generation, in order, stopping at the first missing registration or error.
 // A CheckingProgramPlugin answers through CheckProgram and leaves the Program
-// untouched; any other ProgramPlugin runs ApplyProgram. Unlike
+// untouched; any other ProgramPlugin runs ApplyProgram, over sources whose
+// imports the checker resolved before, as ApplyLinkedPlugins has them. Unlike
 // ApplyLinkedPlugins nothing is latched, so a resident host can call it once
 // per watch cycle. When HasMutatingLinkedCheckPlugins is false the Program
 // stays reusable afterwards. A hook can use the Program's source accessors
@@ -1436,15 +1456,18 @@ func (p *Program) ApplyLinkedPlugins() error {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No hook is skipped: every ProgramPlugin answers through CheckProgram or ApplyProgram.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the dispatch, source-access behavior and conditions for later reuse.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Hook scheduling performs no native path operation.
-// @evidence contracts/performance.md#efficient-algorithms One scan of linked entries; hooks do their own work.
+// @evidence contracts/performance.md#efficient-algorithms One scan of linked entries; a mutating plugin adds resolveImports, and hooks do their own work.
 // @evidence contracts/performance.md#reuse-equivalent-work Non-mutating answers keep the Program reusable for later cycles.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Hook contexts join the Program's ledger as for ApplyLinkedPlugins; nothing else is retained.
 func (p *Program) CheckLinkedPlugins() error {
   if p == nil || p.linkedAnalysisActive {
     return nil
   }
-  if p.readOnly && p.plugins.hasMutatingCheckPlugins() {
-    return errReadOnlyProgram
+  if p.plugins.hasMutatingCheckPlugins() {
+    if p.readOnly {
+      return errReadOnlyProgram
+    }
+    p.resolveImports()
   }
   defer p.beginLinkedAnalysis()()
   return p.plugins.check(p)
@@ -1836,13 +1859,18 @@ func (p *Program) Diagnostics() []Diagnostic {
     raw = p.incremental.Diagnostics(ctx, p.TSProgram)
     p.checkedFiles = p.incremental.Checked()
   } else {
+    semantics := reportedSemantics(p.TSProgram)
     raw = shimcompiler.GetDiagnosticsOfAnyProgram(
       ctx,
       p.TSProgram,
       nil,
       false,
       p.TSProgram.GetBindDiagnostics,
-      reportedSemantics(p.TSProgram),
+      func(ctx context.Context, file *ast.SourceFile) []*ast.Diagnostic {
+        // Only a report without an earlier finding gets here.
+        p.markResolved()
+        return semantics(ctx, file)
+      },
     )
   }
   if p.wholeDiagnosticsOf != p.TSProgram {

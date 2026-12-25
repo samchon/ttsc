@@ -8,27 +8,16 @@ import (
   "io"
   "path/filepath"
   "strings"
-  "sync/atomic"
   "testing"
   "testing/iotest"
 
-  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// brokenMetadataRule panics where no rule barrier stands: the engine reads
-// Visits while it is built.
-type brokenMetadataRule struct{ broken *atomic.Bool }
-
-func (brokenMetadataRule) Name() string { return "serve-test/broken-metadata" }
-func (r brokenMetadataRule) Visits() []shimast.Kind {
-  if r.broken.Load() {
-    panic("broken metadata")
-  }
-  return nil
-}
-func (brokenMetadataRule) Check(*Context, *shimast.Node) {}
+// A contributor that reads types gets a checker that is no other rule's.
+var serveTypedRule = declareFileRule(projectResultFileRuleTestDouble{name: "serve-test/typed", needsTypeChecker: true})
 
 // TestServeLoopsOutliveABrokenRequest verifies that both resident hosts answer
 // a request they cannot serve and go on with the next one.
@@ -39,9 +28,9 @@ func (brokenMetadataRule) Check(*Context, *shimast.Node) {}
 //
 //  1. End the input of each loop well, with a read error, and with an output
 //     that refuses the reply. Require the exit status and the reason.
-//  2. Send the check host a line that is no JSON, a request whose engine cannot
-//     be built, and good ones around them. Require each status and reason, and a
-//     new Program after the panic.
+//  2. Send the check host a line that is no JSON, a request whose Program panics
+//     while it loads, and good ones around them. Require each status and reason,
+//     and a new Program after the panic.
 //  3. Enable a rule that needs a checker of its own over a Program without one.
 //     The same Program must get one.
 //  4. Send the editor host the same broken requests.
@@ -51,21 +40,16 @@ func (brokenMetadataRule) Check(*Context, *shimast.Node) {}
 // @evidence contracts/testing.md#distinguishing-cases Malformed JSON, a panic, a closed input, a failing input and a failing output are separate, as are a request before and after each failure.
 // @evidence contracts/testing.md#execution-ownership The streams are readers and writers of the case and the hosts run in the test process, so nothing is started.
 func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-  broken := &atomic.Bool{}
-  faulty := brokenMetadataRule{broken}
-  registered.rules[faulty.Name()] = faulty
-  t.Cleanup(func() { delete(registered.rules, faulty.Name()) })
-
-  // A contributor that reads types gets a checker that is no other rule's.
-  const typed = "serve-test/typed"
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:             typed,
-    needsTypeChecker: true,
-    check: func(ctx *publicrule.Context) {
-      ctx.ReportRange(0, 1, fmt.Sprintf("a checker: %t", ctx.Checker != nil))
-    },
+  // No barrier of a rule stands around the host of a Program.
+  broken := false
+  process := &lintProcess{wrapHost: func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+    if broken {
+      panic("broken host")
+    }
+    return shareFixtureLibraries(host)
+  }}
+  serveTypedRule.checks(t, func(ctx *publicrule.Context) {
+    ctx.ReportRange(0, 1, fmt.Sprintf("a checker: %t", ctx.Checker != nil))
   })
 
   root := writeIncludedProject(t, map[string]string{
@@ -74,11 +58,10 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
   seedLintRules(t, root, map[string]string{"no-var": "error"})
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
 
-  installResidentEditor(t)
   refusing := refusingWriter{errors.New("closed output")}
   for name, serve := range map[string]func(io.Reader, io.Writer, io.Writer, []string) int{
-    "check-serve": runCheckServeWithIO,
-    "lsp-serve":   runLSPServeWithIO,
+    "check-serve": process.runCheckServeWithIO,
+    "lsp-serve":   process.runLSPServeWithIO,
   } {
     var out, errOut bytes.Buffer
     if code := serve(strings.NewReader("\n{\n["), &out, &errOut, args); code != 0 ||
@@ -104,7 +87,7 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
-  base.noEmit = true
+  base.noEmit, base.process = true, process
   const directory = "unmoved"
   projects := newCheckServeProjects(base, directory)
   defer projects.close()
@@ -120,13 +103,7 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
     {line: "{}", want: "[no-var]", loads: 1},
     {line: "[]", want: "check-serve: invalid request: "},
     {line: "{}", want: "[no-var]", loads: 1},
-    {
-      line:   "{}",
-      rules:  map[string]string{"no-var": "error", faulty.Name(): "error"},
-      broken: true,
-      want:   "check-serve: request panicked: broken metadata",
-      loads:  1,
-    },
+    {line: `{"invalidate":true}`, broken: true, want: "check-serve: request panicked: broken host", loads: 1},
     {line: "{}", want: "[no-var]", loads: 2},
     {line: "{}", want: "[no-var]", loads: 2},
     {
@@ -135,12 +112,12 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
       want:  "[typescript/await-thenable]",
       loads: 2,
     },
-    {line: "{}", rules: map[string]string{typed: "error"}, want: "a checker: true", loads: 2},
+    {line: "{}", rules: map[string]string{serveTypedRule.name: "error"}, want: "a checker: true", loads: 2},
   } {
     if step.rules != nil {
       seedLintRules(t, root, step.rules)
     }
-    broken.Store(step.broken)
+    broken = step.broken
     var out bytes.Buffer
     if err := projects.handle(step.line, json.NewEncoder(&out)); err != nil {
       t.Fatal(err)
@@ -155,9 +132,9 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
     }
   }
 
-  seedLintRules(t, root, map[string]string{"no-var": "error", faulty.Name(): "error"})
-  editor := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t), stderr: io.Discard}
-  installResidentEditor(t)
+  seedLintRules(t, root, map[string]string{"no-var": "error"})
+  editor := residentEditor(t, root)
+  editor.process, editor.stderr = process, io.Discard
   for index, step := range []struct {
     line   string
     broken bool
@@ -166,7 +143,7 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
   }{
     {line: "{", code: 2, want: "lsp-serve: invalid request: "},
     {line: `{"verb":"lsp-unknown"}`, code: 2, want: `lsp-serve: unknown verb \"lsp-unknown\"`},
-    {broken: true, code: 2, want: "lsp-serve: request panicked: broken metadata"},
+    {broken: true, code: 2, want: "lsp-serve: request panicked: broken host"},
     {want: "no-var"},
   } {
     line := step.line
@@ -180,7 +157,7 @@ func TestServeLoopsOutliveABrokenRequest(t *testing.T) {
       }
       line = string(request)
     }
-    broken.Store(step.broken)
+    broken = step.broken
     var out bytes.Buffer
     if err := handleServeLSPLine(line, editor, json.NewEncoder(&out)); err != nil {
       t.Fatal(err)

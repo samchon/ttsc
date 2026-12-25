@@ -1,7 +1,11 @@
+import fs from "node:fs";
 import path from "node:path";
 
+import { isOutsideRelativePath } from "../../../compiler/internal/isOutsideRelativePath";
 import { PlaceWatch } from "./PlaceWatch";
 import { UnresolvedImportPlace } from "./UnresolvedImportPlace";
+import { WatchFileSnapshot } from "./WatchFileSnapshot";
+import { addPassedLinks } from "./addPassedLinks";
 import type { locateUnresolvedImports } from "./locateUnresolvedImports";
 import type { watchDirectory } from "./watchDirectory";
 
@@ -18,8 +22,20 @@ import type { watchDirectory } from "./watchDirectory";
  * found it. The watchers close once the imports resolve or are removed.
  *
  * The answer comes after the build's own reads. A place that moved in between
- * is seen when the answer arrives, and so is an import that resolves by now:
- * the run then lists a file the build's Program did not have.
+ * is seen when the answer arrives, and so is an import that resolves otherwise
+ * by now: the answer then lists a file the build's Program did not have, or one
+ * the build found and that is gone.
+ *
+ * The topology hands over what it hears itself (`hear`). A place can move
+ * without the membership the topology asks about, as when a JavaScript file
+ * without declarations appears or goes. A directory that appears is left to the
+ * topology, which looks at what it holds. When that moves no member, the
+ * directory decides after all (`settleArrivals`).
+ *
+ * An empty directory resolves nothing and starts no build. It is waited in
+ * until it holds something the compiler may read, and so is each directory in
+ * it. A link on the way to a place is a place too, since where it leads can
+ * change while nothing moves there (samchon/ttsc#2906).
  *
  * @evidence contracts/common.md#principled-implementation Places come from the compiler's own resolution, their state from the filesystem, and the interval between a build and its answer is compared instead of assumed quiet.
  * @evidence contracts/common.md#clear-and-simple-design This owner holds the unresolved imports and the question to the compiler; `PlaceWatch` hears their places, and the topology only reports builds.
@@ -37,7 +53,7 @@ export class UnresolvedImportWatch {
   private asking: Promise<void> | undefined;
   private closed = false;
   private imports = "";
-  private readonly places: PlaceWatch<UnresolvedImportPlace>;
+  private readonly places: PlaceWatch<Place>;
   /** Whether the places have to be asked for again. */
   private stale = false;
 
@@ -45,20 +61,31 @@ export class UnresolvedImportWatch {
   public constructor(private readonly topology: Owner) {
     this.places = new PlaceWatch({
       hears: topology.hears,
-      moved: UnresolvedImportPlace.moved,
+      moved: (place) => this.moved(place),
       onError: topology.onError,
       onMoved: (moved) => {
-        const [first] = moved;
+        const told: Place[] = [];
+        const known = this.directories();
+        const kept: Place[] = [];
+        for (const place of moved) {
+          const inside =
+            place.kind === "directory"
+              ? topology.inspect(place.path)
+              : undefined;
+          if (inside === undefined || inside.holds) {
+            told.push(place);
+            continue;
+          }
+          for (const directory of [place.path, ...inside.directories]) {
+            if (known.has(directory)) continue;
+            known.add(directory);
+            kept.push({ entries: true, kind: "directory", path: directory });
+          }
+        }
         // One that moved already is announced once for the same imports, so
         // that a place the compiler makes nothing of cannot rebuild for ever.
-        this.announce(
-          moved.map((place) => place.path).join("\0"),
-          moved.length === 1 && first!.kind !== "directory"
-            ? first!.path
-            : undefined,
-          this.answered,
-        );
-        return [];
+        if (told.length !== 0) this.announce(told, this.answered);
+        return kept;
       },
       openDirectoryWatch: topology.openDirectoryWatch,
     });
@@ -87,6 +114,82 @@ export class UnresolvedImportWatch {
     }
     if (this.stale) this.asking ??= this.ask();
     else this.places.settle();
+  }
+
+  /**
+   * Take an event of a directory the topology hears itself.
+   *
+   * @param location The entry it names, or none when the names were lost.
+   * @returns Whether the entry is a file waited for, one an import ended at or
+   *   a manifest it read. Its own state then decides whether a build starts,
+   *   and nothing else has to be asked about it.
+   * @evidence contracts/common.md#principled-implementation The event only asks the question the place's present state answers.
+   * @evidence contracts/common.md#clear-and-simple-design `PlaceWatch` decides as for its own watchers.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Lost names ask the places the topology's own search passes over; that search names the files that appeared.
+   * @evidence contracts/common.md#meaningful-documentation The parameter and the result state both cases.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path functions compare the two locations.
+   * @evidence contracts/performance.md#efficient-algorithms One comparison per place, and none while no import is unresolved.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  public hear(location?: string): boolean {
+    if (location === undefined) {
+      if (
+        this.places.places.some(
+          (place) =>
+            place.kind !== "directory" &&
+            place.kind !== "file" &&
+            this.moved(place),
+        )
+      )
+        this.places.hear();
+      return false;
+    }
+    let named = false;
+    let asked = false;
+    for (const { kind, path: place } of this.places.places) {
+      if (kind === "directory") continue;
+      const below = path.relative(location, place);
+      // The members can have been found through the same link.
+      if (below === "") named ||= kind !== "link";
+      // What a directory above it took along names nothing below that.
+      else if (kind === "file" || isOutsideRelativePath(below)) continue;
+      asked = true;
+    }
+    if (asked) this.places.hear(location);
+    return named;
+  }
+
+  /**
+   * Take what the topology's question about the members left open: a directory
+   * waited for that arrived with something the compiler reads, but with no
+   * member. A package without declarations is one (samchon/ttsc#2906). So is a
+   * file waited for whose directory came back with it, since that directory
+   * alone is named then.
+   *
+   * @param covered Whether the members, or a movement of them announced
+   *   already, tell of what a directory holds.
+   * @evidence contracts/common.md#principled-implementation The compiler looked for the directory, so its arrival can resolve the import whether or not a member comes with it.
+   * @evidence contracts/common.md#clear-and-simple-design The topology asks about the members first; what they do not tell is decided here, as for every other place.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An arrival the members told of is not announced a second time.
+   * @evidence contracts/common.md#meaningful-documentation The prose states which directory is meant and gives the case.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The caller compares the paths.
+   * @evidence contracts/performance.md#efficient-algorithms One stat per directory or file waited for and a bounded look into each directory that stands, and none while no import is unresolved.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work A place is asked about its present state.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains nothing.
+   */
+  public settleArrivals(covered: (directory: string) => boolean): void {
+    if (
+      this.places.places.some(
+        (place) =>
+          (place.kind === "directory" || place.kind === "file") &&
+          this.moved(place) &&
+          !covered(
+            place.kind === "directory" ? place.path : path.dirname(place.path),
+          ),
+      )
+    )
+      this.places.hear();
   }
 
   /** The question or decision still in progress, if any. */
@@ -130,7 +233,19 @@ export class UnresolvedImportWatch {
       }
       if (this.closed) break;
       if (this.stale || this.imports !== imports) continue;
-      this.places.expect(located.places);
+      const places = located.places.filter(
+        // The topology follows its own members.
+        ({ kind, path: file }) =>
+          kind !== "found" || !this.topology.holds(file),
+      );
+      this.places.expect([
+        ...places.map((place) =>
+          place.kind === "directory"
+            ? { ...place, entries: true as const }
+            : place,
+        ),
+        ...passedLinks(places),
+      ]);
       this.answered = true;
       try {
         this.places.settle();
@@ -140,25 +255,91 @@ export class UnresolvedImportWatch {
       const hears = this.topology.hears();
       const unseen = located.files.find(
         (file) =>
-          !this.topology.holds(file) && hears(path.dirname(file)) === false,
+          !this.topology.holds(file) &&
+          (hears(path.dirname(file)) === false ||
+            WatchFileSnapshot.stat(file) === undefined),
       );
-      if (unseen !== undefined) this.announce(unseen, unseen, true);
+      if (unseen !== undefined)
+        this.announce([{ kind: "found", path: unseen }], true);
       break;
     }
     this.asking = undefined;
   }
 
+  /**
+   * Whether a place answers otherwise now. A directory does once it holds
+   * something the compiler may read, and once another one appeared in it that
+   * has to be heard as well.
+   */
+  private moved(place: Place): boolean {
+    if (!UnresolvedImportPlace.moved(place)) return false;
+    if (place.kind !== "directory") return true;
+    const { directories, holds } = this.topology.inspect(place.path);
+    if (holds) return true;
+    if (directories.length < 2) return false;
+    const known = this.directories();
+    return directories.some((directory) => !known.has(directory));
+  }
+
+  /** The directories waited for or waited in. */
+  private directories(): Set<string> {
+    return new Set(
+      this.places.places.flatMap(({ kind, path: directory }) =>
+        kind === "directory" ? directory : [],
+      ),
+    );
+  }
+
   /** Request a build, whose report then asks for the places again. */
-  private announce(
-    subject: string,
-    location: string | undefined,
-    once: boolean,
-  ): void {
+  private announce(moved: readonly Place[], once: boolean): void {
+    const subject = moved.map((place) => place.path).join("\0");
     if (once && this.announced.has(subject)) return;
     if (once) this.announced.add(subject);
     this.stale = true;
-    this.topology.onAppear(location);
+    const [first] = moved;
+    const arrived = moved.flatMap(({ kind, path: location }) =>
+      kind === "directory" || kind === "file" ? location : [],
+    );
+    this.topology.onAppear(
+      moved.length === 1 &&
+        first!.kind !== "directory" &&
+        first!.kind !== "link"
+        ? first!.path
+        : undefined,
+      arrived,
+      arrived.length === moved.length,
+    );
   }
+}
+
+/** A place, with whether whatever its directory gains counts. */
+type Place = UnresolvedImportPlace & { readonly entries?: true };
+
+/**
+ * The links passed on the way to the places. Where one leads nowhere, what it
+ * names is waited for instead.
+ */
+function passedLinks(places: readonly UnresolvedImportPlace[]): Place[] {
+  const links = new Map<string, string>();
+  const visited = new Set<string>();
+  for (const { path: location } of places)
+    addPassedLinks(location, links, visited);
+  return [...links].flatMap(([link, target]): Place[] => {
+    if (target !== "") return [{ kind: "link", path: link, target }];
+    try {
+      const end = path.resolve(
+        fs.realpathSync.native(path.dirname(link)),
+        fs.readlinkSync(link),
+      );
+      return [
+        { entries: true, kind: "directory", path: end },
+        { kind: "file", path: end },
+      ];
+    } catch {
+      // It vanished, and the place beyond it is heard through its directory.
+      return [];
+    }
+  });
 }
 
 /** What the watch uses of the topology that owns it. */
@@ -169,8 +350,18 @@ type Owner = {
   holds: (file: string) => boolean;
   /** Ask the compiler where it looked for the imports it cannot resolve. */
   locate: () => Promise<ReturnType<typeof locateUnresolvedImports>>;
-  /** A place moved, or several did when no single file stands for them. */
-  onAppear: (location: string | undefined) => void;
+  /** What a directory holds now (`inspectCreatedDirectory`). */
+  inspect: (directory: string) => { directories: string[]; holds: boolean };
+  /**
+   * A place moved, or several did when no single file stands for them.
+   * `arrived` names the directories and files among them that appeared, and
+   * `alone` tells whether there is nothing else.
+   */
+  onAppear: (
+    location: string | undefined,
+    arrived: readonly string[],
+    alone: boolean,
+  ) => void;
   /** The compiler or a watch failed. */
   onError: (error: unknown) => void;
   openDirectoryWatch: typeof watchDirectory;

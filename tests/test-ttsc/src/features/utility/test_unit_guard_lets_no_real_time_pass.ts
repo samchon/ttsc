@@ -3,6 +3,9 @@ import { setTimeout as importedTimer } from "node:timers";
 import { setTimeout as pause } from "node:timers/promises";
 import { promisify } from "node:util";
 
+import { findClockLoops } from "../../../../../config/findClockLoops";
+import { TestFailureLedger } from "../../../../utils/src/TestFailureLedger";
+import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers";
 import { expireTimer } from "../../../../utils/src/internal/expireTimer";
 import { guardUnitTime } from "../../../../utils/src/internal/guardUnitTime";
 
@@ -16,17 +19,19 @@ import { guardUnitTime } from "../../../../utils/src/internal/guardUnitTime";
  * 1. Start each kind of timer with a turn, which Node gets unchanged, and with a
  *    period, which only the limit of a hung case ends.
  * 2. End periods by their length: the oldest first, an interval more than once, a
- *    cleared one never. A period that never began is refused.
+ *    cleared one never. A period that never began is refused. End all of them:
+ *    one that another one clears or starts meanwhile stays out.
  * 3. Reach the limit with a timer that keeps the thread and with one that does
  *    not, and release all timers.
  * 4. Block a thread for a turn, for a look and for a deadline, in a main and in a
  *    worker thread.
  * 5. End a period of the guard that serves this very case, started through the
  *    global, through each module and through a signal.
+ * 6. Search sources for loops that ask the clock, which no guard can see.
  *
- * @evidence contracts/testing.md#behavioral-verification The shipped guard wraps the functions the case supplies, and the case reads what Node would have been asked. The last part uses the installed guard.
- * @evidence contracts/testing.md#independent-expectations One millisecond, 50 ms and half a minute are the documented bounds, and every order is set up by hand.
- * @evidence contracts/testing.md#distinguishing-cases A turn against a period, a held against a cleared and an unreferenced timer, a timeout against an interval, a completed against an aborted pause, and a main against a worker thread differ.
+ * @evidence contracts/testing.md#behavioral-verification The shipped guard wraps the functions the case supplies, and the case reads what Node would have been asked. The fifth part uses the installed guard, and the sixth the search that `config/test-units.mjs` runs.
+ * @evidence contracts/testing.md#independent-expectations One millisecond, 50 ms and half a minute are the documented bounds, and every order is set up by hand. Each loop is judged by hand from whether the clock can end it.
+ * @evidence contracts/testing.md#distinguishing-cases A turn against a period, a held against a cleared and an unreferenced timer, a timeout against an interval, a completed against an aborted pause, and a main against a worker thread differ. A clock in the head, the body, a named function or one behind functions declared later differs from one read once, a fixed date and a loop over a collection that nothing leaves, or that something leaves whatever the clock says.
  * @evidence contracts/testing.md#execution-ownership An in-process unit. Its timers are records, and the real ones are ended by the case.
  */
 export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
@@ -79,6 +84,20 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
   await node.guard.expire(7);
   assert.deepEqual(seen.splice(0), ["beat", "beat"]);
   timers.clearInterval(interval);
+
+  timers.setTimeout(() => {
+    see("clears");
+    timers.clearTimeout(unwanted);
+    timers.setTimeout(see, 9, "started");
+  }, 8);
+  const unwanted = timers.setTimeout(see, 7, "unwanted");
+  const beating = timers.setInterval(see, 6, "beat");
+  assert.deepEqual(node.guard.expireAll(), [8, 6]);
+  assert.deepEqual(seen.splice(0), ["clears", "beat"]);
+  assert.deepEqual(node.guard.expireAll(), [6, 9]);
+  assert.deepEqual(seen.splice(0), ["beat", "started"]);
+  timers.clearInterval(beating);
+  assert.deepEqual(node.guard.expireAll(), []);
 
   // The case may ask before the code under test starts the timer.
   const early = node.guard.expire(9);
@@ -184,12 +203,59 @@ export async function test_unit_guard_lets_no_real_time_pass(): Promise<void> {
     await expireTimer(minute);
     assert.deepEqual(seen.splice(0), ["installed"]);
   }
+  setTimeout(see, minute, "installed");
+  assert.deepEqual(expireAllTimers(), [minute]);
+  assert.deepEqual(seen.splice(0), ["installed"]);
   const installed = pause(minute, "installed");
   await expireTimer(minute);
   assert.equal(await installed, "installed");
   const limit = AbortSignal.timeout(minute);
   await expireTimer(minute);
   assert.equal(limit.aborted, true);
+
+  // 6.
+  const ledger = new TestFailureLedger();
+  for (const [text, waits] of [
+    ["while (Date.now() < end) step();", true],
+    ["do step(); while (performance.now() < end);", true],
+    ["for (;;) if (process.hrtime.bigint() > end) break;", true],
+    ["for (let i = 0; new Date() < end; ++i) step();", true],
+    ["while (true) { if (process.uptime() > end) break; }", true],
+    ["const late = () => Date.now() > end;\nwhile (!late()) step();", true],
+    [
+      "function late() { return Date.now() > end; }\ndo step(); while (!late());",
+      true,
+    ],
+    [
+      "const late = () => now() > end;\nconst now = () => tick();\nconst tick = () => Date.now();\nwhile (!late()) step();",
+      true,
+    ],
+    ["for (const x of xs) { if (Date.now() > end) break; }", true],
+    [
+      "for (const x of xs) { const now = Date.now(); if (now < end) continue; return; }",
+      true,
+    ],
+    ["for (const x of xs) step(x, Date.now());", false],
+    [
+      "for (const x of xs) { const start = Date.now(); if (!x) throw x; step(start); }",
+      false,
+    ],
+    [
+      "for (const x of xs) switch (x) { case 1: step(Date.now()); break; }",
+      false,
+    ],
+    ["while (queue.length) queue.pop();", false],
+    ["while (new Date(0) < end) step();", false],
+    ["const start = Date.now();\nwhile (step()) count(start);", false],
+  ] as const)
+    ledger.row(text, () => {
+      const lines = text.split("\n");
+      assert.deepEqual(
+        findClockLoops("a.ts", text),
+        waits ? [`a.ts:${lines.length}: ${lines.at(-1)}`] : [],
+      );
+    });
+  ledger.throwIfFailed("a loop was judged wrongly");
 }
 
 type Runtime = Parameters<typeof guardUnitTime>[0];

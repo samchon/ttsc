@@ -24,9 +24,9 @@ import (
  * @evidence contracts/testing.md#execution-ownership The answer is supplied as text and settled in the Go test process with an isolated cache. No Node process starts; test-evidence owns what the normalizer answers, and TestEvidenceBridge what the process is asked.
  */
 func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
-  isolateSwaggerCache(t)
   pending := []string{"good.json", "refused.json", "unread.json", "forgotten.json"}
   config := swaggerCacheConfig(t, pending...)
+  config.memory = newEvidenceMemory()
   inventories := map[string]*artifactInventory{}
   for _, source := range pending {
     inventories[source] = &artifactInventory{Path: source, Type: artifactSwagger}
@@ -71,15 +71,16 @@ func TestSwaggerNormalizerAnswersSettleEveryRequestedSource(t *testing.T) {
     }
   }
 
-  if outcome, hit := swaggerDocuments.lookup("good"); !hit ||
+  documents := config.memory.documents
+  if outcome, hit := documents.lookup("good"); !hit ||
     !reflect.DeepEqual(outcome.Operations, []swaggerOperation{{Method: "post", Path: "/members", Digest: "operation"}}) {
     t.Errorf("the good answer was remembered as %#v, %v", outcome, hit)
   }
-  if outcome, hit := swaggerDocuments.lookup("refused"); !hit || !outcome.Rejected || outcome.Problem != "version 4.0.0 is not supported" {
+  if outcome, hit := documents.lookup("refused"); !hit || !outcome.Rejected || outcome.Problem != "version 4.0.0 is not supported" {
     t.Errorf("the refusal was remembered as %#v, %v", outcome, hit)
   }
-  if len(swaggerDocuments.entries) != 2 {
-    t.Errorf("only settled digests may be remembered: %v", swaggerDocuments.order)
+  if len(documents.entries) != 2 {
+    t.Errorf("only settled digests may be remembered: %v", documents.order)
   }
 
   if _, err := normalizeSwaggerSources(answering(`not json`), "", nil, nil); err == nil ||

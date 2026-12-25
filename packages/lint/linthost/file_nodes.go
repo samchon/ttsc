@@ -181,45 +181,113 @@ func forEachFileCall(ctx *Context, visit func(node *shimast.Node, call *shimast.
   nodes.callsOnce.Do(func() {
     nodes.calls = nodes.ofKind(shimast.KindCallExpression)
     nodes.chains = make([][]string, len(nodes.calls))
-    for i, node := range nodes.calls {
-      nodes.chains[i] = callChain(node.AsCallExpression().Expression)
+    // In `a.b().c().d()` each callee holds the call before it, which comes next
+    // in preorder. Its chain is ready when the calls are read from the last, so
+    // each callee reads only its own names, and the chains grow in one array.
+    var inner *shimast.Node
+    var chain []string
+    for i := len(nodes.calls) - 1; i >= 0; i-- {
+      node := nodes.calls[i]
+      chain = extendCallChain(node.AsCallExpression().Expression, inner, chain)
+      nodes.chains[i], inner = chain, node
     }
   })
   for i, node := range nodes.calls {
-    visit(node, node.AsCallExpression(), nodes.chains[i])
+    chain := nodes.chains[i]
+    // The room behind a chain holds the names of the next one.
+    visit(node, node.AsCallExpression(), slices.Clip(chain))
   }
 }
 
 // callChain is the dotted name of a callee with its calls and template tags left
-// out: `test.describe("x").only` gives test, describe, only. A callee that does not
-// start at an identifier has none.
+// out: `test.describe("x").only` gives test, describe, only. Parentheses and type
+// assertions change nothing, and `test["only"]` reads like `test.only`.
+//
+// A private member keeps its `#`. A member whose key the source does not tell is
+// "", and so is the start of a callee that begins at no name, such as
+// `(await page()).first`. `this` and `super` count as names.
 func callChain(node *shimast.Node) []string {
-  node = stripParens(node)
-  if node == nil {
-    return nil
+  return extendCallChain(node, nil, nil)
+}
+
+// extendCallChain is callChain for a callee that may contain the call known,
+// whose own chain is given. The result may take the room behind that chain.
+func extendCallChain(node, known *shimast.Node, chain []string) []string {
+  // names holds the names behind known, from the last to the first.
+  var names []string
+  for {
+    node = unwrapReferenceExpression(node)
+    if node == nil {
+      return nil
+    }
+    if node == known {
+      slices.Reverse(names)
+      return append(chain, names...)
+    }
+    before, name, member := callChainStep(node)
+    if before == nil {
+      names = append(names, name)
+      slices.Reverse(names)
+      return names
+    }
+    if member {
+      names = append(names, name)
+    }
+    node = before
   }
-  if name := identifierText(node); name != "" {
-    return []string{name}
+}
+
+// callChainRoot returns the expression that the chain of a callee starts at,
+// without the parentheses and type assertions around it: `test` for
+// `(test as any).only`.
+func callChainRoot(node *shimast.Node) *shimast.Node {
+  for {
+    node = unwrapReferenceExpression(node)
+    if node == nil {
+      return nil
+    }
+    before, _, _ := callChainStep(node)
+    if before == nil {
+      return node
+    }
+    node = before
   }
+}
+
+// callChainStep takes the last part off a callee. It returns the expression in
+// front of the part and, for a member, its name. In front of the start of the
+// chain stands nil, and name is that of the start.
+func callChainStep(node *shimast.Node) (before *shimast.Node, name string, member bool) {
   switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return nil
-    }
-    chain := callChain(access.Expression)
-    if len(chain) == 0 {
-      return nil
-    }
-    return append(chain, identifierText(access.Name()))
+  case shimast.KindIdentifier:
+    return nil, identifierText(node), false
+  case shimast.KindThisKeyword:
+    return nil, "this", false
+  case shimast.KindSuperKeyword:
+    return nil, "super", false
   case shimast.KindCallExpression:
-    call := node.AsCallExpression()
-    if call == nil {
-      return nil
-    }
-    return callChain(call.Expression)
+    return node.AsCallExpression().Expression, "", false
   case shimast.KindTaggedTemplateExpression:
-    return callChain(node.AsTaggedTemplateExpression().Tag)
+    return node.AsTaggedTemplateExpression().Tag, "", false
   }
-  return nil
+  parts, ok := referenceMemberParts(node)
+  if !ok {
+    return nil, "", false
+  }
+  if parts.staticKey != nil {
+    name = *parts.staticKey
+  }
+  return parts.object, name, true
+}
+
+// callChainHasUnknown reports whether the source leaves a name of the chain
+// open, as `test[mode]` does.
+func callChainHasUnknown(chain []string) bool {
+  return slices.Contains(chain, "")
+}
+
+// callsOwnMethod reports whether the chain calls a method of the class around
+// it, as `this.first()` does, and not one of an object of a library.
+func callsOwnMethod(chain []string) bool {
+  return len(chain) == 2 && (chain[0] == "this" || chain[0] == "super")
 }

@@ -1,6 +1,7 @@
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
 import { FseventsStreams } from "./FseventsStreams";
+import { RecursiveFsWatchBinding } from "./RecursiveFsWatchBinding";
 import { watchDirectoryThroughFsWatch } from "./watchDirectoryThroughFsWatch";
 import { watchFilesystem } from "./watchFilesystem";
 
@@ -9,10 +10,10 @@ import { watchFilesystem } from "./watchFilesystem";
  *
  * On macOS, the `fsevents` binding keeps directory streams independent of
  * libuv's process-wide `fs.watch` stream. A dropped-events notice reaches each
- * affected watch with a `null` filename, so its owner re-reads its inputs.
- * Other platforms use `fs.watch` through `watchFilesystem`, which gives the
- * same notice on Linux; macOS does too, with one warning, when the optional
- * binding cannot be loaded.
+ * affected watch with a `null` filename, so its owner re-reads its inputs. When
+ * the optional binding cannot be loaded, macOS warns once and serves the same
+ * streams through `fs.watch` (`RecursiveFsWatchBinding`). Other platforms use
+ * `fs.watch` through `watchFilesystem`, which gives the notice on Linux.
  *
  * @param location The directory, spelled as the filesystem names it.
  * @param recursive Whether entries below subdirectories are heard.
@@ -22,8 +23,8 @@ import { watchFilesystem } from "./watchFilesystem";
  * @param backend What the platform offers; this system's by default.
  * @returns The open watch.
  * @evidence contracts/common.md#principled-implementation Backend selection preserves relative names and observation-gap notifications through one shared subscription contract.
- * @evidence contracts/common.md#clear-and-simple-design The dispatcher chooses the shared registry or the fs.watch adapter without duplicating event interpretation.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts The fallback serves an unavailable optional production binding and emits its warning; no foreign watcher method is monkeypatched.
+ * @evidence contracts/common.md#clear-and-simple-design The dispatcher chooses a stream registry or the fs.watch adapter without duplicating event interpretation.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts The substitute registry serves an unavailable optional production binding, whose absence is warned about; no foreign watcher method is monkeypatched.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs and parameters explain backend choice, relative names, gaps and returned ownership following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation macOS's optional FSEvents binding is isolated explicitly; all other native subscriptions use Node's supported fs.watch API.
  *
@@ -42,8 +43,8 @@ export function watchDirectory(
   ) => void,
   backend: Backend = NATIVE_BACKEND,
 ): DirectoryWatcher {
-  const streams = backend.platform === "darwin" ? backend.streams() : undefined;
-  if (streams !== undefined) return streams.open(location, recursive, listener);
+  if (backend.platform === "darwin")
+    return backend.streams().open(location, recursive, listener);
   return watchDirectoryThroughFsWatch(
     location,
     recursive,
@@ -55,13 +56,18 @@ export function watchDirectory(
 /** What a directory is watched through. */
 type Backend = {
   platform: NodeJS.Platform;
-  /** The streams of the optional binding, or undefined without it. */
-  streams: () => Pick<FseventsStreams, "open"> | undefined;
+  /** The streams every macOS watch joins. */
+  streams: () => Pick<FseventsStreams, "open">;
   watch: FilesystemWatch;
 };
 
 const NATIVE_BACKEND: Backend = {
   platform: process.platform,
-  streams: () => FseventsStreams.shared(),
+  streams: () =>
+    FseventsStreams.shared() ??
+    (substitute ??= new FseventsStreams(new RecursiveFsWatchBinding())),
   watch: watchFilesystem,
 };
+
+/** The streams of this thread where the `fsevents` package is missing. */
+let substitute: FseventsStreams | undefined;

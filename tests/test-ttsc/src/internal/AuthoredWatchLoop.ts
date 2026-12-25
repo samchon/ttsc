@@ -232,8 +232,9 @@ export namespace AuthoredWatchLoop {
         ),
       session: () => ({
         close: async () => void closed.push("session"),
-        holdsOtherText: async () => false,
+        judgeRewrite: async () => "same",
         membership: async () => "unknown",
+        unresolvedLookups: async () => undefined,
         run: async (request, change = {}) => {
           builds.push(change);
           emits.push(request.emit);
@@ -242,6 +243,7 @@ export namespace AuthoredWatchLoop {
       }),
       topology: (options, callbacks) =>
         (topology = new AsyncWatchTopology(options, callbacks, shared.connect)),
+      waited: () => 0,
       workspace: (options, callbacks) => {
         delegate = callbacks;
         return new WorkspaceProjectWatch(options, callbacks);

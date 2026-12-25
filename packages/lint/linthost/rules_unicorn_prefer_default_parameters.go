@@ -4,8 +4,9 @@
 // while a parameter default handles only undefined. Authors must decide
 // whether changing the null policy is intended. No edit is supplied.
 //
-// AST-only: match a plain parameter name and literal fallback. Destructured
-// parameters, || assignments and later statements are outside this baseline.
+// AST-only: match the plain name of the last parameter and a literal fallback.
+// Destructured, rest and earlier parameters, || assignments and later statements
+// are outside this baseline.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-default-parameters.md
 package linthost
 
@@ -52,7 +53,7 @@ func (unicornPreferDefaultParameters) Check(ctx *Context, node *shimast.Node) {
   if target == "" {
     return
   }
-  if !functionHasParameterNamed(node, target) {
+  if !canTakeDefaultValue(node, target) {
     return
   }
   rhs := stripParens(assign.Right)
@@ -107,28 +108,19 @@ func defaultParameterFunctionBody(node *shimast.Node) *shimast.Block {
   return body.AsBlock()
 }
 
-// functionHasParameterNamed reports whether any parameter of the
-// function-like node is a plain `Identifier` whose lexical text equals
-// `name`. Destructured parameters are intentionally ignored — the rule
-// cannot prove which inner binding a top-of-body reassignment refers to
-// without semantic analysis.
-func functionHasParameterNamed(node *shimast.Node, name string) bool {
-  if node == nil || name == "" {
+// canTakeDefaultValue reports whether the last parameter of the function-like
+// node is a plain `Identifier` called `name` that may be given a default value.
+// A rest parameter may not, and one with a default has its own. A default on an
+// earlier parameter would be an optional one before a required one. Destructured
+// parameters are intentionally ignored — the rule cannot prove which inner
+// binding a top-of-body reassignment refers to without semantic analysis.
+func canTakeDefaultValue(node *shimast.Node, name string) bool {
+  parameters := node.Parameters()
+  if len(parameters) == 0 {
     return false
   }
-  for _, p := range node.Parameters() {
-    if p == nil {
-      continue
-    }
-    decl := p.AsParameterDeclaration()
-    if decl == nil {
-      continue
-    }
-    if identifierText(decl.Name()) == name {
-      return true
-    }
-  }
-  return false
+  last := parameters[len(parameters)-1].AsParameterDeclaration()
+  return last.DotDotDotToken == nil && last.Initializer == nil && identifierText(last.Name()) == name
 }
 
 func init() {

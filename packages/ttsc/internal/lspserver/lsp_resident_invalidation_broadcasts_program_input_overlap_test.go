@@ -26,8 +26,8 @@ func TestLSPResidentInvalidationBroadcastsProgramInputOverlap(t *testing.T) {
     t.Run(externalURI, func(t *testing.T) {
       first := NativeLSPPluginEntry{Binary: "first", Name: "@ttsc/first"}
       second := NativeLSPPluginEntry{Binary: "second", Name: "@ttsc/second"}
-      firstResident := &residentSidecar{}
-      secondResident := &residentSidecar{}
+      firstResident := newResidentSidecar()
+      secondResident := newResidentSidecar()
       source := &NativePluginSource{
         plugins: []NativeLSPPluginEntry{first, second},
         residents: map[string]*residentSidecar{

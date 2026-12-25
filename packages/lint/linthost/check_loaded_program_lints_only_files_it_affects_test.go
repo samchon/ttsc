@@ -39,7 +39,7 @@ func TestCheckLoadedProgramLintsOnlyFilesItAffects(t *testing.T) {
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
   load := func() *program {
     t.Helper()
-    prog, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true})
+    prog, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{forceNoEmit: true, needsRuleChecker: true, process: fixtureProcess})
     if err != nil || len(diagnostics) != 0 || prog == nil {
       t.Fatalf("load: diagnostics=%v err=%v", diagnostics, err)
     }

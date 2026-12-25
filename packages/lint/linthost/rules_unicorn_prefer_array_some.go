@@ -7,10 +7,17 @@
 // `>`, `!==`, `!=`. The left operand must be
 // `PropertyAccess(CallExpression(_, filter), length)`. The right operand
 // must be the numeric literal `0`. Reports on the binary expression.
+//
+// The receiver has no type here, so `unicornFiltersByCallback` tells an array's
+// `filter` by its spelling.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-array-some.md
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+)
 
 type unicornPreferArraySome struct{}
 
@@ -45,20 +52,28 @@ func (unicornPreferArraySome) Check(ctx *Context, node *shimast.Node) {
   if outer == nil || identifierText(outer.Name()) != "length" {
     return
   }
-  receiver := stripParens(outer.Expression)
-  if receiver == nil || receiver.Kind != shimast.KindCallExpression {
-    return
-  }
-  call := receiver.AsCallExpression()
-  if call == nil || call.Expression == nil ||
-    call.Expression.Kind != shimast.KindPropertyAccessExpression {
-    return
-  }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "filter" {
+  if !unicornFiltersByCallback(stripParens(outer.Expression)) {
     return
   }
   ctx.Report(node, "Prefer `Array#some()` over `.filter(...).length > 0`.")
+}
+
+// unicornFiltersByCallback reports whether node is a call `xs.filter(callback)`
+// that may be an array's. The first argument has to be possible as a callback, so
+// `query.filter({ id })` is none, nor is `filter?.(…)`, which may not run. The
+// receiver is no library that takes the collection as an argument, and no jQuery
+// object by its name.
+func unicornFiltersByCallback(node *shimast.Node) bool {
+  if node.Kind != shimast.KindCallExpression || hasQuestionDot(node) {
+    return false
+  }
+  callee, arguments := stripParens(node.Expression()), node.Arguments()
+  if callee.Kind != shimast.KindPropertyAccessExpression || identifierText(callee.Name()) != "filter" ||
+    len(arguments) == 0 || unicornIsNoFunction(arguments[0]) {
+    return false
+  }
+  receiver := stripParens(callee.Expression())
+  return !strings.HasPrefix(identifierText(receiver), "$") && !unicornIsArrayMethodLookalike(receiver)
 }
 
 func init() {

@@ -31,7 +31,9 @@ func (unicornPreferReflectApply) Check(ctx *Context, node *shimast.Node) {
   }
   switch *callee.staticKey {
   case "apply":
-    if len(arguments) != 2 {
+    // `super.apply(…)` calls a method of the parent class, and `super` is no value
+    // to hand over.
+    if len(arguments) != 2 || stripParens(callee.object).Kind == shimast.KindSuperKeyword {
       return
     }
     receiver, list := stripParens(arguments[0]), stripParens(arguments[1])

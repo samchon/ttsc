@@ -35,37 +35,25 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Resident JSON resolution avoids additional loads while configuration is unchanged, reloads after edits, survives client invalidation, separates projects and rejects snapshots whose files postdate the supplied start instant. Explicit cache opt-out forces two loads for two unchanged requests.
 // @evidence contracts/testing.md#independent-expectations Authored configuration rewrites and project keys specify literal load counts, not returned resolver identity comparisons. Supplied current/past/file-modification instants independently specify the snapshot time boundary; no expected digest is copied from the memo.
 // @evidence contracts/testing.md#distinguishing-cases Original load counts remain 1/1/2/2/2/3 for initial, unchanged, edited, settled, invalidated and other-project requests. Snapshot recording accepts now and the exact file modification instant but rejects an hour-earlier instant. A separate disabled memo must load twice for two unchanged requests. Only JSON configuration is exercised; actual executable evaluation counts and project-input results remain E2E responsibilities.
-// @evidence contracts/testing.md#execution-ownership Calls acquireRules with test-owned resident caches, drives handleServeLSPLine for invalidation and calls hashRuleConfigs with supplied instants in process. Previous resident rule/program globals and the opt-out environment are restored, and the acquired Program cache is invalidated during cleanup. JSON loading starts no executable-config subprocess.
+// @evidence contracts/testing.md#execution-ownership Calls acquireRules with test-owned resident caches, drives handleServeLSPLine for invalidation and calls hashRuleConfigs with supplied instants in process. The testing framework restores the opt-out environment, and the Program cache is invalidated during cleanup. JSON loading starts no executable-config subprocess.
 func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
   root := seedLintProject(t, "/** Public value. */\nexport const value = 1;\n")
   seedLintRules(t, root, map[string]string{"jsdoc/check-tag-names": "warn"})
-  manifest := lintManifest(t)
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  previousRules, previousPrograms := residentRules, residentPrograms
-  programCache := newResidentProgramCache()
-  defer func() {
-    programCache.invalidate()
-    residentRules = previousRules
-    residentPrograms = previousPrograms
-  }()
+  // The Program cache of the daemon matters too, because the invalidate control
+  // below runs its real request handler, which drops the Program first.
+  daemon := residentEditor(t, root)
+  cache, manifest := daemon.resident.rules, daemon.pluginsJSON
 
-  // Without a memo installed every call loads, which is what a one-shot process
-  // does and must keep doing: it has nothing to amortize and no way to be told
-  // the configuration moved.
-  residentRules = nil
-  if _, err := acquireRules(manifest, root, "tsconfig.json"); err != nil {
+  // Without a memo every call loads, which is what a one-shot process does and
+  // must keep doing: it has nothing to amortize and no way to be told the
+  // configuration moved.
+  if _, err := acquireRules(nil, manifest, root, "tsconfig.json"); err != nil {
     t.Fatalf("a process with no resident memo could not load rules: %v", err)
   }
 
-  cache := &residentRuleCache{}
-  residentRules = cache
-  // The Program cache too, because the invalidate control below runs the
-  // daemon's real request handler and that handler drops the Program first.
-  residentPrograms = programCache
-
   load := func(what string) {
     t.Helper()
-    if _, err := acquireRules(manifest, root, "tsconfig.json"); err != nil {
+    if _, err := acquireRules(cache, manifest, root, "tsconfig.json"); err != nil {
       t.Fatalf("%s: %v", what, err)
     }
   }
@@ -98,11 +86,7 @@ func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
   // localize, so honouring it here would re-evaluate the configuration exactly
   // as often as before the memo existed. The Program has no such self-check and
   // is what that control is for.
-  handleServeLSPLine(`{"invalidate":true}`, &lspCommandOptions{
-    cwd:         root,
-    pluginsJSON: manifest,
-    tsconfig:    "tsconfig.json",
-  }, json.NewEncoder(io.Discard))
+  handleServeLSPLine(`{"invalidate":true}`, daemon, json.NewEncoder(io.Discard))
   load("request after a client invalidate")
   if cache.loads != 2 {
     t.Fatalf("a client invalidate dropped the rule memo (loads=%d); it would then reload on every unlocalized change, which is every one", cache.loads)
@@ -113,7 +97,7 @@ func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
   // rules to another.
   other := seedLintProject(t, "export const other = 1;\n")
   seedLintRules(t, other, map[string]string{"jsdoc/check-tag-names": "warn"})
-  if _, err := acquireRules(manifest, other, "tsconfig.json"); err != nil {
+  if _, err := acquireRules(cache, manifest, other, "tsconfig.json"); err != nil {
     t.Fatalf("second project: %v", err)
   }
   if cache.loads != 3 {
@@ -131,7 +115,7 @@ func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
   // Driven by the start instant rather than by racing a real write, because the
   // property is about which state a load is allowed to claim and a timing race
   // would pin the scheduler instead.
-  resolver, err := acquireRules(manifest, other, "tsconfig.json")
+  resolver, err := acquireRules(cache, manifest, other, "tsconfig.json")
   if err != nil {
     t.Fatalf("recording a settled configuration: %v", err)
   }
@@ -155,12 +139,11 @@ func TestResidentRulesAreReusedOnlyWhileTheirConfigIsUnchanged(t *testing.T) {
   }
 
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "1")
-  disabled := &residentRuleCache{}
-  residentRules = disabled
+  cache = &residentRuleCache{}
   load("cache-disabled first request")
   load("cache-disabled unchanged request")
-  if disabled.loads != 2 {
-    t.Fatalf("two unchanged requests with caching disabled did %d resolver loads, want 2", disabled.loads)
+  if cache.loads != 2 {
+    t.Fatalf("two unchanged requests with caching disabled did %d resolver loads, want 2", cache.loads)
   }
 }
 

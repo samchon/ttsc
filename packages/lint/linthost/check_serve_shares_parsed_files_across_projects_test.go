@@ -36,14 +36,13 @@ import (
 //  4. Release alpha: its Program is collected, beta still equals a cold check,
 //     and a project argv the flag parser rejects fails only its own request.
 //
-// @evidence contracts/testing.md#behavioral-verification The real request handler of a check-serve process answers each project's line; the replies, compared against cold RunCheckWithIO calls, each Program's SourceFile pointers, the working directory during a request and a weak pointer to a released Program are the observed behavior.
+// @evidence contracts/testing.md#behavioral-verification The real request handler of a check-serve process answers each project's line; the replies, compared against cold checks, each Program's SourceFile pointers, the working directory during a request and a weak pointer to a released Program are the observed behavior.
 // @evidence contracts/testing.md#independent-expectations A cold check is the oracle for every reply. Sharing follows the compiler's own key: the same text under the same parse options is the same tree, `jsx: react-jsx` changes a module file's parse options and leaves a declaration file's unchanged, and an edited file read by two projects is parsed once.
 // @evidence contracts/testing.md#distinguishing-cases Same-option sharing versus a different-option project, the default library shared across both, an update another project takes, release versus a live project, and a rejected argv separate the decisions the server owns. check_serve_reload_keeps_unchanged_files owns reuse across one project's generations.
 // @evidence contracts/testing.md#execution-ownership The Go test owns its temporary workspace, restores the working directory through t.Chdir and closes every project.
 func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   t.Setenv(pluginConfigDirEnv, "")
-  parseOwnLibraries(t)
   root := t.TempDir()
   t.Chdir(root)
   alpha := filepath.Join(root, "alpha")
@@ -66,6 +65,8 @@ func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
   argv := func(directory string) []string {
     return []string{"--cwd", directory, "--plugins-json", lintManifest(t)}
   }
+  // The base options name no process of the fixtures, which would share the
+  // libraries in front of the sharing under test.
   base, err := parseSubcommandFlagsWithIO("check-serve", argv(alpha), nil, nil)
   if err != nil {
     t.Fatal(err)
@@ -94,7 +95,7 @@ func TestCheckServeSharesParsedFilesAcrossProjects(t *testing.T) {
     t.Helper()
     reply := request(serveCheckRequest{Project: argv(directory), Changed: changed})
     var out, errOut bytes.Buffer
-    code := RunCheckWithIO(argv(directory), &out, &errOut)
+    code := checkFixture(argv(directory), &out, &errOut)
     if reply.Status != code || reply.Stdout != out.String() || reply.Stderr != errOut.String() {
       t.Fatalf("%s: resident/cold mismatch\nresident=%#v\ncold=(%d,%q,%q)", label, reply, code, out.String(), errOut.String())
     }

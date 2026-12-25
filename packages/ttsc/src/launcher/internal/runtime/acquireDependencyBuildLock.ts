@@ -19,10 +19,10 @@ import { RuntimeFilesystem } from "./RuntimeFilesystem";
  * candidate removal, and a cleanup error can propagate after current was
  * published but before a lease reaches the caller.
  *
- * The holder then shows a first sign of life, so that waiters on another
- * process table recover the lock if it is killed. Call `LockHolder.sustain`
- * before work under the lock that may block this thread for minutes, as a build
- * does.
+ * The holder then shows its signs of life, so that waiters on another process
+ * table recover the lock if it is killed. Call `LockHolder.sustain` before work
+ * under the lock that may block this thread for minutes and must not lose the
+ * lock, as deleting a tree does. A compile may lose it.
  *
  * @evidence contracts/common.md#principled-implementation The lock root and retirement directory refuse existing aliases before allocation. A private candidate contains its generation and owner before rename publishes current; a nonempty held directory prevents replacement.
  * @evidence contracts/common.md#clear-and-simple-design Candidate preparation, native rename publication and finally removal attempts define one acquisition operation; layout, signs of life and contention classification use shared owners.

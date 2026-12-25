@@ -188,12 +188,7 @@ async function runLane(root, lane, compatible, env, prime) {
 }
 
 async function run(fixture, logs, scratch) {
-  const comparison = path.join(logs, "comparison.json");
-  const candidate = fs.existsSync(comparison)
-    ? JSON.parse(read(comparison)).runs.find((run) => run.variant === "candidate").output
-    : "";
-  const summary = path.join(logs, candidate, "summary.json");
-  const { measures } = JSON.parse(read(summary));
+  const { measures } = JSON.parse(read(path.join(logs, "summary.json")));
   const configs = ["packages/human/tsconfig.json", ...measures.delegated].map((name) => path.resolve(fixture, name));
   assert.equal(measures.delegated.length, 0);
   assert.equal(configs.length, 1);

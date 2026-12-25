@@ -157,9 +157,13 @@ export namespace ProcessTree {
    * without waiting for close. Used by synchronous exit handlers such as
    * `ttsc/register` where awaiting close is impossible.
    *
+   * It kills rather than asks. A worker runs the preloads of the program, and
+   * one that handles `SIGTERM` gets no turn while the worker builds. The run
+   * would then end only once the worker had built everything it was given.
+   *
    * @param child The child.
    * @param system The operating system to ask.
-   * @evidence contracts/common.md#principled-implementation Signals the POSIX process group leader or falls back to the child, matching stop's platform termination semantics.
+   * @evidence contracts/common.md#principled-implementation Kills the POSIX process group or falls back to the child. Nothing it does is wanted any more, and no handler of the child can put its end off.
    * @evidence contracts/common.md#clear-and-simple-design Shared by stop and synchronous exit cleanup so termination logic lives in one place.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No process enumeration or name matching; only the spawned child or its group is signalled.
    * @evidence contracts/common.md#meaningful-documentation States why synchronous signalling exists alongside async stop.
@@ -172,12 +176,12 @@ export namespace ProcessTree {
     if (child.exitCode !== null || child.signalCode !== null) return;
     if (grouped(system.platform) && child.pid !== undefined)
       try {
-        system.kill(-child.pid, "SIGTERM");
+        system.kill(-child.pid, "SIGKILL");
         return;
       } catch {
         // The group is gone or refuses the signal; end the child itself.
       }
-    child.kill();
+    child.kill("SIGKILL");
   }
 
   /**
@@ -188,11 +192,10 @@ export namespace ProcessTree {
    * worker thread watches. A POSIX child that outlives its parent is reparented
    * by the kernel, so a parent id other than `owner` means the owner is gone,
    * and the watcher kills the group this child leads, its compilers included.
-   * It kills rather than asks: the child may run preloads that handle `SIGTERM`
-   * on a thread that cannot run them, and nothing it does is wanted once its
-   * owner is gone; the next run sweeps what it leaves. Windows needs no
-   * watcher: the owner's job object ends the child when the owner ends, and the
-   * child's own job ends its descendants.
+   * It kills rather than asks, as {@link killSync} does; the next run sweeps
+   * what the child leaves. Windows needs no watcher: the owner's job object
+   * ends the child when the owner ends, and the child's own job ends its
+   * descendants.
    *
    * @param owner The process id of the owner that spawned this child.
    * @param platform The platform this child runs on.

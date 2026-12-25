@@ -19,16 +19,16 @@ import (
 // TypeScript files does not exercise every rule branch or certify shared rule
 // correctness, severity, fixes or suggestions.
 //
-//  1. Enable every registered rule and lint a two-file project cold.
+//  1. Enable every built-in rule and lint a two-file project cold.
 //  2. Edit one file on disk, applyChange only that file, and re-lint the warm
 //     Program.
 //  3. Assert the finding on the removed var is gone, and the findings equal a
 //     cold load of the edited project.
 //
-// @evidence contracts/testing.md#behavioral-verification Every registered rule is enabled before and after the authored source edit; the observed incremental and cold finding fingerprints must agree and differ from the original nonempty result.
+// @evidence contracts/testing.md#behavioral-verification Every built-in rule is enabled before and after the authored source edit; the observed incremental and cold finding fingerprints must agree and differ from the original nonempty result.
 // @evidence contracts/testing.md#independent-expectations Cold loading provides a differential oracle independent of the incremental update mechanism but shares rule implementations, so shared rule defects remain indistinguishable. The authored var states by itself which finding exists before the edit and is gone after it.
 // @evidence contracts/testing.md#distinguishing-cases One source edit turns var into const, loose into strict equality and adds a declaration; the incremental fingerprint (rule, file basename, positions and message of each nonnil observed finding) must lack the pre-edit finding of no-var and equal the fingerprint of a freshly loaded Program. Only this one edit shape is covered.
-// @evidence contracts/testing.md#execution-ownership Loads Programs with loadProgram, applies applyChange and configures every registered rule in an Engine for runLintCycle on temporary files in one process; because both paths share the rule implementations, a defect common to both would not be detected.
+// @evidence contracts/testing.md#execution-ownership Loads Programs with loadProgram, applies applyChange and configures every built-in rule in an Engine for runLintCycle on temporary files in one process; because both paths share the rule implementations, a defect common to both would not be detected.
 func TestResidentWholeCorpusMatchesColdLoad(t *testing.T) {
   root := t.TempDir()
   writeFile(t, filepath.Join(root, "tsconfig.json"), `{
@@ -56,7 +56,9 @@ export function twice(n: number) {
 `
   writeFile(t, filepath.Join(root, "b.ts"), bBefore)
 
-  every := AllRuleNames()
+  every := slices.DeleteFunc(AllRuleNames(), func(name string) bool {
+    return !isBuiltInFileRule(name, LookupRule(name))
+  })
   if len(every) == 0 {
     t.Fatal("no rules registered; the corpus comparison would be vacuous")
   }

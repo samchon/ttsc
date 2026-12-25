@@ -23,8 +23,9 @@ import { answerCommands } from "../../internal/answerCommands";
  * 2. Take the name of a request, then move each thing the name was read from.
  * 3. Judge results that lack or falsify one part of their report.
  * 4. Give a parked build back the observations it carried, and no others. Read the
- *    trace of a run after it, or before the next one where no clock can order
- *    the inputs.
+ *    trace of a run after it, while the program writes beside its project, or
+ *    before the next one where no clock can order the inputs or the request
+ *    names a language.
  *
  * @evidence contracts/testing.md#behavioral-verification The production factory, its names and its admission run over a real project; no answer of theirs is replaced.
  * @evidence contracts/testing.md#independent-expectations Each row states its verdict as a literal beside the one thing it changes, and the unchanged request and result are accepted first.
@@ -419,6 +420,10 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
   report(listing, 1);
   assert.equal((clocked.parked() as State).trace, undefined, "a failed run");
   report(listing, 0);
+  // The program runs now. It writes beside its config, and another one beside
+  // the project (samchon/ttsc#2897).
+  fs.writeFileSync(at("run.log"), "");
+  fs.rmSync(fs.mkdtempSync(`${root}-beside-`), { recursive: true });
   // A parked state lies in a file until another process reads it.
   const state = JSON.parse(JSON.stringify(clocked.parked())) as State;
   const replayed = (result: TtscBuildResult): string | undefined =>
@@ -444,18 +449,35 @@ export function test_runtimebuildinputs_refuses_every_request_it_cannot_prove():
 
   // So the next build asks for the trace before its compile.
   assert.equal(compiler.run(clocked.beforeBuild), undefined);
+  const tracing = [
+    "--listFilesOnly",
+    "true",
+    "--listEmittedFiles",
+    "false",
+    "--traceResolution",
+    "true",
+    "--locale",
+    "en",
+  ];
   assert.deepEqual(
-    compiler.taken().map(({ args }) => args.slice(-6)),
-    [
-      [
-        "--listFilesOnly",
-        "true",
-        "--listEmittedFiles",
-        "false",
-        "--traceResolution",
-        "true",
-      ],
-    ],
+    compiler.taken().map(({ args }) => args.slice(-8)),
+    [tracing],
+  );
+  // A compiler told a language would trace in it, so it never traces its emit
+  // (samchon/ttsc#2914).
+  const localized = { passthrough: ["--locale", "ko"] };
+  const translated = create(localized, resolve(localized))!;
+  assert.equal(typeof nameOf(translated), "string");
+  assert.equal(compiler.run(translated.beforeBuild), undefined);
+  assert.deepEqual(
+    compiler
+      .taken()
+      .map(({ args }) => [args.includes("ko"), args.slice(-8)] as const),
+    [[true, tracing]],
+  );
+  assert.equal(
+    translated.record(passed).compilerObservations?.[source]?.readFile?.ok,
+    true,
   );
   const asked = clocked.record(passed);
   assert.equal(asked.compilerObservations?.[source]?.readFile?.ok, true);

@@ -46,7 +46,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/no-mixed-enums`](#rule-typescript-no-mixed-enums): Reject `enum`s that mix numeric and string members.
 - [`typescript/no-namespace`](#rule-typescript-no-namespace): Reject non-ambient `namespace` and `module Foo {}` declarations in regular `.ts` files.
 - [`typescript/no-non-null-asserted-nullish-coalescing`](#rule-typescript-no-non-null-asserted-nullish-coalescing): Reject `x! ?? y`, the `!` collapses `null | undefined` to a non-nullish value.
-- [`typescript/no-non-null-asserted-optional-chain`](#rule-typescript-no-non-null-asserted-optional-chain): Reject `x!?.y`, the non-null assertion makes the optional chain meaningless.
+- [`typescript/no-non-null-asserted-optional-chain`](#rule-typescript-no-non-null-asserted-optional-chain): Reject `x?.y!`, the non-null assertion on the result of an optional chain.
 - [`typescript/no-non-null-assertion`](#rule-typescript-no-non-null-assertion): Reject postfix `!` non-null assertions altogether.
 - [`typescript/no-redundant-type-constituents`](#rule-typescript-no-redundant-type-constituents): Reject union and intersection type constituents.
 - [`typescript/no-restricted-types`](#rule-typescript-no-restricted-types): Reject specific type-reference names.
@@ -121,7 +121,7 @@ Examples come from the checked [lint corpus](https://github.com/samchon/ttsc/tre
 - [`typescript/only-throw-error`](#rule-typescript-only-throw-error): Reject `throw X` where `X` is statically known not to derive from `Error`, string literals.
 - [`typescript/parameter-properties`](#rule-typescript-parameter-properties): Reject TypeScript parameter-property constructors (`constructor(public foo: T)`).
 - [`typescript/promise-function-async`](#rule-typescript-promise-function-async): Require functions whose return type is `Promise<T>` to be `async`.
-- [`typescript/related-getter-setter-pairs`](#rule-typescript-related-getter-setter-pairs): Reject a `get` accessor whose declared return type does not match the parameter type of its companion `set` accessor.
+- [`typescript/related-getter-setter-pairs`](#rule-typescript-related-getter-setter-pairs): Reject a `get` accessor whose declared return type cannot be assigned to the parameter type of its companion `set` accessor.
 - [`typescript/restrict-plus-operands`](#rule-typescript-restrict-plus-operands): Reject `+` expressions whose operands are not both `number`, both `string`, or both `bigint`.
 - [`typescript/restrict-template-expressions`](#rule-typescript-restrict-template-expressions): Reject template-literal interpolations.
 - [`typescript/return-await`](#rule-typescript-return-await): Reject `return promise` inside `try`, `catch`, or `finally`.
@@ -158,7 +158,7 @@ interface I {
 
 Enforce one consistent spelling of array types.
 
-By default the rule prefers `T[]` / `readonly T[]` over `Array<T>` / `ReadonlyArray<T>`, matching `@typescript-eslint`'s `array-type` default.
+By default the rule prefers `T[]` / `readonly T[]` over `Array<T>` / `ReadonlyArray<T>` and `Readonly<T[]>`, matching `@typescript-eslint`'s `array-type` default.
 
 Example:
 
@@ -533,9 +533,13 @@ Reject references to declarations marked `@deprecated` in their JSDoc.
 
 Type-aware via the Checker.
 
-The rule resolves the symbol at each identifier, property access, call, `new`, JSX tag, or destructured name, follows its imports, and reports the reference with the reason the tag gives.
+The rule resolves the symbol at each identifier, property access, call, `new`, `super()`, JSX tag, or destructured name, follows its imports, and reports the reference with the reason the tag gives.
 
-A call is judged by the overload it resolves to. The names of import and export specifiers are skipped, and so is the declaration itself. A member of a deprecated class is not deprecated by its class.
+A key of an object literal or a JSX attribute names a property of the type that takes it. A key in brackets is read when it is a literal, as in `box["old"]`. Unlike upstream, any other key passes, even where its type is one literal.
+
+An assignment pattern reads the value it takes apart. Unlike upstream, `({ old } = box)` is therefore reported as `const { old } = box` is.
+
+A call is judged by the overload it resolves to, and a function that is only named by all of its overloads. The names of import and export specifiers are skipped, and so is the declaration itself. A member of a deprecated class is not deprecated by its class.
 
 Example:
 
@@ -567,7 +571,7 @@ enum E {
 
 ### `typescript/no-dynamic-delete`
 
-Reject computed bracket-key `delete` expressions (`delete obj[x]`) where `x` is not a string literal, since these escape type tracking.
+Reject computed bracket-key `delete` expressions (`delete obj[x]`) where `x` is no string or number literal, since these escape type tracking.
 
 Example:
 
@@ -923,7 +927,7 @@ const value = maybe! ?? "fallback";
 
 ### `typescript/no-non-null-asserted-optional-chain`
 
-Reject `x!?.y`, the non-null assertion makes the optional chain meaningless because the inner expression is already known to be defined.
+Reject `x?.y!`, the non-null assertion on the result of an optional chain. The chain may give `undefined`, and the assertion hides that without changing the value. An assertion inside a chain, as in `x?.y!.z`, is accepted.
 
 Example:
 
@@ -1045,7 +1049,7 @@ Reject direct comparison of a boolean-typed value with `true` / `false` literals
 
 The literal compare adds noise without changing the result whenever the non-literal side is provably pure boolean.
 
-Type-aware via the Checker. Skipped when the value side carries `null` / `undefined`, the literal compare is also stripping nullability there, and the rewrite would lose information.
+Type-aware via the Checker. Skipped when the value side carries `null` / `undefined`, the literal compare is also stripping nullability there, and the rewrite would lose information. Without `strictNullChecks` no type tells that, so the rule reports nothing.
 
 Example:
 
@@ -1066,7 +1070,7 @@ The conditional becomes either dead code (the always-false arm) or unconditional
 
 Type-aware via the Checker. The rule stays silent on `any`, `unknown`, plain `boolean`, plain `string`, plain `number`, unions that mix truthy and falsy outcomes.
 
-And any other shape whose runtime truthiness is not statically decidable, only the provably always-truthy / always-falsy positions are flagged. An entry read through an array index or an index signature may be absent, so it is never called always truthy. The literals `true` and `false` are accepted.
+And any other shape whose runtime truthiness is not statically decidable, only the provably always-truthy / always-falsy positions are flagged. An entry read through an array index or an index signature may be absent, so it is never called always truthy. The literals `true` and `false` are accepted. Without `strictNullChecks` any value may be `null`, so only an object literal is reported.
 
 Example:
 
@@ -1151,7 +1155,7 @@ const a = `${"abc"}`;
 
 Reject `Foo<DefaultT>` calls where the supplied generic argument is the same as the parameter's default, the argument adds nothing.
 
-Type-aware via the Checker. Calls use the selected signature, including overloads and callable interfaces. Type references, heritage and class construction resolve imported aliases to their owning generic declarations before comparing arguments with declared defaults.
+Type-aware via the Checker. Calls, class construction, tagged templates and JSX elements use the selected signature, including overloads and callable interfaces. Type references and heritage resolve imported aliases to their owning generic declarations before comparing arguments with declared defaults.
 
 Function and class value instantiations such as `const specialized = make<string>` retain their arguments because they specialize the value's callable or constructable type.
 
@@ -1449,7 +1453,7 @@ type Name = String;
 
 ### `typescript/non-nullable-type-assertion-style`
 
-Reject `x as Foo` assertions whose target type is the non-nullable version of `x`'s static type, replace with the shorter `x!` non-null assertion.
+Reject `x as Foo` and `<Foo>x` assertions whose target type is the non-nullable version of `x`'s static type, replace with the shorter `x!` non-null assertion.
 
 Type-aware via the Checker. Fires when the source expression's static type is `Foo | null`, `Foo | undefined`, or `Foo | null | undefined`, and the asserted type equals the non-nullable subset.
 
@@ -1690,7 +1694,7 @@ Type-aware via the Checker. Mirrors `typescript/only-throw-error` for the reject
 
 A non-Error rejection loses the structured stack trace and breaks downstream `instanceof Error` checks in `.catch(...)` / `try { await ... } catch (err)` handlers.
 
-Covers `Promise.reject(arg)`, `<promise>.reject(arg)` on a Promise-typed receiver, and `reject(arg)` calls bound to the second parameter of a `new Promise((_, reject) => ...)` executor.
+Covers `Promise.reject(arg)`, `<promise>.reject(arg)` on a Promise-typed receiver, and `reject(arg)` calls bound to the second parameter of a `new Promise((_, reject) => ...)` executor. Without an argument the reason is `undefined`, which is reported too.
 
 `any` and `unknown` pass through, matching upstream's `allowThrowingAny` / `allowThrowingUnknown` defaults.
 
@@ -1839,11 +1843,11 @@ function makePromise(): Promise<number> {
 
 ### `typescript/related-getter-setter-pairs`
 
-Reject a `get` accessor whose declared return type does not match the parameter type of its companion `set` accessor on the same class.
+Reject a `get` accessor whose declared return type cannot be assigned to the parameter type of its companion `set` accessor in the same class, interface or object type.
 
-The accessor pair presents a single conceptual field to callers, `obj.x = v` followed by `w = obj.x` should round-trip with compatible types, but TypeScript otherwise lets the two accessors carry independent annotations.
+The accessor pair presents a single conceptual field to callers, so `obj.x = obj.x` should hold, but TypeScript lets the two accessors carry independent annotations. A setter that accepts more than the getter returns, such as `set at(value: Date | string)` beside `get at(): Date`, passes.
 
-Type-aware. The comparison resolves both sides through the Checker so type aliases, generic parameters, and union constituents collapse to the same set of values before equality is decided.
+Type-aware. The Checker decides assignability, so type aliases, generic parameters, and union constituents count as what they mean.
 
 Example:
 
@@ -1957,6 +1961,8 @@ Reject `return promise` inside `try`, `catch`, or `finally`; require `return awa
 
 Without the `await`, the surrounding handler unbinds before the promise settles, so a rejection skips the `catch` block entirely and the `finally` cleanup races the result.
 
+The rule reads only `async` functions, since no other function can await. In `flag ? a() : 1`, `a() ?? b()` and similar expressions it judges each part that can become the result.
+
 Example:
 
 ```ts
@@ -2034,7 +2040,7 @@ Options:
 - `allowDefaultCaseForExhaustiveSwitch` (default `true`) allows a `default` after every finite member is explicitly covered. Set it to `false` to report that redundant default.
 - `considerDefaultExhaustiveForUnions` (default `false`) lets a real or recognized comment default satisfy otherwise missing finite members.
 - `requireDefaultForNonUnion` (default `false`) requires a real or recognized comment default when the discriminant contains an open, non-literal branch.
-- `defaultCaseCommentPattern` recognizes the final comment after the last case as a default marker. The fallback is the case-insensitive Unicode pattern `/^no default$/iu`; custom strings use Go's RE2 regular-expression syntax and are not made case-insensitive automatically.
+- `defaultCaseCommentPattern` recognizes the final comment after the last case as a default marker. The fallback is the case-insensitive Unicode pattern `/^no default$/iu`; custom strings use Go's RE2 regular-expression syntax and are not made case-insensitive automatically. An invalid one is a configuration error.
 
 Example:
 
@@ -2084,7 +2090,7 @@ Reject referencing a class instance method as a value instead of calling it (`ob
 
 Type-aware via the Checker. JavaScript methods are not bound to their receiver, once extracted, `this` resolves to whatever the caller supplies (usually `undefined` in strict mode or the host object the value lands on).
 
-Destructuring (`const { method } = obj`) is reported as well.
+Destructuring (`const { method } = obj` or `({ method } = obj)`) and a literal key (`obj["method"]`) are reported as well.
 
 A place that uses the method without carrying it away passes: a call (`obj.method()`), an assignment target, the object of another access (`obj.method.bind(obj)`), a test, or a comparison.
 
@@ -2103,7 +2109,7 @@ const captured = g.greet;
 
 ### `typescript/use-unknown-in-catch-callback-variable`
 
-Require the callback parameter of `.catch(...)` and the second argument of `.then(...)` to be typed `unknown`.
+Require the callback parameter of `.catch(...)` and the second argument of `.then(...)` to be typed `unknown`. Where the argument chooses between functions, as in `on ? (e) => {} : (e) => {}`, each one is a callback.
 
 Mirrors TypeScript 4.4+ `useUnknownInCatchVariables`, which made `catch (e)` default to `unknown`, the same discipline applied to promise rejection handlers so a rejection cannot smuggle in an implicit `any`.
 

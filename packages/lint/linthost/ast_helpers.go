@@ -281,14 +281,20 @@ func unwrapReferenceExpression(node *shimast.Node) *shimast.Node {
   return nil
 }
 
+// referenceMember is a member access taken apart.
 type referenceMember struct {
-  object     *shimast.Node
+  object *shimast.Node
+  // staticKey is the key that the syntax alone tells, or nil. That of `x.y` is
+  // the text in the tree itself, so nobody may write through it.
   staticKey  *string
   dynamicKey *shimast.Node
   optional   bool
   private    bool
 }
 
+// referenceMemberParts takes a property or element access apart, or reports
+// false for another node. Rules ask it for nearly every expression of a
+// program, so it allocates only for a key known from brackets.
 func referenceMemberParts(node *shimast.Node) (referenceMember, bool) {
   switch node.Kind {
   case shimast.KindPropertyAccessExpression:
@@ -296,17 +302,20 @@ func referenceMemberParts(node *shimast.Node) (referenceMember, bool) {
     if access == nil || access.Expression == nil || access.Name() == nil {
       return referenceMember{}, false
     }
-    name := access.Name()
-    if name.Kind != shimast.KindIdentifier && name.Kind != shimast.KindPrivateIdentifier {
+    member := referenceMember{
+      object:   access.Expression,
+      optional: access.QuestionDotToken != nil,
+    }
+    switch name := access.Name(); name.Kind {
+    case shimast.KindIdentifier:
+      member.staticKey = &name.AsIdentifier().Text
+    case shimast.KindPrivateIdentifier:
+      member.staticKey = &name.AsPrivateIdentifier().Text
+      member.private = true
+    default:
       return referenceMember{}, false
     }
-    key := shimast.NodeText(name)
-    return referenceMember{
-      object:    access.Expression,
-      staticKey: &key,
-      optional:  access.QuestionDotToken != nil,
-      private:   name.Kind == shimast.KindPrivateIdentifier,
-    }, true
+    return member, true
   case shimast.KindElementAccessExpression:
     access := node.AsElementAccessExpression()
     if access == nil || access.Expression == nil || access.ArgumentExpression == nil {
@@ -317,7 +326,9 @@ func referenceMemberParts(node *shimast.Node) (referenceMember, bool) {
       dynamicKey: access.ArgumentExpression,
       optional:   access.QuestionDotToken != nil,
     }
-    if key, ok := referenceStaticPropertyKey(access.ArgumentExpression); ok {
+    if text, ok := referenceStaticPropertyKey(access.ArgumentExpression); ok {
+      // A pointer to text itself would allocate for an unknown key too.
+      key := text
       member.staticKey = &key
       member.dynamicKey = nil
     }

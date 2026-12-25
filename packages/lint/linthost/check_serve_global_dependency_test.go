@@ -36,7 +36,7 @@ func TestCheckServeGlobalDependency(t *testing.T) {
         writeFile(t, filepath.Join(root, "global.d.ts"), "import type { Result } from './api'; declare global { const result: Result; }\n")
       }
       api := filepath.Join(root, "api.d.ts")
-      opts, err := parseSubcommandFlagsWithIO("check-serve", []string{"--cwd", root, "--plugins-json", lintManifest(t)}, nil, nil)
+      opts, err := parseFixtureFlags("check-serve", []string{"--cwd", root, "--plugins-json", lintManifest(t)}, nil, nil)
       if err != nil {
         t.Fatal(err)
       }

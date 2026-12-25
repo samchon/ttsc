@@ -60,12 +60,13 @@ func (noBaseToString) Check(ctx *Context, node *shimast.Node) {
     right := stripParens(bin.Right)
     leftType := ctx.Checker.GetTypeAtLocation(left)
     rightType := ctx.Checker.GetTypeAtLocation(right)
-    // `+` asks `valueOf` before `toString`, so an own `valueOf` answers here.
-    if isStringLikeType(leftType) {
+    // A string operand makes `+` convert the other one, which asks `valueOf`
+    // before `toString`, so an own `valueOf` answers here.
+    if typeIsString(ctx.Checker, leftType) {
       if !isSafeToStringType(ctx.Checker, rightType, "toString", "valueOf") {
         ctx.Report(right, baseToStringMessage)
       }
-    } else if isStringLikeType(rightType) && bin.OperatorToken.Kind == shimast.KindPlusToken {
+    } else if typeIsString(ctx.Checker, rightType) && bin.OperatorToken.Kind == shimast.KindPlusToken {
       if !isSafeToStringType(ctx.Checker, leftType, "toString", "valueOf") {
         ctx.Report(left, baseToStringMessage)
       }
@@ -83,26 +84,6 @@ func reportIfBaseToString(ctx *Context, expr *shimast.Node) {
   if !isSafeToStringType(ctx.Checker, ctx.Checker.GetTypeAtLocation(expr), "toString") {
     ctx.Report(expr, baseToStringMessage)
   }
-}
-
-// isStringLikeType reports whether t is provably string-typed (a
-// literal, the primitive, a template-literal type, or any combination
-// thereof). Used to decide whether the OTHER operand of a `+`
-// expression is being coerced.
-func isStringLikeType(t *shimchecker.Type) bool {
-  flags := t.Flags()
-  if flags&shimchecker.TypeFlagsStringLike != 0 {
-    return true
-  }
-  if flags&shimchecker.TypeFlagsUnion != 0 {
-    for _, part := range t.Types() {
-      if !isStringLikeType(part) {
-        return false
-      }
-    }
-    return true
-  }
-  return false
 }
 
 // isSafeToStringType reports whether `t` can be implicitly coerced to a

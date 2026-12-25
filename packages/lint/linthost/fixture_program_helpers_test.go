@@ -1,6 +1,7 @@
 package linthost
 
 import (
+  "io"
   "path"
   "path/filepath"
   "strings"
@@ -20,21 +21,63 @@ import (
 // compiler carries their text, so a parsed one never becomes stale.
 var fixtureLibraries sync.Map
 
-func init() {
-  wrapCompilerHost = shareFixtureLibraries
-}
-
 func shareFixtureLibraries(host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
   return fixtureLibraryHost{host}
 }
 
-// parseOwnLibraries lets the Programs of one sequential test parse their
-// libraries themselves. A case about sharing parsed files calls it.
-func parseOwnLibraries(t *testing.T) {
+// fixtureProcess runs the commands and loads the Programs of every test that
+// asked for no process of its own. It holds no state of a test.
+var fixtureProcess = &lintProcess{wrapHost: shareFixtureLibraries}
+
+// testProcesses holds the processes that running tests asked for, by the name
+// of their test.
+var testProcesses sync.Map
+
+// useProcess makes the shared helpers run the commands and loads of this test
+// and its subtests in process.
+func useProcess(t *testing.T, process *lintProcess) {
   t.Helper()
-  runAlone(t)
-  wrapCompilerHost = func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost { return host }
-  t.Cleanup(func() { wrapCompilerHost = shareFixtureLibraries })
+  testProcesses.Store(t.Name(), process)
+  t.Cleanup(func() { testProcesses.Delete(t.Name()) })
+}
+
+// processOf returns the process of the test, which is its own, its parent's or
+// fixtureProcess.
+func processOf(t *testing.T) *lintProcess {
+  for name := t.Name(); ; {
+    if process, own := testProcesses.Load(name); own {
+      return process.(*lintProcess)
+    }
+    parent := strings.LastIndexByte(name, '/')
+    if parent < 0 {
+      return fixtureProcess
+    }
+    name = name[:parent]
+  }
+}
+
+// watchLSPCommands counts the copies and parses of the LSP commands of this
+// test.
+func watchLSPCommands(t *testing.T) *lspCommandWork {
+  t.Helper()
+  work := &lspCommandWork{}
+  useProcess(t, &lintProcess{wrapHost: shareFixtureLibraries, commandWork: work})
+  return work
+}
+
+// checkFixture is RunCheckWithIO in fixtureProcess.
+func checkFixture(args []string, stdout, stderr io.Writer) int {
+  return fixtureProcess.checkProject(args, stdout, stderr, nil, nil)
+}
+
+// parseFixtureFlags is parseSubcommandFlagsWithIO for fixtureProcess.
+func parseFixtureFlags(name string, args []string, stdout, stderr io.Writer) (*subcommandOpts, error) {
+  opts, err := parseSubcommandFlagsWithIO(name, args, stdout, stderr)
+  if err != nil {
+    return nil, err
+  }
+  opts.process = fixtureProcess
+  return opts, nil
 }
 
 type fixtureLibraryHost struct{ shimcompiler.CompilerHost }
@@ -55,12 +98,15 @@ func (h fixtureLibraryHost) GetSourceFile(options shimast.SourceFileParseOptions
 //
 // The compiler makes four otherwise, and each merges every global of the default
 // libraries before it reads the few lines of a fixture. A case about the pool
-// calls loadProgram instead.
+// calls loadProgram with fixtureProcess instead.
 func loadFixtureProgram(t *testing.T, root string, options loadProgramOptions) (*program, []*shimast.Diagnostic, error) {
   t.Helper()
   runBesideOthers(t)
   if options.checkers == 0 {
     options.checkers = 1
+  }
+  if options.process == nil {
+    options.process = processOf(t)
   }
   return loadProgram(root, "tsconfig.json", options)
 }

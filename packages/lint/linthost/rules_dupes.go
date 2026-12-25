@@ -1,8 +1,14 @@
 package linthost
 
-import shimast "github.com/microsoft/typescript-go/shim/ast"
+import (
+  "strings"
 
-// noDuplicateCase: duplicated `case` labels in a single switch.
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+  shimscanner "github.com/microsoft/typescript-go/shim/scanner"
+)
+
+// noDuplicateCase: duplicated `case` labels in a single switch. Labels are equal
+// when their tokens are, whatever stands between the tokens or around them.
 // https://eslint.org/docs/latest/rules/no-duplicate-case
 type noDuplicateCase struct{}
 
@@ -26,7 +32,7 @@ func (noDuplicateCase) Check(ctx *Context, node *shimast.Node) {
     if caseClause == nil || caseClause.Expression == nil {
       continue
     }
-    key := nodeText(ctx.File, caseClause.Expression)
+    key := tokenKey(ctx.File, stripParens(caseClause.Expression))
     if key == "" {
       continue
     }
@@ -36,6 +42,28 @@ func (noDuplicateCase) Check(ctx *Context, node *shimast.Node) {
     }
     seen[key] = true
   }
+}
+
+// tokenKey returns a text that two expressions share when equalTokens finds them
+// equal. Each expression is read once, so n labels are not compared in pairs.
+func tokenKey(file *shimast.SourceFile, node *shimast.Node) string {
+  text := nodeText(file, node)
+  switch node.Kind {
+  case shimast.KindIdentifier, shimast.KindStringLiteral, shimast.KindNumericLiteral, shimast.KindBigIntLiteral:
+    return text // One token.
+  }
+  if text == "" || holdsRawText(node) {
+    return text
+  }
+  scanner := shimscanner.NewScanner()
+  scanner.SetText(text)
+  scanner.SetSkipTrivia(true)
+  var key strings.Builder
+  for scanner.Scan() != shimast.KindEndOfFile {
+    key.WriteString(scanner.TokenText())
+    key.WriteByte(0)
+  }
+  return key.String()
 }
 
 // noDupeKeys: duplicated property names in a single object literal.

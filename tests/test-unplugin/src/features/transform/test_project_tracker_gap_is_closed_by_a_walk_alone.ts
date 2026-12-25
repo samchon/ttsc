@@ -10,6 +10,7 @@ import type { TtscProjectMutationTracker } from "../../../../../packages/unplugi
 import { TtscGenerationProof } from "../../../../../packages/unplugin/src/core/transform/validation/TtscGenerationProof";
 import { matchesCachedSource } from "../../../../../packages/unplugin/src/core/transform/validation/matchesCachedSource";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 import { createCachedDeliveryUnitFixture } from "../../internal/transform-project-cache/createCachedDeliveryUnitFixture";
 import { observeValidationUnitGeneration } from "../../internal/transform-project-cache/observeValidationUnitGeneration";
 
@@ -44,6 +45,7 @@ export function test_project_tracker_gap_is_closed_by_a_walk_alone(): void {
   fs.linkSync(store, external);
   for (const file of [fixture.file, store, external])
     fs.utimesSync(file, new Date(0), new Date(0));
+  nextFilesystemTick();
   const probes = TestProject.tmpdir("ttsc-walk-gap-clock-");
   let resolutions = 0;
   const filesystem = transformFilesystem(

@@ -24,31 +24,46 @@
  * all of them absent, that every later load proved again.
  *
  * A recorded answer is proven when the recorded state gives it and nothing else
- * could have been there while it was made. Three rules decide that, for every
+ * could have been there while it was made. Four rules decide that, for every
  * request alike:
  *
  * 1. What exists is read once, before its first use, and has to keep its content,
  *    its name and its place from that reading until the evaluation ends. This
- *    holds for every directory and link above it too. Equal content at both ends
- *    is no evidence, because another folder can take a name for a moment. The
- *    stamps are: a rename moves the change time of what it moves and the entries
- *    of the directory around it. An entry a directory gains moves the times of
- *    that directory alone, so another program's files cost nothing. A directory
- *    and its parent that both gained an entry look like a rename, and prove
- *    nothing, as in a stored build (samchon/ttsc#2818).
+ *    holds for every directory and link above it too. Equal content at both
+ *    ends is no evidence, because another folder can take a name for a moment.
+ *    The stamps are: a rename moves the change time of what it moves and the
+ *    entries of the directory around it. An entry a directory gains moves the
+ *    times of that directory alone, so another program's files cost nothing. A
+ *    directory and its parent that both gained an entry look like a rename that
+ *    an entry followed. Their stamps decide nothing then, and rule 4 does.
  * 2. What is absent leaves no stamp of its own, and a search passes through
- *    directories other programs write to, so a new entry there must not withdraw
- *    the proof. The answer is the evidence: when the recorded state explains it,
- *    a file that was there for a moment would have changed it.
+ *    directories other programs write to, so a new entry there must not
+ *    withdraw the proof. The answer is the evidence: when the recorded state
+ *    explains it, a file that was there for a moment would have changed it.
  * 3. An answer the recorded state does not explain was made from another state, or
- *    by a resolver of the program's own: a failure although a file was found, or
- *    a file no search contains. Every spelling is an input then. What is absent
- *    proves something only below a directory whose entries have not moved since
- *    that one request began, and so does what is first read after it.
+ *    by a resolver of the program's own: a failure although a file was found,
+ *    or a file no search contains. Every spelling is an input then. What is
+ *    absent proves something only below a directory whose entries have not
+ *    moved since that one request began, and so does what is first read after
+ *    it.
+ * 4. Where the stamps of a directory decide nothing, the program's own answers do
+ *    (samchon/ttsc#2897). Another folder in its place matters only by what was
+ *    read from it. So an input keeps its proof when the recorded state gives
+ *    each answer it took part in and no other: the one file the search offers,
+ *    under the conditions of the request, and the bytes and the format Node
+ *    loaded. An input with any other use needs the stamps, and so does a
+ *    selected file whose loading nobody saw.
  *
- * A stamp is evidence only when it is older than the reading it is compared from
- * by more than a tick of the clock that wrote it, because two changes in one
- * tick leave one stamp. A file system that keeps no change time gives none.
+ * A module that is loaded is compared with the record in any case
+ * (samchon/ttsc#2885). One that no resolution selected becomes an input, and a
+ * format that the recorded manifests do not give withdraws their proof. A hook
+ * the program registers itself can answer both steps before this recorder is
+ * asked, so it leaves the record incomplete.
+ *
+ * A stamp is evidence only when it is older than the reading it is compared
+ * from by more than a tick of the clock that wrote it, because two changes in
+ * one tick leave one stamp. A file system that keeps no change time gives
+ * none.
  */
 const crypto = require("node:crypto");
 const fs = require("node:fs");
@@ -83,19 +98,14 @@ const SERVED_EXTENSIONS = [
   ".node",
 ];
 
-/** The registry CommonJS probes in key order, read while a program can extend it. */
+/**
+ * The registry CommonJS probes in key order, read while a program can extend
+ * it.
+ */
 const NATIVE_EXTENSIONS = Module.createRequire(process.execPath).extensions;
 
 /** The order Bun's resolver probes, which its extension registry does not state. */
-const BUN_EXTENSIONS = [
-  ".tsx",
-  ".jsx",
-  ".ts",
-  ".mjs",
-  ".js",
-  ".cjs",
-  ".json",
-];
+const BUN_EXTENSIONS = [".tsx", ".jsx", ".ts", ".mjs", ".js", ".cjs", ".json"];
 
 /** The extensions this runtime probes now, in order. */
 function hostExtensions() {
@@ -166,7 +176,11 @@ function selectedFile(value, realpath = fs.realpathSync.native) {
   }
 }
 
-/** Encode physical identity for the proof envelope, using the RuntimeFilesystem.realpathWitness protocol. The Go-embedded recorder has no runtime dependency on the ttsc launcher. */
+/**
+ * Encode physical identity for the proof envelope, using the
+ * RuntimeFilesystem.realpathWitness protocol. The Go-embedded recorder has no
+ * runtime dependency on the ttsc launcher.
+ */
 function realpathWitness(file) {
   if (process.platform === "win32") return fs.realpathSync.native(file);
   const bytes = fs.realpathSync.native(file, { encoding: "buffer" });
@@ -230,7 +244,6 @@ function moduleCandidates(base, extensions) {
  * @param {string | undefined} resolvedFile The selected file, a path or a file
  *   URL, or `undefined` for a resolution that failed.
  * @param {readonly string[]} extensions The extensions the resolution probes.
- *
  * @evidence contracts/common.md#principled-implementation Selection uses candidate realpaths and actual root identity when native relative paths fold spelling; case-sensitive siblings cannot count as the selected root.
  * @evidence contracts/common.md#clear-and-simple-design The predicate owns candidate membership and delegates only file normalization and physical containment.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Native filesystem identity supplies the case exception; no platform-name assumption or expected package answer is substituted.
@@ -499,6 +512,131 @@ function exportTargets(exports, request) {
     : new Set(declaredTargets(exports));
 }
 
+/** The target of an array whose first valid item only the resolver can tell. */
+const UNDECIDED = Symbol("undecided");
+
+/**
+ * The target a value of a package map gives under `conditions`: a text, `null`
+ * when it gives none, or `undefined` when no condition applies. An array gives
+ * its first item that is a valid target (PACKAGE_TARGET_RESOLVE), whether or
+ * not a file is there, or `UNDECIDED`. An `internal` map is one of `imports`.
+ */
+function conditionalTarget(value, captured, conditions, internal) {
+  if (typeof value === "string") return value.split("*").join(captured);
+  if (!value || typeof value !== "object") return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (typeof item === "string") {
+        const valid = validTarget(item, internal);
+        if (valid === undefined) return UNDECIDED;
+        if (!valid) continue;
+      }
+      const target = conditionalTarget(item, captured, conditions, internal);
+      if (target !== undefined && target !== null) return target;
+    }
+    return null;
+  }
+  for (const [condition, item] of Object.entries(value)) {
+    if (condition !== "default" && !conditions.has(condition)) continue;
+    const target = conditionalTarget(item, captured, conditions, internal);
+    if (target !== undefined) return target;
+  }
+  return undefined;
+}
+
+/**
+ * Whether Node takes a text in an array as a target or passes it over, or
+ * `undefined` for the texts whose validity turns on more than their beginning:
+ * a relative segment, a `node_modules` segment, an escape or a scheme.
+ */
+function validTarget(target, internal) {
+  if (target.startsWith("./"))
+    return /%|\\|\/(?:\.{0,2}|node_modules)(?:\/|$)/i.test(target)
+      ? undefined
+      : true;
+  if (!internal || target.startsWith("../") || target.startsWith("/"))
+    return false;
+  return /^[^.%\\:][^%\\:]*$/.test(target) ? true : undefined;
+}
+
+/**
+ * The target Node takes from an `imports` or `exports` map, after
+ * PACKAGE_IMPORTS_EXPORTS_RESOLVE and PATTERN_KEY_COMPARE of its documentation
+ * (https://nodejs.org/api/esm.html#resolution-algorithm-specification): the
+ * exact key, or else the pattern with the longest text before its star. It is
+ * asked whether the recorded state gives an answer, never which paths are
+ * inputs, so whatever it leaves out costs a proof and grants none.
+ */
+function chosenTarget({ request, value }, conditions) {
+  const internal = request.startsWith("#");
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Array.isArray(value) ||
+    !Object.keys(value).some((key) => /^[.#]/.test(key))
+  )
+    return request === "."
+      ? conditionalTarget(value, "*", conditions, internal)
+      : undefined;
+  if (Object.hasOwn(value, request) && !/\*|\/$/.test(request))
+    return conditionalTarget(value[request], "*", conditions, internal);
+  let best;
+  for (const key of Object.keys(value)) {
+    const star = key.indexOf("*");
+    if (
+      star === -1 ||
+      star !== key.lastIndexOf("*") ||
+      request.length < key.length ||
+      !request.startsWith(key.slice(0, star)) ||
+      !request.endsWith(key.slice(star + 1))
+    )
+      continue;
+    if (
+      best === undefined ||
+      star > best.star ||
+      (star === best.star && key.length > best.key.length)
+    )
+      best = { key, star };
+  }
+  return best === undefined
+    ? undefined
+    : conditionalTarget(
+        value[best.key],
+        request.slice(
+          best.star,
+          request.length - (best.key.length - best.star - 1),
+        ),
+        conditions,
+        internal,
+      );
+}
+
+/**
+ * Whether the recorded state gives the answer `matches` accepts, and no other.
+ * A search answers with the file it ended at, when it met no other file beside
+ * the manifests. A map answers with the search of the target Node takes from
+ * it.
+ */
+function gives(search, conditions, matches) {
+  if (search.map !== undefined) {
+    if (conditions === undefined) return false;
+    const next = search.targets.get(chosenTarget(search.map, conditions));
+    return typeof next === "string"
+      ? matches(next)
+      : next !== undefined && gives(next, conditions, matches);
+  }
+  const { outcome } = search;
+  if (outcome === undefined || !matches(outcome.file)) return false;
+  for (const entry of search.observed.values())
+    if (
+      entry.kind === "file" &&
+      entry !== outcome &&
+      path.basename(entry.file) !== "package.json"
+    )
+      return false;
+  return true;
+}
+
 /**
  * Accept a path as the end of a search. An `exhaustive` search ends at none.
  * Beside a JavaScript file, a search whose importer is compiled from TypeScript
@@ -507,6 +645,7 @@ function exportTargets(exports, request) {
 function accepts(search, entry) {
   if (search.exhaustive || entry.kind !== "file") return false;
   search.found = true;
+  search.outcome = entry;
   if (search.sources)
     for (const source of typescriptSources(entry.file)) search.look(source);
   return true;
@@ -600,14 +739,17 @@ function searchPackage(search, specifier, parentFile, resolved) {
   const exported = (directory, manifest) => {
     if (manifest?.exports === undefined || manifest.exports === null)
       return false;
-    const targets = exportTargets(
-      manifest.exports,
-      [".", ...subpath].join("/"),
-    );
+    const request = [".", ...subpath].join("/");
+    const targets = exportTargets(manifest.exports, request);
     search.declared = targets.size;
+    search.map = { request, value: manifest.exports };
     for (const target of targets)
-      if (target.startsWith("./"))
-        search.open().look(path.resolve(directory, target));
+      if (target.startsWith("./")) {
+        const end = search.open();
+        search.targets.set(target, end);
+        const entry = end.look(path.resolve(directory, target));
+        if (entry.kind === "file") end.outcome = entry;
+      }
     return !search.exhaustive;
   };
   const scope = searchScope({ look: search.peek }, parentFile);
@@ -687,6 +829,33 @@ function explainsFailure(searches, error) {
   }
 }
 
+/**
+ * How many hooks the runtime has registered so far, this question among them,
+ * or `undefined` when it does not tell. Node numbers the hooks it registers and
+ * keeps the number on the handle it returns, from 22.15, the first release with
+ * this API, on. No documented member tells it, so a handle without a number
+ * proves nothing.
+ */
+function registeredHooks(host) {
+  let probe;
+  try {
+    probe = host.registerHooks({});
+    const [id] = Object.getOwnPropertySymbols(probe);
+    const number = /\d+$/.exec(probe[id].description);
+    return number === null ? undefined : Number(number[0]);
+  } catch {
+    return undefined;
+  } finally {
+    probe?.deregister();
+  }
+}
+
+/** What a second pass says of a path the evaluation met. */
+const MOVED = 0;
+/** Only the stamps of a directory's own entries and its neighbors moved. */
+const UNCLEAR = 1;
+const KEPT = 2;
+
 /** Whether two readings of one path agree and both prove their state. */
 function agrees(left, right) {
   return (
@@ -705,19 +874,20 @@ function builtinName(specifier) {
 /**
  * Record the inputs of one evaluation.
  *
- * The caller installs its own resolution hooks and brackets every resolution
- * with `beginResolution` and `endResolution`; `recordFile` records a module the
- * evaluation loaded outside a resolution, such as its entry; `finish` re-reads
- * every input once the evaluation ended and returns the record.
+ * The caller installs its own hooks and brackets every resolution with
+ * `beginResolution` and `endResolution`, and every load with `beginLoad` and
+ * `endLoad`. `watchHooks` marks where the evaluation's own code begins.
+ * `recordFile` records a module the evaluation loaded outside a resolution,
+ * such as its entry. `finish` re-reads every input once the evaluation ended
+ * and returns the record.
  *
  * Each path is read twice in an evaluation however many resolutions name it:
  * when a search first reaches it, and in `finish`. The first reading stays
  * authoritative, and a second one that differs in content, physical path,
  * metadata or the stamps of the rules above withdraws the proof instead of
  * refreshing it. What nothing on disk can show stays outside: a change on a
- * file system whose clock runs behind this one's, a rename one records no time
- * of, and a manifest without influence on the selected path that lies between a
- * file and its package only while Node reads that file.
+ * file system whose clock runs behind this one's, and a rename one records no
+ * time of.
  *
  * The caller must observe every resolution through supported hooks, and call
  * `invalidateObservation` when its observation capability is incomplete.
@@ -726,16 +896,15 @@ function builtinName(specifier) {
  *
  * @param {{ extensions?: readonly string[]; now?: () => bigint }} [options]
  *   The extensions the host's resolution probes, in order. Omitted, they are the
- *   ones the running JavaScript runtime probes when the resolution begins. `now`
- *   is the clock the stamps are compared with, in nanoseconds, by default the
- *   system's.
- *
- * @evidence contracts/common.md#principled-implementation Searches follow the resolver's documented order from importer scope, search roots and manifests, and end where the resolver ends. One rule decides every proof: what exists keeps its stamps from its first reading, and what is absent is proven by an answer the readings explain or by a directory that stood still while the request ran. An absent selected file proves nothing.
+ *   ones the running JavaScript runtime probes when the resolution begins.
+ *   `now` is the clock the stamps are compared with, in nanoseconds, by default
+ *   the system's.
+ * @evidence contracts/common.md#principled-implementation Searches follow the resolver's documented order from importer scope, search roots and manifests, and end where the resolver ends. One rule decides every proof: what exists keeps its stamps from its first reading, and what is absent is proven by an answer the readings explain or by a directory that stood still while the request ran. Where a directory's stamps are ambiguous, only an input whose every answer and loaded text the readings give keeps its proof. An absent selected file proves nothing.
  * @evidence contracts/common.md#clear-and-simple-design One ledger of first readings by path backs every resolution; a search only decides which paths to read, settling which of them to keep, and one walk over the stamps which of them held.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown observations retain missing proofs and incomplete capability remains false; no expected digest or resolver monkeypatch makes reuse appear valid.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Unknown observations retain missing proofs and incomplete capability remains false; no expected digest or resolver monkeypatch makes reuse appear valid. A hook of the program is noticed by the number Node gives each registration, not by replacing the function that registers it.
  * @evidence contracts/common.md#meaningful-documentation JSDoc describes hook ownership, entry recording, the two readings, selected-file proof and capability versus stability; returned operations have native descriptions and tags are separated.
  * @evidence contracts/portability.md#os-neutral-implementation Native lstat/stat and URL conversion preserve lexical paths. Physical proofs preserve non-UTF-8 POSIX targets as opaque byte witnesses. Module selection keeps its native string paths.
- * @evidence contracts/performance.md#efficient-algorithms A resolution costs one Map lookup per path its search already reached and one inspection per new path; content is read only of manifests and inputs, a pass inspects each directory once and nothing below an absent one, and of the files a map declares only those of the request are inspected.
+ * @evidence contracts/performance.md#efficient-algorithms A resolution costs one Map lookup per path its search already reached and one inspection per new path; content is read only of manifests and inputs, a pass inspects each directory once and nothing below an absent one, and of the files a map declares only those of the request are inspected. A load adds one hash of the loaded text and a walk over its package scope.
  * @evidence contracts/performance.md#reuse-equivalent-work The evaluation ledger shares each path's first reading, its parsed manifest and its visited ancestors across resolutions; only `verify` and `finish` read again, because the state may have moved.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The ledger holds one entry per path met, with the content hash of each input, and drops manifest text once parsed; tokens belong to their caller, and synchronous reads leave no open file handle.
  */
@@ -749,6 +918,35 @@ function createResolutionInputRecorder(options = {}) {
   /** Every path the evaluation met, as it stood then. */
   const met = new Map();
   const clock = options.now ?? (() => nanoseconds(Date.now()));
+  /** Where the program registers hooks, and the number of its next one. */
+  let hooks;
+  /** How many steps of the loader below this recorder's hooks are open. */
+  let steps = 0;
+  /** The loads that are open, the innermost last. */
+  const loads = [];
+
+  /**
+   * Enter a step of the loader. Outside such steps only the program registers
+   * hooks.
+   */
+  const enterStep = () => {
+    if (steps++ === 0) refuseForeignHooks();
+  };
+  /** Leave a step, whose hooks belong to the loader and not to the program. */
+  const leaveStep = () => {
+    if (--steps === 0 && hooks !== undefined) countHooks(hooks.host);
+  };
+  const countHooks = (host) => {
+    const number = registeredHooks(host);
+    if (number === undefined) complete = false;
+    hooks = { host, next: number + 1 };
+  };
+  const refuseForeignHooks = () => {
+    if (hooks === undefined) return;
+    const { host, next } = hooks;
+    countHooks(host);
+    if (hooks.next !== next + 1) complete = false;
+  };
 
   /**
    * The first reading of a path, taken at `at` with that of everything above it
@@ -836,7 +1034,11 @@ function createResolutionInputRecorder(options = {}) {
   const stands = (now, first, second, at) =>
     first === second && (!now.final || shows(first, at));
 
-  /** Whether a path kept its content, its name and its place until now. */
+  /**
+   * Whether a path kept its content, its name and its place until now: `KEPT`,
+   * `MOVED`, or `UNCLEAR` when a directory above it, or the path itself, looks
+   * as after a rename and as after two unrelated entries.
+   */
   const kept = (now, file) => {
     let answer = now.kept.get(file);
     if (answer === undefined) {
@@ -847,31 +1049,36 @@ function createResolutionInputRecorder(options = {}) {
   };
   const keeps = (now, first) => {
     const seen = inspectWithin(now, first.file);
-    if (first.kind !== seen.kind) return false;
+    if (first.kind !== seen.kind) return MOVED;
     const directory = path.dirname(first.file);
     const root = directory === first.file;
+    let answer = KEPT;
     if (first.kind !== "missing") {
       if (first.metadata === undefined || first.metadata !== seen.metadata)
-        return false;
+        return MOVED;
       if (!root && !stands(now, first.changed, seen.changed, first.at)) {
+        if (first.kind !== "directory" || first.link) return MOVED;
         // Its own entries move the change time of a directory too, and then the
         // directory around it tells whether the name moved.
         const above = met.get(directory);
         if (
-          first.kind !== "directory" ||
-          first.link ||
           !stands(
             now,
             above.entries,
             inspectWithin(now, directory).entries,
             above.at,
           )
-        )
-          return false;
+        ) {
+          // An entry moves both times of a directory, and a rename only one.
+          if (first.changed !== seen.changed && first.entries === seen.entries)
+            return MOVED;
+          answer = UNCLEAR;
+        }
       }
-      if (first.target !== undefined && !kept(now, first.target)) return false;
+      if (first.target !== undefined)
+        answer = Math.min(answer, kept(now, first.target));
     }
-    return root || kept(now, directory);
+    return root ? answer : Math.min(answer, kept(now, directory));
   };
 
   /**
@@ -901,24 +1108,42 @@ function createResolutionInputRecorder(options = {}) {
   const withdrawMoved = (now) => {
     for (const input of inputs.values()) {
       if (input.signature === undefined) continue;
+      const state = kept(now, input.file);
       if (
-        !kept(now, input.file) ||
+        state === MOVED ||
+        (state === UNCLEAR &&
+          (input.doubted || (now.final && input.selected && !input.loaded))) ||
         (now.final &&
           input.kind !== "missing" &&
-          !agrees(
-            input,
-            contentOf(input.file, inspectWithin(now, input.file)),
-          ))
+          !agrees(input, contentOf(input.file, inspectWithin(now, input.file))))
       )
         withdraw(input);
     }
   };
 
   /**
-   * Keep one entry as an input, with every symbolic link among its lexical
-   * ancestors, so retargeting one is a change.
+   * Note a use of an input that the recorded state does not give as it was, so
+   * the stamps alone can prove it, and every link that leads to it.
    */
-  const commit = (at, entry) => {
+  const doubt = (input) => {
+    if (input.doubted) return;
+    input.doubted = true;
+    for (let current = path.dirname(input.file); ; ) {
+      const above = met.get(current);
+      if (above?.link) return doubt(above);
+      const parent = path.dirname(current);
+      if (parent === current) return;
+      current = parent;
+    }
+  };
+
+  /**
+   * Keep one entry as an input, with every symbolic link among its lexical
+   * ancestors, so retargeting one is a change. `given` tells whether the
+   * recorded state gives the answer the entry took part in.
+   */
+  const commit = (at, entry, given) => {
+    if (!given) doubt(entry);
     if (inputs.has(entry.file)) return;
     read(entry);
     inputs.set(entry.file, entry);
@@ -928,7 +1153,7 @@ function createResolutionInputRecorder(options = {}) {
       const above = meet(at, current);
       if (above.kind !== "missing") walked.add(current);
       // The ancestors of a link are walked where it becomes an input.
-      if (above.link) return commit(at, above);
+      if (above.link) return commit(at, above, true);
       const parent = path.dirname(current);
       if (parent === current) return;
       current = parent;
@@ -940,12 +1165,12 @@ function createResolutionInputRecorder(options = {}) {
    * module was read from `since` on, an absent manifest that nobody had looked
    * for by then proves nothing below a directory that moved.
    */
-  const recordFile = (file, at, since) => {
+  const recordFile = (file, at, since, given) => {
     const now = createPass({ since });
     const look = (target) => {
       const early = met.get(target)?.at <= at;
       const entry = meet(at, target);
-      commit(at, entry);
+      commit(at, entry, given);
       if (
         since !== undefined &&
         !early &&
@@ -957,6 +1182,54 @@ function createResolutionInputRecorder(options = {}) {
     };
     look(file);
     searchScope({ look }, file);
+  };
+
+  /**
+   * Record a file that was read from `at` on, and that has to exist. What the
+   * loader selects while it loads a module is for it to read, not for Node to
+   * load.
+   */
+  const recordSelected = (file, at, given) => {
+    recordFile(file, at, at, given);
+    const proof = inputs.get(file);
+    const load = loads.at(-1);
+    if (load === undefined) proof.selected = true;
+    else load.used.push(proof);
+    if (typeof proof.hash !== "string" || typeof proof.realpath !== "string")
+      withdraw(proof);
+  };
+
+  /**
+   * Compare the format a `.js` file was loaded in with the manifests of its
+   * scope. Node decides it before the load by the `type` of the nearest one,
+   * and without a `type` by the text of the file, which only the result shows.
+   */
+  const compareFormat = (file, at, { format, result }) => {
+    const scope = [];
+    const nearest = searchScope(
+      {
+        look(target) {
+          const entry = meet(at, target);
+          scope.push(entry);
+          return entry;
+        },
+      },
+      file,
+    );
+    const type = nearest && manifestOf(nearest)?.type;
+    const declared =
+      type === "module" || type === "commonjs" ? type : undefined;
+    if (format === "module" || format === "commonjs") {
+      // Without a `type`, CommonJS is what Node starts from.
+      if (format !== (declared ?? "commonjs")) scope.forEach(withdraw);
+    } else if (declared !== undefined) scope.forEach(doubt);
+    else if (result?.format === "module") {
+      // The syntax decided, or a manifest that was there only then.
+      const now = createPass({ since: at });
+      for (const entry of scope)
+        if (entry.kind === "missing" && !quiet(now, entry.file))
+          withdraw(entry);
+    }
   };
 
   /**
@@ -973,6 +1246,7 @@ function createResolutionInputRecorder(options = {}) {
       found: false,
       observed,
       sources: false,
+      targets: new Map(),
       ...settings,
       manifest: manifestOf,
       open: (own) => openSearch(searches, at, { ...own, from: search }),
@@ -1001,8 +1275,8 @@ function createResolutionInputRecorder(options = {}) {
 
   /**
    * Record a request whose answer its searches do not explain. The spellings
-   * they left out are inputs too, and what is absent now has to have been absent
-   * since the request began.
+   * they left out are inputs too, and what is absent now has to have been
+   * absent since the request began.
    */
   const recordUnexplained = ({ at, parentFile, searches, specifier }, file) => {
     const every = [...searches];
@@ -1016,7 +1290,7 @@ function createResolutionInputRecorder(options = {}) {
     const now = createPass({ since: at });
     for (const { observed } of every)
       for (const entry of observed.values()) {
-        commit(at, entry);
+        commit(at, entry, false);
         if (entry.kind === "missing" && !quiet(now, entry.file))
           withdraw(entry);
       }
@@ -1029,12 +1303,22 @@ function createResolutionInputRecorder(options = {}) {
      * @param {string} specifier
      * @param {string | undefined} parent The importer, a path or a file URL.
      *   Without one, only an absolute specifier can be looked up.
+     * @param {Iterable<string>} [conditions] The conditions the resolver takes
+     *   targets of a package map by. Without them, no answer of a map stands
+     *   where the stamps decide nothing.
      */
-    beginResolution(specifier, parent) {
+    beginResolution(specifier, parent, conditions) {
+      enterStep();
       const at = clock();
       const parentFile = asFile(parent) ?? asFile(specifier);
       const searches = [];
-      const token = { at, parentFile, searches, specifier };
+      const token = {
+        at,
+        conditions,
+        parentFile,
+        searches,
+        specifier,
+      };
       // A builtin or a `data:` URL is on no disk, and a name without an importer
       // is looked up from no known place.
       if (
@@ -1065,17 +1349,26 @@ function createResolutionInputRecorder(options = {}) {
           specifier,
         );
         owner.declared = targets.size;
+        owner.map = {
+          request: specifier,
+          value: scope && manifestOf(scope)?.imports,
+        };
         owner.builtins = new Set();
         for (const target of targets) {
           if (target.startsWith("#")) continue;
           if (Module.isBuiltin(target)) {
             owner.builtins.add(builtinName(target));
+            owner.targets.set(target, builtinName(target));
             continue;
           }
           const search = owner.open({ sources: true });
-          if (target.startsWith("./") || target.startsWith("../"))
-            searchBase(search, path.resolve(path.dirname(scope.file), target));
-          else searchPackage(search, target, scope.file);
+          owner.targets.set(target, search);
+          if (target.startsWith("./") || target.startsWith("../")) {
+            const base = path.resolve(path.dirname(scope.file), target);
+            searchBase(search, base);
+            // Node probes nothing for a target.
+            if (search.outcome?.file !== base) search.outcome = undefined;
+          } else searchPackage(search, target, scope.file);
         }
       } else searchPackage(openSearch(searches, at), specifier, parentFile);
       return token;
@@ -1091,8 +1384,11 @@ function createResolutionInputRecorder(options = {}) {
      *   file URL, or `undefined` when the resolution failed.
      * @param {unknown} [error] What a failed resolution threw. Its `code` tells
      *   whether the searches explain the failure.
+     * @param {Iterable<string>} [conditions] The conditions of a resolver that
+     *   selects them by the package it finds, and so tells them only here.
      */
-    endResolution(token, resolved, error) {
+    endResolution(token, resolved, error, conditions = token.conditions) {
+      leaveStep();
       const { at, searches } = token;
       const file = asFile(resolved);
       const selected = selectedFile(resolved, realpathWitness);
@@ -1104,8 +1400,6 @@ function createResolutionInputRecorder(options = {}) {
       for (const end of reached.length === 0 ? searches : reached)
         for (let search = end; search !== undefined; search = search.from)
           settled.add(search);
-      for (const search of settled)
-        for (const entry of search.observed.values()) commit(at, entry);
       const explained =
         reached.length !== 0 ||
         (typeof resolved === "string"
@@ -1114,12 +1408,82 @@ function createResolutionInputRecorder(options = {}) {
               builtins?.has(builtinName(resolved)),
             )
           : explainsFailure(searches, error));
+      // Which target a map refuses depends on its conditions, so a failure
+      // under a map is explained and still not the only answer.
+      const given =
+        explained &&
+        searches.length !== 0 &&
+        (typeof resolved === "string"
+          ? gives(searches[0], conditions && new Set(conditions), (answer) =>
+              file === undefined
+                ? answer === builtinName(resolved)
+                : selectedFile(answer, realpathWitness) === selected,
+            )
+          : searches.every(({ map }) => map === undefined));
+      for (const search of settled)
+        for (const entry of search.observed.values()) commit(at, entry, given);
       if (!explained && searches.length !== 0) recordUnexplained(token, file);
+      if (file !== undefined) recordSelected(file, at, given);
+    },
+    /**
+     * Observe a module that is about to be loaded.
+     *
+     * @param {string} url What the loader was asked for, a path or a file URL.
+     */
+    beginLoad(url) {
+      enterStep();
+      const load = { at: clock(), file: asFile(url), used: [] };
+      loads.push(load);
+      return load;
+    },
+    /**
+     * Settle a load with what it gave, and compare that with the record. A
+     * module that no recorded resolution selected becomes an input here.
+     *
+     * @param {object} token What `beginLoad` returned.
+     * @param {object} [loaded] What was loaded, or nothing when the load
+     *   failed.
+     * @param {string | null} [loaded.format] The format the resolver had given
+     *   the load.
+     * @param {{ format?: string | null; source?: unknown }} [loaded.result]
+     *   What the loader below returned.
+     * @param {boolean} [loaded.compiled] Whether the module runs from a text
+     *   compiled from the file, which the caller compiles again itself from
+     *   what stands at the end. That proves what the compiler read as well.
+     */
+    endLoad(load, loaded = {}) {
+      const { at, file, used } = load;
+      loads.splice(loads.lastIndexOf(load), 1);
+      leaveStep();
+      if (!loaded.compiled) for (const input of used) input.selected = true;
       if (file === undefined) return;
-      recordFile(file, at, at);
-      const proof = inputs.get(file);
-      if (typeof proof.hash !== "string" || typeof proof.realpath !== "string")
-        withdraw(proof);
+      if (!inputs.has(file)) recordSelected(file, at, false);
+      const input = inputs.get(file);
+      input.loaded = true;
+      const source = loaded.result?.source;
+      if (
+        !loaded.compiled &&
+        !(
+          (typeof source === "string" || ArrayBuffer.isView(source)) &&
+          crypto.createHash("sha256").update(source).digest("hex") ===
+            input.hash
+        )
+      )
+        doubt(input);
+      if (path.extname(file) === ".js") compareFormat(file, at, loaded);
+    },
+    /**
+     * Mark where the evaluation's own code begins. A hook it registers from now
+     * on can answer a resolution and a load before the caller's hooks are
+     * asked, even one it removes again, so the record is then incomplete. Hooks
+     * that the loader registers while a resolution or a load is open do not
+     * count.
+     *
+     * @param {Pick<typeof Module, "registerHooks">} [host] Where hooks are
+     *   registered, this runtime by default.
+     */
+    watchHooks(host = Module) {
+      countHooks(host);
     },
     /**
      * Record a module the evaluation loaded outside a resolution, with its
@@ -1133,7 +1497,9 @@ function createResolutionInputRecorder(options = {}) {
       const file = asFile(resolved);
       if (file === undefined) return;
       const read = since === undefined ? undefined : nanoseconds(since);
-      recordFile(file, read ?? clock(), read);
+      // A load that follows is observed. One that is over was not.
+      recordFile(file, read ?? clock(), read, read === undefined);
+      inputs.get(file).selected = true;
     },
 
     /** Withdraw completeness when the evaluator cannot observe an input source. */
@@ -1150,17 +1516,20 @@ function createResolutionInputRecorder(options = {}) {
     },
 
     /**
-     * Revalidate known inputs; completeness describes resolution capability
-     * separately.
+     * Revalidate known inputs; completeness describes separately whether every
+     * resolution and load reached the caller's hooks.
      */
     finish() {
+      refuseForeignHooks();
       withdrawMoved(createPass({ final: true }));
       const proven = [...inputs.values()].filter(
         ({ signature }) => signature !== undefined,
       );
       return {
         complete,
-        hashes: Object.fromEntries(proven.map(({ file, hash }) => [file, hash])),
+        hashes: Object.fromEntries(
+          proven.map(({ file, hash }) => [file, hash]),
+        ),
         inputs: [...inputs.keys()].sort(),
         realpaths: Object.fromEntries(
           proven.map(({ file, realpath }) => [file, realpath]),
@@ -1190,26 +1559,25 @@ function createResolutionInputRecorder(options = {}) {
 /**
  * Install supported resolution observation for one isolated evaluation.
  *
- * A resolve hook registered through `module.registerHooks`, the supported
- * customization API, observes resolutions that reach the installed hook. A
- * runtime that does not expose hooks, or whose `require.resolve` bypasses them,
- * leaves the observation incomplete. Evaluation still proceeds; its consumer
- * must withdraw reuse rather than assume an unobserved resolution consulted no
- * inputs. No private resolver entry point is replaced.
- * The permanent hook handle is not returned or deregistered here; the caller
- * owns the isolated process lifetime, and repeated installation retains
+ * Hooks registered through `module.registerHooks`, the supported customization
+ * API, observe the resolutions and loads that reach them. A runtime that does
+ * not expose hooks, or whose `require.resolve` bypasses them, leaves the
+ * observation incomplete, and so does a hook registered after these. Evaluation
+ * still proceeds; its consumer must withdraw reuse rather than assume an
+ * unobserved resolution consulted no inputs. No private resolver entry point is
+ * replaced. The permanent hook handle is not returned or deregistered here; the
+ * caller owns the isolated process lifetime, and repeated installation retains
  * additional callbacks and their recorders.
  *
  * @param {ReturnType<typeof createResolutionInputRecorder>} recorder
  * @param {Pick<typeof Module, "registerHooks">} [host] Where the hook is
  *   registered, this runtime by default.
- *
- * @evidence contracts/common.md#principled-implementation Public synchronous resolve hooks bracket actual resolution; an unsuccessful capability probe or registration withdraws completeness while preserving ordinary evaluation.
- * @evidence contracts/common.md#clear-and-simple-design This adapter installs one resolution callback and leaves storage and capability state with the supplied recorder.
+ * @evidence contracts/common.md#principled-implementation Public synchronous hooks bracket actual resolution and loading; an unsuccessful capability probe or registration withdraws completeness while preserving ordinary evaluation.
+ * @evidence contracts/common.md#clear-and-simple-design This adapter installs one callback for each step and leaves storage and capability state with the supplied recorder.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only documented module.registerHooks is used; unsupported require.resolve observation is explicit and no foreign resolver or internal method is replaced.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains isolated ownership, unsupported-runtime effects and incomplete reuse; tags follow a blank comment line.
  * @evidence contracts/portability.md#os-neutral-implementation Runtime capability is probed directly, independent of OS or guessed Node version; resolved file URLs are interpreted by the recorder's native boundary.
- * @evidence contracts/performance.md#efficient-algorithms A callback delegates once to Node's resolver, and the recorder reads each path a search newly reaches once before it; the capability probe performs one separate native resolution.
+ * @evidence contracts/performance.md#efficient-algorithms A callback delegates once to Node's resolver or loader, and the recorder reads each path a search newly reaches once before it; the capability probe performs one separate native resolution.
  * @evidence contracts/performance.md#reuse-equivalent-work All callbacks share the supplied evaluation ledger; probe observations are a capability question, not cached module-resolution answers.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The temporary probe attempts deregistration in finally; successfully installed observation hooks retain the recorder without a returned cleanup handle. Repeated installations are not deduplicated or bounded here, so the caller owns process isolation and eventual hook/ledger lifetime.
  */
@@ -1222,6 +1590,7 @@ function observeResolutions(recorder, host = Module) {
         const resolution = recorder.beginResolution(
           specifier,
           context.parentURL,
+          context.conditions,
         );
         let resolved;
         try {
@@ -1236,7 +1605,17 @@ function observeResolutions(recorder, host = Module) {
         );
         return resolved;
       },
+      load(url, context, nextLoad) {
+        const load = recorder.beginLoad(url);
+        let result;
+        try {
+          return (result = nextLoad(url, context));
+        } finally {
+          recorder.endLoad(load, { format: context.format, result });
+        }
+      },
     });
+    recorder.watchHooks(host);
   } catch {
     recorder.invalidateObservation();
   }
@@ -1254,7 +1633,6 @@ function observeResolutions(recorder, host = Module) {
  * @param {Pick<typeof Module, "registerHooks">} [host] Where the probe hook is
  *   registered, this runtime by default.
  * @returns {boolean} Whether the runtime asked the hook.
- *
  * @evidence contracts/common.md#principled-implementation A sentinel short-circuited exclusively by a temporary public hook tests whether createRequire.resolve actually invokes that hook on this runtime.
  * @evidence contracts/common.md#clear-and-simple-design A boolean capability result separates installation policy from the probe's registration and cleanup.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No Node version list or private resolver replacement substitutes for observing the supported hook; inability to register returns false.

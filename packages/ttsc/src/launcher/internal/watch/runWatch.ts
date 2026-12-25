@@ -18,6 +18,7 @@ import type { WatchInputChange } from "./WatchInputChange";
 import { WatchSettlement } from "./WatchSettlement";
 import { WorkspaceProjectWatch } from "./WorkspaceProjectWatch";
 import { scheduleWatchBuild } from "./scheduleWatchBuild";
+import { watchChangeWaited } from "./watchChangeWaited";
 
 /**
  * Build, watch what the build read, and build again for every change, until a
@@ -126,7 +127,7 @@ export function runWatch(
       ? edges.workspace(
           { ...invocation, residentCheckProcesses },
           {
-            onChange: () => triggerDelegated(),
+            onChange: (change) => triggerDelegated(change),
             onError: (location, error) => {
               host.stderr.write(
                 `[ttsc] watch error on ${watchMessagePath(cwd, location)}: ${formatError(error)}\n`,
@@ -153,9 +154,10 @@ export function runWatch(
 
   const runOnce = async () => {
     const watch = topology!;
-    const membershipRevision = watch.beginBuild();
-    settlement.changed();
     const change = pendingChanges.take();
+    // A cycle for delegated projects alone may repeat the root's last result.
+    const membershipRevision = watch.beginBuild(change.delegated === true);
+    settlement.changed();
     if (host.env.TTSC_WATCH_DEBUG_INPUTS)
       debugWatchInputs(host, `cycle ${JSON.stringify(change)}`);
     let completed = false;
@@ -309,26 +311,29 @@ export function runWatch(
   const trigger = (change?: WatchInputChange, reload = false) => {
     if (closed) return;
     pendingChanges.push(change, reload);
-    schedule();
+    schedule(change);
   };
   // A delegated workspace project's own watch reports its edits. Alone, they
   // leave the root project's results standing, so the cycle runs only the
   // delegated checks.
-  const triggerDelegated = () => {
+  const triggerDelegated = (change?: WatchInputChange) => {
     if (closed) return;
     pendingChanges.pushDelegated();
-    schedule();
+    schedule(change);
   };
-  const schedule = () => {
+  const schedule = (change?: WatchInputChange) => {
     settlement.changed();
     // The first build drains notifications delivered before the refresh reply.
-    if (!started) return;
+    // A batch that waits already counts from its first change.
+    if (!started || timer !== null) return;
     if (running) {
-      rerunRequestedAt ??= performance.now();
+      rerunRequestedAt ??= performance.now() - edges.waited(change);
       return;
     }
     const elapsed =
-      rerunRequestedAt === undefined ? 0 : performance.now() - rerunRequestedAt;
+      rerunRequestedAt === undefined
+        ? edges.waited(change)
+        : performance.now() - rerunRequestedAt;
     rerunRequestedAt = undefined;
     timer = scheduleWatchBuild(timer, startRun, elapsed, edges.delay);
   };
@@ -596,8 +601,9 @@ export function runWatch(
       );
     },
     onRepeatedRewrite: async (file) =>
-      (await resident?.holdsOtherText(file)) ?? false,
+      (await resident?.judgeRewrite(file)) ?? "unknown",
     onTopologyChange: () => trigger(undefined, true),
+    onUnresolvedLookups: async () => resident?.unresolvedLookups(),
   });
   const start = async (): Promise<void> => {
     // This thread only waits for the registration, so the thread that will own
@@ -723,13 +729,16 @@ type WatchEdges = {
     pool: ResidentCheckProcessPool,
   ) => Pick<
     ResidentCheckWatchSession,
-    "close" | "holdsOtherText" | "membership" | "run"
+    "close" | "judgeRewrite" | "membership" | "run" | "unresolvedLookups"
   >;
 
   /** Hear the project's inputs. */
   topology: (
     ...request: ConstructorParameters<typeof AsyncWatchTopology>
   ) => AsyncWatchTopology;
+
+  /** How long a change waited before the watch heard it, in milliseconds. */
+  waited: (change: WatchInputChange | undefined) => number;
 
   /** Own the checks of delegated workspace projects. */
   workspace: (
@@ -750,5 +759,6 @@ const NATIVE_EDGES: WatchEdges = {
   pool: () => new ResidentCheckProcessPool(),
   session: (pool) => new ResidentCheckWatchSession(pool),
   topology: (...request) => new AsyncWatchTopology(...request),
+  waited: (change) => watchChangeWaited(change),
   workspace: (...request) => new WorkspaceProjectWatch(...request),
 };

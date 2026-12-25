@@ -9,20 +9,17 @@ import (
 // serveContentMapper answers for the mapper of writeContentMapperProject: a
 // `.sql` file whose text names one column becomes a module exporting a `query`
 // whose only property is that column.
-func serveContentMapper(t *testing.T) *contentmapper.Log {
-  t.Helper()
-  return contentmapper.Serve(t, contentmapper.Mapper{Transform: func(_, content string) string {
+func serveContentMapper() *contentmapper.Log {
+  return contentmapper.Serve(contentmapper.Mapper{Transform: func(_, content string) string {
     return contentmapper.Query(content, "string")
   }})
 }
 
 // writeContentMapperProject writes a project whose index.ts reads
 // `query.name` from query.sql, which only the project's content mapper can
-// turn into TypeScript, and returns its root. The mapper hook belongs to the
-// process, so the calling test runs alone.
+// turn into TypeScript, and returns its root.
 func writeContentMapperProject(t *testing.T) string {
   t.Helper()
-  runAlone(t)
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{
   "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "outDir": "bin", "strict": true },

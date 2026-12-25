@@ -27,7 +27,7 @@ import { copyGraphSnapshot } from "./copyGraphSnapshot";
  * @evidence contracts/common.md#clear-and-simple-design Full synthesis remains one implementation used by cold construction and invalidated components; create owns dependency partitioning and immutable component reuse.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The store still validates the complete generation first. No content witness, owner or raw edge is skipped to obtain reuse, and public DTOs are never frozen by borrowing.
  * @evidence contracts/common.md#meaningful-documentation Native prose explains actual synthesis dependencies, metadata invalidation and generation ordering rather than claiming universally delta-only work.
- * @evidence contracts/performance.md#efficient-algorithms create groups, compares and orders all raw references; advance works on the delta's own files. Only changed file components synthesize outer records and detach/freeze nested facts once. Reference arrays/maps remain linear in generation size.
+ * @evidence contracts/performance.md#efficient-algorithms create groups, compares and orders all raw references; advance works on the delta's own files. Only changed file components synthesize and freeze outer records; the nested facts stay the store's own. Reference arrays/maps remain linear in generation size.
  * @evidence contracts/performance.md#reuse-equivalent-work Equal frozen node/edge sequences and equal project/config/producer/capability/universe metadata retain the component. Cross-file edge changes invalidate their owning component; target absence remains a store validation error.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Returned state retains only current file components and generation arrays; deleted components are omitted and no previous State reference is stored.
  * @evidenceExclude contracts/portability.md#os-neutral-implementation In-memory fact coordinates and reference identity select reuse; no native filesystem or process operation runs here.
@@ -67,7 +67,9 @@ export namespace TtscGraphProjection {
    *
    * Synthesis borrows nested facts synchronously and changes only new outer
    * records. Final recursive copying detaches those facts before freezing or
-   * exposing the result, for mutable callers and frozen resident inputs alike.
+   * exposing the result, because a caller can still change its dump. The rows
+   * of the resident store are frozen, so create and advance share them
+   * instead.
    *
    * @evidence contracts/common.md#principled-implementation Readonly borrowed synthesis inputs preserve caller ownership; only fresh outer records change, and final recursive copying isolates every nested record before freezing and publication.
    * @evidence contracts/common.md#clear-and-simple-design Cold models and invalidated components use the same synthesis implementation.
@@ -147,10 +149,10 @@ export namespace TtscGraphProjection {
    * generation-wide.
    *
    * @evidence contracts/common.md#principled-implementation Complete ordered raw inputs and global metadata qualify each component. Synthesis dependencies are local to a node's file, while cross-file edge target existence has already been validated by the store.
-   * @evidence contracts/common.md#clear-and-simple-design Partitioning, component selection and global output ordering are separate stages; full owns the shared synthesis implementation.
+   * @evidence contracts/common.md#clear-and-simple-design Partitioning, component selection and global output ordering are separate stages; synthesis is the implementation full uses.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every raw node and source edge participates; no ownership, provenance or manifest validation is skipped and no native relation is invented.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the frozen-input premise and why same-file declarations and source edges form the dependency boundary.
-   * @evidence contracts/performance.md#efficient-algorithms Linear reference grouping/equality and generation ordering remain necessary. Invalidated components borrow nested inputs during synthesis and detach/freeze once at full's publication boundary, with temporary maps/arrays proportional to current facts.
+   * @evidence contracts/performance.md#efficient-algorithms Linear reference grouping/equality and generation ordering remain necessary. Invalidated components share the store's frozen nested facts and freeze only the records synthesis made, with temporary maps/arrays proportional to current facts.
    * @evidence contracts/performance.md#reuse-equivalent-work Exact raw reference sequences plus project/config/schema/capability/producer/universe metadata retain equivalent components. Changed owner declarations or source relations invalidate the whole dependent file component.
    * @evidence contracts/performance.md#bound-retention-and-release-resources New state retains only current components and output arrays; deleted components disappear and no previous state is linked.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Fact coordinates select in-memory groups; no filesystem or process operation interprets them.
@@ -338,12 +340,27 @@ function sameMetadata(left: Metadata, right: Metadata): boolean {
   );
 }
 
-/** Synthesize one file's facts and record the places only its rows know. */
+/**
+ * Synthesize one file's facts and record the places only its rows know.
+ *
+ * The rows are the store's own and frozen all the way down, and the component
+ * keeps them. So the facts share what synthesis left as it was, and only the
+ * records synthesis made are frozen here.
+ */
 function component(input: {
   nodes: readonly RawNode[];
   edges: readonly RawEdge[];
 }): Component {
-  const projected = TtscGraphProjection.full(input);
+  const projected = synthesize(input);
+  for (const node of projected.nodes) {
+    Object.freeze(node.evidence);
+    Object.freeze(node.implementation);
+    Object.freeze(node);
+  }
+  for (const edge of projected.edges) {
+    Object.freeze(edge.evidence);
+    Object.freeze(edge);
+  }
   const declared = input.nodes.filter((node) => node.kind !== "module");
   const file = projected.nodes[declared.length];
   if (file !== undefined) {
@@ -398,7 +415,7 @@ type Metadata = TtscGraphReadonly<
 >;
 type RawNode = TtscGraphReadonly<ITtscGraphDump.INode>;
 type RawEdge = TtscGraphReadonly<ITtscGraphDump.IEdge>;
-/** Fresh outer node whose borrowed nested facts stay readonly until detachment. */
+/** Fresh outer node whose borrowed nested facts stay readonly. */
 type SynthesizedNode = Omit<TtscGraphReadonly<ITtscGraphNode>, "kind"> & {
   kind: ITtscGraphNode["kind"];
 };

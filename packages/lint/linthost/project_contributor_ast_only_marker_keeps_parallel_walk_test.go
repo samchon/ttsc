@@ -20,26 +20,14 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual inspection and project registration bind an explicit AST-only project contributor at declared error severity without unknown/configuration errors, and the Engine checker decision remains false.
 // @evidence contracts/testing.md#independent-expectations The authored false NeedsTypeChecker marker independently specifies the engine-wide decision; explicit declared project settings prevent an unbound contributor from producing an accidental false result.
 // @evidence contracts/testing.md#distinguishing-cases Declared enabled project binding contrasts with the sibling unmarked contributor checker requirement; this unit observes selection only, not a real parallel walk or measured checker allocation.
-// @evidence contracts/testing.md#execution-ownership Actual inspectProjectContributor and Engine configuration run in-process with restoration of previous project registration; no Check execution, native compilation, installed consumer or repository layout assertion is claimed.
+// @evidence contracts/testing.md#execution-ownership Actual contributor installation in a registry of the case and Engine configuration run in-process; no Check execution, native compilation, installed consumer or repository layout assertion is claimed.
 func TestProjectContributorAstOnlyMarkerKeepsParallelWalk(t *testing.T) {
-  adapter, err := inspectProjectContributor(astOnlyProjectContributor{})
-  if err != nil {
-    t.Fatal(err)
-  }
-  previous, existed := registeredProjectRules[adapter.name]
-  registeredProjectRules[adapter.name] = adapter
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[adapter.name] = previous
-    } else {
-      delete(registeredProjectRules, adapter.name)
-    }
-  })
-
-  engine := NewEngineWithResolver(InlineRuleResolver{
-    Rules: RuleConfig{adapter.name: SeverityError},
-  })
-  if err := engine.ConfigError(); err != nil || len(engine.UnknownRules()) != 0 || !engine.projectSettings[adapter.name].Declared || engine.projectSettings[adapter.name].Severity != SeverityError {
+  contributor := astOnlyProjectContributor{}
+  engine := contributedRegistry(t, nil, contributor).newEngine(InlineRuleResolver{
+    Rules: RuleConfig{contributor.Name(): SeverityError},
+  }, false)
+  setting := engine.projectSettings[contributor.Name()]
+  if err := engine.ConfigError(); err != nil || len(engine.UnknownRules()) != 0 || !setting.Declared || setting.Severity != SeverityError {
     t.Fatalf("AST-only project contributor did not bind: %v / %v", err, engine.projectSettings)
   }
   if engine.NeedsTypeChecker() {

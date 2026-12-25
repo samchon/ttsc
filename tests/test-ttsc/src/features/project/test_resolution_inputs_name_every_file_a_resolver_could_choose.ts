@@ -11,6 +11,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 type Hooks = Parameters<typeof Module.registerHooks>[0];
+type Load = NonNullable<Hooks["load"]>;
 type Resolve = NonNullable<Hooks["resolve"]>;
 interface Host {
   registerHooks?: (hooks: Hooks) => { deregister: () => void };
@@ -79,6 +80,8 @@ interface Row {
  *    learns of a file late.
  * 3. Ask which base a selected file belongs to.
  * 4. Install the hooks on hosts that support, lack and refuse them.
+ * 5. Load files in each format beside each manifest, one that no resolution
+ *    selected, and one while the evaluated program has a hook of its own.
  *
  * @evidence contracts/testing.md#behavioral-verification The production recorder reads real files between the two calls that bracket a resolution, and its hook is called as Node calls it.
  * @evidence contracts/testing.md#independent-expectations Each row lists its files by hand from Node's documented resolution of the authored layout.
@@ -438,6 +441,21 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     fs.writeFileSync(path.join(path.dirname(found), "unrelated.txt"), "");
   const within = (found: string): void =>
     fs.writeFileSync(path.join(found, "unrelated.txt"), "");
+  // Entries in the package and beside it move all that a rename of it moves.
+  const both = (found: string): void => {
+    beside(found);
+    within(found);
+  };
+  const swapped = (found: string): void => {
+    const twin = path.join(found, "..", "twin");
+    fs.renameSync(found, `${found}-away`);
+    fs.renameSync(twin, found);
+    fs.renameSync(found, twin);
+    fs.renameSync(`${found}-away`, found);
+  };
+  const choice = {
+    exports: { import: "./other.cjs", default: "./index.cjs" },
+  };
   const passing: Record<
     string,
     {
@@ -448,11 +466,17 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       chosen?: string;
       /** The code of the failure, when nothing was chosen. */
       code?: string;
+      /** The conditions the resolver has, when it tells them. */
+      conditions?: string[];
+      /** The text the chosen file is loaded with, when it is loaded. */
+      loads?: string;
       manifest?: object;
       /** What happens while the request runs. */
       passes?: (found: string) => void;
+      /** The file asked for its proof, the manifest by default. */
+      proves?: string;
       request?: string;
-      /** Whether the manifest of the requested package stays proven. */
+      /** Whether that file of the requested package stays proven. */
       stands: boolean;
       /** Whether the fixtures are too new to show a change. */
       young?: boolean;
@@ -473,13 +497,7 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     "another package in its place for a moment": {
       chosen: "index.cjs",
       manifest: { exports: "./index.cjs" },
-      passes: (found) => {
-        const twin = path.join(found, "..", "twin");
-        fs.renameSync(found, `${found}-away`);
-        fs.renameSync(twin, found);
-        fs.renameSync(found, twin);
-        fs.renameSync(`${found}-away`, found);
-      },
+      passes: swapped,
       stands: false,
     },
     "a map that refused": {
@@ -525,17 +543,154 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       passes: within,
       stands: true,
     },
-    // The two look like a rename of the package.
+    // The stamps decide nothing now. The answer does, when it is the only one the
+    // recorded state gives.
     "an entry in the package and one beside it": {
       chosen: "index.cjs",
-      passes: (found) => {
-        beside(found);
-        within(found);
-      },
+      passes: both,
+      stands: true,
+    },
+    "both entries and an answer of another state": {
+      chosen: "other.cjs",
+      passes: both,
       stands: false,
     },
-    "a package written just now": {
+    "both entries and a package that is not there": {
+      code: "MODULE_NOT_FOUND",
+      passes: both,
+      stands: false,
+    },
+    "both entries and the target of a map": {
       chosen: "index.cjs",
+      conditions: ["require"],
+      manifest: choice,
+      passes: both,
+      stands: true,
+    },
+    "both entries and the target of another condition": {
+      chosen: "index.cjs",
+      conditions: ["import"],
+      manifest: choice,
+      passes: both,
+      stands: false,
+    },
+    "both entries and a map without known conditions": {
+      chosen: "index.cjs",
+      manifest: choice,
+      passes: both,
+      stands: false,
+    },
+    "both entries and the longest pattern of a map": {
+      chosen: "index.cjs",
+      conditions: ["require"],
+      manifest: {
+        exports: { "./*": "./*.cjs", "./in*": { default: "./in*.cjs" } },
+      },
+      passes: both,
+      request: "pkg/index",
+      stands: true,
+    },
+    // Node takes the first item of a list that can be a target, there or not.
+    "both entries and the first target of a list": {
+      chosen: "index.cjs",
+      conditions: ["require"],
+      manifest: {
+        exports: [
+          "index.cjs",
+          null,
+          { import: "./other.cjs" },
+          "./index.cjs",
+          "./other.cjs",
+        ],
+      },
+      passes: both,
+      stands: true,
+    },
+    "both entries and a later target of a list": {
+      chosen: "other.cjs",
+      conditions: ["require"],
+      manifest: { exports: ["./index.cjs", "./other.cjs"] },
+      passes: both,
+      stands: false,
+    },
+    "both entries and a list with a relative segment": {
+      chosen: "index.cjs",
+      conditions: ["require"],
+      manifest: { exports: ["./lib/../index.cjs", "./index.cjs"] },
+      passes: both,
+      stands: false,
+    },
+    "both entries and the text of the file": {
+      chosen: "index.cjs",
+      loads: "",
+      passes: both,
+      proves: "index.cjs",
+      stands: true,
+    },
+    "both entries and another text": {
+      chosen: "index.cjs",
+      loads: "// twin",
+      passes: both,
+      proves: "index.cjs",
+      stands: false,
+    },
+    "both entries and a file nobody saw loaded": {
+      chosen: "index.cjs",
+      passes: both,
+      proves: "index.cjs",
+      stands: false,
+    },
+    "another package hidden by entries, and its text": {
+      chosen: "index.cjs",
+      loads: "// twin",
+      passes: (found) => {
+        swapped(found);
+        both(found);
+      },
+      proves: "index.cjs",
+      stands: false,
+    },
+    // Nothing of the other package was read, whatever the stamps would show.
+    "another package hidden by entries, and nothing of it": {
+      chosen: "index.cjs",
+      loads: "",
+      passes: (found) => {
+        swapped(found);
+        both(found);
+      },
+      proves: "index.cjs",
+      stands: true,
+    },
+    // A package that was away gives no other answer than a failure. Without one
+    // the program saw what is recorded.
+    "a package hidden by entries that was away unasked": {
+      chosen: "index.cjs",
+      loads: "",
+      passes: (found) => {
+        away(found);
+        both(found);
+      },
+      proves: "index.cjs",
+      stands: true,
+    },
+    "a package hidden by entries that was away when asked again": {
+      again: true,
+      code: "MODULE_NOT_FOUND",
+      passes: (found) => {
+        away(found);
+        both(found);
+      },
+      proves: "index.cjs",
+      stands: false,
+    },
+    "folders written just now": {
+      chosen: "index.cjs",
+      stands: true,
+      young: true,
+    },
+    "a manifest written just now": {
+      chosen: "index.cjs",
+      manifest: {},
       stands: false,
       young: true,
     },
@@ -566,7 +721,7 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
         row.before(found);
         clock = settle();
       }
-      const token = recorder.beginResolution(request, importer);
+      const token = recorder.beginResolution(request, importer, row.conditions);
       row.passes?.(found);
       if (row.chosen !== undefined)
         recorder.endResolution(token, path.join(found, row.chosen));
@@ -576,14 +731,23 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
           undefined,
           Object.assign(new Error("refused"), { code: row.code }),
         );
-      const manifest = path.join(found, "..", request, "package.json");
+      if (row.loads !== undefined)
+        recorder.endLoad(recorder.beginLoad(path.join(found, row.chosen!)), {
+          result: { format: "commonjs", source: row.loads },
+        });
+      const asked = path.join(
+        found,
+        "..",
+        request.split("/")[0]!,
+        row.proves ?? "package.json",
+      );
       const { hashes, inputs } = recorder.finish();
-      assert.ok(inputs.includes(manifest));
-      assert.equal(Object.hasOwn(hashes, manifest), row.stands);
+      assert.ok(inputs.includes(asked));
+      assert.equal(Object.hasOwn(hashes, asked), row.stands);
       if (row.stands)
         assert.equal(
-          typeof hashes[manifest],
-          row.manifest ? "string" : "object",
+          typeof hashes[asked],
+          row.manifest || row.proves ? "string" : "object",
           "present or null",
         );
     });
@@ -689,8 +853,8 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     recording.observeResolutions(recorder, host);
     assert.deepEqual(
       installed.map(({ removed }) => removed),
-      [true, false],
-      "the probe goes, the observer stays",
+      [true, false, true],
+      "the probes go, the observer stays",
     );
     const resolve = (specifier: string, next: Parameters<Resolve>[2]) =>
       installed[1]!.hooks.resolve!(
@@ -715,7 +879,7 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     assert.equal(errors[0], undefined);
     assert.equal(errors[1], missing, "it tells whether it is explained");
     const { complete, hashes } = recorder.finish();
-    assert.equal(complete, false, "this host never asked its probe");
+    assert.equal(complete, false, "this host never asked or counted");
     assert.equal(typeof hashes[file], "string");
     assert.equal(hashes[path.join(directory, "b.cjs")], null);
 
@@ -738,14 +902,9 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
     }
     assert.equal(recording.requireResolveConsultsHooks(), asked);
     const observed = open();
-    let registered = 0;
-    recording.observeResolutions(observed, {
-      registerHooks: (hooks) =>
-        registered++ === 0
-          ? Module.registerHooks(hooks)
-          : { deregister: () => assert.fail("the observer stays") },
-    });
-    assert.equal(registered, 2);
+    const observers = observeHere(observed);
+    assert.equal(observers.size, 1, "the observer stays");
+    for (const remove of observers) remove();
     assert.equal(observed.finish().complete, asked);
     assert.throws(() =>
       createRequire(file).resolve(
@@ -753,6 +912,233 @@ export function test_resolution_inputs_name_every_file_a_resolver_could_choose()
       ),
     );
   });
+
+  // 5. What only the load shows. The format of a file is what the manifests of
+  // its scope gave the loader, and the recorded ones have to give it as well.
+  const typed = (type: string) => ({ type });
+  const formats: Record<
+    string,
+    {
+      /** The format the resolver gave the load. */
+      format?: string;
+      /** The manifest beside the file. */
+      manifest?: object;
+      /** What happens while the file is resolved and loaded. */
+      passes?: (found: string) => void;
+      /** The format the file ran in. */
+      ran: string;
+      stands: boolean;
+    }
+  > = {
+    "a module by its manifest": {
+      format: "module",
+      manifest: typed("module"),
+      ran: "module",
+      stands: true,
+    },
+    "a script by its manifest": {
+      format: "commonjs",
+      manifest: typed("commonjs"),
+      ran: "commonjs",
+      stands: true,
+    },
+    "a script without a manifest": { ran: "commonjs", stands: true },
+    "a module by its syntax": { ran: "module", stands: true },
+    "a module by its syntax beside a manifest": {
+      manifest: {},
+      ran: "module",
+      stands: true,
+    },
+    "a script while an entry arrives": {
+      passes: within,
+      ran: "commonjs",
+      stands: true,
+    },
+    "a module by its manifest while entries arrive": {
+      format: "module",
+      manifest: typed("module"),
+      passes: both,
+      ran: "module",
+      stands: true,
+    },
+    "a script a manifest calls a module": {
+      format: "commonjs",
+      manifest: typed("module"),
+      ran: "commonjs",
+      stands: false,
+    },
+    "a module a manifest calls a script": {
+      format: "module",
+      manifest: typed("commonjs"),
+      ran: "module",
+      stands: false,
+    },
+    "a module by a manifest that passed": {
+      format: "module",
+      passes: manifestPasses(typed("module")),
+      ran: "module",
+      stands: false,
+    },
+    "a module by a manifest the resolver did not tell": {
+      passes: manifestPasses(typed("module")),
+      ran: "module",
+      stands: false,
+    },
+  };
+  for (const [name, row] of Object.entries(formats))
+    check(name, (directory) => {
+      TestProject.writeFiles(directory, {
+        "entry.cjs": "",
+        "node_modules/pkg/index.js": "",
+        "package.json": "{}",
+        ...(row.manifest && {
+          "node_modules/pkg/package.json": pkg(row.manifest),
+        }),
+      });
+      const begun = settle();
+      const recorder = open(() => begun);
+      const [hooks] = observeApart(recorder);
+      const found = path.join(directory, "node_modules", "pkg");
+      const url = pathToFileURL(path.join(found, "index.js")).href;
+      hooks!.resolve!(
+        "pkg",
+        {
+          conditions: ["require"],
+          importAttributes: {},
+          parentURL: pathToFileURL(path.join(directory, "entry.cjs")).href,
+        },
+        () => ({ url }),
+      );
+      const result = { format: row.ran, source: "" };
+      const next = (() => {
+        row.passes?.(found);
+        return result;
+      }) as unknown as Parameters<Load>[2];
+      const context = { conditions: [], format: row.format } as unknown;
+      // A recorder without the step proves what the resolution alone shows.
+      const given = hooks!.load
+        ? hooks!.load(url, context as Parameters<Load>[1], next)
+        : next(url);
+      assert.equal(given, result);
+      const manifest = path.join(found, "package.json");
+      const { hashes, inputs } = recorder.finish();
+      assert.ok(inputs.includes(manifest));
+      assert.equal(Object.hasOwn(hashes, manifest), row.stands);
+    });
+
+  check("a file only the load names", (directory) => {
+    TestProject.writeFiles(directory, { "a.cjs": "", "package.json": "{}" });
+    const file = path.join(directory, "a.cjs");
+    const url = pathToFileURL(file).href;
+    const recorder = open();
+    const [hooks] = observeApart(recorder);
+    const context = { conditions: [] } as unknown as Parameters<Load>[1];
+    const refusal = new Error("not loaded");
+    assert.throws(
+      () =>
+        hooks!.load!(url, context, () => {
+          throw refusal;
+        }),
+      (error) => error === refusal,
+    );
+    hooks!.load!("node:fs", context, () => ({ format: "builtin" }));
+    const { hashes, inputs } = recorder.finish();
+    assert.equal(typeof hashes[file], "string");
+    assert.deepEqual(inputs, [file, path.join(directory, "package.json")]);
+  });
+
+  // A program can put its own hooks in front of the recorder's.
+  const answers: Record<string, (file: string) => Hooks> = {
+    resolve: (file) => ({
+      resolve: (specifier, context, next) =>
+        specifier === "./a.cjs"
+          ? { shortCircuit: true, url: pathToFileURL(file).href }
+          : next(specifier, context),
+    }),
+    load: (file) => ({
+      load: (url, context, next) =>
+        url === pathToFileURL(file).href
+          ? { format: "commonjs", shortCircuit: true, source: "" }
+          : next(url, context),
+    }),
+  };
+  for (const [step, hooks] of [
+    ["none", undefined],
+    ["loader", undefined],
+    ["resolve", answers.resolve],
+    ["load", answers.load],
+  ] as const)
+    for (const removed of hooks === undefined ? [true] : [false, true])
+      check(`a program with a hook ${step} ${removed}`, (directory) => {
+        TestProject.writeFiles(directory, {
+          "a.cjs": "",
+          "b.cjs": "",
+          "entry.cjs": "",
+        });
+        // A hook the loader needs for a moment belongs to no program.
+        const below =
+          step === "loader"
+            ? Module.registerHooks({
+                resolve: (specifier, context, next) => {
+                  Module.registerHooks({}).deregister();
+                  return next(specifier, context);
+                },
+              })
+            : undefined;
+        const recorder = open();
+        const observers = observeHere(recorder);
+        const own =
+          hooks && Module.registerHooks(hooks(path.join(directory, "b.cjs")));
+        try {
+          createRequire(path.join(directory, "entry.cjs"))("./a.cjs");
+          if (removed) own?.deregister();
+          assert.equal(
+            recorder.finish().complete,
+            hooks === undefined && recording.requireResolveConsultsHooks(),
+          );
+        } finally {
+          own?.deregister();
+          for (const remove of observers) remove();
+          below?.deregister();
+        }
+      });
   if (failures.length !== 0)
     throw new AggregateError(failures, "Resolution inputs");
+}
+
+/** Install the recorder's hooks on a host that only keeps those that observe. */
+function observeApart(
+  recorder: createResolutionInputRecorder.Recorder,
+): Hooks[] {
+  const kept: Hooks[] = [];
+  recording.observeResolutions(recorder, {
+    registerHooks: (hooks) => {
+      kept.push(hooks);
+      return { deregister: () => void kept.splice(kept.indexOf(hooks), 1) };
+    },
+  });
+  return kept;
+}
+
+/** Install the recorder's hooks in this process, and return how each goes. */
+function observeHere(
+  recorder: createResolutionInputRecorder.Recorder,
+): Set<() => void> {
+  const removals = new Set<() => void>();
+  recording.observeResolutions(recorder, {
+    registerHooks: (hooks) => {
+      const handle = Module.registerHooks(hooks);
+      const remove = handle.deregister.bind(handle);
+      removals.add(remove);
+      // Node freezes its handle. The copy carries the number of the hook.
+      return {
+        ...handle,
+        deregister: () => {
+          removals.delete(remove);
+          remove();
+        },
+      };
+    },
+  });
+  return removals;
 }

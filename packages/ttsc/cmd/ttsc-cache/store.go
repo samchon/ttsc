@@ -11,6 +11,7 @@ import (
   "os"
   "path/filepath"
   "strings"
+  "time"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
@@ -32,6 +33,10 @@ type artifactStore struct {
 
   // maxEntries is how many entries accounting accepts.
   maxEntries int
+
+  // lookAgain ends the pause between two looks at a pack that another
+  // preparation holds.
+  lookAgain func() <-chan time.Time
 
   // accountingListed is told each directory batch accounting has listed,
   // before it stats the batch's entries. Nil outside tests, which use it to
@@ -65,6 +70,7 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
     pinned:     make(map[string]bool),
     verified:   make(map[string]bool),
     maxEntries: 100000,
+    lookAgain:  func() <-chan time.Time { return time.After(50 * time.Millisecond) },
   }
   for _, name := range []string{"base", "base/packs", "base/staging", "overlay", "overlay/bodies", "overlay/actions", "overlay/staging", "receipts"} {
     if err := root.Mkdir(name, 0700); err != nil && !errors.Is(err, os.ErrExist) {

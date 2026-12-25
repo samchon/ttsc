@@ -15,8 +15,8 @@ import (
 // TestConfigCachePortableDependencyPolicies exercises cache and fingerprint
 // policy directly, without evaluating a JavaScript or TypeScript config.
 //
-// The authored evaluator reports native helper bytes. Clearing the isolated
-// memory cache exposes disk reuse; a helper edit invalidates it, and mutation
+// The authored evaluator reports native helper bytes. An empty memory over the
+// same folder exposes disk reuse; a helper edit invalidates it, and mutation
 // during each evaluation forces three attempts on both consecutive loads.
 // Directory, optional-file and physical-identity inputs exercise the same
 // native digest/normalization operations independently of loader transport.
@@ -26,30 +26,16 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Direct loadCachedConfigEvaluation preserves generation1 disk reuse, returns generation2/beta after a helper edit, and retries unstable results three times on each load. Direct fingerprint operations check directory digests, optional absent-present-absent transitions, equal-byte identity retargeting, eighteen malformed envelopes, exact duplicate preservation and unstable soft misses. Direct root-bound cache loads preserve equivalent cleaned roots, separate different roots and restore the first root generation without any Node or ttsx child.
 // @evidence contracts/testing.md#independent-expectations Literal generations/call counts and beta selection are authored; directory names are independently raw-byte sorted and NUL-encoded before SHA256, optional deletion must restore its missing digest, and physically retargeted equal bytes cannot authorize the old identity.
 // @evidence contracts/testing.md#distinguishing-cases Retains empty/single/UTF-8/nested directories, capability-dependent link/raw names, optional lifecycle, native junction-or-symlink retargeting, eighteen separate invalid-envelope rows, valid duplicate fields and an unstable empty-digest sentinel. A probed file, directory, link and missing name each have the literal encoding the evaluation in Node writes.
-// @evidence contracts/testing.md#execution-ownership This Go entry invokes native cache/digest/normalization operations with a callback and temporary filesystem. It restores the exact prior memory-cache map and environment, removes only its two content keys and two root-bound keys, and owns inline phase/envelope failure identities. Windows identity creation uses the owning junction operation; no config-loader child or installed consumer runs.
+// @evidence contracts/testing.md#execution-ownership This Go entry invokes native cache/digest/normalization operations with a callback and temporary filesystem. Its config memory and the disk folder below it belong to the test. It owns inline phase/envelope failure identities. Windows identity creation uses the owning junction operation; no config-loader child or installed consumer runs.
 func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   root := t.TempDir()
   config := filepath.Join(root, "lint.config.cjs")
   helper := filepath.Join(root, "selection.cjs")
-  configEvalCacheMu.Lock()
-  previousCache := configEvalCache
-  configEvalCache = map[string]cachedConfigEvaluation{}
-  configEvalCacheMu.Unlock()
-  t.Cleanup(func() {
-    configEvalCacheMu.Lock()
-    configEvalCache = previousCache
-    configEvalCacheMu.Unlock()
-    for _, content := range []string{
-      `module.exports = require("./selection.cjs");`,
-      `module.exports = require("./selection.cjs"); // unstable`,
-    } {
-      key := configCacheKey("config-graph", config, []byte(content))
-      if err := os.Remove(filepath.Join(configCacheDir(config), key+".json")); err != nil && !os.IsNotExist(err) {
-        t.Errorf("remove owned cache entry: %v", err)
-      }
-    }
-  })
+  temporary := t.TempDir()
+  kept := configEvaluationsIn(temporary)
+  // check stands for one check of the process whose memory is kept.
+  check := func() *configProofs { return &configProofs{kept: kept} }
 
   write := func(location string, body string) {
     t.Helper()
@@ -87,7 +73,7 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
     }, nil
   }
 
-  first, err := loadCachedConfigEvaluation(nil, config, evaluate)
+  first, err := loadCachedConfigEvaluation(check(), config, evaluate)
   if err != nil {
     t.Fatalf("first load: %v", err)
   }
@@ -95,10 +81,8 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
     t.Fatalf("first generation = %v, want 1", got)
   }
 
-  configEvalCacheMu.Lock()
-  configEvalCache = map[string]cachedConfigEvaluation{}
-  configEvalCacheMu.Unlock()
-  second, err := loadCachedConfigEvaluation(nil, config, evaluate)
+  kept = configEvaluationsIn(temporary)
+  second, err := loadCachedConfigEvaluation(check(), config, evaluate)
   if err != nil {
     t.Fatalf("disk-cache load: %v", err)
   }
@@ -107,7 +91,7 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
   }
 
   write(helper, "beta")
-  third, err := loadCachedConfigEvaluation(nil, config, evaluate)
+  third, err := loadCachedConfigEvaluation(check(), config, evaluate)
   if err != nil {
     t.Fatalf("changed dependency load: %v", err)
   }
@@ -129,13 +113,13 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
     return evaluated, nil
   }
   write(config, `module.exports = require("./selection.cjs"); // unstable`)
-  if _, err := loadCachedConfigEvaluation(nil, config, unstable); err != nil {
+  if _, err := loadCachedConfigEvaluation(check(), config, unstable); err != nil {
     t.Fatalf("unstable load: %v", err)
   }
   if unstableCalls != 3 {
     t.Fatalf("unstable evaluation attempts = %d, want bounded 3", unstableCalls)
   }
-  if _, err := loadCachedConfigEvaluation(nil, config, unstable); err != nil {
+  if _, err := loadCachedConfigEvaluation(check(), config, unstable); err != nil {
     t.Fatalf("second unstable load: %v", err)
   }
   if unstableCalls != 6 {
@@ -435,22 +419,10 @@ func TestConfigCachePortableDependencyPolicies(t *testing.T) {
       }},
     }, nil
   }
-  rootContent, err := os.ReadFile(config)
-  if err != nil {
-    t.Fatal(err)
-  }
   rootA := filepath.Join(root, "root-a")
   rootB := filepath.Join(root, "root-b")
-  t.Cleanup(func() {
-    for _, contextRoot := range []string{rootA, rootB} {
-      key := configCacheKey("config-graph\x00"+contextRoot, config, rootContent)
-      if err := os.Remove(filepath.Join(configCacheDir(config), key+".json")); err != nil && !os.IsNotExist(err) {
-        t.Errorf("remove root-owned cache entry: %v", err)
-      }
-    }
-  })
   for index, contextRoot := range []string{rootA, rootA + string(filepath.Separator) + ".", rootB, rootA} {
-    evaluated, err := loadCachedConfigEvaluationForRoot(nil, config, contextRoot, rootEvaluate)
+    evaluated, err := loadCachedConfigEvaluationForRoot(check(), config, contextRoot, rootEvaluate)
     if err != nil {
       t.Fatalf("root cache epoch %d: %v", index, err)
     }

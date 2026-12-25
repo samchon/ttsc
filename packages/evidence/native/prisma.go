@@ -169,13 +169,13 @@ func loadPrismaInventories(
       "sources": set.Sources, "nativeDigest": digest, "nativeLookup": true,
     })
   }
-  outcome, hit := prismaSchemas.lookup(digest)
+  outcome, hit := config.memory.schemas.lookup(digest)
   var kept *bridgeAnswers
   if !hit {
     kept = openBridgeAnswers(config.bridge, prismaBridge, root)
     if hit = kept.find(digest, &outcome); hit {
       outcome.digest = digest
-      rememberPrismaSchema(digest, outcome)
+      config.memory.schemas.store(digest, outcome)
     }
   }
   if hit {
@@ -218,7 +218,7 @@ func loadPrismaInventories(
     problems,
     prismaUnitsFromOutcome(root, set, inventories, outcome, config, capture)...,
   )
-  rememberPrismaSchema(outcome.digest, outcome)
+  config.memory.schemas.store(outcome.digest, outcome)
   // A refusal is not kept: one that came from a failing parser would outlive it.
   if !outcome.Rejected && outcome.digest != "" {
     kept.keep(result.Observed, map[string]any{outcome.digest: outcome})

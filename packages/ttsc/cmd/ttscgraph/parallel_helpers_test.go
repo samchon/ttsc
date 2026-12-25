@@ -14,9 +14,8 @@ var settledTests sync.Map
 // calls it, so a test that owns only its project needs no line of its own.
 //
 // Go holds a parallel test back until every sequential test has ended. A test
-// that swaps the command's streams or the content mapper hook, or changes the
-// environment, therefore never overlaps one, provided it calls runAlone before
-// it writes a file.
+// that changes the environment therefore never overlaps one, provided it calls
+// runAlone before it writes a file.
 //
 // A subtest stays in the order of its parent, whose variables it may share.
 //

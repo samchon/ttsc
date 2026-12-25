@@ -23,6 +23,7 @@
 package linthost
 
 import (
+  "slices"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
@@ -106,7 +107,8 @@ func preferStringStartsEndsWithBinary(
     return false
   }
   args := call.Arguments
-  if len(args.Nodes) == 0 || !preferStringStartsEndsWithHasMethods(ctx, receiver) {
+  if len(args.Nodes) == 0 || preferStringStartsEndsWithSpreads(args.Nodes) ||
+    !preferStringStartsEndsWithHasMethods(ctx, receiver) {
     return false
   }
   receiverText := nodeText(ctx.File, receiver)
@@ -138,6 +140,12 @@ func preferStringStartsEndsWithBinary(
   return false
 }
 
+// preferStringStartsEndsWithSpreads reports whether one of the arguments is a
+// spread, which may stand for any number of them.
+func preferStringStartsEndsWithSpreads(args []*shimast.Node) bool {
+  return slices.ContainsFunc(args, func(arg *shimast.Node) bool { return arg.Kind == shimast.KindSpreadElement })
+}
+
 // preferStringStartsEndsWithRegexTest reports whether `call` is a
 // `/^.../.test(str)` or `/...$/.test(str)` invocation on a regex
 // literal whose body is a static prefix or suffix — no metacharacters
@@ -149,7 +157,7 @@ func preferStringStartsEndsWithRegexTest(
   ctx *Context,
   call *shimast.CallExpression,
 ) bool {
-  if len(call.Arguments.Nodes) != 1 {
+  if len(call.Arguments.Nodes) != 1 || preferStringStartsEndsWithSpreads(call.Arguments.Nodes) {
     return false
   }
   receiver, method, ok := promisePropertyAccessParts(call.Expression)

@@ -19,6 +19,17 @@ type configProofs struct {
   answers map[configQuestion]func() string
   // candidates holds what discovery found under each config name it tried.
   candidates map[string]func() (os.FileInfo, error)
+  // kept is the memory the configs of the check are evaluated through. Nil is
+  // the memory of the process.
+  kept *configEvaluations
+}
+
+// evaluations returns the memory that configs are evaluated through.
+func (p *configProofs) evaluations() *configEvaluations {
+  if p == nil || p.kept == nil {
+    return processConfigEvaluations
+  }
+  return p.kept
 }
 
 type configQuestion struct{ about, location string }
@@ -140,9 +151,19 @@ func (p *configProofs) entriesAreCurrent(about string, dependency configDependen
   return true
 }
 
-// realpath returns the physical path of an input, or nil when it has none.
+// realpath returns the physical path of an input, or nil when it has none. The
+// inputs of a check share most of their directories, so below one that is its own
+// physical path only the last name is asked about.
 func (p *configProofs) realpath(location string) *string {
   physical := p.ask(configRealpathQuestion, location, func(location string) string {
+    if parent := filepath.Dir(location); p != nil && filepath.IsAbs(location) && filepath.Clean(location) == location && parent != location {
+      if above := p.realpath(parent); above != nil && *above == parent && !leadsElsewhere(location) {
+        if _, err := os.Stat(location); err != nil {
+          return ""
+        }
+        return location
+      }
+    }
     if resolved := configDependencyRealpath(location); resolved != nil {
       return *resolved
     }

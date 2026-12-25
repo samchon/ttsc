@@ -16,7 +16,6 @@ import (
   "strconv"
   "strings"
   "sync"
-  "time"
 )
 
 // --- change-case camelCase port ----------------------------------------------
@@ -158,9 +157,9 @@ func polyfillJSNumberString(value float64) string {
 
 // polyfillParseTargets ports core-js-compat's targets-parser: normalize the
 // targets input into deduplicated, alias-resolved, lowest-version [engine,
-// version] pairs. `cwd` stands in for process.cwd() when a `browsers` query
-// needs resolving, `now` feeds time-dependent browserslist queries.
-func polyfillParseTargets(targets interface{}, cwd string, now func() time.Time) ([]polyfillTargetEntry, error) {
+// version] pairs. `opts` resolves a `browsers` query; its path stands in for
+// process.cwd().
+func polyfillParseTargets(targets interface{}, opts browserslistOpts) ([]polyfillTargetEntry, error) {
   data := loadPolyfillData()
 
   var browsers interface{}
@@ -218,7 +217,7 @@ func polyfillParseTargets(targets interface{}, cwd string, now func() time.Time)
   if polyfillJSTruthy(browsers) && !esmodulesTrue {
     switch typed := browsers.(type) {
     case string:
-      resolved, err := browserslistResolve([]string{typed}, true, browserslistOpts{path: cwd, now: now})
+      resolved, err := browserslistResolve([]string{typed}, true, opts)
       if err != nil {
         return nil, err
       }
@@ -235,7 +234,7 @@ func polyfillParseTargets(targets interface{}, cwd string, now func() time.Time)
         }
         queries[i] = query
       }
-      resolved, err := browserslistResolve(queries, true, browserslistOpts{path: cwd, now: now})
+      resolved, err := browserslistResolve(queries, true, opts)
       if err != nil {
         return nil, err
       }
@@ -435,11 +434,11 @@ func polyfillCompatList(targets []polyfillTargetEntry) ([]string, error) {
 // polyfillUnavailableFeatureSet returns the unavailable-feature set of one
 // targets value, or nil when the targets do not resolve.
 //
-// A `browsers` query can read the statistics beside cwd and the clock, so the
-// value alone does not name its set. The versions it resolves to do, and
+// A `browsers` query can read the statistics of the project and the clock, so
+// the value alone does not name its set. The versions it resolves to do, and
 // comparing them with every module is the part worth keeping.
-func polyfillUnavailableFeatureSet(targets interface{}, cwd string, now func() time.Time) map[string]struct{} {
-  entries, err := polyfillParseTargets(targets, cwd, now)
+func polyfillUnavailableFeatureSet(targets interface{}, opts browserslistOpts) map[string]struct{} {
+  entries, err := polyfillParseTargets(targets, opts)
   if err != nil {
     return nil
   }

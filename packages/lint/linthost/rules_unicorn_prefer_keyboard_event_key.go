@@ -10,7 +10,8 @@
 // is intentionally not type-checked — the rule accepts the syntactic
 // shape as the signal, which produces a small number of harmless
 // false positives on non-event objects but is the correct trade for
-// an AST-only port.
+// an AST-only port. The properties of an event are numbers, so a method such as
+// `shell.which("node")` passes.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-keyboard-event-key.md
 package linthost
 
@@ -29,6 +30,9 @@ func (unicornPreferKeyboardEventKey) Check(ctx *Context, node *shimast.Node) {
   }
   switch identifierText(access.Name()) {
   case "keyCode", "charCode", "which":
+    if isCalleeOfCall(node) {
+      return
+    }
     ctx.Report(node, "Prefer `KeyboardEvent#key` over the deprecated `keyCode` / `charCode` / `which`.")
   }
 }

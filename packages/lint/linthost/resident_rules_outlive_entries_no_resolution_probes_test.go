@@ -44,15 +44,7 @@ func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
   writeFile(t, filepath.Join(workspace, "level.json"), "error")
   writeFile(t, filepath.Join(shared, "index.js"), "")
   writeFile(t, filepath.Join(app, "tsconfig.json"), "{}\n")
-  record := configCacheKey("config-graph", config, []byte(text))
-  t.Cleanup(func() {
-    configEvalCacheMu.Lock()
-    delete(configEvalCache, record)
-    configEvalCacheMu.Unlock()
-    if directory := configCacheDir(config); directory != "" {
-      _ = os.Remove(filepath.Join(directory, record+".json"))
-    }
-  })
+  kept := configEvaluationsIn(t.TempDir())
 
   // evaluate selects the module as a resolver would and records the names it
   // probed for it.
@@ -113,11 +105,11 @@ func TestResidentRulesOutliveEntriesNoResolutionProbes(t *testing.T) {
   // evaluation there and starts no process for one.
   load := func(what string) (int, uint64) {
     t.Helper()
-    if _, err := loadCachedConfigEvaluation(nil, config, evaluate); err != nil {
+    if _, err := loadCachedConfigEvaluation(&configProofs{kept: kept}, config, evaluate); err != nil {
       t.Fatalf("%s: %v", what, err)
     }
     before := cache.loads
-    loaded, generation, err := cache.acquireEntry(&PluginEntry{Name: "@ttsc/lint"}, app, "tsconfig.json", false, os.Stat, nil)
+    loaded, generation, err := cache.acquireEntry(&PluginEntry{Name: "@ttsc/lint"}, app, "tsconfig.json", false, os.Stat, &configProofs{kept: kept})
     if err != nil {
       t.Fatalf("%s: %v", what, err)
     }

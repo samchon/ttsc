@@ -64,6 +64,11 @@ func TestRuleFamiliesReadOneWalkOfAFile(t *testing.T) {
       first:  "react/set-state-in-render", next: "react/immutability",
       key: reactHooksFunctionsKey{}, empty: map[*shimast.Node]*reactHooksFunction{},
     },
+    {
+      source: "/** @returs a */\nexport const value = 1;\n",
+      first:  "jsdoc/check-tag-names", next: "jsdoc/require-description",
+      key: parsedJSDocBlocksKey{}, empty: []parsedJSDocBlock{},
+    },
   } {
     file := parseTSXFile(t, "/virtual/family.tsx", scenario.source)
     memo := &fileMemo{}

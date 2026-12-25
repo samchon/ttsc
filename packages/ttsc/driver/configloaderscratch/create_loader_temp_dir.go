@@ -27,6 +27,12 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each config load allocates its own scratch.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Only the returned directory is created for the caller, apart from the installation's persistent private directory.
 func CreateLoaderTempDir(location, systemTemp, recordRoot, prefix string) (string, error) {
+  return createLoaderTempDir(location, systemTemp, PlatformTempDir(), recordRoot, prefix)
+}
+
+// createLoaderTempDir is CreateLoaderTempDir with the platform's temporary
+// directory supplied by the caller.
+func createLoaderTempDir(location, systemTemp, platformTemp, recordRoot, prefix string) (string, error) {
   absolute, err := filepath.Abs(location)
   if err != nil {
     return "", err
@@ -34,7 +40,7 @@ func CreateLoaderTempDir(location, systemTemp, recordRoot, prefix string) (strin
   return createInFirstBase(location, []func() string{
     func() string { return IdentityTempBase(absolute, systemTemp, recordRoot) },
     func() string { return SystemTempBase(absolute, systemTemp) },
-    func() string { return SystemTempBase(absolute, PlatformTempDir()) },
+    func() string { return SystemTempBase(absolute, platformTemp) },
     func() string { return SameVolumeInstallationTemp(absolute) },
   }, func(base string) (string, error) { return CreateOwnedTempDir(base, prefix) })
 }

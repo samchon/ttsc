@@ -39,13 +39,12 @@ func TestFormatPassesOverSettledTexts(t *testing.T) {
   seedLintConfig(t, root, map[string]any{"format": map[string]any{}})
 
   var work formatWork
-  formatObserved = &work
-  t.Cleanup(func() { formatObserved = nil })
+  process := &lintProcess{wrapHost: shareFixtureLibraries, formatWork: &work}
   manifest := lintManifest(t)
   format := func(step string, want formatWork) {
     t.Helper()
     work = formatWork{}
-    code := runFormatWithIO([]string{
+    code := process.runFormatWithIO([]string{
       "--cwd", root, "--tsconfig", "tsconfig.json", "--plugins-json", manifest,
     }, io.Discard, io.Discard)
     if code != 2 {
@@ -80,6 +79,7 @@ func TestFormatPassesOverSettledTexts(t *testing.T) {
   if err != nil {
     t.Fatal(err)
   }
+  opts.process = process
   opts.semanticConfigPath, opts.noEmit = filepath.Join(root, "tsconfig.json"), true
   work = formatWork{}
   if code := runFormat(opts, io.Discard, io.Discard); code != 2 || work != (formatWork{Loaded: 1, Known: 2, Parsed: 1}) {

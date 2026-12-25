@@ -19,11 +19,12 @@ var ruleCodeLedgerJSON []byte
 
 var builtInRuleCodes = mustLoadBuiltInRuleCodes()
 
-var runtimeRuleCodes = struct {
-  sync.Mutex
-  codes map[string]int32
-  dirty bool
-}{dirty: true}
+// contributedCodes holds the codes of a registry's rules outside the ledger.
+type contributedCodes struct {
+  mu     sync.Mutex
+  byName map[string]int32
+  stale  bool
+}
 
 func mustLoadBuiltInRuleCodes() map[string]int32 {
   var ledger map[string]int32
@@ -40,12 +41,12 @@ func mustLoadBuiltInRuleCodes() map[string]int32 {
   return validated
 }
 
-// invalidateRuntimeRuleCodes marks the contributed-rule assignment stale.
-// Register calls it only for names absent from the frozen built-in ledger.
-func invalidateRuntimeRuleCodes() {
-  runtimeRuleCodes.Lock()
-  runtimeRuleCodes.dirty = true
-  runtimeRuleCodes.Unlock()
+// invalidate marks the contributed-rule assignment stale. Register calls it
+// only for names absent from the frozen built-in ledger.
+func (c *contributedCodes) invalidate() {
+  c.mu.Lock()
+  c.stale = true
+  c.mu.Unlock()
 }
 
 // RuleCode returns the collision-free positive TS-style code for a rule.
@@ -64,29 +65,31 @@ func invalidateRuntimeRuleCodes() {
 // @evidence contracts/performance.md#efficient-algorithms A built-in or valid cached contributor is one keyed lookup plus name hashing, with a mutex for contributors. Rebuild scans all file/project registrations, then Allocate validates f frozen entries, sorts n requested contributor names and examines p collision-probe slots: O(registry size+f+n log n+p) map/comparison operations plus name hashing bytes, with O(f+n) temporary entries. Allocate owns the only required sort.
 // @evidence contracts/performance.md#reuse-equivalent-work The mutex-protected registered-set cache is reused until accepted file/project contributor registration marks it dirty. An unregistered lookup allocates an augmented temporary set without publishing its codes or clearing that dirty flag; its different membership is not equivalent to the registered set.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The process-wide table retains one code per distinct registered contributor name after rebuild and is replaced wholesale on membership invalidation; registrations have no public unregister or cardinality cap. Temporary unknown-name assignments are not retained, and the mutex is released by defer on return or allocation panic.
-func RuleCode(name string) int32 {
+func RuleCode(name string) int32 { return registered.code(name) }
+
+func (r *ruleRegistry) code(name string) int32 {
   if code, exists := builtInRuleCodes[name]; exists {
     return code
   }
 
-  runtimeRuleCodes.Lock()
-  defer runtimeRuleCodes.Unlock()
-  _, isFileRule := registered.rules[name]
-  _, isProjectRule := registeredProjectRules[name]
+  r.codes.mu.Lock()
+  defer r.codes.mu.Unlock()
+  _, isFileRule := r.rules[name]
+  _, isProjectRule := r.projects[name]
   isRegistered := isFileRule || isProjectRule
-  if !runtimeRuleCodes.dirty && isRegistered {
-    if code, exists := runtimeRuleCodes.codes[name]; exists {
+  if !r.codes.stale && isRegistered {
+    if code, exists := r.codes.byName[name]; exists {
       return code
     }
   }
 
-  names := make([]string, 0, len(registered.rules)+1)
-  for registeredName := range registered.rules {
+  names := make([]string, 0, len(r.rules)+1)
+  for registeredName := range r.rules {
     if _, builtIn := builtInRuleCodes[registeredName]; !builtIn {
       names = append(names, registeredName)
     }
   }
-  for registeredName := range registeredProjectRules {
+  for registeredName := range r.projects {
     if _, builtIn := builtInRuleCodes[registeredName]; !builtIn {
       names = append(names, registeredName)
     }
@@ -103,15 +106,15 @@ func RuleCode(name string) int32 {
     return assigned[name]
   }
 
-  runtimeRuleCodes.codes = make(map[string]int32, len(names))
+  r.codes.byName = make(map[string]int32, len(names))
   for _, registeredName := range names {
-    _, fileRule := registered.rules[registeredName]
-    _, projectRule := registeredProjectRules[registeredName]
+    _, fileRule := r.rules[registeredName]
+    _, projectRule := r.projects[registeredName]
     if fileRule || projectRule {
-      runtimeRuleCodes.codes[registeredName] = assigned[registeredName]
+      r.codes.byName[registeredName] = assigned[registeredName]
     }
   }
-  runtimeRuleCodes.dirty = false
+  r.codes.stale = false
   return assigned[name]
 }
 

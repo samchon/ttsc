@@ -50,26 +50,34 @@ func (noUnsafeEnumComparison) Check(ctx *Context, node *shimast.Node) {
     shimast.KindLessThanEqualsToken,
     shimast.KindGreaterThanToken,
     shimast.KindGreaterThanEqualsToken:
-    noUnsafeEnumComparisonCheckPair(ctx, node, bin.Left, bin.Right)
+    noUnsafeEnumComparisonCheckPair(ctx, node,
+      noUnsafeEnumComparisonTypeOf(ctx, bin.Left), noUnsafeEnumComparisonTypeOf(ctx, bin.Right))
   }
 }
 
 // noUnsafeEnumComparisonCheckSwitch compares the value of a switch with each of
 // its cases, as `===` would.
 func noUnsafeEnumComparisonCheckSwitch(ctx *Context, statement *shimast.SwitchStatement) {
+  var value *shimchecker.Type
   for _, clause := range statement.CaseBlock.AsCaseBlock().Clauses.Nodes {
-    if clause.Kind == shimast.KindCaseClause {
-      expression := clause.AsCaseClause().Expression
-      noUnsafeEnumComparisonCheckPair(ctx, expression, statement.Expression, expression)
+    if clause.Kind != shimast.KindCaseClause {
+      continue
     }
+    if value == nil {
+      value = noUnsafeEnumComparisonTypeOf(ctx, statement.Expression)
+    }
+    expression := clause.AsCaseClause().Expression
+    noUnsafeEnumComparisonCheckPair(ctx, expression, value, noUnsafeEnumComparisonTypeOf(ctx, expression))
   }
 }
 
+func noUnsafeEnumComparisonTypeOf(ctx *Context, expression *shimast.Node) *shimchecker.Type {
+  return typeBehindParameter(ctx.Checker, ctx.Checker.GetTypeAtLocation(expression))
+}
+
 // noUnsafeEnumComparisonCheckPair reports node when only one of the compared
-// expressions names the enum.
-func noUnsafeEnumComparisonCheckPair(ctx *Context, node, leftNode, rightNode *shimast.Node) {
-  left := typeBehindParameter(ctx.Checker, ctx.Checker.GetTypeAtLocation(leftNode))
-  right := typeBehindParameter(ctx.Checker, ctx.Checker.GetTypeAtLocation(rightNode))
+// types names the enum.
+func noUnsafeEnumComparisonCheckPair(ctx *Context, node *shimast.Node, left, right *shimchecker.Type) {
   if noUnsafeEnumComparisonSharesValue(left, right) {
     return
   }

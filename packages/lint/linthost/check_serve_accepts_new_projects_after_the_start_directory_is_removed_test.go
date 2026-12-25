@@ -33,7 +33,7 @@ func TestCheckServeAcceptsNewProjectsAfterTheStartDirectoryIsRemoved(t *testing.
   }
   t.Chdir(alpha)
   argv := func(dir string) []string { return []string{"--cwd", dir, "--plugins-json", lintManifest(t)} }
-  base, err := parseSubcommandFlagsWithIO("check-serve", argv(alpha), nil, nil)
+  base, err := parseFixtureFlags("check-serve", argv(alpha), nil, nil)
   if err != nil {
     t.Fatal(err)
   }

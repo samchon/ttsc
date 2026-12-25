@@ -2,6 +2,7 @@ package linthost
 
 import (
   "net/url"
+  "path"
   "path/filepath"
   "strings"
 
@@ -206,7 +207,17 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
     }
   }
   for _, stmt := range file.Statements() {
-    if stmt == nil || stmt.Kind != shimast.KindExportAssignment {
+    if stmt == nil {
+      continue
+    }
+    if stmt.Kind == shimast.KindExportDeclaration {
+      name := nextjsLocalDefaultExport(stmt.AsExportDeclaration())
+      if text := identifierText(name); nextjsIsCapitalized(text) && asyncBindings[text] != nil {
+        ctx.Report(name, "Client components must not be async functions.")
+      }
+      continue
+    }
+    if stmt.Kind != shimast.KindExportAssignment {
       continue
     }
     export := stmt.AsExportAssignment()
@@ -223,6 +234,20 @@ func nextjsNoAsyncClientComponent(ctx *Context, file *shimast.Node) {
       ctx.Report(expr, "Client components must not be async functions.")
     }
   }
+}
+
+// nextjsLocalDefaultExport returns the name `Page` of `export { Page as default }`,
+// or nil when the declaration exports no default or one of another module.
+func nextjsLocalDefaultExport(export *shimast.ExportDeclaration) *shimast.Node {
+  if export.ModuleSpecifier != nil || export.ExportClause == nil || export.ExportClause.Kind != shimast.KindNamedExports {
+    return nil
+  }
+  for _, element := range export.ExportClause.AsNamedExports().Elements.Nodes {
+    if specifier := element.AsExportSpecifier(); specifier.PropertyName != nil && shimast.NodeText(specifier.Name()) == "default" {
+      return specifier.PropertyName
+    }
+  }
+  return nil
 }
 
 func nextjsNoBeforeInteractiveScriptOutsideDocument(ctx *Context, file *shimast.Node) {
@@ -316,6 +341,9 @@ func nextjsNoHTMLLinkForPages(ctx *Context, file *shimast.Node) {
 }
 
 func nextjsNoImgElement(ctx *Context, file *shimast.Node) {
+  if nextjsIsImageRouteFile(ctx) {
+    return
+  }
   nextjsWalkOpeningLike(ctx, func(opening *shimast.Node) {
     if nextjsJSXName(opening) == "img" && !nextjsIsInsideJSXElement(opening, "picture") {
       ctx.Report(opening, "Use `next/image` instead of a raw `<img>` element.")
@@ -708,8 +736,32 @@ func nextjsIsAppDirFile(ctx *Context) bool {
   return strings.Contains(nextjsFilePath(ctx), "/app/")
 }
 
+// nextjsIsImageRouteFile reports whether the file draws an image for the app
+// router, as `app/opengraph-image.tsx` and `app/blog/icon2.tsx` do. Its elements
+// are drawn by `ImageResponse`, which knows `<img>` and no component.
+func nextjsIsImageRouteFile(ctx *Context) bool {
+  if !nextjsIsAppDirFile(ctx) {
+    return false
+  }
+  name, _, _ := strings.Cut(path.Base(nextjsFilePath(ctx)), ".")
+  switch strings.TrimRight(name, "0123456789") {
+  case "opengraph-image", "twitter-image", "icon", "apple-icon":
+    return true
+  }
+  return false
+}
+
+// nextjsIsInternalPageHref reports whether a link leads to a page of the site.
+// A name with a dot is a file, and `/api` holds handlers that render no page.
 func nextjsIsInternalPageHref(href string) bool {
-  return strings.HasPrefix(href, "/") && !strings.HasPrefix(href, "//") && !strings.Contains(href, ".")
+  if !strings.HasPrefix(href, "/") || strings.HasPrefix(href, "//") || strings.Contains(href, ".") {
+    return false
+  }
+  first, _, _ := strings.Cut(href[1:], "/")
+  if end := strings.IndexAny(first, "?#"); end >= 0 {
+    first = first[:end]
+  }
+  return first != "api"
 }
 
 func nextjsExportedNameNode(stmt *shimast.Node) *shimast.Node {

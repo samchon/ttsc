@@ -18,26 +18,33 @@ package linthost
 import (
   "encoding/json"
   "fmt"
+  "io"
   "os"
   "sort"
-  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 
   "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-var contributorBootstrap sync.Once
-
 // registerContributorsOnce installs the immutable init-time contributor
 // registries exactly once. Main is a reusable library entry and may be called
 // concurrently, so every caller must wait for the same completed bootstrap
 // before constructing an Engine that reads the global rule maps.
 func registerContributorsOnce() {
-  contributorBootstrap.Do(registerContributors)
+  registered.installContributorsOnce(rule.Registered, rule.RegisteredProjects, os.Stderr)
 }
 
-// registerContributors wraps every contributor rule registered through
+// installContributorsOnce installs the rules that files and projects name, on
+// its first call for the registry.
+func (r *ruleRegistry) installContributorsOnce(files func() []rule.Rule, projects func() []rule.ProjectRule, stderr io.Writer) {
+  r.contributors.Do(func() {
+    r.installContributors(files(), stderr)
+    r.installProjectContributors(projects(), stderr)
+  })
+}
+
+// installContributors wraps every contributor rule registered through
 // the public `rule` package into the engine's internal `Rule` interface
 // and pushes it onto the same dispatch table the built-in rules use.
 //
@@ -45,13 +52,12 @@ func registerContributorsOnce() {
 // rule (built-in or another contributor whose init ran first) is dropped
 // with a stderr warning. The host prefers a deterministic, debuggable
 // outcome over panicking inside startup.
-func registerContributors() {
-  registered := rule.Registered()
-  contributors := make([]contributorMetadata, 0, len(registered))
-  for _, contributor := range registered {
+func (r *ruleRegistry) installContributors(rules []rule.Rule, stderr io.Writer) {
+  contributors := make([]contributorMetadata, 0, len(rules))
+  for _, contributor := range rules {
     metadata, err := inspectContributor(contributor)
     if err != nil {
-      fmt.Fprintf(os.Stderr,
+      fmt.Fprintf(stderr,
         "@ttsc/lint: %v; dropping contributor entry\n",
         err)
       continue
@@ -64,23 +70,22 @@ func registerContributors() {
   for _, contributor := range contributors {
     name := contributor.name
     if name == "" {
-      fmt.Fprintln(os.Stderr, "@ttsc/lint: contributor rule with empty name ignored")
+      fmt.Fprintln(stderr, "@ttsc/lint: contributor rule with empty name ignored")
       continue
     }
-    if LookupRule(name) != nil {
-      fmt.Fprintf(os.Stderr,
+    if r.rules[name] != nil {
+      fmt.Fprintf(stderr,
         "@ttsc/lint: contributor rule %q collides with an existing rule; dropping contributor entry\n",
         name)
       continue
     }
     adapter := newContributorAdapter(contributor)
     if contributor.isFormat {
-      Register(formatContributorAdapter{adapter})
+      r.add(formatContributorAdapter{adapter})
       continue
     }
-    Register(adapter)
+    r.add(adapter)
   }
-  registerProjectContributors()
 }
 
 // contributorMetadata is the immutable host-side view of a public contributor

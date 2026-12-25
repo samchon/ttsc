@@ -23,6 +23,8 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  *    drain gives up without holding once the wait runs out.
  * 3. Settle a tracker whose drain held and one whose drain did not, and assert
  *    only the second is unverified.
+ * 4. Settle two trackers of one channel twice, and assert one drain for each
+ *    settlement, whose verdict reaches both.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls drainWatchBroker, routeWatchBrokerMessage and settleMutationTrackers with scripted children; asserts answered drain true, send failure/timeout false, elapsed timeout, empty pending state and unverified only for unheld trackers.
  * @evidence contracts/testing.md#independent-expectations A drain certifies delivery only when the child actually acknowledges. Literal booleans and tracker authority follow this protocol contract; one millisecond before the given wait ends the drain is still pending, which distinguishes waiting for a busy child from immediate abandonment.
@@ -84,4 +86,20 @@ export async function test_watch_broker_unanswered_drain_proves_nothing(): Promi
   await settleMutationTrackers([proven, undefined, unproven]);
   assert.equal(proven.unverified, undefined, "a held drain proves silence");
   assert.equal(unproven.unverified, true, "an unheld one proves nothing");
+
+  let drains = 0;
+  let held = true;
+  const channel = async () => {
+    ++drains;
+    return held;
+  };
+  const together = [tracker(true), tracker(true)];
+  for (const each of together) each.drain = channel;
+  await settleMutationTrackers(together);
+  assert.equal(drains, 1, "one channel is drained once for its trackers");
+  assert.ok(together.every((each) => each.unverified === undefined));
+  held = false;
+  await settleMutationTrackers(together);
+  assert.equal(drains, 2, "a later settlement drains again");
+  assert.ok(together.every((each) => each.unverified === true));
 }

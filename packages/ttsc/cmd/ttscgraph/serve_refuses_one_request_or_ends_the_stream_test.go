@@ -26,16 +26,15 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The request loop and the serve command run whole over supplied streams; every reply, the exit status and the diagnostics are read.
 // @evidence contracts/testing.md#independent-expectations Ids, modes and messages are written out. A line without an id has nobody to answer, so its expected output is empty.
 // @evidence contracts/testing.md#distinguishing-cases A missing file, a malformed one, an unknown protocol and a changed one contrast with served requests before and after them, and with the two lines that end the stream.
-// @evidence contracts/testing.md#execution-ownership Runs in this process without Git. The swapped streams are restored and the files belong to the test's temporary directory.
+// @evidence contracts/testing.md#execution-ownership Runs in this process without Git. Each command has streams of its own, and the files belong to the test's temporary directory.
 func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
-  runAlone(t)
   root := graphSessionFixture(t)
   malformed := filepath.Join(root, "artifacts.json")
   writeGraphFile(t, malformed, `[{"address":`)
-  priorOut, priorErr := stdout, stderr
-  defer func() { stdout, stderr = priorOut, priorErr }()
   var output, diagnostics bytes.Buffer
-  stdout, stderr = &output, &diagnostics
+  reading := func(requests string) command {
+    return command{stdin: strings.NewReader(requests), stdout: &output, stderr: &diagnostics}
+  }
 
   naming := func(id int, file string) string {
     name, err := json.Marshal(file)
@@ -57,7 +56,7 @@ func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
     // A blank line asks nothing.
     requests += step.request + "\n\n"
   }
-  if code := serveSourceSnapshots(strings.NewReader(requests), &output, root, "tsconfig.json"); code != 0 || diagnostics.Len() != 0 {
+  if code := serveSourceCommand(reading(requests), root, "tsconfig.json", nil); code != 0 || diagnostics.Len() != 0 {
     t.Fatalf("refusals ended the stream with %d: %s", code, diagnostics.String())
   }
   replies := strings.Split(strings.TrimSpace(output.String()), "\n")
@@ -82,7 +81,7 @@ func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
   } {
     output.Reset()
     diagnostics.Reset()
-    code := serveSourceSnapshots(strings.NewReader(scene.line+"\n"+`{"id":1}`+"\n"), &output, root, "tsconfig.json")
+    code := serveSourceCommand(reading(scene.line+"\n"+`{"id":1}`+"\n"), root, "tsconfig.json", nil)
     if code != 1 || output.Len() != 0 || !strings.HasPrefix(diagnostics.String(), scene.message) {
       t.Errorf("%.20s ended with %d, %q and %q", scene.line, code, output.String(), diagnostics.String())
     }
@@ -90,7 +89,7 @@ func TestServeRefusesOneRequestOrEndsTheStream(t *testing.T) {
 
   output.Reset()
   diagnostics.Reset()
-  code := runServe([]string{"--cwd", root, "--artifacts", malformed}, strings.NewReader(`{"id":1}`+"\n"), sourceServeHost())
+  code := reading(`{"id":1}`+"\n").runServe([]string{"--cwd", root, "--artifacts", malformed}, sourceServeHost())
   if code != 1 || output.Len() != 0 || !strings.HasPrefix(diagnostics.String(), "ttscgraph: could not read the published artifacts: ") {
     t.Errorf("malformed startup artifacts ended with %d, %q and %q", code, output.String(), diagnostics.String())
   }

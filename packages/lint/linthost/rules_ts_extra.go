@@ -87,33 +87,59 @@ func (noMixedEnums) Visits() []shimast.Kind {
   return []shimast.Kind{shimast.KindEnumDeclaration}
 }
 func (noMixedEnums) Check(ctx *Context, node *shimast.Node) {
-  // The first member whose value is known decides what the others must hold. A
-  // member whose value the syntax does not tell is left out. The declarations of
-  // one name in one scope are one enum, and each reports its own members.
-  enum := identifierText(node.Name())
-  known := map[string]enumValueKind{}
-  expected := enumValueUnknown
+  for _, member := range mixedEnumMembers(ctx)[node] {
+    ctx.Report(member, "Mixing string and number enum values is not allowed.")
+  }
+}
+
+type mixedEnumMembersKey struct{}
+
+// mixedEnumMembers returns for each enum declaration of the file the members
+// that differ from the kind of their enum. One pass answers for all of them.
+//
+// The first member whose value is known decides what the others must hold. A
+// member whose value the syntax does not tell is left out. The declarations of
+// one name in one scope are one enum, and each reports its own members.
+func mixedEnumMembers(ctx *Context) map[*shimast.Node][]*shimast.Node {
+  if cached, ok := ctx.fileValue(mixedEnumMembersKey{}); ok {
+    return cached.(map[*shimast.Node][]*shimast.Node)
+  }
+  type enumKey struct {
+    scope *shimast.Node
+    name  string
+  }
+  type enumState struct {
+    known    map[string]enumValueKind
+    expected enumValueKind
+  }
+  states := map[enumKey]*enumState{}
+  mixed := map[*shimast.Node][]*shimast.Node{}
   forEachFileNode(ctx, shimast.KindEnumDeclaration, func(part *shimast.Node) {
-    if part.Parent != node.Parent || part.Pos() > node.Pos() || identifierText(part.Name()) != enum {
-      return
+    key := enumKey{part.Parent, identifierText(part.Name())}
+    state := states[key]
+    if state == nil {
+      state = &enumState{known: map[string]enumValueKind{}}
+      states[key] = state
     }
     for _, member := range part.AsEnumDeclaration().Members.Nodes {
       kind := enumValueNumber
       if init := member.AsEnumMember().Initializer; init != nil {
-        kind = enumValueKindOf(init, enum, known)
+        kind = enumValueKindOf(init, key.name, state.known)
       }
       if name, ok := staticPropertyName(member.Name()); ok {
-        known[name] = kind
+        state.known[name] = kind
       }
       switch {
       case kind == enumValueUnknown:
-      case expected == enumValueUnknown:
-        expected = kind
-      case kind != expected && part == node:
-        ctx.Report(member, "Mixing string and number enum values is not allowed.")
+      case state.expected == enumValueUnknown:
+        state.expected = kind
+      case kind != state.expected:
+        mixed[part] = append(mixed[part], member)
       }
     }
   })
+  ctx.setFileValue(mixedEnumMembersKey{}, mixed)
+  return mixed
 }
 
 // enumValueKind is what the syntax tells about the value of an enum member.
@@ -501,26 +527,24 @@ func (preferForOf) Check(ctx *Context, node *shimast.Node) {
 // loop reads an element of array in its body. A write to the element, the
 // counter as a number and a `var` read after the loop all need the counter.
 func onlyIndexes(ctx *Context, loop *shimast.ForStatement, counter, array *shimast.Node) bool {
-  scopes := lexicalScopesOf(ctx, counter)
-  binding := scopes.bindingOf(counter)
+  binding := lexicalScopesOf(ctx, counter).bindingOf(counter)
   if binding == nil {
     return false
   }
-  name := identifierText(counter)
-  only := true
-  forEachFileNode(ctx, shimast.KindIdentifier, func(node *shimast.Node) {
-    if !only || identifierText(node) != name || !isValueReference(node) || scopes.bindingOf(node) != binding ||
-      nodeHolds(loop.Condition, node) || nodeHolds(loop.Incrementor, node) {
-      return
+  for _, node := range variableReadsOf(ctx)[binding] {
+    if nodeHolds(loop.Condition, node) || nodeHolds(loop.Incrementor, node) {
+      continue
     }
     access := node.Parent
-    only = access.Kind == shimast.KindElementAccessExpression &&
-      access.AsElementAccessExpression().ArgumentExpression == node &&
-      nodeHolds(loop.Statement, node) &&
-      sameReferenceExpression(access.Expression(), array) &&
-      !isWrittenReference(access)
-  })
-  return only
+    if access.Kind != shimast.KindElementAccessExpression ||
+      access.AsElementAccessExpression().ArgumentExpression != node ||
+      !nodeHolds(loop.Statement, node) ||
+      !sameReferenceExpression(access.Expression(), array) ||
+      isWrittenReference(access) {
+      return false
+    }
+  }
+  return true
 }
 
 // isCounterIncrement reports whether node adds one to the identifier named
@@ -593,28 +617,37 @@ func (preferFunctionType) Check(ctx *Context, node *shimast.Node) {
     len(bases) == 1 && readsGlobalType(bases[0], "Function") == "" {
     return
   }
-  if mergesWithType(node) {
+  if mergesWithType(ctx, node) {
     return
   }
   ctx.Report(node, "Interface only has a "+signature+" signature; use 'type' alias and function type instead.")
 }
 
+// mergedTypesKey names the count that mergesWithType keeps for one block.
+type mergedTypesKey struct{ block *shimast.Node }
+
 // mergesWithType reports whether another interface or a class of the same block
 // adds to the type that an interface declares. A type alias cannot be one part.
-func mergesWithType(node *shimast.Node) bool {
+// The interfaces of a block share one count of its types.
+func mergesWithType(ctx *Context, node *shimast.Node) bool {
   switch node.Parent.Kind {
   case shimast.KindSourceFile, shimast.KindModuleBlock, shimast.KindBlock:
   default:
     return false
   }
-  name := identifierText(node.Name())
-  for _, statement := range node.Parent.Statements() {
-    if statement != node && identifierText(statement.Name()) == name &&
-      (statement.Kind == shimast.KindInterfaceDeclaration || statement.Kind == shimast.KindClassDeclaration) {
-      return true
+  key := mergedTypesKey{node.Parent}
+  cached, ok := ctx.fileValue(key)
+  if !ok {
+    declarations := map[string]int{}
+    for _, statement := range node.Parent.Statements() {
+      if statement.Kind == shimast.KindInterfaceDeclaration || statement.Kind == shimast.KindClassDeclaration {
+        declarations[identifierText(statement.Name())]++
+      }
     }
+    cached = declarations
+    ctx.setFileValue(key, cached)
   }
-  return false
+  return cached.(map[string]int)[identifierText(node.Name())] > 1
 }
 
 // methodSignatureStyle: prefer function-property signatures over method
@@ -804,10 +837,18 @@ func importedNameUses(ctx *Context) map[string]importedNameUse {
     if !imported || use.value {
       return
     }
-    switch {
-    case namesType(node) && !emitsTypeMetadata(node):
+    typed := namesType(node)
+    if !typed && !passesValueOn(node) && !isValueReference(node) {
+      return
+    }
+    // A type changes nothing for a name that is already used as one.
+    typed = typed && !emitsTypeMetadata(node)
+    if typed && use.typed || !readsImport(ctx, node) {
+      return
+    }
+    if typed {
       use.typed = true
-    case namesType(node) || passesValueOn(node) || isValueReference(node):
+    } else {
       use.value = true
     }
     uses[name] = use
@@ -832,6 +873,36 @@ func importedNameUses(ctx *Context) map[string]importedNameUse {
   }
   ctx.setFileValue(importedNameUsesKey{}, uses)
   return uses
+}
+
+// readsImport reports whether an identifier with the name of an import reads
+// that import, and not a parameter, a type parameter or another declaration
+// nearer to it. Such a declaration hides only the names of its own meaning: the
+// parameter in `(Foo: Foo) => Foo` is no type.
+func readsImport(ctx *Context, node *shimast.Node) bool {
+  name := identifierText(node)
+  switch parent := node.Parent; parent.Kind {
+  case shimast.KindTypeReference, shimast.KindExpressionWithTypeArguments:
+    if namesType(node) {
+      return !typeBoundWithin(parent, ctx.File.AsNode(), name)
+    }
+  }
+  binding := lexicalScopesOf(ctx, node).bindingNamed(node, name)
+  if binding == nil {
+    return true
+  }
+  switch binding.declaration.Kind {
+  case shimast.KindImportClause, shimast.KindNamespaceImport, shimast.KindImportSpecifier:
+    return true
+  case shimast.KindModuleDeclaration, shimast.KindEnumDeclaration, shimast.KindImportEqualsDeclaration:
+    return false
+  }
+  // `Foo.Bar` in a type starts at a namespace, which no variable hides.
+  outer := node.Parent
+  for outer.Kind == shimast.KindQualifiedName {
+    outer = outer.Parent
+  }
+  return outer != node.Parent && outer.Kind != shimast.KindTypeQuery
 }
 
 // namesType reports whether an identifier stands where only types are read:
@@ -927,7 +998,8 @@ func (noEmptyObjectType) Check(ctx *Context, node *shimast.Node) {
   }
 }
 
-// arrayType: `Array<T>` vs `T[]`. ESLint default mode prefers `T[]`.
+// arrayType: `Array<T>` vs `T[]`. ESLint default mode prefers `T[]`, and
+// `readonly T[]` to both `ReadonlyArray<T>` and `Readonly<T[]>`.
 type arrayType struct{}
 
 func (arrayType) Name() string           { return "typescript/array-type" }
@@ -936,11 +1008,15 @@ func (arrayType) Check(ctx *Context, node *shimast.Node) {
   if isHeritageType(node) || len(node.TypeArguments()) != 1 {
     return
   }
-  switch readsGlobalType(node, "Array", "ReadonlyArray") {
+  switch readsGlobalType(node, "Array", "ReadonlyArray", "Readonly") {
   case "Array":
     ctx.Report(node, "Use 'T[]' instead of 'Array<T>'.")
   case "ReadonlyArray":
     ctx.Report(node, "Use 'readonly T[]' instead of 'ReadonlyArray<T>'.")
+  case "Readonly":
+    if preferAsConstUnwrapType(node.TypeArguments()[0]).Kind == shimast.KindArrayType {
+      ctx.Report(node, "Use 'readonly T[]' instead of 'Readonly<T[]>'.")
+    }
   }
 }
 
@@ -968,7 +1044,7 @@ func (consistentIndexedObjectStyle) Check(ctx *Context, node *shimast.Node) {
     return
   }
   // An alias can neither extend a type nor merge with another declaration.
-  if node.Kind == shimast.KindInterfaceDeclaration && (len(interfaceBases(node)) != 0 || mergesWithType(node)) {
+  if node.Kind == shimast.KindInterfaceDeclaration && (len(interfaceBases(node)) != 0 || mergesWithType(ctx, node)) {
     return
   }
   if !refersToOwnAlias(ctx, node) {
@@ -989,7 +1065,10 @@ func mapsEveryKeyAlike(mapped *shimast.MappedTypeNode) bool {
   }
   key, read := identifierText(parameter.Name()), false
   walkDescendants(mapped.Type, func(child *shimast.Node) {
-    read = read || identifierText(child) == key
+    // A type of the same name inside the mapped type is not the key.
+    read = read || child.Kind == shimast.KindTypeReference &&
+      identifierText(child.AsTypeReferenceNode().TypeName) == key &&
+      !typeBoundWithin(child, mapped.AsNode(), key)
   })
   return !read
 }
@@ -1007,6 +1086,7 @@ func refersToOwnAlias(ctx *Context, node *shimast.Node) bool {
     return false
   }
   own := identifierText(alias.Name())
+  aliases := typeAliasesByName(ctx)
   followed := map[string]bool{}
   var refers func(*shimast.Node) bool
   refers = func(child *shimast.Node) bool {
@@ -1019,17 +1099,31 @@ func refersToOwnAlias(ctx *Context, node *shimast.Node) bool {
     }
     if name != "" && !followed[name] {
       followed[name] = true
-      found := false
-      forEachFileNode(ctx, shimast.KindTypeAliasDeclaration, func(other *shimast.Node) {
-        found = found || identifierText(other.Name()) == name && refers(other.AsTypeAliasDeclaration().Type)
-      })
-      if found {
-        return true
+      for _, other := range aliases[name] {
+        if refers(other.AsTypeAliasDeclaration().Type) {
+          return true
+        }
       }
     }
     return child.ForEachChild(refers)
   }
   return refers(node)
+}
+
+type typeAliasesByNameKey struct{}
+
+// typeAliasesByName returns the type aliases of the file by name.
+func typeAliasesByName(ctx *Context) map[string][]*shimast.Node {
+  if cached, ok := ctx.fileValue(typeAliasesByNameKey{}); ok {
+    return cached.(map[string][]*shimast.Node)
+  }
+  aliases := map[string][]*shimast.Node{}
+  forEachFileNode(ctx, shimast.KindTypeAliasDeclaration, func(alias *shimast.Node) {
+    name := identifierText(alias.Name())
+    aliases[name] = append(aliases[name], alias)
+  })
+  ctx.setFileValue(typeAliasesByNameKey{}, aliases)
+  return aliases
 }
 
 // no-explicit-any-rest-parameter — keeping this distinct from
@@ -1065,10 +1159,11 @@ type adjacentOverloadSignatures struct{}
 
 func (adjacentOverloadSignatures) Name() string { return "typescript/adjacent-overload-signatures" }
 func (adjacentOverloadSignatures) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindInterfaceDeclaration, shimast.KindTypeLiteral, shimast.KindClassDeclaration, shimast.KindClassExpression, shimast.KindModuleBlock, shimast.KindSourceFile}
+  return []shimast.Kind{shimast.KindInterfaceDeclaration, shimast.KindTypeLiteral, shimast.KindClassDeclaration, shimast.KindClassExpression, shimast.KindModuleBlock, shimast.KindSourceFile, shimast.KindBlock}
 }
 func (adjacentOverloadSignatures) Check(ctx *Context, node *shimast.Node) {
-  seen := map[overload]bool{}
+  // Most blocks hold no signature and need no table.
+  var seen map[overload]bool
   // The zero overload stands for a member that is none.
   previous := overload{}
   for _, member := range containerMembers(node) {
@@ -1077,6 +1172,9 @@ func (adjacentOverloadSignatures) Check(ctx *Context, node *shimast.Node) {
       if seen[current] && current != previous {
         ctx.Report(member, "All "+current.name+" signatures should be adjacent.")
       }
+      if seen == nil {
+        seen = map[overload]bool{}
+      }
       seen[current] = true
     }
     previous = current
@@ -1084,8 +1182,8 @@ func (adjacentOverloadSignatures) Check(ctx *Context, node *shimast.Node) {
 }
 
 // containerMembers returns the direct child member/statement list of a
-// container node (interface, type literal, class, module block, or source
-// file). Returns nil for node kinds that don't have member lists.
+// container node (interface, type literal, class, module block, block, or
+// source file). Returns nil for node kinds that don't have member lists.
 func containerMembers(node *shimast.Node) []*shimast.Node {
   switch node.Kind {
   case shimast.KindInterfaceDeclaration:
@@ -1098,6 +1196,8 @@ func containerMembers(node *shimast.Node) []*shimast.Node {
     return node.AsClassExpression().Members.Nodes
   case shimast.KindModuleBlock:
     return node.AsModuleBlock().Statements.Nodes
+  case shimast.KindBlock:
+    return node.AsBlock().Statements.Nodes
   case shimast.KindSourceFile:
     return node.AsSourceFile().Statements.Nodes
   }

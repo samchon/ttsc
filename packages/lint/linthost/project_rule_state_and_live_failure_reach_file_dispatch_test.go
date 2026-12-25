@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual project/file dispatch exposes the same state pointer first as passed, then as failed after a live report; duplicate messages collapse and final output preserves detached project error before dependent ordinary warning.
 // @evidence contracts/testing.md#independent-expectations An authored binding pointer, literal status transitions/messages, one live failure and two ordered diagnostics independently define ownership and deduplication; severities distinguish project rejection from the dependent warning.
 // @evidence contracts/testing.md#distinguishing-cases Two deterministically ordered file contributors isolate reporting before observation; duplicate identical reports test live deduplication without reconstructing state from a filename or process-global map.
-// @evidence contracts/testing.md#execution-ownership Real Engine lifecycle and public Context.ProjectResult/reporting execute against restored in-process fixtures; no native plugin source build, consumer install, CLI transport or state-file oracle runs.
+// @evidence contracts/testing.md#execution-ownership Real Engine lifecycle and public Context.ProjectResult/reporting execute in-process over a registry of the case; no native plugin source build, consumer install, CLI transport or state-file oracle runs.
 func TestProjectRuleStateAndLiveFailureReachFileDispatch(t *testing.T) {
   const (
     projectRuleName  = "project-live-test/project"
@@ -33,25 +33,25 @@ func TestProjectRuleStateAndLiveFailureReachFileDispatch(t *testing.T) {
 
   type projectBinding struct{ lifecycle string }
   binding := &projectBinding{lifecycle: "cycle-one"}
-  installProjectRuleTestDouble(t, projectRuleTestDouble{
+  project := projectRuleTestDouble{
     name: projectRuleName,
     check: func(ctx *publicrule.ProjectContext) {
       ctx.SetState(binding)
     },
-  })
+  }
 
   var reporterBefore publicrule.ProjectRuleResult
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+  reporter := projectResultFileRuleTestDouble{
     name: reporterRuleName,
     check: func(ctx *publicrule.Context) {
       reporterBefore = ctx.ProjectResult(projectRuleName)
       reporterBefore.Report("resource changed before guarded use")
       reporterBefore.Report("resource changed before guarded use")
     },
-  })
+  }
 
   var observerAfter publicrule.ProjectRuleResult
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+  observer := projectResultFileRuleTestDouble{
     name: observerRuleName,
     check: func(ctx *publicrule.Context) {
       observerAfter = ctx.ProjectResult(projectRuleName)
@@ -59,13 +59,13 @@ func TestProjectRuleStateAndLiveFailureReachFileDispatch(t *testing.T) {
         ctx.Report(ctx.File.AsNode(), "dependent operation skipped")
       }
     },
-  })
+  }
 
-  engine := NewEngine(RuleConfig{
+  engine := contributedRegistry(t, []publicrule.Rule{reporter, observer}, project).newEngine(RuleConfig{
     projectRuleName:  SeverityError,
     reporterRuleName: SeverityError,
     observerRuleName: SeverityWarn,
-  })
+  }, false)
   findings := engine.Run(
     []*shimast.SourceFile{parseTS(t, "export const value = 1;\n")},
     nil,

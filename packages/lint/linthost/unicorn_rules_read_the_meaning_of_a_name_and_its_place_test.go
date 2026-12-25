@@ -74,7 +74,7 @@ func TestUnicornRulesReadTheMeaningOfANameAndItsPlace(t *testing.T) {
     {"unicorn/no-useless-length-check", "c = a.length > 0 && a.forEach(f); a && a.some(f); !a && b; a() && b; a.length && a.some(f);", nil},
     {"unicorn/no-useless-length-check", "x = 0 !== a.length && a.some(f);", []string{"0 !== a.length"}},
     {"unicorn/no-useless-length-check", "x = a.size > 0 && a.some(f); x = a.length > 0 || a.every(f); x = a.length !== 0 || a.every(f); x = a.length === 0 && a.some(f);", nil},
-    {"unicorn/explicit-length-check", "if (a.length) {} !b.size; c.length && d; e || f.length; while ((g.length)) {}", []string{"a.length", "b.size", "c.length", "f.length", "g.length"}},
+    {"unicorn/explicit-length-check", "if (a.length) {} !b.size; c.length && d; e || f.length; while ((g.length)) {}", []string{"a.length", "b.size", "c.length", "g.length"}},
     {"unicorn/explicit-length-check", "a.length ?? b; if (a.length > 0) {} c = a.length; if (f(a.length)) {}", nil},
     {"unicorn/prefer-prototype-methods", "const a = [].slice; [].concat.apply([], b); ({}).toString.call(c); d = {}.e;", []string{"[].slice", "[].concat", "({}).toString", "{}.e"}},
     {"unicorn/prefer-prototype-methods", "[].concat(a, b); ([].concat)(a); ({}).hasOwnProperty('a'); [].length; [1].slice; ({ a }).b; f({}.a());", nil},

@@ -22,7 +22,13 @@ export interface IRuntimeBuildReport {
   built: boolean;
   status: number;
   text: string;
+
+  /** How many threads the run started. */
+  threads: number;
 }
+
+let threads = 0;
+process.on("worker", () => void ++threads);
 
 // A run waits for another one synchronously, so each needs its own thread. The
 // thread outlives its run: the next job reuses the loaded modules.
@@ -47,6 +53,7 @@ async function perform(job: IRuntimeBuildJob): Promise<IRuntimeBuildReport> {
   fs.mkdirSync(emitDir, { recursive: true });
   let publication: RuntimeBuildCache.Publication | undefined;
   let built = false;
+  threads = 0;
   const observed = <T extends object>(fresh: T) =>
     ({ ...fresh, compilerObservations: { disk: {} } }) as never;
   const result = RuntimeBuildCache.run({
@@ -97,5 +104,7 @@ async function perform(job: IRuntimeBuildJob): Promise<IRuntimeBuildReport> {
       if (progress !== false) await progress;
     }
   }
-  return { built, text, status: result.status };
+  // Node reports a thread one turn after its start.
+  await new Promise((resolve) => setImmediate(resolve));
+  return { built, text, status: result.status, threads };
 }

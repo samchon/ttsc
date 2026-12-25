@@ -13,7 +13,8 @@ import { promisify } from "node:util";
  * result can depend on its length.
  *
  * A case that tests a period ends it with `expire` at a moment of its own
- * choice. The timer then does what it would have done after that period.
+ * choice. The timer then does what it would have done after that period. A case
+ * that tests what a long time leaves alone ends every one with `expireAll`.
  *
  * A timer that no longer keeps the thread alive is not named, because the case
  * does not wait for it.
@@ -44,6 +45,11 @@ export function guardUnitTime(
    * interval goes on and can be ended again.
    */
   expire(milliseconds: number): Promise<void>;
+  /**
+   * End every timer that runs now, once each and the oldest first, and return
+   * their periods. One that an earlier one cleared or started is left out.
+   */
+  expireAll(): number[];
   /**
    * Release the timers of the cases before this call. A settled case may leave
    * a deadline, which must neither keep the thread nor be named.
@@ -83,6 +89,11 @@ export function guardUnitTime(
   const clear = (timer: Parameters<typeof stop>[0]): void => {
     held.delete(timer as NodeJS.Timeout);
     stop(timer);
+  };
+  /** Do now what a timer would have done after its period. */
+  const end = (timer: NodeJS.Timeout, period: IPeriod): void => {
+    if (!period.repeats) clear(timer);
+    period.run();
   };
 
   const heldPause = async <T>(
@@ -164,16 +175,19 @@ export function guardUnitTime(
         while (!hung) {
           await new Promise<void>((resolve) => setImmediate(resolve));
           for (const [timer, period] of held)
-            if (period.milliseconds === milliseconds) {
-              if (!period.repeats) clear(timer);
-              return period.run();
-            }
+            if (period.milliseconds === milliseconds) return end(timer, period);
         }
         tell();
       } finally {
         stop(limit);
       }
     },
+    expireAll: () =>
+      [...held].flatMap(([timer, period]) => {
+        if (!held.has(timer)) return [];
+        end(timer, period);
+        return [period.milliseconds];
+      }),
     forget: () => {
       for (const timer of held.keys()) stop(timer);
       held.clear();

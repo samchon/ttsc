@@ -26,6 +26,8 @@ export class TtscBenchmarkPerformanceRelease {
     ITtscBenchmarkPerformanceRelease.Lane,
     number
   > = {
+    // One turn has dozens of edits.
+    automovie: 5,
     bundler: 5,
     launch: 9,
     lint: 7,
@@ -36,7 +38,12 @@ export class TtscBenchmarkPerformanceRelease {
     watch: 11,
   };
 
-  /** Turns that read the memory, whose spread is far smaller than a time's. */
+  /**
+   * Turns that read the memory of each variant, where one takes minutes. The
+   * lanes of short commands read it in as many turns as the time: the peak of
+   * one `ttsc` moves by 35 MiB between equal runs, so two lists of three
+   * samples often lie apart by chance.
+   */
   private static readonly MEMORY_TURNS: number = 3;
 
   private readonly installation: TtscBenchmarkPerformanceReleaseInstallation =
@@ -73,7 +80,8 @@ export class TtscBenchmarkPerformanceRelease {
 
   private async execute(): Promise<void> {
     try {
-      this.installation.install();
+      if (this.lane === "automovie") this.installation.installAutomovie();
+      else this.installation.install();
       await this.measure();
       this.report.write({
         candidate: spawnSync("git", ["rev-parse", "HEAD"], {
@@ -103,6 +111,9 @@ export class TtscBenchmarkPerformanceRelease {
         await this.watch("plain");
         await this.installation.prepare("lint");
         return this.watch("lint");
+      case "automovie":
+        await this.installation.prepare("automovie");
+        return this.watch("automovie");
       case "bundler":
         await this.installation.prepare("strip");
         for (const name of TtscBenchmarkPerformanceReleaseHost.BUNDLERS)
@@ -128,7 +139,9 @@ export class TtscBenchmarkPerformanceRelease {
       record: TtscBenchmarkPerformanceRelease.Recorder,
       observed: boolean,
     ) => Promise<void>,
-    memoryTurns: number = TtscBenchmarkPerformanceRelease.MEMORY_TURNS,
+    memoryTurns: number = this.lane === "launch" || this.lane === "lint"
+      ? this.turns
+      : TtscBenchmarkPerformanceRelease.MEMORY_TURNS,
   ): Promise<void> {
     for (const observed of [false, true]) {
       const first: number = observed ? 0 : -1;
@@ -271,22 +284,31 @@ export class TtscBenchmarkPerformanceRelease {
       memory?.follow(session.pid);
       try {
         const name: string = `watch, ${kind}`;
-        const first: number = await session.first();
+        // AutoMovie has findings of its own at the measured commit.
+        const first: number = await session.first(kind !== "automovie");
         await session.settle(500);
+        const round = (
+          index: number,
+        ): TtscBenchmarkPerformanceRelease.IEdit[] =>
+          TtscBenchmarkPerformanceRelease.round(kind, index);
         if (memory === undefined) {
           record(`${name}, launch to first report`, "ms", first);
-          for (let index: number = 0; index < 6; ++index) {
-            const took: number = await session.edit();
-            record(
-              index === 0 ? `${name}, first edit` : `${name}, later edit`,
-              "ms",
-              took,
-            );
-            await session.settle(150);
-          }
+          for (let index: number = 0; index < 6; ++index)
+            for (const edit of round(index)) {
+              record(
+                `${name}, ${edit.name}`,
+                "ms",
+                await session.edit(edit.change),
+              );
+              await session.settle(150);
+            }
           // Longer than a resident process waits before it gives memory back.
           await session.settle(3_000);
-          record(`${name}, edit after a pause`, "ms", await session.edit());
+          record(
+            `${name}, edit after a pause`,
+            "ms",
+            await session.edit(round(6)[0]!.change),
+          );
           await session.settle(0);
           return;
         }
@@ -294,10 +316,11 @@ export class TtscBenchmarkPerformanceRelease {
         await session.settle(4_500);
         record(`${name}, 5 s after the first build`, "MiB", await memory.now());
         memory.reset();
-        for (let index: number = 0; index < 6; ++index) {
-          await session.edit();
-          await session.settle(500);
-        }
+        for (let index: number = 0; index < 6; ++index)
+          for (const edit of round(index)) {
+            await session.edit(edit.change);
+            await session.settle(500);
+          }
         record(`${name}, peak of the edits`, "MiB", memory.peak);
         await session.settle(4_500);
         record(`${name}, 5 s after the edits`, "MiB", await memory.now());
@@ -308,6 +331,50 @@ export class TtscBenchmarkPerformanceRelease {
         await session.close();
       }
     });
+  }
+
+  /**
+   * The edits of one round of a watch session, in their order.
+   *
+   * @param index Number of the round, from 0.
+   */
+  private static round(
+    kind: ITtscBenchmarkPerformanceRelease.Kind,
+    index: number,
+  ): TtscBenchmarkPerformanceRelease.IEdit[] {
+    if (kind !== "automovie")
+      return [{ name: index === 0 ? "first edit" : "later edit" }];
+    const file: string = "src/index.ts";
+    return [
+      {
+        name: index === 0 ? "first edit" : "edit of the entry file",
+        change: {
+          file,
+          addition: `\nexport const probe${index} = "probe-${index}";\n`,
+          error: false,
+        },
+      },
+      {
+        name: "edit of a type that other files use",
+        change: {
+          file: "src/schema/IAutoMovieHumanIdentitySchema.ts",
+          addition: `\nexport type Probe${index} = ${index};\n`,
+          error: false,
+        },
+      },
+      {
+        name: "edit that adds a type error",
+        change: {
+          file,
+          addition: `\nexport const probe${index}: number = "probe";\n`,
+          error: true,
+        },
+      },
+      {
+        name: "edit that removes the type error",
+        change: { file, addition: "", error: false },
+      },
+    ];
   }
 
   /** Runs a role of the host process and records its times or its memory. */
@@ -339,15 +406,21 @@ export class TtscBenchmarkPerformanceRelease {
       );
     const line: string | undefined = /^RESULT (.*)$/m.exec(run.stdout)?.[1];
     if (line === undefined) throw new Error(`no result\n${run.stdout}`);
-    const { times } = JSON.parse(
+    const { times, used } = JSON.parse(
       line,
     ) as ITtscBenchmarkPerformanceRelease.IHostResult;
     for (const [key, values] of Object.entries(times))
       for (const value of values)
         record(props.name(props.labels[key] ?? key), "ms", value);
     record(props.name("peak"), "MiB", run.peak);
-    if (run.idle !== undefined)
-      record(props.name("5 s after the last edit"), "MiB", run.idle);
+    if (used !== undefined) {
+      record(props.name("used by JavaScript after the edits"), "MiB", used);
+      record(
+        props.name("native processes 5 s after the last edit"),
+        "MiB",
+        run.native,
+      );
+    }
   }
 
   private async bundler(bundler: string): Promise<void> {
@@ -422,6 +495,15 @@ export namespace TtscBenchmarkPerformanceRelease {
     unit: ITtscBenchmarkPerformanceRelease.Unit,
     value: number | undefined,
   ) => void;
+
+  /** One edit of a watch session. */
+  export interface IEdit {
+    /** What the measure of the edit is called. */
+    name: string;
+
+    /** The edit; without one, the next numbered edit of the copied project. */
+    change?: ITtscBenchmarkPerformanceRelease.IChange;
+  }
 
   /** One start of the host process. */
   export interface IHostProps {

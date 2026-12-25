@@ -26,11 +26,11 @@ import (
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A Program whose trees a plugin changed is never emitted twice or lent, whatever the plugin is.
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs state the arguments, write order, residency and exit statuses.
 // @evidence contracts/portability.md#os-neutral-implementation Request paths follow check-serve's native handling, and the shared build owns output paths.
-// @evidence contracts/performance.md#efficient-algorithms A cycle re-checks only the files an edit affects, parses the project's sources for the emit, and checks those only for plugins that need it.
+// @evidence contracts/performance.md#efficient-algorithms The diagnostics of a cycle check only the files an edit affects. EmitGeneration states what its emit parses and checks again.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program with its libraries serves every compatible cycle of a watch session.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Each emit generation closes with its request; check-serve's owner bounds the kept Program and releases idle memory.
 func RunBuildServe(in io.Reader, out io.Writer, args []string) int {
-  return serveChecks("build-serve", in, out, os.Stderr, args)
+  return serveChecks("build-serve", in, out, os.Stderr, args, nil, newAnswerMemory())
 }
 
 // emit writes prog's output as one build would and reports what the plugins of

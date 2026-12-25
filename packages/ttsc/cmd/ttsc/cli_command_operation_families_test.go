@@ -1,7 +1,6 @@
 package main
 
 import (
-  "bytes"
   "encoding/json"
   "fmt"
   "github.com/samchon/ttsc/packages/ttsc/driver"
@@ -125,16 +124,16 @@ func TestCLICommandOperationFamilies(t *testing.T) {
       }
     })
     invoke := func(t *testing.T, args ...string) (int, string, string) {
-      return captureCLIFamilyOperation(t, func() int {
-        kind, values, status := prepareCommandInvocation(args)
+      return captureCommand(t, func(c command) int {
+        kind, values, status := c.prepareCommandInvocation(args)
         if status != 0 {
           return status
         }
         var request apiCommandRequest
         if kind == commandAPICompile {
-          request, status = prepareAPICompileInvocation(values)
+          request, status = c.prepareAPICompileInvocation(values)
         } else if kind == commandAPITransform {
-          request, status = prepareAPITransformInvocation(values)
+          request, status = c.prepareAPITransformInvocation(values)
         } else {
           t.Fatalf("unexpected API dispatch kind: %v", kind)
         }
@@ -153,7 +152,7 @@ func TestCLICommandOperationFamilies(t *testing.T) {
           if err != nil {
             t.Fatalf("API shared producer failed: %v", err)
           }
-          return writeCompiledProgramResponse(owned, initial, request.cwd)
+          return c.writeCompiledProgramResponse(owned, initial, request.cwd)
         }
         if !request.options.ForceNoEmit || request.options.ForceEmit {
           t.Fatal("transform preparation must force noEmit only")
@@ -164,7 +163,7 @@ func TestCLICommandOperationFamilies(t *testing.T) {
         // Actual noEmit loader mechanism is separately owned by
         // TestLoadProgramAppliesItsOptions. This response borrows the
         // emit-capable generation without changing its options.
-        return writeTransformedProgramResponse(owned, initial, request.cwd)
+        return c.writeTransformedProgramResponse(owned, initial, request.cwd)
       })
     }
     observeTestCLIAPICompileAndTransform(t, root, invoke)
@@ -240,15 +239,15 @@ func TestCLICommandOperationFamilies(t *testing.T) {
     root := sharedRoot
     t.Cleanup(func() { cleanCLIFamilyOutputs(t, sharedWorkspace, root) })
     invoke := func(t *testing.T, args ...string) (int, string, string) {
-      return captureCLIFamilyOperation(t, func() int {
-        kind, values, status := prepareCommandInvocation(args)
+      return captureCommand(t, func(c command) int {
+        kind, values, status := c.prepareCommandInvocation(args)
         if status != 0 {
           return status
         }
         if kind != commandAPICompile {
           t.Fatalf("unexpected original dispatch: %v", kind)
         }
-        request, status := prepareAPICompileInvocation(values)
+        request, status := c.prepareAPICompileInvocation(values)
         if status != 0 {
           return status
         }
@@ -264,7 +263,7 @@ func TestCLICommandOperationFamilies(t *testing.T) {
         if prog != nil {
           defer prog.Close()
         }
-        return writeCompiledProgramResponse(prog, diags, root)
+        return c.writeCompiledProgramResponse(prog, diags, root)
       })
     }
     observeTestCLIAPICompilePreservesOutsideOutputKey(t, root, invoke)
@@ -276,15 +275,15 @@ func TestCLICommandOperationFamilies(t *testing.T) {
     root := sharedRoot
     t.Cleanup(func() { cleanCLIFamilyOutputs(t, sharedWorkspace, root) })
     invoke := func(t *testing.T, args ...string) (int, string, string) {
-      return captureCLIFamilyOperation(t, func() int {
-        kind, values, status := prepareCommandInvocation(args)
+      return captureCommand(t, func(c command) int {
+        kind, values, status := c.prepareCommandInvocation(args)
         if status != 0 {
           return status
         }
         if kind != commandBuild {
           t.Fatalf("unexpected original dispatch: %v", kind)
         }
-        request, status := prepareBuildInvocation(values)
+        request, status := c.prepareBuildInvocation(values)
         if status != 0 {
           return status
         }
@@ -299,7 +298,7 @@ func TestCLICommandOperationFamilies(t *testing.T) {
         if prog != nil {
           defer prog.Close()
         }
-        return writeBuildProgramResponse(prog, diags, request)
+        return c.writeBuildProgramResponse(prog, diags, request)
       })
     }
     observeTestCLICommandAcceptsFlagShapedBuildAlias(t, root, invoke)
@@ -330,8 +329,8 @@ func TestCLICommandOperationFamilies(t *testing.T) {
     expected := []string{"--tsconfig=" + config, "--noEmit"}
     for _, flag := range []string{"-p", "--project"} {
       t.Run(flag, func(t *testing.T) {
-        code, out, errOut := captureCLIFamilyOperation(t, func() int {
-          kind, values, status := prepareCommandInvocation([]string{flag, config, "--noEmit"})
+        code, out, errOut := captureCommand(t, func(c command) int {
+          kind, values, status := c.prepareCommandInvocation([]string{flag, config, "--noEmit"})
           if kind != commandBuild || !reflect.DeepEqual(values, expected) {
             t.Fatalf("%s normalization: kind=%v args=%#v", flag, kind, values)
           }
@@ -343,7 +342,7 @@ func TestCLICommandOperationFamilies(t *testing.T) {
       })
     }
     t.Run("shared_normalized_build", func(t *testing.T) {
-      code, out, errOut := captureCLIFamilyOperation(t, func() int { return runBuild(expected) })
+      code, out, errOut := captureCommand(t, func(c command) int { return c.runBuild(expected) })
       if code != 0 {
         t.Fatalf("%s alias failed: code=%d stdout=%q stderr=%q", "shared normalized -p/--project", code, out, errOut)
       }
@@ -359,15 +358,15 @@ func TestCLICommandOperationFamilies(t *testing.T) {
     root := sharedRoot
     t.Cleanup(func() { cleanCLIFamilyOutputs(t, sharedWorkspace, root) })
     invoke := func(t *testing.T, args ...string) (int, string, string) {
-      return captureCLIFamilyOperation(t, func() int {
-        kind, values, status := prepareCommandInvocation(args)
+      return captureCommand(t, func(c command) int {
+        kind, values, status := c.prepareCommandInvocation(args)
         if status != 0 {
           return status
         }
         if kind != commandBuild {
           t.Fatalf("unexpected original dispatch: %v", kind)
         }
-        request, status := prepareBuildInvocation(values)
+        request, status := c.prepareBuildInvocation(values)
         if status != 0 {
           return status
         }
@@ -382,7 +381,7 @@ func TestCLICommandOperationFamilies(t *testing.T) {
         if prog != nil {
           defer prog.Close()
         }
-        return writeBuildProgramResponse(prog, diags, request)
+        return c.writeBuildProgramResponse(prog, diags, request)
       })
     }
     observeTestCLICommandCheckAliasSuppressesEmit(t, root, invoke)
@@ -394,15 +393,15 @@ func TestCLICommandOperationFamilies(t *testing.T) {
     root := sharedRoot
     t.Cleanup(func() { cleanCLIFamilyOutputs(t, sharedWorkspace, root) })
     invoke := func(t *testing.T, args ...string) (int, string, string) {
-      return captureCLIFamilyOperation(t, func() int {
-        kind, values, status := prepareCommandInvocation(args)
+      return captureCommand(t, func(c command) int {
+        kind, values, status := c.prepareCommandInvocation(args)
         if status != 0 {
           return status
         }
         if kind != commandBuild {
           t.Fatalf("unexpected original dispatch: %v", kind)
         }
-        request, status := prepareBuildInvocation(values)
+        request, status := c.prepareBuildInvocation(values)
         if status != 0 {
           return status
         }
@@ -417,7 +416,7 @@ func TestCLICommandOperationFamilies(t *testing.T) {
         if prog != nil {
           defer prog.Close()
         }
-        return writeBuildProgramResponse(prog, diags, request)
+        return c.writeBuildProgramResponse(prog, diags, request)
       })
     }
     observeTestCLICommandRunsProjectFromCurrentDirectory(t, root, invoke)
@@ -429,15 +428,15 @@ func TestCLICommandOperationFamilies(t *testing.T) {
     root := sharedRoot
     t.Cleanup(func() { cleanCLIFamilyOutputs(t, sharedWorkspace, root) })
     invoke := func(t *testing.T, args ...string) (int, string, string) {
-      return captureCLIFamilyOperation(t, func() int {
-        kind, values, status := prepareCommandInvocation(args)
+      return captureCommand(t, func(c command) int {
+        kind, values, status := c.prepareCommandInvocation(args)
         if status != 0 {
           return status
         }
         if kind != commandBuild {
           t.Fatalf("unexpected original dispatch: %v", kind)
         }
-        request, status := prepareBuildInvocation(values)
+        request, status := c.prepareBuildInvocation(values)
         if status != 0 {
           return status
         }
@@ -452,37 +451,15 @@ func TestCLICommandOperationFamilies(t *testing.T) {
         if prog != nil {
           defer prog.Close()
         }
-        return writeBuildProgramResponse(prog, diags, request)
+        return c.writeBuildProgramResponse(prog, diags, request)
       })
     }
     observeTestCLIProjectBuildEmitsManifest(t, root, invoke)
   })
 }
 
-// captureCLIFamilyOperation owns full native stream bytes around one real
-// supplied operation. The closure exposes its actual producer/borrower call.
-//
-// Private Go helpers retain native review grounds rather than unsupported export-host annotations.
-// Common: Principled implementation: The real supplied synchronous closure supplies its actual status while full stdout/stderr buffers capture bytes and defer restores both streams plus real os.Getwd.
-// Common: Clear and simple design: One closure owns stream capture; producer/load/borrow calls stay visible in the caller.
-// Common: Prohibited implementation shortcuts: No subprocess is called a unit, expected response fabricated, failure skipped or previous compiler result replayed.
-// Common: Meaningful documentation: Native prose names actual operation, owner and limits; the caller declares fixture/config and producer observations.
-// Portability: OS-neutral implementation: Native Go path/writer/testing APIs preserve platform semantics without shell, symlink fixtures or forced separators.
-// Performance: Efficient algorithms: Work is proportional to captured stream bytes; no independent byte cap or command timeout exists.
-// Performance: Reuse equivalent work: No response or compiler status is cached; each closure executes once.
-// Performance: Bound retention and release resources: The previous package seams are restored by defer even on panic or Goexit; returned strings own bytes until their named observer finishes.
-func captureCLIFamilyOperation(t *testing.T, operation func() int) (int, string, string) {
-  t.Helper()
-  previousOut, previousErr, previousGetwd := stdout, stderr, getwd
-  var out, errOut bytes.Buffer
-  stdout, stderr, getwd = &out, &errOut, os.Getwd
-  defer func() { stdout, stderr, getwd = previousOut, previousErr, previousGetwd }()
-  code := operation()
-  return code, out.String(), errOut.String()
-}
-
 // invokeInCurrentDirectory preserves omitted cwd by changing the actual native
-// directory with test-owned restoration; it does not replace getwd's result.
+// directory with test-owned restoration; the command still asks the process for it.
 //
 // Private Go helpers retain native review grounds rather than unsupported export-host annotations.
 // Common: Principled implementation: testing.T.Chdir changes the actual native process directory before omitted cwd reaches real os.Getwd.

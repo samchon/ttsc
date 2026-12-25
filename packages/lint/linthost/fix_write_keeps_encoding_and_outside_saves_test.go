@@ -11,6 +11,8 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
+var sourceWriteRule = declareFileRule(projectResultFileRuleTestDouble{name: "source-write/rewrite", scope: publicrule.FileCacheAST})
+
 // TestFixWriteKeepsEncodingAndOutsideSaves verifies ttsc fix changes the text
 // of a source and nothing else about its file.
 //
@@ -30,29 +32,19 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Three byte order marks, a save between load and write, and bytes that no text can restore each fail another way when the write ignores the disk.
 // @evidence contracts/testing.md#execution-ownership Calls the in-process fix command twice on temporary projects. No product binary is started.
 func TestFixWriteKeepsEncodingAndOutsideSaves(t *testing.T) {
-  runAlone(t)
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-  const (
-    rewrite = "source-write/rewrite"
-    outside = "export const saved = \"NEED\";\n// typed meanwhile\n"
-  )
+  const outside = "export const saved = \"NEED\";\n// typed meanwhile\n"
   root := t.TempDir()
   saved := filepath.Join(root, "src", "saved.ts")
   var visits atomic.Int64
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:  rewrite,
-    scope: publicrule.FileCacheAST,
-    check: func(ctx *publicrule.Context) {
-      if strings.HasSuffix(string(ctx.File.FileName()), "/saved.ts") && visits.Add(1) == 1 {
-        if err := os.WriteFile(saved, []byte(outside), 0o644); err != nil {
-          t.Error(err)
-        }
+  sourceWriteRule.checks(t, func(ctx *publicrule.Context) {
+    if strings.HasSuffix(string(ctx.File.FileName()), "/saved.ts") && visits.Add(1) == 1 {
+      if err := os.WriteFile(saved, []byte(outside), 0o644); err != nil {
+        t.Error(err)
       }
-      if at := strings.Index(ctx.File.Text(), "NEED"); at >= 0 {
-        ctx.ReportRangeFix(at, at+4, "rewrite", publicrule.TextEdit{Pos: at, End: at + 4, Text: "DONE"})
-      }
-    },
+    }
+    if at := strings.Index(ctx.File.Text(), "NEED"); at >= 0 {
+      ctx.ReportRangeFix(at, at+4, "rewrite", publicrule.TextEdit{Pos: at, End: at + 4, Text: "DONE"})
+    }
   })
 
   // The comment holds U+1F600, which UTF-16 stores as the units D83D DE00.
@@ -82,7 +74,7 @@ func TestFixWriteKeepsEncodingAndOutsideSaves(t *testing.T) {
   configure := func(directory string) {
     t.Helper()
     writeFile(t, filepath.Join(directory, "tsconfig.json"), `{"compilerOptions":{"skipDefaultLibCheck":true,"target":"ES2022","lib":["ES5"],"module":"ESNext","moduleResolution":"Bundler","types":[]},"include":["src"]}`)
-    seedLintRules(t, directory, map[string]string{rewrite: "error"})
+    seedLintRules(t, directory, map[string]string{sourceWriteRule.name: "error"})
   }
   fix := func(directory string) (int, string) {
     t.Helper()

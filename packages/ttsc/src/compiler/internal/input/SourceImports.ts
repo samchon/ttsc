@@ -19,7 +19,7 @@ import { readJsonFile } from "../project/readJsonFile";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose states what the answers decide and what a false match costs.
  * @evidence contracts/portability.md#os-neutral-implementation Relative specifiers are resolved by the native path functions; another spelling of a member only asks once more.
- * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members, and one lookup per import.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members, and a fixed number of lookups per import.
  * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps an index for as long as its members, and it reads each manifest once.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is kept here.
  */
@@ -34,7 +34,7 @@ export namespace SourceImports {
    * @evidence contracts/portability.md#os-neutral-implementation Native path functions resolve a relative specifier from the source's directory.
    * @evidence contracts/performance.md#efficient-algorithms One reading and one pass per pattern.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The caller knows whether the source moved.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy and refers to no part of it.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The text is dropped on return: every name is a copy, which refers neither to the text nor to the folders a path was joined of.
    */
   export function read(file: string): Imports {
     let text: string;
@@ -52,9 +52,11 @@ export namespace SourceImports {
     }
     const directory = path.dirname(file);
     const located = (specifier: string): string =>
-      /^\.{1,2}(?:\/|$)/.test(specifier)
-        ? path.resolve(directory, specifier)
-        : detachText(specifier);
+      detachText(
+        /^\.{1,2}(?:\/|$)/.test(specifier)
+          ? path.resolve(directory, specifier)
+          : specifier,
+      );
     const bindings = new Set<string>();
     const effects = new Set<string>();
     for (const [, keyword, call, , specifier] of text.matchAll(IMPORT))
@@ -64,10 +66,10 @@ export namespace SourceImports {
     const references = new Set<string>();
     for (const [, kind, , name] of text.matchAll(REFERENCE))
       references.add(
-        kind === "path" ? path.resolve(directory, name!) : detachText(name!),
+        detachText(kind === "path" ? path.resolve(directory, name!) : name!),
       );
     for (const [, name] of text.matchAll(JSX_SOURCE))
-      references.add(`${detachText(name!)}/jsx-runtime`);
+      references.add(detachText(`${name!}/jsx-runtime`));
     return {
       bindings: [...bindings],
       effects: [...effects],
@@ -78,6 +80,62 @@ export namespace SourceImports {
   }
 
   /**
+   * Whether every import of a source is one that a check reports: none is for
+   * its effects alone, and no comment can hide a report.
+   *
+   * Nearly every source is so. A watch asks this about all of them after its
+   * first build, when the compiler still holds what it needed, and reading them
+   * as texts let the launcher grow by several MiB just then
+   * (samchon/ttsc#2895). The bytes answer it in one buffer.
+   *
+   * @param buffer Where the bytes are read to. A source that fills it is not
+   *   searched and counts as not plain.
+   * @returns False also where only the text of the source could tell.
+   * @evidence contracts/common.md#principled-implementation An import for effects has a name or a comment behind its word, and every suppression begins with the same bytes; whatever else may match is left to `read`.
+   * @evidence contracts/common.md#clear-and-simple-design One question beside `read`, which alone names the imports.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No extension and no size decides: a source that does not fit is read in full.
+   * @evidence contracts/common.md#meaningful-documentation The prose states what the answer spares, and the return value which side a doubt falls on.
+   * @evidence contracts/portability.md#os-neutral-implementation Node opens the native path; the searched words are ASCII in every encoding the compiler reads as UTF-8.
+   * @evidence contracts/performance.md#efficient-algorithms Native searches pass over the bytes once each, and only what follows an import's word is looked at.
+   * @evidence contracts/performance.md#reuse-equivalent-work One buffer serves every source of a caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in finally, and no text is made.
+   */
+  export function plain(file: string, buffer: Buffer): boolean {
+    let length = 0;
+    try {
+      const descriptor = fs.openSync(file, "r");
+      try {
+        for (let count = -1; count !== 0; length += count)
+          count = fs.readSync(
+            descriptor,
+            buffer,
+            length,
+            buffer.length - length,
+            null,
+          );
+      } finally {
+        fs.closeSync(descriptor);
+      }
+    } catch {
+      // `read` tells what an unreadable source names.
+      return false;
+    }
+    if (length === buffer.length) return false;
+    const bytes = buffer.subarray(0, length);
+    if (bytes.includes(SUPPRESSION_START)) return false;
+    for (
+      let at = bytes.indexOf(IMPORT_WORD);
+      at !== -1;
+      at = bytes.indexOf(IMPORT_WORD, at + IMPORT_WORD.length)
+    ) {
+      let next = at + IMPORT_WORD.length;
+      while (next < length && isBlank(bytes[next]!)) ++next;
+      if (next < length && mayBeginName(bytes[next]!)) return false;
+    }
+    return true;
+  }
+
+  /**
    * Index the members of one membership for `answered`.
    *
    * @evidence contracts/common.md#principled-implementation Members answer by their own path, and by the package folder they lie in.
@@ -85,22 +143,22 @@ export namespace SourceImports {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Only members count, never what else lies on disk.
    * @evidence contracts/common.md#meaningful-documentation The summary names the function that takes the index.
    * @evidence contracts/portability.md#os-neutral-implementation The compiler's slashes become native ones before a path is split.
-   * @evidence contracts/performance.md#efficient-algorithms One visit per member.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per member, whose path is divided only below a `node_modules` folder.
    * @evidence contracts/performance.md#reuse-equivalent-work The index holds for as long as the members stay.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the index.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the index, which holds the members' own texts instead of others made of them.
    */
   export function index(files: Iterable<string>): Answers {
     const packages = new Map<string, Set<string>>();
-    const stems = new Set<string>();
+    const members = new Set<string>();
     for (const member of files) {
-      const file = path.normalize(member);
-      const stem = stemOf(file);
-      stems.add(stem);
-      if (path.basename(stem) === "index") stems.add(path.dirname(stem));
+      const normalized = path.normalize(member);
+      const file = normalized === member ? member : normalized;
+      members.add(file);
+      if (!file.includes(`${path.sep}node_modules${path.sep}`)) continue;
       const parts = file.split(path.sep);
       const at = parts.lastIndexOf("node_modules");
       const name = parts[at + 1];
-      if (at === -1 || name === undefined) continue;
+      if (name === undefined) continue;
       const entry = parts[at + 2];
       const scoped = name.startsWith("@");
       if (scoped && entry === undefined) continue;
@@ -115,7 +173,7 @@ export namespace SourceImports {
       if (folders === undefined) packages.set(imported, (folders = new Set()));
       folders.add(parts.slice(0, at + (scoped ? 3 : 2)).join(path.sep));
     }
-    return { entries: new Map(), packages, stems };
+    return { entries: new Map(), members, packages };
   }
 
   /**
@@ -128,13 +186,13 @@ export namespace SourceImports {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts What the manifest does not plainly name stays unanswered.
    * @evidence contracts/common.md#meaningful-documentation The parameter states both forms.
    * @evidence contracts/portability.md#os-neutral-implementation Entries are resolved against native folders.
-   * @evidence contracts/performance.md#efficient-algorithms One lookup for a path, and one manifest per folder of a package.
+   * @evidence contracts/performance.md#efficient-algorithms One lookup per ending a member can have, the usual ones first, and one manifest per folder of a package.
    * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per index.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Answers live in the caller's index.
    */
   export function answered(answers: Answers, specifier: string): boolean {
     if (path.isAbsolute(specifier))
-      return answers.stems.has(stemOf(path.normalize(specifier)));
+      return stands(answers, stemOf(path.normalize(specifier)));
     return isBuiltin(specifier) || entryStands(answers, specifier);
   }
 }
@@ -157,10 +215,10 @@ type Imports = {
 type Answers = {
   /** Whether the entry each package import names is a member, once asked. */
   entries: Map<string, boolean>;
+  /** The members' native paths. */
+  members: ReadonlySet<string>;
   /** The folders of each package with a member, by the name it is imported by. */
   packages: ReadonlyMap<string, ReadonlySet<string>>;
-  /** The members' paths without extension, and the directories of an index. */
-  stems: ReadonlySet<string>;
 };
 
 // A comment ends at its first `*/` and white space is read by one quantifier at
@@ -177,6 +235,30 @@ const JSX_SOURCE = /@jsxImportSource\s+([^\s*]+)/g;
 
 const SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/;
 
+const SUPPRESSION_START = Buffer.from("@ts-");
+
+const IMPORT_WORD = Buffer.from("import");
+
+/** White space of one byte, as `\s` of `IMPORT` has it. */
+function isBlank(byte: number): boolean {
+  return byte === 0x20 || (byte >= 0x09 && byte <= 0x0d);
+}
+
+/**
+ * Whether the name of an import for effects, or a comment before it, can begin
+ * with a byte: a quote, a slash, or part of a longer character, which can be
+ * white space.
+ */
+function mayBeginName(byte: number): boolean {
+  return (
+    byte === 0x22 ||
+    byte === 0x27 ||
+    byte === 0x60 ||
+    byte === 0x2f ||
+    byte >= 0x80
+  );
+}
+
 function entryStands(answers: Answers, specifier: string): boolean {
   let answer = answers.entries.get(specifier);
   if (answer === undefined) {
@@ -184,9 +266,7 @@ function entryStands(answers: Answers, specifier: string): boolean {
     answer = [...(answers.packages.get(name!) ?? [])].some((folder) =>
       entriesOf(folder, `.${subpath ?? ""}`).some((entry) => {
         const location = path.resolve(folder, entry);
-        return (
-          answers.stems.has(location) || answers.stems.has(stemOf(location))
-        );
+        return stands(answers, location) || stands(answers, stemOf(location));
       }),
     );
     answers.entries.set(specifier, answer);
@@ -226,6 +306,31 @@ function stringsIn(value: unknown): string[] {
     ? Object.values(value).flatMap(stringsIn)
     : [];
 }
+
+/** Whether a member has this path without its ending, or is this folder's index. */
+function stands(answers: Answers, stem: string): boolean {
+  const index = `${stem}${stem.endsWith(path.sep) ? "" : path.sep}index`;
+  return ENDINGS.some(
+    (ending) =>
+      answers.members.has(stem + ending) || answers.members.has(index + ending),
+  );
+}
+
+/** What `stemOf` takes from a member's path, the usual endings first. */
+const ENDINGS = [
+  ".ts",
+  ".d.ts",
+  ".tsx",
+  ".d.mts",
+  ".d.cts",
+  ".mts",
+  ".cts",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".json",
+];
 
 function stemOf(location: string): string {
   return location.replace(/(?:\.d)?\.(?:[cm]?[jt]sx?|json)$/i, "");

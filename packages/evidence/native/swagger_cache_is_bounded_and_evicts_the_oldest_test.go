@@ -24,7 +24,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestSwaggerCacheIsBoundedAndEvictsTheOldest is a selectable native Go unit entry. It stores swaggerCacheLimit+1 entries into an isolated swaggerCache and looks them up in-process; no consumer, Node process, native build or product host is started.
  */
 func TestSwaggerCacheIsBoundedAndEvictsTheOldest(t *testing.T) {
-  cache := isolateSwaggerCache(t)
+  cache := newSwaggerCache()
   for index := 0; index <= swaggerCacheLimit; index++ {
     cache.store(
       "digest-"+decimal(index),

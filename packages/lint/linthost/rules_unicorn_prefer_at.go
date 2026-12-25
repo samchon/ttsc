@@ -11,6 +11,9 @@
 // the indexed receiver; otherwise recommending `.at(-N)` would change which
 // index is selected. The shared reference comparator ignores runtime-neutral
 // TypeScript wrappers while rejecting effectful repeated expressions.
+//
+// An assignment, an update and a `delete` pass, since `.at()` only reads. So do
+// `arguments` and the lists of the DOM, which have no such method.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-at.md
 package linthost
 
@@ -55,7 +58,26 @@ func (unicornPreferAt) Check(ctx *Context, node *shimast.Node) {
   if !unicornPreferAtIsPositiveInteger(text) {
     return
   }
+  if target, _ := outsideWrappers(node); isWrittenReference(target) || unicornPreferAtHasNoAt(access.Expression) {
+    return
+  }
   ctx.Report(node, "Prefer `Array#at(-N)` / `String#at(-N)` over `arr[arr.length - N]`.")
+}
+
+// unicornPreferAtHasNoAt reports whether an indexed value is by its spelling one
+// of the lists without an `at` method: `arguments`, a `NodeList` or an
+// `HTMLCollection`. A call that returns such a list never gets here, because the
+// index has to repeat the receiver.
+func unicornPreferAtHasNoAt(receiver *shimast.Node) bool {
+  receiver = unwrapReferenceExpression(receiver)
+  if identifierText(receiver) == "arguments" {
+    return true
+  }
+  if receiver.Kind != shimast.KindPropertyAccessExpression {
+    return false
+  }
+  name := identifierText(receiver.Name())
+  return name == "childNodes" || name == "children"
 }
 
 // unicornPreferAtIsPositiveInteger reports whether `text` is the literal

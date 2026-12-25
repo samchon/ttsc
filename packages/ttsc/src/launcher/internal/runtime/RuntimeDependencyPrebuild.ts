@@ -403,7 +403,7 @@ export namespace RuntimeDependencyPrebuild {
    * @evidence contracts/common.md#clear-and-simple-design One closure holds the list, the watch and the workers of one run; start and its handle stay as they are.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The launcher answers a filesystem event rather than polling, and a refused watch leaves every build to the program.
    * @evidence contracts/common.md#meaningful-documentation The prose states what each report means and why the launcher starts the workers.
-   * @evidence contracts/portability.md#os-neutral-implementation Node's directory watch on the run's own directory, whose event names its file or nothing; the watch closes before the directory goes, as Windows requires.
+   * @evidence contracts/portability.md#os-neutral-implementation Node's directory watch on the run's own directory, whose event names its file or nothing; the watch closes before the directory goes, and ends where Windows tells that something else removed it.
    * @evidence contracts/performance.md#efficient-algorithms One record read per run, one watch while the list names a project, and one read of the reports per event of their file.
    * @evidence contracts/performance.md#reuse-equivalent-work Workers skip what the run already served, and the list is read once.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The unreferenced watch ends at the first start or at the stop, and a stopped run starts no worker any more.
@@ -457,6 +457,10 @@ export namespace RuntimeDependencyPrebuild {
             props.runDir,
             { persistent: false },
             (_event, name) => {
+              // Windows names the directory by its full path once it is gone,
+              // without end until the watch closes (nodejs/node#61398).
+              if (name === path.toNamespacedPath(props.runDir))
+                return unwatch();
               if (name !== null && name !== REQUESTED_FILENAME) return;
               try {
                 readHints(requested, guarded).forEach(compile);

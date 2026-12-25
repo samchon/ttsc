@@ -24,14 +24,11 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Two languages with different tab sizes alternate, one setting changes under a live daemon, and a missing lint config fails the lint request only.
 // @evidence contracts/testing.md#execution-ownership Calls the resident request handler in process. No language-server process is started.
 func TestLSPEditorFormatActionFollowsItsDocument(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
   root := writeIncludedProject(t, map[string]string{
     "main.ts":  "export function main() {\n    return 1;\n}\n",
     "view.tsx": "export function view() {\n  return 1;\n}\n",
   })
-  installResidentEditor(t)
-  base := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+  base := residentEditor(t, root)
   mainURI := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
   viewURI := lintTestFileURI(t, filepath.Join(root, "src", "view.tsx"))
   settle := func(typescript string, tsx string) {
@@ -77,8 +74,8 @@ func TestLSPEditorFormatActionFollowsItsDocument(t *testing.T) {
     if offers(mainURI) || offers(viewURI) {
       t.Fatalf("configured=%t: a formatted document got a format action", configured)
     }
-    kept := editorLint.formatEngine
-    if offers(viewURI) || (configured && (kept == nil || editorLint.formatEngine != kept)) {
+    kept := base.resident.editor.formatEngine
+    if offers(viewURI) || (configured && (kept == nil || base.resident.editor.formatEngine != kept)) {
       t.Fatalf("configured=%t: a repeated request built another engine", configured)
     }
     settle("4", "4")

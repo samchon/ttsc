@@ -26,12 +26,12 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The resident cache, its update and real lint cycles decide when the Program holds a checker.
 // @evidence contracts/testing.md#independent-expectations Each rule records the checker it was handed, so the number of readers states when one is due.
 // @evidence contracts/testing.md#distinguishing-cases The same typed rule runs over a new file and over one whose findings stand, and only the first may build a checker. The Program pointer separates a missing checker from a second load.
-// @evidence contracts/testing.md#execution-ownership Registered doubles that end with the test over one temporary project; no editor or daemon starts.
+// @evidence contracts/testing.md#execution-ownership Doubles in registries of the test over one temporary project; no editor or daemon starts.
 func TestResidentProgramBuildsItsCheckerForTheFirstReader(t *testing.T) {
   root := seedLintProject(t, "import { other } from \"./other\";\nexport const main = other;\n")
   main, other := filepath.Join(root, "src", "main.ts"), filepath.Join(root, "src", "other.ts")
   writeFile(t, other, "export const other = 1;\n")
-  opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json")}
+  opts := &lspCommandOptions{cwd: root, tsconfig: filepath.Join(root, "tsconfig.json"), process: fixtureProcess}
   cache := newResidentProgramCache()
   defer cache.invalidate()
   acquire := func() *program {
@@ -88,25 +88,22 @@ func TestResidentProgramBuildsItsCheckerForTheFirstReader(t *testing.T) {
 
   const decliningName = "project-test/declines-types"
   declined := 0
-  installProjectRuleTestDouble(t, projectRuleTestDouble{name: decliningName, check: func(ctx *publicrule.ProjectContext) {
+  declining := contributedRegistry(t, nil, projectRuleTestDouble{name: decliningName, untyped: true, check: func(ctx *publicrule.ProjectContext) {
     if declined++; ctx.Checker != nil {
       t.Error("a project rule that declines the checker got one")
     }
   }})
-  declining := registeredProjectRules[decliningName]
-  declining.declinesTypeChecker = true
-  registeredProjectRules[decliningName] = declining
-  acquire().runProjectCycle(NewEngine(RuleConfig{decliningName: SeverityError}))
+  acquire().runProjectCycle(declining.newEngine(RuleConfig{decliningName: SeverityError}, false))
   if declined != 1 || prog.checker != nil {
     t.Fatalf("the declining rule ran %d times and the Program holds the checker %p", declined, prog.checker)
   }
 
   const projectName = "project-test/reads-types"
   var projects []*shimchecker.Checker
-  installProjectRuleTestDouble(t, projectRuleTestDouble{name: projectName, check: func(ctx *publicrule.ProjectContext) {
+  reading := contributedRegistry(t, nil, projectRuleTestDouble{name: projectName, check: func(ctx *publicrule.ProjectContext) {
     projects = append(projects, ctx.Checker)
   }})
-  engine := NewEngine(RuleConfig{projectName: SeverityError})
+  engine := reading.newEngine(RuleConfig{projectName: SeverityError}, false)
   for range 2 {
     acquire().runProjectCycle(engine)
   }

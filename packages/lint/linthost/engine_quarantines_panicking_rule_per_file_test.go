@@ -16,30 +16,15 @@ import (
 //     specific and blanket inline disables.
 //  2. Run serial dispatch over both files to observe deterministic visit counts.
 //  3. Require one visible failure per file with its original cause and source,
-//     and all six healthy sibling visits; clean up both owned registrations.
+//     and all six healthy sibling visits.
 //
 // @evidence contracts/testing.md#behavioral-verification Real Engine executes a panicking rule only once per file, emits two unsuppressed engine failures with original panic causes and corresponding source identities, while a healthy sibling receives all six visits in each file.
 // @evidence contracts/testing.md#independent-expectations Authored two-file sources contain six requested identifier/numeric visits each; literal one panic visit and six sibling visits independently specify per-file quarantine, alongside two error findings and the original throw text.
-// @evidence contracts/testing.md#distinguishing-cases Specific and blanket eslint-disable directives must not hide execution failures; repeated matching nodes and a second file distinguish per-file quarantine from permanent disable or aborting unrelated rules. Both sentinel names are checked before registration, and each owned registration has immediate cleanup and derived-code invalidation.
-// @evidence contracts/testing.md#execution-ownership Real in-process registration and serial Engine dispatch exercise recovery with deterministic counters and cleanup; intentional failures bypass the semantic guard, and no native producer, install or external process runs.
+// @evidence contracts/testing.md#distinguishing-cases Specific and blanket eslint-disable directives must not hide execution failures; repeated matching nodes and a second file distinguish per-file quarantine from permanent disable or aborting unrelated rules.
+// @evidence contracts/testing.md#execution-ownership A registry of the case and serial Engine dispatch exercise recovery with deterministic counters; intentional failures bypass the semantic guard, and no native producer, install or external process runs.
 func TestEngineQuarantinesPanickingRulePerFile(t *testing.T) {
   bomb := &fileQuarantinePanickingRule{checks: map[string]int{}}
   sibling := &fileQuarantineSiblingRule{checks: map[string]int{}}
-  for _, rule := range []Rule{bomb, sibling} {
-    if LookupRule(rule.Name()) != nil {
-      t.Fatalf("quarantine sentinel is already registered: %s", rule.Name())
-    }
-  }
-  Register(bomb)
-  t.Cleanup(func() {
-    delete(registered.rules, bomb.Name())
-    invalidateRuntimeRuleCodes()
-  })
-  Register(sibling)
-  t.Cleanup(func() {
-    delete(registered.rules, sibling.Name())
-    invalidateRuntimeRuleCodes()
-  })
 
   first := parseTSFile(t, "/virtual/panic-first.ts", `// eslint-disable test/quarantine-panic
 const alpha = 1;
@@ -53,10 +38,10 @@ gamma;
 const delta = 4;
 delta;
 `)
-  engine := NewEngine(RuleConfig{
+  engine := fixtureRegistry(bomb, sibling).newEngine(RuleConfig{
     bomb.Name():    SeverityError,
     sibling.Name(): SeverityError,
-  })
+  }, false)
   engine.SetSerial(true)
   findings := engine.Run([]*shimast.SourceFile{first, second}, nil)
 

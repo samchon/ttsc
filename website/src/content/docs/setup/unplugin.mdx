@@ -286,9 +286,9 @@ Like the other options, `filter` is locked when the first TypeScript module outs
 
 Most projects need none: the adapter finds `tsconfig.json` on its own, and your plugins and `lint.config.ts` apply unchanged.
 
-The adapter starts from the nearest `tsconfig.json`. For a solution config with `"files": []` and `references`, it searches referenced projects depth-first in declaration order and uses the first that includes the file. A reference may name a config file or a directory containing `tsconfig.json`. In a Vite layout, this selects `tsconfig.app.json` for `src/App.tsx` and `tsconfig.node.json` for `vite.config.ts`.
+The adapter starts from the nearest `tsconfig.json`. For a solution config with `"files": []` and `references`, it searches referenced projects depth-first in declaration order and uses the first that includes the file and does not exclude it. A reference may name a config file or a directory containing `tsconfig.json`. In a Vite layout, this selects `tsconfig.app.json` for `src/App.tsx` and `tsconfig.node.json` for `vite.config.ts`.
 
-Searched configs and missing candidates remain watched. Changes to `references` or `include`, or creation of a missing config, can change project selection. A file admitted by no project passes through untransformed with a notice naming the searched projects.
+Searched configs and missing candidates remain watched. Changes to `references`, `include` or `exclude`, or creation of a missing config, can change project selection. A file admitted by no project passes through untransformed with a notice naming the searched projects.
 
 These options layer on top:
 
@@ -386,7 +386,7 @@ Missing files and resolution candidates remain tracked, so adding a declaration 
 - Vite: `server.watch.usePolling` or `CHOKIDAR_USEPOLLING`.
 - webpack and Next.js: `WATCHPACK_POLLING`.
 
-On macOS, native watching requires the optional `fsevents` dependency. Without it, `TTSC_FSEVENTS_MISSING` is reported once, cached generations use snapshot validation, and Vite compiler-input watches poll.
+On macOS, native watching requires the optional `fsevents` dependency. Without it, `TTSC_FSEVENTS_MISSING` is reported once, cached generations use snapshot validation, and Vite compiler-input watches poll. npm can leave the package out of a first install. To get it back, keep `package-lock.json` and run `npm install` once more, without omitting optional dependencies.
 
 ### Narrowing by declared completeness
 

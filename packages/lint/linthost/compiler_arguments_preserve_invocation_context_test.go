@@ -51,7 +51,7 @@ func TestCompilerArgumentsPreserveInvocationContext(t *testing.T) {
   }
   cache := newResidentProgramCache()
   defer cache.invalidate()
-  opts := &lspCommandOptions{cwd: b, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+  opts := &lspCommandOptions{cwd: b, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t), process: fixtureProcess}
   acquire := func() *program {
     t.Helper()
     prog, diagnostics, _, err := cache.acquire(opts)

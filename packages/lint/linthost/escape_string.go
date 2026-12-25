@@ -11,6 +11,8 @@ package linthost
 import (
   "strconv"
   "strings"
+
+  shimstringutil "github.com/microsoft/typescript-go/shim/stringutil"
 )
 
 // escapeStringIsUnsafeRune reports the code points quote-js-string treats as
@@ -36,13 +38,15 @@ func escapeStringIsUnsafeRune(codePoint rune) bool {
 // All other text passes through raw, exactly as upstream writes it: the
 // non-delimiter quote characters, C1 controls above DEL, non-ASCII letters,
 // exotic Unicode whitespace such as NBSP and the U+2000-U+200A group, and
-// astral symbols. Lone surrogates cannot reach this function — the tsgo scanner
-// cooks them to U+FFFD, which is safe and passes through like any other text.
+// astral symbols. The scanner keeps a lone surrogate in three bytes that are no
+// valid UTF-8, so only its own decoder reads one.
 func escapeString(value string, quote byte) string {
   var out strings.Builder
   out.Grow(len(value) + 2)
   out.WriteByte(quote)
-  for _, character := range value {
+  for index := 0; index < len(value); {
+    character, size := shimstringutil.DecodeJSStringRune(value[index:])
+    index += size
     switch {
     case character == '\\':
       out.WriteString(`\\`)

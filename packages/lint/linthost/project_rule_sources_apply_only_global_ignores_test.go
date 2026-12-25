@@ -22,7 +22,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual configured project execution observes the scoped and ordinary sources in authored order while excluding the globally ignored generated source; file-entry ignores do not remove a Program-wide project input.
 // @evidence contracts/testing.md#independent-expectations Three independently authored source paths and literal expected scoped/ordinary order define membership; the observed callback list requires actual project execution rather than asserting configuration text.
 // @evidence contracts/testing.md#distinguishing-cases Global ignore-only entry contrasts with files-plus-ignores entry and an ordinary source, isolating project read-scope policy from file rule selection.
-// @evidence contracts/testing.md#execution-ownership Real ConfigStore resolution, Engine and project callback run on parsed source objects in-process with registry restoration; temporary paths are behavioral inputs, not committed-file existence checks or installed/native hosts.
+// @evidence contracts/testing.md#execution-ownership Real ConfigStore resolution, Engine and project callback run on parsed source objects in-process over a registry of the case; temporary paths are behavioral inputs, not committed-file existence checks or installed/native hosts.
 func TestProjectRuleSourcesApplyOnlyGlobalIgnores(t *testing.T) {
   const name = "project-test/source-ignores"
   root := t.TempDir()
@@ -30,7 +30,7 @@ func TestProjectRuleSourcesApplyOnlyGlobalIgnores(t *testing.T) {
   scoped := filepath.Join(root, "scoped", "b.ts")
   ordinary := filepath.Join(root, "src", "c.ts")
   observed := []string{}
-  installProjectRuleTestDouble(t, projectRuleTestDouble{
+  registry := contributedRegistry(t, nil, projectRuleTestDouble{
     name: name,
     check: func(ctx *publicrule.ProjectContext) {
       for _, source := range ctx.Sources {
@@ -50,7 +50,7 @@ func TestProjectRuleSourcesApplyOnlyGlobalIgnores(t *testing.T) {
     {BaseDir: root, Rules: RuleConfig{name: SeverityError}},
   }}
 
-  NewEngineWithResolver(store).Run([]*shimast.SourceFile{
+  registry.newEngine(store, false).Run([]*shimast.SourceFile{
     parseTSFile(t, generated, "export {};\n"),
     parseTSFile(t, scoped, "export {};\n"),
     parseTSFile(t, ordinary, "export {};\n"),

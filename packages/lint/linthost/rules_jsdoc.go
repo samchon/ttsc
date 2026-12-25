@@ -3,6 +3,7 @@ package linthost
 import (
   "sort"
   "strings"
+  "unicode"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 
@@ -74,9 +75,26 @@ func (r jsdocLintRule) Check(ctx *Context, node *shimast.Node) {
     return
   }
   src := ctx.File.Text()
-  for _, block := range jsdocBlocksOf(ctx) {
-    r.check(ctx, src, parseJSDocBlock(src, block))
+  for _, block := range parsedJSDocBlocksOf(ctx) {
+    r.check(ctx, src, block)
   }
+}
+
+type parsedJSDocBlocksKey struct{}
+
+// parsedJSDocBlocksOf returns the parsed JSDoc blocks of the file, which all
+// jsdoc rules of one walk share. No rule may change them.
+func parsedJSDocBlocksOf(ctx *Context) []parsedJSDocBlock {
+  if cached, ok := ctx.fileValue(parsedJSDocBlocksKey{}); ok {
+    return cached.([]parsedJSDocBlock)
+  }
+  src, blocks := ctx.File.Text(), jsdocBlocksOf(ctx)
+  parsed := make([]parsedJSDocBlock, len(blocks))
+  for i, block := range blocks {
+    parsed[i] = parseJSDocBlock(src, block)
+  }
+  ctx.setFileValue(parsedJSDocBlocksKey{}, parsed)
+  return parsed
 }
 
 type parsedJSDocBlock struct {
@@ -307,6 +325,24 @@ func isTypeScriptSourceName(name string) bool {
 
 func parseJSDocBlock(src string, block jsdocBlock) parsedJSDocBlock {
   parsed := parsedJSDocBlock{block: block}
+  // The lines of the last tag. They are joined once the tag ends, because
+  // appending each to the text so far copies a long text once per line (#2956).
+  var lines []string
+  addLine := func(line string) {
+    line = strings.TrimRightFunc(line, unicode.IsSpace)
+    if len(lines) == 0 {
+      line = strings.TrimLeftFunc(line, unicode.IsSpace)
+    }
+    if line != "" {
+      lines = append(lines, line)
+    }
+  }
+  endTag := func() {
+    if len(parsed.tags) != 0 {
+      parsed.tags[len(parsed.tags)-1].content = strings.Join(lines, "\n")
+      lines = lines[:0]
+    }
+  }
   walkJSDocLines(src, block, func(start, end int, inCode bool) {
     if !inCode && src[start] == '@' {
       tagEnd := start + 1
@@ -314,12 +350,13 @@ func parseJSDocBlock(src string, block jsdocBlock) parsedJSDocBlock {
         tagEnd++
       }
       if tagEnd > start+1 {
+        endTag()
         parsed.tags = append(parsed.tags, parsedJSDocTag{
           lowerName: strings.ToLower(src[start+1 : tagEnd]),
           tagStart:  start,
           tagEnd:    tagEnd,
-          content:   strings.TrimSpace(src[tagEnd:end]),
         })
+        addLine(src[tagEnd:end])
       }
       return
     }
@@ -327,9 +364,9 @@ func parseJSDocBlock(src string, block jsdocBlock) parsedJSDocBlock {
       parsed.hasDescription = true
       return
     }
-    tag := &parsed.tags[len(parsed.tags)-1]
-    tag.content = strings.TrimSpace(tag.content + "\n" + src[start:end])
+    addLine(src[start:end])
   })
+  endTag()
   for _, tag := range parsed.tags {
     if (tag.lowerName == "description" || tag.lowerName == "desc") && tag.content != "" {
       parsed.hasDescription = true

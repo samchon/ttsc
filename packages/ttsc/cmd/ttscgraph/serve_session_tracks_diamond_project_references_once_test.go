@@ -2,24 +2,24 @@ package main
 
 import (
   "path/filepath"
+  "slices"
   "testing"
 )
 
 // TestServeSessionTracksDiamondProjectReferencesOnce verifies the config
-// traversal completes over a diamond and tracks its shared child config.
+// traversal visits a config that two references lead to one time.
 //
-// Root references left and right, which both reference shared. The shared
-// config must be hash-tracked and an untouched follow-up must be unchanged.
-// The path-keyed map cannot distinguish repeated visits or prove once-only
-// traversal, and this fixture contains no reference cycle.
+// Root references left and right, which both reference shared. Every request
+// lists the roots of each visited config, so a second visit is repeated work.
+// This fixture contains no reference cycle.
 //
 //  1. Open a session over a diamond of project references.
-//  2. Assert the shared leaf config is hash-tracked.
+//  2. Assert the traversal lists each of the four configs once and hash-tracks the shared one.
 //  3. Assert an untouched snapshot reports unchanged.
 //
-// @evidence contracts/testing.md#behavioral-verification Constructing a session over a root-to-left/right-to-shared diamond of project references terminates, tracks the shared config hash, and a following untouched snapshot reports unchanged. That the shared config is recorded once is not observable here because the state is a map keyed by path.
-// @evidence contracts/testing.md#independent-expectations The expectations are literal: the slash-form path of shared/tsconfig.json must be a key of the config hashes, the first snapshot must succeed, and a second untouched snapshot must be mode unchanged with no dump and changed false.
-// @evidence contracts/testing.md#distinguishing-cases Open a session over a diamond of project references; Assert the shared leaf config is hash-tracked; Assert an untouched snapshot reports unchanged.
+// @evidence contracts/testing.md#behavioral-verification Constructing a session over a root-to-left/right-to-shared diamond of project references terminates, its config traversal lists every config once, the shared config hash is tracked, and a following untouched snapshot reports unchanged.
+// @evidence contracts/testing.md#independent-expectations The expectations are literal: parsedConfigs over the session's Program must list the four authored tsconfig.json paths, root, left, right and shared, each one time. The slash-form path of shared/tsconfig.json must be a key of the config hashes, the first snapshot must succeed, and a second untouched snapshot must be mode unchanged with no dump and changed false.
+// @evidence contracts/testing.md#distinguishing-cases Two references lead to the shared config, so a traversal that does not remember its visits lists it twice, and one that stops below the first level lists it not at all.
 // @evidence contracts/testing.md#execution-ownership TestServeSessionTracksDiamondProjectReferencesOnce is a Go source-unit entry. snapshotGraphState calls the actual prepareDumpSnapshot state operation and completes its graph projection with explicit empty ignore membership. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestServeSessionTracksDiamondProjectReferencesOnce(t *testing.T) {
   root := t.TempDir()
@@ -47,7 +47,22 @@ func TestServeSessionTracksDiamondProjectReferencesOnce(t *testing.T) {
     t.Fatal(err)
   }
   defer session.Close()
-  sharedConfig := filepath.ToSlash(filepath.Join(root, "shared", "tsconfig.json"))
+  configs, err := parsedConfigs(session.compiler.Program())
+  if err != nil {
+    t.Fatal(err)
+  }
+  visited := []string{}
+  for _, config := range configs {
+    visited = append(visited, string(config.ConfigName()))
+  }
+  expected := []string{}
+  for _, folder := range []string{"", "left", "right", "shared"} {
+    expected = append(expected, filepath.ToSlash(filepath.Join(root, folder, "tsconfig.json")))
+  }
+  if !slices.Equal(visited, expected) {
+    t.Fatalf("diamond traversal visited %v, want %v", visited, expected)
+  }
+  sharedConfig := expected[3]
   if _, ok := session.configHashes[sharedConfig]; !ok {
     t.Fatalf("shared diamond config was not tracked: %s; got %#v", sharedConfig, session.configHashes)
   }

@@ -2803,6 +2803,8 @@ export namespace BuildExecution {
           projectRoot,
           cacheDir,
           env,
+          // A recorded runtime build orders its folders by this store.
+          ordered: options.runtimeCacheDir !== undefined,
         });
         pluginLoad = yield* (
           options.edges?.plugins ??
@@ -2843,6 +2845,7 @@ export namespace BuildExecution {
     } catch (error) {
       pluginSetupFailure = {
         diagnostics: [],
+        pluginSetupFailed: true,
         status: 2,
         stdout: "",
         stderr: `${error instanceof Error ? error.message : String(error)}\n`,

@@ -33,9 +33,12 @@ import (
 //  2. Ask whether a source reads as the Program holds it, with the held text on
 //     the disk, another one and the held one again, then without a Program:
 //     nothing is compiled (samchon/ttsc#2881).
-//  3. Send a request to a host of another compiler and to one that panics: both
+//  3. Ask where an import without a file is looked for, before a build and after
+//     one that left it: the second answer names the place and compiles nothing
+//     (samchon/ttsc#2895).
+//  4. Send a request to a host of another compiler and to one that panics: both
 //     decline, and only the panic is told on the error stream.
-//  4. Break the output and the input: the host ends with status two.
+//  5. Break the output and the input: the host ends with status two.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop reads lines and writes the answers this case decodes; the build's output file is read from disk.
 // @evidence contracts/testing.md#independent-expectations The protocol gives one answer per line, and the project holds one source, so the counts are zero or one.
@@ -149,6 +152,20 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
     t.Error("a host that compiled nothing answers")
   }
 
+  const lookups = `{"lookups":true}`
+  if unknown, _ := ask(held, lookups); len(unknown) != 1 || !unknown[0].AnswersLookups || unknown[0].Lookups != nil {
+    t.Errorf("a host that compiled nothing names places: %+v", unknown)
+  }
+  write("tsconfig.json", `{"compilerOptions":{"noLib":true,"types":[],"outDir":"dist","rootDir":".","module":"esnext","moduleResolution":"bundler"},"files":["main.ts"]}`)
+  write("main.ts", library+"import \"./absent\";\n")
+  left, _ := ask(held, "{}", lookups)
+  if len(left) != 2 || !left[0].AnswersLookups || left[0].Lookups != nil || left[1].Lookups == nil || left[1].Telemetry.ProgramLoads != 1 {
+    t.Fatalf("the places of an import: %+v", left)
+  }
+  if text := strings.Join(left[1].Lookups.Lines, "\n"); !strings.Contains(text, "/absent.ts' does not exist.") || len(left[1].Lookups.Files) != 0 {
+    t.Errorf("the places of an import: %+v", left[1].Lookups)
+  }
+
   foreign, told := ask(&state{foreign: true, options: options}, "{}")
   if len(foreign) != 1 || !foreign[0].Declined || told != "" {
     t.Errorf("another compiler: %+v %q", foreign, told)
@@ -171,12 +188,15 @@ func TestServeAnswersEveryRequestLine(t *testing.T) {
 }
 
 // TestServeRestsTheIdleCompilation verifies the host gives up the checkers of
-// its Program once no request came for the idle period, and not before.
+// its Program once no request came for the idle period, and not before or after
+// the end of its input.
 //
 //  1. Ask for one build, as a watch without a further edit does, and let the
 //     idle period pass but for a moment: the Program is the one that was built.
 //  2. Let the moment pass: another Program stands in its place, and the next
 //     request is answered from it without a load.
+//  3. Build again, end the input and let the idle period pass: the Program is
+//     the one the host ended with.
 //
 // @evidence contracts/testing.md#behavioral-verification The actual request loop runs with the release it makes for itself, over a real project.
 // @evidence contracts/testing.md#independent-expectations residentmemory.IdlePeriod states when a host is idle; a Program keeps its checkers for life, so only another one is without them.
@@ -236,15 +256,25 @@ func TestServeRestsTheIdleCompilation(t *testing.T) {
     if next := ask(`{"complete":true}`); !next.Telemetry.Reused || next.Telemetry.ProgramLoads != 1 || next.Telemetry.CheckedFiles != 0 {
       t.Errorf("after the rest: %+v", next)
     }
+    // Only a file to check gives the rested Program its checkers back.
+    if err := os.WriteFile(filepath.Join(root, "main.ts"), []byte("const main = 2;\n"), 0o644); err != nil {
+      t.Fatal(err)
+    }
+    if edited := ask(`{"invalidate":true}`); edited.Declined {
+      t.Fatalf("the edit: %+v", edited)
+    }
+    left := program()
     if err := requests.Close(); err != nil {
       t.Fatal(err)
     }
     if code := <-done; code != 0 {
       t.Errorf("exit status %d", code)
     }
-    // The last answer scheduled a release, which ends before the test does.
     time.Sleep(residentmemory.IdlePeriod)
     synctest.Wait()
+    if now := program(); now != left {
+      t.Errorf("a release ran after the end: %#x became %#x", left, now)
+    }
   })
 }
 

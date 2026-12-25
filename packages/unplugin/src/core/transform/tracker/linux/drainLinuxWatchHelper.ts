@@ -24,7 +24,7 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  *   not assume another platform's event-loop barrier applies to inotify.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The sync owns and clears its own timer; this function keeps no state.
  * @evidenceExclude contracts/performance.md#efficient-algorithms One sync request.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work A drain must prove every event queued before it, so each call sends its own sync.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work A drain must prove every event queued before it, so each call sends its own sync. settleMutationTrackers calls it once for the trackers it settles together.
  */
 export function drainLinuxWatchHelper(): Promise<boolean> {
   const helper = LINUX_WATCH_HELPER.current;

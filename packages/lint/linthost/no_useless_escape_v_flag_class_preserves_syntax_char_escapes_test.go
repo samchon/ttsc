@@ -22,8 +22,8 @@ import "testing"
 //  2. Assert the `u`-flag twin still fixes `/[\(]/u` to `/[(]/u`.
 //  3. Assert the malformed raw `/[\a]/v` control still edits to `/[a]/v`.
 //  4. Decide by what surrounds the backslash (#2374): nested classes, reserved
-//     double punctuators, quantifier braces and JSX attribute strings, each
-//     beside a neighbor whose escape stays useless.
+//     double punctuators, quantifier braces, unfinished escapes and JSX
+//     attribute strings, each beside a neighbor whose escape stays useless.
 //
 // @evidence contracts/testing.md#behavioral-verification Seven Unicode-set syntax-character tokens produce no findings; the u-paren and malformed raw v-a controls apply edits and compare complete literal output bytes.
 // @evidence contracts/testing.md#independent-expectations ECMAScript v class grammar requires the seven punctuation escapes; independently authored u/v output bytes pin the edit policy. The v-a input is not a grammar-valid identity escape, and this body does not certify admission or runtime equivalence.
@@ -84,6 +84,14 @@ func TestNoUselessEscapeVFlagClassPreservesSyntaxCharEscapes(t *testing.T) {
     {"lone caret in a v class", `const re = /[a\^b]/v;`, `const re = /[a^b]/v;`},
     {"caret behind the start", `const re = /[a\^]/;`, `const re = /[a^]/;`},
     {"caret in a negated class", `const re = /[^\^]/;`, `const re = /[^^]/;`},
+    {"caret behind the negation of a v class", `const re = /[^\^a]/v;`, `const re = /[^^a]/v;`},
+    {"caret pair in a negated v class", `const re = /[^a^\^]/v;`, ""},
+    {"dash outside a class", `const re = /a\-b/;`, `const re = /a-b/;`},
+    {"q without the v flag", `const re = /[\q]/;`, `const re = /[q]/;`},
+    {"hex digit behind a finished escape", `const re = /\x41\a/;`, `const re = /\x41a/;`},
+    {"other letter behind an unfinished escape", `const re = /\x4\g/;`, `const re = /\x4g/;`},
+    {"hex digit behind an escaped backslash", `const re = /\\x4\a/;`, `const re = /\\x4a/;`},
+    {"second hex digit behind a kept escape", `const re = /\x\a\e/;`, `const re = /\x\ae/;`},
     {"expression in a JSX attribute", `const el = <input pattern={"\-"} />;`, `const el = <input pattern={"-"} />;`},
     {"JSX attribute string", `const el = <input pattern="\d+\.\d" title='\a' />;`, ""},
   } {
@@ -100,8 +108,13 @@ func TestNoUselessEscapeVFlagClassPreservesSyntaxCharEscapes(t *testing.T) {
       }
     })
   }
-  for _, source := range []string{`const re = /a{1\,2}/;`, `const re = /a{12\,}/;`} {
-    t.Run("quantifier braces "+source, func(t *testing.T) {
+  // Without the backslash these would be a quantifier, a hexadecimal, a Unicode
+  // or a control escape.
+  for _, source := range []string{
+    `const re = /a{1\,2}/;`, `const re = /a{12\,}/;`, `const re = /\x4\a/;`,
+    `const re = /\u004\a/;`, `const re = /\c\a/;`, `const re = /[\c\_]/;`,
+  } {
+    t.Run("no fix "+source, func(t *testing.T) {
       assertReportOnlySnapshot(t, "no-useless-escape", source)
     })
   }

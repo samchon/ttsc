@@ -171,7 +171,7 @@ export const X = () => <div aria-labeledby="title" />;
 
 Validate literal values supplied to ARIA properties against the type the spec declares for them.
 
-E.g. `aria-checked` must be one of `true`, `false`, `"mixed"`, and `aria-hidden="yes"` is rejected because the type is boolean.
+E.g. `aria-checked` must be one of `true`, `false`, `"mixed"`, and `aria-hidden="yes"` is rejected because the type is boolean. A property with a set of tokens, such as `aria-live` or `aria-haspopup`, takes only those of WAI-ARIA 1.2.
 
 Example:
 
@@ -561,6 +561,8 @@ export const X = () => <div role="checkbox" />;
 ### `jsx-a11y/role-supports-aria-props`
 
 Reject ARIA properties that the role does not support (e.g. `aria-checked` on `role="link"`).
+
+An element without a `role` has the native one of HTML-AAM, so `<a href="/x" aria-checked="true">` is reported too. The rule leaves out `<td>`, `<th>` and `<tr>`, whose role depends on the table around them.
 
 Example:
 

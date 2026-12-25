@@ -152,7 +152,10 @@ func (p *WirePaths) NodeID(id string) (string, error) {
 //   - same-root siblings use `../` segments, preserving workspace structure;
 //   - package paths keep their full resolution context instead of collapsing
 //     to the last node_modules tail;
-//   - compiler virtual paths keep their bundled identity.
+//   - compiler virtual paths keep their bundled identity;
+//   - a byte of a file name that is no UTF-8 becomes the text `\xE9`, because
+//     JSON would replace it. No normalized path has a backslash of its own, so
+//     two files never share that spelling.
 //
 // A source on another drive or UNC share has no portable coordinate relative
 // to the project. It records a precise error; NewDump returns that error before
@@ -163,7 +166,7 @@ func (m *dumpPathMapper) mapPath(file string) string {
   }
   normalized := shimtspath.NormalizePath(shimtspath.NormalizeSlashes(file))
   if strings.HasPrefix(normalized, "bundled:///") {
-    return m.claim(normalized, normalized)
+    return m.claim(normalized, wireText(normalized))
   }
   if m.project == "" || shimtspath.GetRootLength(m.project) == 0 {
     return normalized
@@ -200,9 +203,14 @@ func (m *dumpPathMapper) mapPath(file string) string {
     ))
     return rawPhysical
   }
-  wire = m.claim(physical, wire)
+  wire = m.claim(physical, wireText(wire))
   m.rawToWire[rawKey] = wire
   return wire
+}
+
+// wireText returns a path as valid text that no other path becomes.
+func wireText(path string) string {
+  return rewriteText(path, func(run string) string { return run }, quoteInvalidByte)
 }
 
 func (m *dumpPathMapper) pathKey(path string) string {

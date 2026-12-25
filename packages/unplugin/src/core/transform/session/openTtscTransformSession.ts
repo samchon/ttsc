@@ -54,7 +54,7 @@ import { readTtscTransformSession } from "./readTtscTransformSession";
  * @evidence contracts/common.md#meaningful-documentation The prose explains worker inheritance, persistent versus obsolete process storage, and why sharing failures return undefined.
  * @evidence contracts/portability.md#os-neutral-implementation Native joins and user-state capability checks provide new storage; inherited addresses receive only current directory checks. ProcessOwner decides whether a child's owner ended, also where several process tables share the root.
  * @evidence contracts/performance.md#efficient-algorithms An inherited path performs native path/stat work and avoids the root scan. Cold opening materializes N child names, matches their text and probes recognized PIDs, with provider realpath/create/stat work and recursive deletion of selected subtrees. Cost depends on name bytes, removed descendants and native operations, not just N; persistent shared-store contents are not scanned here.
- * @evidence contracts/performance.md#reuse-equivalent-work Parent and worker processes retain the inherited store capability, while compile identity, state proof and publication reuse remain with the claim/adoption owners.
+ * @evidence contracts/performance.md#reuse-equivalent-work One request yields the store and the checked directory above it. Parent and worker processes retain the inherited store capability, while compile identity, state proof and publication reuse remain with the claim/adoption owners.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Recognized clock and legacy children classified not live are recursively reclaimed. Inherited, live and unrecognized children bypass reclamation; a failed removal leaves its directory to a later opening, so no count or byte bound is enforced here. The environment retains the current address; claimSharedCompile owns best-effort publication pruning. Synchronous operations leave no open handle.
  */
 export function openTtscTransformSession(
@@ -67,8 +67,8 @@ export function openTtscTransformSession(
     ownerGone: (owner: string, directory: string) => boolean;
     /** Remove a directory whose owner has ended. */
     remove: (directory: string) => void;
-    /** The checked directory of the user, or a checked child of it. */
-    stateDirectory: (segment?: string) => string | undefined;
+    /** A child of the user's directory, both created and checked. */
+    stateDirectory: (segment: string) => string | undefined;
   } = {
     environment: process.env,
     openTransformPool: (directory) => TtscCompiler.openTransformPool(directory),
@@ -83,8 +83,11 @@ export function openTtscTransformSession(
     return inherited;
   }
   try {
-    const root = host.stateDirectory();
-    if (root === undefined) return undefined;
+    // Asking for the store also creates and checks the user's directory above
+    // it. Asking for that one too would select the temporary directory twice.
+    const store = host.stateDirectory(SHARED_COMPILE_STORE);
+    if (store === undefined) return undefined;
+    const root = path.dirname(store);
     for (const entry of fs.readdirSync(root)) {
       const owner = /^(.+)-(?:clock|[A-Za-z0-9]{6})$/.exec(entry)?.[1];
       const directory = path.join(root, entry);
@@ -97,8 +100,6 @@ export function openTtscTransformSession(
         }
       }
     }
-    const store = host.stateDirectory(SHARED_COMPILE_STORE);
-    if (store === undefined) return undefined;
     // The workers inherit the store only once the whole session is open.
     host.openTransformPool(root);
     host.environment[TTSC_TRANSFORM_SESSION_ENV] = store;

@@ -8,7 +8,9 @@
 // `Date` and whose single argument is `<receiver>.getTime()` with no
 // arguments. The receiver itself is opaque — only the call shape
 // matters because any `Date`-valued expression yields the same clone
-// when passed directly. The diagnostic anchors on the new-expression.
+// when passed directly. An optional `date?.getTime()` passes: `undefined` gives
+// an invalid date, while a `null` handed over directly gives the epoch. The
+// diagnostic anchors on the new-expression.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/consistent-date-clone.md
 package linthost
 
@@ -34,17 +36,13 @@ func (unicornConsistentDateClone) Check(ctx *Context, node *shimast.Node) {
   if arg == nil || arg.Kind != shimast.KindCallExpression {
     return
   }
-  call := arg.AsCallExpression()
-  if call == nil || call.Expression == nil ||
-    call.Expression.Kind != shimast.KindPropertyAccessExpression {
+  callee := stripParens(arg.Expression())
+  if callee.Kind != shimast.KindPropertyAccessExpression || identifierText(callee.Name()) != "getTime" ||
+    hasQuestionDot(callee) || hasQuestionDot(arg) || len(arg.Arguments()) != 0 {
     return
   }
-  access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "getTime" {
-    return
-  }
-  if call.Arguments != nil && len(call.Arguments.Nodes) != 0 {
-    return
+  if callee.Expression().Kind == shimast.KindSuperKeyword {
+    return // `super` is no value that a call can take.
   }
   ctx.Report(node, "Pass the `Date` directly to `new Date(...)` — `getTime()` is redundant.")
 }

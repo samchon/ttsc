@@ -1,8 +1,11 @@
 package linthost
 
 import (
-  shimast "github.com/microsoft/typescript-go/shim/ast"
   "testing"
+
+  shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 // TestInvalidContributorRangeCannotPanicInlineDirectiveFiltering pins the
@@ -15,7 +18,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real adapted contributor beyond-end reports are suppressed by an authored eslint-disable directive without scanner panic; the same contributor without that directive reports one canonical EOF finding.
 // @evidence contracts/testing.md#independent-expectations Literal zero findings for the disabled source and one original-message EOF finding for the independently authored control distinguish directive suppression from failed or inert dispatch.
 // @evidence contracts/testing.md#distinguishing-cases Out-of-bounds 999..1200 spans exercise normalization before scanner filtering; directive-present versus absent sources share the same contributor identity, and the positive control rejects recovered execution failures.
-// @evidence contracts/testing.md#execution-ownership Real inspected contributor registration and Engine.Run parse source directives directly in-process; cleanup removes registration and no native plugin artifact, CLI, install or repository-text inspection executes.
+// @evidence contracts/testing.md#execution-ownership A contributor installed in a registry of the case and Engine.Run parse source directives directly in-process; no native plugin artifact, CLI, install or repository-text inspection executes.
 func TestInvalidContributorRangeCannotPanicInlineDirectiveFiltering(t *testing.T) {
   file := parseTSFile(t, "/virtual/directive.ts", `// eslint-disable test/bounded-diagnostic-range
 const value = 1;
@@ -23,20 +26,15 @@ const value = 1;
   contributor := &boundedDiagnosticRangeContributor{
     spans: map[string][2]int{string(file.FileName()): {999, 1200}},
   }
-  metadata, err := inspectContributor(contributor)
-  if err != nil {
-    t.Fatal(err)
-  }
-  Register(newContributorAdapter(metadata))
-  t.Cleanup(func() { delete(registered.rules, contributor.Name()) })
+  registry := contributedRegistry(t, []publicrule.Rule{contributor})
 
-  findings := NewEngine(RuleConfig{contributor.Name(): SeverityError}).
+  findings := registry.newEngine(RuleConfig{contributor.Name(): SeverityError}, false).
     Run([]*shimast.SourceFile{file}, nil)
   if len(findings) != 0 {
     t.Fatalf("normalized EOF finding should be inline-disabled, got %+v", findings)
   }
   plain := parseTSFile(t, "/virtual/directive.ts", "const value = 1;\n")
-  control := NewEngine(RuleConfig{contributor.Name(): SeverityError}).Run([]*shimast.SourceFile{plain}, nil)
+  control := registry.newEngine(RuleConfig{contributor.Name(): SeverityError}, false).Run([]*shimast.SourceFile{plain}, nil)
   if err := validateSemanticRuleFindings(RuleConfig{contributor.Name(): SeverityError}, control); err != nil {
     t.Fatal(err)
   }

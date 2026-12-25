@@ -4,9 +4,12 @@ import (
   "fmt"
   "hash/fnv"
   "reflect"
+  "strings"
   "testing"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
+
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
 type runtimeRuleCodeTestRule struct{ name string }
@@ -27,10 +30,10 @@ func (runtimeRuleCodeTestRule) Check(*Context, *shimast.Node) {}
 //  2. Reinsert the same pair in reverse order and compare assignments.
 //  3. Require both mappings to remain distinct from each other and built-ins.
 //
-// @evidence contracts/testing.md#behavioral-verification Live RuleCode resolves a synthetic colliding file/project rule pair to distinct reserved-band codes that do not reuse any built-in reservation, with identical mappings after reversed insertion order.
+// @evidence contracts/testing.md#behavioral-verification The registry's code, which RuleCode asks for the registry of the process, resolves a synthetic colliding file/project rule pair to distinct reserved-band codes that do not reuse any built-in reservation, with identical mappings after reversed insertion order.
 // @evidence contracts/testing.md#independent-expectations Different public rule identities must receive different codes in literal [9000,18000), all frozen built-in codes remain reserved, and unchanged membership determines registration-order independence. The second run is an ordering control, not an oracle for absolute code assignments.
-// @evidence contracts/testing.md#distinguishing-cases The original colliding pair spans public Register for the file rule and a directly populated project-rule adapter; both insertion orders and every built-in reservation are checked. Explicit band checks reject absent/default-zero assignments, and cleanup invalidates the cache between populations.
-// @evidence contracts/testing.md#execution-ownership The actual file/project registries and public RuleCode resolver run in one Go process, using synthetic collision names only as inputs. This unit owns live allocator integration; contributor producer/linkage and full project-rule registration are not claimed, and no native build, install or subprocess executes.
+// @evidence contracts/testing.md#distinguishing-cases The original colliding pair spans a registered file rule and an installed project contributor; both insertion orders and every built-in reservation are checked. Explicit band checks reject absent/default-zero assignments, and each order fills a registry of its own.
+// @evidence contracts/testing.md#execution-ownership Registries of the case, with the rules of the process in them, resolve codes in one Go process, using synthetic collision names only as inputs. This unit owns live allocator integration; contributor producer/linkage is not claimed, and no native build, install or subprocess executes.
 func TestRuntimeRuleCodesAreCollisionFreeAndOrderIndependent(t *testing.T) {
   // Prepare colliding inputs with the standard FNV reference, independently of
   // the allocator package's private fixture helper and production hash wrapper.
@@ -53,13 +56,8 @@ func TestRuntimeRuleCodesAreCollisionFreeAndOrderIndependent(t *testing.T) {
   if left == "" || right == "" {
     t.Fatal("failed to prepare a synthetic legacy-code collision")
   }
-  _, leftProject := registeredProjectRules[left]
-  _, rightProject := registeredProjectRules[right]
-  if LookupRule(left) != nil || LookupRule(right) != nil || leftProject || rightProject {
-    t.Fatalf("synthetic contributor names unexpectedly registered: %q, %q", left, right)
-  }
-  forward := runtimeCodesForInsertionOrder(t, left, right, []string{left, right})
-  reverse := runtimeCodesForInsertionOrder(t, left, right, []string{right, left})
+  forward := runtimeCodesForInsertionOrder(t, left, []string{left, right})
+  reverse := runtimeCodesForInsertionOrder(t, left, []string{right, left})
   if !reflect.DeepEqual(forward, reverse) {
     t.Fatalf("runtime codes depend on registration order: forward=%#v reverse=%#v", forward, reverse)
   }
@@ -78,24 +76,23 @@ func TestRuntimeRuleCodesAreCollisionFreeAndOrderIndependent(t *testing.T) {
   }
 }
 
-func runtimeCodesForInsertionOrder(t *testing.T, fileName string, projectName string, names []string) map[string]int32 {
+func runtimeCodesForInsertionOrder(t *testing.T, fileName string, names []string) map[string]int32 {
   t.Helper()
+  registry := fixtureRegistry()
+  var refused strings.Builder
   for _, name := range names {
     if name == fileName {
-      Register(runtimeRuleCodeTestRule{name: name})
+      registry.add(runtimeRuleCodeTestRule{name: name})
       continue
     }
-    registeredProjectRules[name] = projectRuleAdapter{name: name}
-    invalidateRuntimeRuleCodes()
+    registry.installProjectContributors([]publicrule.ProjectRule{projectRuleTestDouble{name: name}}, &refused)
   }
-  defer func() {
-    delete(registered.rules, fileName)
-    delete(registeredProjectRules, projectName)
-    invalidateRuntimeRuleCodes()
-  }()
+  if refused.Len() != 0 {
+    t.Fatal(refused.String())
+  }
   codes := make(map[string]int32, len(names))
   for _, name := range names {
-    codes[name] = RuleCode(name)
+    codes[name] = registry.code(name)
   }
   return codes
 }

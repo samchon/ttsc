@@ -7,6 +7,7 @@ import { systemTempOutsideProject } from "../../../../../packages/ttsc/src/inter
 import { PluginContentIdentities } from "../../../../../packages/ttsc/src/plugin/internal/source/PluginContentIdentities";
 import { pluginSourceDigest } from "../../../../../packages/ttsc/src/plugin/internal/source/pluginSourceDigest";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesystemTick";
 
 /**
  * Verifies a recorded source digest stands for the bytes only while their
@@ -23,8 +24,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    identical bytes, edit, add, rename and remove files; each must read the
  *    content again and match an independent digest.
  * 2. Give a file a stamp the reference cannot separate; the record must be neither
- *    trusted nor rewritten. Refuse a store whose root lies inside a plugin
- *    source.
+ *    trusted nor rewritten. The change stamp counts too, since a copy keeps the
+ *    modification stamp of its source (samchon/ttsc#2917). Refuse a store whose
+ *    root lies inside a plugin source.
  * 3. Hand the store a second reference for another device; it must ask for it only
  *    when a proof needs one, once per store, and keep its own reference.
  * 4. Mint the references of the other devices from temporary directories on a
@@ -36,7 +38,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * @evidence contracts/testing.md#behavioral-verification PluginContentIdentities.open, sourceDirectory, separable and temporaryReference run against a real module directory and a real cache root; the observable result is the returned digest, the record file on disk, the requests for a second reference and the directory its probe leaves.
  * @evidence contracts/testing.md#independent-expectations Direct pluginSourceDigest calls are the oracle for fresh readings and the corrupted literal for a reused record. Authored devices and stamps of the second reference decide which proofs separate.
- * @evidence contracts/testing.md#distinguishing-cases Unchanged separable metadata reuses; identical-byte rewrite, content edit, addition, rename and deletion reread; an unseparable stamp neither reuses nor records; a cache root inside the source refuses the store; opening and same-device proofs ask for no second reference, while cross-device proofs, listings and an explicit request each ask once per store; a covered, a refused, a new and a repeated device, and a project on a covered and an uncovered one, separate where a probe is minted (#2802). Executable and GOROOT records share digest and are covered by their own units and the E2E warm-load budget.
+ * @evidence contracts/testing.md#distinguishing-cases Unchanged separable metadata reuses; identical-byte rewrite, content edit, addition, rename and deletion reread; an unseparable stamp neither reuses nor records, and a reference between an old modification and a new change separates nothing; a cache root inside the source refuses the store; opening and same-device proofs ask for no second reference, while cross-device proofs, listings and an explicit request each ask once per store; a covered, a refused, a new and a repeated device, and a project on a covered and an uncovered one, separate where a probe is minted (#2802). Executable and GOROOT records share digest and are covered by their own units and the E2E warm-load budget.
  * @evidence contracts/testing.md#execution-ownership The unit calls the source operations over a copied package fixture and passes the second reference in; no filesystem operation is replaced and nothing starts.
  */
 export function test_plugincontentidentities_reuses_a_digest_only_while_its_metadata_holds(): void {
@@ -65,6 +67,7 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
   const settle = (): void => {
     const past = new Date(Date.now() - 3_600_000);
     for (const file of listFiles(module)) fs.utimesSync(file, past, past);
+    nextFilesystemTick();
   };
   const open = (
     temporary?: typeof PluginContentIdentities.temporaryReference,
@@ -162,6 +165,22 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
     );
     assert.equal(fs.readFileSync(record(), "utf8"), before);
   });
+  verify("an old modification stamp does not hide a write of this tick", () => {
+    settle();
+    const { ctimeNs, dev, mtimeNs } = fs.lstatSync(main, { bigint: true });
+    assert.ok(mtimeNs < ctimeNs);
+    for (const [minted, separable] of [
+      [mtimeNs + 1n, false],
+      [ctimeNs, false],
+      [ctimeNs + 1n, true],
+    ] as const)
+      assert.equal(
+        PluginContentIdentities.sourceEvidence(new Map([[dev, minted]]))(main)
+          ?.separable,
+        separable,
+        `reference ${minted - ctimeNs} after the change`,
+      );
+  });
 
   verify("a cache root inside a plugin source opens no store", () => {
     assert.equal(
@@ -217,7 +236,6 @@ export function test_plugincontentidentities_reuses_a_digest_only_while_its_meta
         PluginContentIdentities.separable(
           lazy.store.references,
           stats(dev, stamp),
-          true,
         ),
         separable,
         `device +${dev - device}, stamp ${stamp}`,

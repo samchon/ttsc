@@ -136,7 +136,7 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       tools.map((tool: { name: string }) => tool.name),
       ["inspect_typescript_graph"],
     );
-    await call("escape", { reason: "The answer is in a document." });
+    escaped(await call("escape", { reason: ELSEWHERE }));
     assert.deepEqual(supplied.started, []);
 
     // One session for every later question.
@@ -205,7 +205,7 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
       const answer = await failing.call("details", model);
       assert.equal(answer.isError, true);
       assert.ok(JSON.stringify(answer).includes(message), message);
-      assert.ok(await failing.call("escape", { reason: "Not needed." }));
+      escaped(await failing.call("escape", { reason: ELSEWHERE }));
       failing.input.end();
       await settle();
       assert.deepEqual(failing.supplied.statuses, []);
@@ -270,6 +270,16 @@ export async function test_ttscgraph_server_answers_over_supplied_streams(): Pro
   } finally {
     fs.rmSync(temporary, { recursive: true, force: true });
   }
+}
+
+/** Why a call needs no graph, as its answer has to repeat it. */
+const ELSEWHERE = "The answer is in a document.";
+
+/** Require an escape to be answered. A failed call is a result as well. */
+function escaped(answer: { isError?: boolean }): void {
+  const text = JSON.stringify(answer);
+  assert.ok(!answer.isError, text);
+  assert.ok(text.includes(ELSEWHERE), text);
 }
 
 /**

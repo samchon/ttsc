@@ -26,23 +26,20 @@ func (r *passRule) NeedsTypeChecker() bool                    { return r.typed }
 func (r *passRule) fileCacheScope() publicrule.FileCacheScope { return r.scope }
 func (r *passRule) Check(ctx *Context, node *shimast.Node)    { r.check(ctx, node) }
 
-// newPassRuleEngine registers rules for one test and enables them. A rule
+// newPassRuleEngine enables rules in an engine whose registry has them. A rule
 // without kinds visits the SourceFile.
 func newPassRuleEngine(t *testing.T, rules ...*passRule) *Engine {
   t.Helper()
   config := RuleConfig{}
+  registry := fixtureRegistry()
   for _, rule := range rules {
-    if LookupRule(rule.name) != nil {
-      t.Fatalf("test rule %q already registered", rule.name)
-    }
     if rule.kinds == nil {
       rule.kinds = []shimast.Kind{shimast.KindSourceFile}
     }
-    registered.rules[rule.name] = rule
-    t.Cleanup(func() { delete(registered.rules, rule.name) })
+    registry.add(rule)
     config[rule.name] = SeverityError
   }
-  engine := NewEngine(config)
+  engine := registry.newEngine(config, false)
   if err := engine.ConfigError(); err != nil {
     t.Fatal(err)
   }

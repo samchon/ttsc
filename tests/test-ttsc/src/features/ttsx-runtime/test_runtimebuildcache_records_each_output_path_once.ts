@@ -60,7 +60,7 @@ export async function test_runtimebuildcache_records_each_output_path_once(): Pr
       assert.ok(
         store !== undefined &&
           stats.every((entry) =>
-            PluginContentIdentities.separable(store.references, entry, true),
+            PluginContentIdentities.separable(store.references, entry),
           ),
         "the content store needs a later filesystem tick",
       );

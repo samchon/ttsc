@@ -7,6 +7,7 @@ import { ProcessIdentity } from "../../../../../packages/ttsc/src/internal/Proce
 import { DependencyBuildAdmission } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildAdmission";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
 import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
+import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/reclaimDependencyBuildLock";
 import { releaseDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/releaseDependencyBuildLock";
 import { TestProject } from "../../../../utils/src/TestProject";
 
@@ -26,14 +27,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the lease and require the next wait to report it released.
  * 3. Publish the build before the lock is taken, while a waiter pauses and with
  *    the release itself: nobody builds it again. Let a builder succeed and
- *    fail: it holds the lock only while it works.
+ *    fail: it holds the lock only while it works, and no thread renews it. Take
+ *    its lock meanwhile, as a waiter in another container does after two
+ *    minutes, and build as well: both builds are valid, whichever ends last,
+ *    and the first builder does not free the second one's lock
+ *    (samchon/ttsc#2896).
  * 4. Leave the lock of an ended holder: a waiter names its generation, and a
  *    builder takes it over. Refuse and break the lock's place, also while it is
  *    used: the build still runs, and nothing is moved in a refused place.
  *
  * @evidence contracts/testing.md#behavioral-verification Actual DependencyBuildAdmission.wait and run throw for a live held generation; inspection afterward retains its exact generation and no build callback executes. Normal release then produces the distinct released observation.
  * @evidence contracts/testing.md#independent-expectations Ownership is supplied by a successfully acquired lease of this live test process, independently of the contender's elapsed budget. A deadline restricts waiting rather than proving death; the acquired generation must remain unchanged until its owner releases it.
- * @evidence contracts/testing.md#distinguishing-cases Passive wait and full acquisition both expire with a positive short budget; zero-budget acquisition cannot invoke its builder; negative and nonfinite budgets reject. Explicit normal release changes the observation to released. A publication appears at each of the three moments a contender reads the cache, and an ended holder stands beside the live ones.
+ * @evidence contracts/testing.md#distinguishing-cases Passive wait and full acquisition both expire with a positive short budget; zero-budget acquisition cannot invoke its builder; negative and nonfinite budgets reject. Explicit normal release changes the observation to released. A publication appears at each of the three moments a contender reads the cache, and an ended holder stands beside the live ones. A builder that lost its lock publishes after its successor and before it.
  * @evidence contracts/testing.md#execution-ownership This named source-unit entry directly invokes authored admission and lease operations over an isolated temporary filesystem. It builds no artifact, installs no consumer and starts no product host; its current PID is already alive rather than a fabricated liveness stub.
  */
 export function test_dependency_build_admission_preserves_live_ownership_when_the_contender_expires(): void {
@@ -123,24 +128,28 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
     const marker = path.join(directory, "cache.json");
     const lock = path.join(directory, "lock");
     fs.mkdirSync(cache, { recursive: true });
-    const generation = String(place).padStart(32, "0");
-    const emitDir = path.join(cache, `gen-${generation}`);
-    const output = path.join(emitDir, "index.js");
-    const built = {
-      emitDir,
-      outputs: ["index.js"],
-      emittedSources: { [output]: [path.join(directory, "index.ts")] },
-      emittedProjectMarkers: undefined,
-      emittedSourceProofFailures: undefined,
-      moduleOptions: { module: "commonjs" },
-      rootDir: directory,
+    /** What the build of one generation returns and publishes. */
+    const publication = (generation: string) => {
+      const emitDir = path.join(cache, `gen-${generation}`);
+      const output = path.join(emitDir, "index.js");
+      const built = {
+        emitDir,
+        outputs: ["index.js"],
+        emittedSources: { [output]: [path.join(directory, "index.ts")] },
+        emittedProjectMarkers: undefined,
+        emittedSourceProofFailures: undefined,
+        moduleOptions: { module: "commonjs" },
+        rootDir: directory,
+      };
+      const publish = (): typeof built => {
+        fs.mkdirSync(emitDir);
+        fs.writeFileSync(output, "exports.value = 1;\n");
+        fs.writeFileSync(marker, JSON.stringify({ ...built, generation }));
+        return built;
+      };
+      return { built, publish };
     };
-    const publish = (): typeof built => {
-      fs.mkdirSync(emitDir);
-      fs.writeFileSync(output, "exports.value = 1;\n");
-      fs.writeFileSync(marker, JSON.stringify({ ...built, generation }));
-      return built;
-    };
+    const { built, publish } = publication(String(place).padStart(32, "0"));
     const run = (
       build: () => typeof built,
       canChange?: (directory: string) => boolean,
@@ -165,7 +174,17 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
         return true;
       };
     };
-    return { between, built, cache, lock, marker, publish, run, state };
+    return {
+      between,
+      built,
+      cache,
+      lock,
+      marker,
+      publication,
+      publish,
+      run,
+      state,
+    };
   };
   const unneeded = (): never => {
     throw new Error("the published build is enough");
@@ -223,17 +242,21 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
 
   // The builder holds the lock while it works, and never after it.
   const fresh = open();
+  let threads = 0;
   assert.deepEqual(
     fresh.run(() => {
       const own = inspectDependencyBuildLock(fresh.lock, Date.now());
       assert.ok(own.state === "active", own.state);
-      LockHolder.sustain(fresh.lock, own.fence.generation, () =>
-        assert.fail("a build renews its signs of life from its start"),
-      );
+      // This starts a thread only for a lock that no thread renews yet.
+      LockHolder.sustain(fresh.lock, own.fence.generation, () => {
+        ++threads;
+        return () => undefined;
+      });
       return fresh.publish();
     }),
     fresh.built,
   );
+  assert.equal(threads, 1, "a build starts no thread that renews its lock");
   assert.equal(fresh.state(), "released");
   const failing = open();
   const failure = new Error("the build failed");
@@ -246,6 +269,43 @@ export function test_dependency_build_admission_preserves_live_ownership_when_th
     failure,
   );
   assert.equal(failing.state(), "released");
+
+  // Its lock is taken while it builds. The second builder ends within the first
+  // build, or publishes after it.
+  for (const nested of [true, false]) {
+    const doubled = open();
+    const second = doubled.publication("e".repeat(32));
+    const successors: { generation: string }[] = [];
+    assert.deepEqual(
+      doubled.run(() => {
+        const own = inspectDependencyBuildLock(doubled.lock, Date.now());
+        assert.ok(own.state === "active", own.state);
+        assert.equal(reclaimDependencyBuildLock(doubled.lock, own.fence), true);
+        if (nested) assert.deepEqual(doubled.run(second.publish), second.built);
+        else successors.push(acquireDependencyBuildLock(doubled.lock)!);
+        return doubled.publish();
+      }),
+      doubled.built,
+    );
+    for (const successor of successors) {
+      const held = inspectDependencyBuildLock(doubled.lock, Date.now());
+      assert.deepEqual(
+        held.state === "active" ? held.fence : held,
+        successor,
+        "a builder frees no lock but its own",
+      );
+      second.publish();
+      assert.equal(releaseDependencyBuildLock(doubled.lock, successor), true);
+    }
+    assert.equal(doubled.state(), "released");
+    const last = nested ? doubled : second;
+    assert.deepEqual(doubled.run(unneeded), last.built);
+    for (const { built } of [doubled, second])
+      assert.equal(
+        fs.readFileSync(path.join(built.emitDir, "index.js"), "utf8"),
+        "exports.value = 1;\n",
+      );
+  }
 
   // 4. The lock of an ended holder is taken over by its exact generation.
   const lost = "f".repeat(32);

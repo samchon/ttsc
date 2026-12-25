@@ -30,14 +30,15 @@ import (
 // @evidence contracts/performance.md#reuse-equivalent-work Acquisition uses dependency-validated config reuse and, when installed by the resident host, its warm Program policy. Project evaluation uses the current Program cycle, with resident updates/request setup owning invalidation; the command adds no separate artifact-response cache. Caller result reuse requires unchanged project/rule inputs and valid published state, not merely equal addresses or a quiet watcher.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The acquisition callback drops one-shot checker state on all later returns; a resident acquisition preserves the warm Program under its host owner instead. Graph records and JSON buffers are temporary for this invocation, with nested field backing potentially shared with publisher state. The latest project cycle and config/Program caches can outlive the command under their separate owners; this entry sets no node/payload-byte cap, cache eviction or caller deadline.
 func RunGraphNodes(args []string) int {
-  return runGraphNodesWithIO(args, os.Stdout, os.Stderr)
+  return theProcess.runGraphNodesWithIO(args, os.Stdout, os.Stderr)
 }
 
-func runGraphNodesWithIO(args []string, stdout, stderr io.Writer) int {
+func (p *lintProcess) runGraphNodesWithIO(args []string, stdout, stderr io.Writer) int {
   opts, ok := parseLSPCommandOptionsWithIO("graph-nodes", args, stderr)
   if !ok {
     return 2
   }
+  opts.process = p
   published, code := computeGraphNodes(opts)
   if code != 0 {
     return code
@@ -55,7 +56,7 @@ func computeGraphNodes(opts *lspCommandOptions) (graphPublication, int) {
     fmt.Fprintln(stderr, err)
     return graphPublication{}, 2
   }
-  engine := lintEngineFor(rules, generation, opts.cwd)
+  engine := opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
   if err := engine.ConfigError(); err != nil {
     fmt.Fprintln(stderr, err)
     return graphPublication{}, 2
@@ -81,7 +82,7 @@ func computeGraphNodes(opts *lspCommandOptions) (graphPublication, int) {
     // would make a consumer treat a broken tsconfig as a broken plugin.
     return graphPublication{nodes: []publicrule.GraphNode{}, pending: anyPendingSource()}, 0
   }
-  detach := bindEditorCycle(prog, engine, false)
+  detach := opts.resident.editor.bindEditorCycle(prog, engine, false)
   defer detach()
   return collectProjectGraphNodes(stderr, prog.runProjectCycle(engine)), 0
 }
@@ -98,20 +99,20 @@ func (e *Engine) hasGraphPublisher() (publishes bool, needsChecker bool) {
   if e == nil {
     return false, false
   }
-  for _, name := range allProjectRuleNames() {
+  for _, name := range e.registry.projectNames() {
     setting := e.projectSettings[name]
     if !setting.Declared || setting.Severity == SeverityOff {
       continue
     }
-    adapter, registered := registeredProjectRules[name]
-    if !registered {
+    adapter, exists := e.registry.projects[name]
+    if !exists {
       continue
     }
     if _, publisher := adapter.inner.(publicrule.GraphRule); !publisher {
       continue
     }
     publishes = true
-    if projectRuleNeedsTypeChecker(name) {
+    if !adapter.declinesTypeChecker {
       // Every publisher's need is folded in rather than returning early: one
       // rule declining a checker does not spare a sibling that reads one.
       needsChecker = true
@@ -135,13 +136,13 @@ func collectProjectGraphNodes(stderr io.Writer, cycle *projectCycle) graphPublic
   }
   var pending []string
   anySource := false
-  for _, name := range allProjectRuleNames() {
+  for _, name := range cycle.registry.projectNames() {
     result, exists := cycle.results.byName[name]
     if !exists || result.reporter == nil {
       continue
     }
-    adapter, registered := registeredProjectRules[name]
-    if !registered {
+    adapter, exists := cycle.registry.projects[name]
+    if !exists {
       continue
     }
     provider, ok := adapter.inner.(publicrule.GraphRule)

@@ -30,6 +30,7 @@
       "./bin/ttsc",
       "./bin/ttscserver",
       "./bin/ttsc-cache",
+      "./bin/ttsc-compile",
       "./bin/go/bin/go",
       "./bin/go/bin/gofmt",
       "./bin/go/pkg/tool/linux_arm/asm",

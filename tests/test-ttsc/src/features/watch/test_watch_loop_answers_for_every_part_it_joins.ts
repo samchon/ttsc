@@ -36,9 +36,11 @@ type Watch = ReturnType<typeof open>;
  *    printed lines in order, from the owner thread that opens before the inputs
  *    are registered to its end when no host took it.
  * 2. A build's request carries the publications, the delegated checks and the
- *    memory of its Program; their arguments and promises pass unchanged.
- * 3. A part that may have missed a change is reported, and no later batch claims
- *    to be complete.
+ *    memory of its Program; their arguments and promises pass unchanged. The
+ *    topology hears which build may only repeat the last result. What a change
+ *    waited before it was heard counts toward the 60 ms of its batch.
+ * 3. A part that may have missed a change is reported. No later batch claims to be
+ *    complete, and each asks for a whole Program load.
  * 4. Each failure ends the watch with its message, and keeps the status of a build
  *    that had failed already. Shutdown closes the shared process after
  *    everything that leases it.
@@ -256,7 +258,7 @@ function requests(root: string): Rows {
       },
     ],
     [
-      "who answers for the membership and the held texts",
+      "who answers for the membership, a rewrite and the lookups",
       async () => {
         const project = open(root);
         await project.settle();
@@ -264,8 +266,12 @@ function requests(root: string): Rows {
           await project.hearing.onMembershipCandidates!(["a.ts"]),
           "same",
         );
-        assert.equal(await project.hearing.onRepeatedRewrite!("b.ts"), true);
-        assert.deepEqual(project.asked, [["a.ts"], ["b.ts"]]);
+        assert.equal(await project.hearing.onRepeatedRewrite!("b.ts"), "moved");
+        assert.deepEqual(await project.hearing.onUnresolvedLookups!(), {
+          files: ["c.ts"],
+          lines: [],
+        });
+        assert.deepEqual(project.asked, [["a.ts"], ["b.ts"], []]);
         await project.stop();
         const file = open(root, { argv: ["src/main.ts"] });
         await file.settle();
@@ -273,7 +279,8 @@ function requests(root: string): Rows {
           await file.hearing.onMembershipCandidates!(["a.ts"]),
           "unknown",
         );
-        assert.equal(await file.hearing.onRepeatedRewrite!("b.ts"), false);
+        assert.equal(await file.hearing.onRepeatedRewrite!("b.ts"), "unknown");
+        assert.equal(await file.hearing.onUnresolvedLookups!(), undefined);
         await file.stop();
       },
     ],
@@ -284,6 +291,57 @@ function requests(root: string): Rows {
         await watch.settle();
         watch.beforeIdle(() => watch.delegation.onChange());
         assert.equal(await watch.settle(), 2);
+        await watch.stop();
+      },
+    ],
+    [
+      // Such a cycle need not read the root project (samchon/ttsc#2924).
+      "which cycles may repeat the last result",
+      async () => {
+        const watch = open(root);
+        await watch.settle();
+        watch.delegation.onChange();
+        assert.equal(await watch.settle(), 2);
+        watch.delegation.onChange();
+        watch.edit();
+        assert.equal(await watch.settle(), 3);
+        assert.deepEqual(
+          watch.log.filter((line) => line.startsWith("begin")),
+          ["begin", "begin or repeat", "begin"],
+        );
+        await watch.stop();
+      },
+    ],
+    [
+      // The system held each change back for a while (samchon/ttsc#2934).
+      "how long a batch still waits",
+      async () => {
+        const watch = open(root, { waited: 45 });
+        await watch.settle();
+        const change = { kind: "compiler", path: watch.main } as const;
+        watch.edit();
+        // It joins the batch, which counts from its first change.
+        watch.hearing.onInputChange({ invalidate: true, kind: "compiler" });
+        assert.equal(await watch.settle(), 2);
+        watch.delegation.onChange(change);
+        assert.equal(await watch.settle(), 3);
+        assert.deepEqual(watch.waits, [15, 15]);
+        assert.deepEqual(watch.measured, [change, change]);
+        await watch.stop();
+      },
+    ],
+    [
+      "how long a change heard during a build still waits",
+      async () => {
+        const watch: Watch = open(root, {
+          build: () => {
+            watch.edit();
+            return {};
+          },
+          waited: 100,
+        });
+        assert.equal(await watch.settle(), 2);
+        assert.deepEqual(watch.waits, [0]);
         await watch.stop();
       },
     ],
@@ -407,7 +465,7 @@ function certainty(root: string): Rows {
       assert.equal(watch.errors.join(""), told);
       assert.deepEqual(watch.builds.at(-1), {
         changed: [watch.main],
-        ...(complete ? { complete: true } : {}),
+        ...(complete ? { complete: true } : { invalidate: true }),
       });
       await watch.stop();
     },
@@ -588,6 +646,8 @@ interface Parts {
   once?: boolean;
   /** Calls that fail once with "refused". */
   refusals?: string[];
+  /** How long every change waited before it was heard, in milliseconds. */
+  waited?: number;
 }
 
 const turn = (): Promise<void> =>
@@ -683,8 +743,8 @@ function open(root: string, parts: Parts = {}) {
   };
   let hearing!: Hearing;
   const topology = {
-    beginBuild: (): number => {
-      log.push("begin");
+    beginBuild: (mayRepeat?: boolean): number => {
+      log.push(mayRepeat === true ? "begin or repeat" : "begin");
       return topology.membershipRevision;
     },
     close: () => close("topology closed", 1),
@@ -734,6 +794,10 @@ function open(root: string, parts: Parts = {}) {
     },
   );
   const pools: unknown[] = [];
+
+  // The wait of a batch.
+  const measured: unknown[] = [];
+  const waits: number[] = [];
   const returned = runWatch(
     parseTtscBuildArgs([
       "--cwd",
@@ -751,7 +815,10 @@ function open(root: string, parts: Parts = {}) {
     },
     {
       // A batch ends with the turn of its first change.
-      delay: (start) => setTimeout(start, 0),
+      delay: (start, milliseconds) => {
+        waits.push(milliseconds);
+        return setTimeout(start, 0);
+      },
       hold: (signal, listener) => {
         if (refuses(signal)) throw new Error("refused");
         signals.set(signal, listener);
@@ -767,13 +834,17 @@ function open(root: string, parts: Parts = {}) {
         given.acquire("host", {} as never, ["project"]);
         return {
           close: () => close("session closed", 2),
-          holdsOtherText: async (file) => {
+          judgeRewrite: async (file) => {
             asked.push([file]);
-            return true;
+            return "moved";
           },
           membership: async (paths) => {
             asked.push(paths);
             return "same";
+          },
+          unresolvedLookups: async () => {
+            asked.push([]);
+            return { files: ["c.ts"], lines: [] };
           },
           run: async (request, change = {}) => {
             projects.push(request);
@@ -784,6 +855,10 @@ function open(root: string, parts: Parts = {}) {
       topology: (_, callbacks) => {
         hearing = callbacks;
         return topology as unknown as ReturnType<Edges["topology"]>;
+      },
+      waited: (change) => {
+        measured.push(change);
+        return parts.waited ?? 0;
       },
       workspace: (options, callbacks) => {
         pools.push(options.residentCheckProcesses);
@@ -815,6 +890,8 @@ function open(root: string, parts: Parts = {}) {
     host,
     log,
     main,
+    /** The changes the watch asked the wait of. */
+    measured,
     /** Move the membership as a delivered notification does. */
     move: () => void ++topology.membershipRevision,
     pool,
@@ -838,5 +915,7 @@ function open(root: string, parts: Parts = {}) {
       signals.get("SIGINT")?.();
       await ended;
     },
+    /** How long each batch was asked to wait, in milliseconds. */
+    waits,
   };
 }

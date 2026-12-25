@@ -3,6 +3,7 @@ package linthost
 import (
   "encoding/json"
   shimast "github.com/microsoft/typescript-go/shim/ast"
+  publicrule "github.com/samchon/ttsc/packages/lint/rule"
   "testing"
 )
 
@@ -17,24 +18,17 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The real contributor adapter invokes a deliberately option-mutating contributor for two source files; both decode mode loud and the resolver's original JSON remains byte-exact after the first invocation corrupts its Context options.
 // @evidence contracts/testing.md#independent-expectations Literal mode loud and original JSON specify each observed decode and retained resolver state independently of the adapter. Exactly two observations prove both real file callbacks executed rather than accepting an inert engine.
 // @evidence contracts/testing.md#distinguishing-cases Serial source-file visits make the first Context corruption precede the second invocation, distinguishing isolated copies from shared option storage. Constructor-only ownership controls are separate in the sibling unit.
-// @evidence contracts/testing.md#execution-ownership A real in-process Engine and inspected contributor adapter dispatch over two parsed source files, with registry cleanup. This owns adapter option isolation without claiming public registration, native source compilation, installation or a checker-dependent rule.
+// @evidence contracts/testing.md#execution-ownership A real in-process Engine and inspected contributor adapter dispatch over two parsed source files with a registry of the test. This owns adapter option isolation without claiming public registration, native source compilation, installation or a checker-dependent rule.
 func TestContributorCannotMutateLaterInvocationOptions(t *testing.T) {
   contributor := &optionMutatingContributor{}
-  metadata, err := inspectContributor(contributor)
-  if err != nil {
-    t.Fatalf("inspect contributor: %v", err)
-  }
-  registered.rules[metadata.name] = newContributorAdapter(metadata)
-  t.Cleanup(func() { delete(registered.rules, metadata.name) })
-
   raw := json.RawMessage(`{"mode":"loud"}`)
   resolver := InlineRuleResolver{
-    Rules: RuleConfig{metadata.name: SeverityError},
+    Rules: RuleConfig{contributor.Name(): SeverityError},
     Options: RuleOptionsMap{
-      metadata.name: raw,
+      contributor.Name(): raw,
     },
   }
-  engine := NewEngineWithResolver(resolver)
+  engine := contributedRegistry(t, []publicrule.Rule{contributor}).newEngine(resolver, false)
   engine.SetSerial(true)
   engine.Run([]*shimast.SourceFile{
     parseTS(t, "const first = 1;\n"),

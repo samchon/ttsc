@@ -36,7 +36,7 @@ func TestCheckServeReleasesPreviousProgramBeforeChecking(t *testing.T) {
   writeFile(t, beta, "export const beta = 1;\n")
   seedLintRules(t, root, map[string]string{"typescript/await-thenable": "error"})
   args := []string{"--cwd", root, "--plugins-json", lintManifest(t)}
-  base, err := parseSubcommandFlagsWithIO("check-serve", args, nil, nil)
+  base, err := parseFixtureFlags("check-serve", args, nil, nil)
   if err != nil {
     t.Fatal(err)
   }
@@ -70,7 +70,7 @@ func TestCheckServeReleasesPreviousProgramBeforeChecking(t *testing.T) {
       t.Fatalf("%s: checked %d files, want %d", label, reply.Telemetry.CheckedFiles, want)
     }
     var out, errOut bytes.Buffer
-    code := RunCheckWithIO(args, &out, &errOut)
+    code := checkFixture(args, &out, &errOut)
     if reply.Status != code || reply.Stdout != out.String() || reply.Stderr != errOut.String() {
       t.Fatalf("%s: resident/cold mismatch\nresident=%#v\ncold=(%d,%q,%q)", label, reply, code, out.String(), errOut.String())
     }

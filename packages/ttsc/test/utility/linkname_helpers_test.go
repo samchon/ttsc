@@ -7,9 +7,11 @@ package ttsc_test
 import (
   "bytes"
   "io"
+  "os"
   _ "unsafe"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
+  "github.com/samchon/ttsc/packages/ttsc/driver/residentmemory"
   _ "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
@@ -50,9 +52,27 @@ func utilityShouldRemoveComments(prog *driver.Program) bool
 //go:linkname utilityAPIOutputKey github.com/samchon/ttsc/packages/ttsc/utility.apiOutputKey
 func utilityAPIOutputKey(cwd, fileName string) string
 
-//go:linkname driverPluginRegistry github.com/samchon/ttsc/packages/ttsc/driver.pluginRegistry
-var driverPluginRegistry []any
+//go:linkname utilityServeChecks github.com/samchon/ttsc/packages/ttsc/utility.serveChecks
+func utilityServeChecks(command string, in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) int
 
-func resetLinkedPluginRegistry() {
-  driverPluginRegistry = nil
+//go:linkname utilityServeSources github.com/samchon/ttsc/packages/ttsc/utility.serveSources
+func utilityServeSources(in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) int
+
+//go:linkname utilityServeTransforms github.com/samchon/ttsc/packages/ttsc/utility.runTransformServe
+func utilityServeTransforms(in io.Reader, out, errOut io.Writer, args []string, write func(*driver.Program, []driver.Diagnostic, string, ...*driver.TransformGraph) int, linked []any, memory *residentmemory.Releaser) int
+
+// runCheckServe is RunCheckServe with the manifest's plugins linked in order.
+func runCheckServe(in io.Reader, out io.Writer, args []string, linked ...any) int {
+  return utilityServeChecks("check-serve", in, out, os.Stderr, args, append([]any{}, linked...), residentmemory.New(nil, residentmemory.IdlePeriod))
+}
+
+// runServe is RunServe with the manifest's plugins linked in order.
+func runServe(in io.Reader, out io.Writer, args []string, linked ...any) int {
+  return utilityServeSources(in, out, os.Stderr, args, append([]any{}, linked...), residentmemory.New(nil, residentmemory.IdlePeriod))
+}
+
+// runTransformServe is RunTransformServe with the manifest's plugins linked in
+// order.
+func runTransformServe(in io.Reader, out, errOut io.Writer, linked ...any) int {
+  return utilityServeTransforms(in, out, errOut, nil, nil, append([]any{}, linked...), residentmemory.New(nil, residentmemory.IdlePeriod))
 }

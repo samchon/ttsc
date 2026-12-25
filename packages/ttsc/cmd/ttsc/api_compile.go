@@ -91,21 +91,21 @@ type apiCompileDiagnostic struct {
 // The response owner emits actual compiler output to memory and serializes its
 // original diagnostics/provenance envelope; the wrapper returns that
 // operation's status.
-func runAPICompile(args []string) int {
-  request, code := prepareAPICompileInvocation(args)
+func (c command) runAPICompile(args []string) int {
+  request, code := c.prepareAPICompileInvocation(args)
   if code != 0 {
     return code
   }
   cwd := request.cwd
   prog, diags, err := driver.LoadProgram(cwd, request.tsconfigPath, request.options)
   if err != nil {
-    fmt.Fprintf(stderr, "ttsc api-compile: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc api-compile: %v\n", err)
     return 2
   }
   if prog != nil {
     defer prog.Close()
   }
-  return writeCompiledProgramResponseWithMode(prog, diags, cwd, request.incrementalEmit)
+  return c.writeCompiledProgramResponseWithMode(prog, diags, cwd, request.incrementalEmit)
 }
 
 // writeCompiledProgramResponse borrows a Program while it emits the actual
@@ -123,11 +123,11 @@ func runAPICompile(args []string) int {
 // Performance: Efficient algorithms: Actual EmitAll and one JSON encoding do the same compiler/output work as before; memory-map/provenance processing scales with actual emitted bytes and paths.
 // Performance: Reuse equivalent work: A load owner may reuse one immutable Program for this real memory emission and read-only source-envelope consumer. It does not claim the compile and transform wrappers have equal raw loader options.
 // Performance: Bound retention and release resources: The load owner holds its checker lease through all borrowed consumers and closes once. This operation retains local output/provenance/diagnostic data until encoding returns, with no independent output byte ceiling.
-func writeCompiledProgramResponse(prog *driver.Program, diags []driver.Diagnostic, cwd string) int {
-  return writeCompiledProgramResponseWithMode(prog, diags, cwd, false)
+func (c command) writeCompiledProgramResponse(prog *driver.Program, diags []driver.Diagnostic, cwd string) int {
+  return c.writeCompiledProgramResponseWithMode(prog, diags, cwd, false)
 }
 
-func writeCompiledProgramResponseWithMode(prog *driver.Program, diags []driver.Diagnostic, cwd string, incrementalEmit bool) int {
+func (c command) writeCompiledProgramResponseWithMode(prog *driver.Program, diags []driver.Diagnostic, cwd string, incrementalEmit bool) int {
   useIncremental := incrementalEmit && prog != nil && prog.ParsedConfig != nil &&
     prog.ParsedConfig.CompilerOptions() != nil &&
     prog.ParsedConfig.CompilerOptions().IsIncremental() &&
@@ -150,7 +150,7 @@ func writeCompiledProgramResponseWithMode(prog *driver.Program, diags []driver.D
     )
     writeFile, snapshot, err := prog.NewEmitProvenanceRecorder(writeFile)
     if err != nil {
-      fmt.Fprintf(stderr, "ttsc api-compile: provenance failed: %v\n", err)
+      fmt.Fprintf(c.stderr, "ttsc api-compile: provenance failed: %v\n", err)
       return 3
     }
     if useIncremental {
@@ -159,7 +159,7 @@ func writeCompiledProgramResponseWithMode(prog *driver.Program, diags []driver.D
       buildInfoBytes, _ := os.ReadFile(string(prog.ParsedConfig.CompilerOptions().TsBuildInfoFile))
       _, incDiags, checked, err := prog.EmitIncremental(buildInfoBytes, writeFile)
       if err != nil {
-        fmt.Fprintf(stderr, "ttsc api-compile: emit failed: %v\n", err)
+        fmt.Fprintf(c.stderr, "ttsc api-compile: emit failed: %v\n", err)
         return 3
       }
       diags = append(diags, incDiags...)
@@ -174,7 +174,7 @@ func writeCompiledProgramResponseWithMode(prog *driver.Program, diags []driver.D
       rewrites := driver.NewRewriteSet()
       _, emitDiags, err := prog.EmitAll(rewrites, writeFile)
       if err != nil {
-        fmt.Fprintf(stderr, "ttsc api-compile: emit failed: %v\n", err)
+        fmt.Fprintf(c.stderr, "ttsc api-compile: emit failed: %v\n", err)
         return 3
       }
       diags = append(diags, emitDiags...)
@@ -197,8 +197,8 @@ func writeCompiledProgramResponseWithMode(prog *driver.Program, diags []driver.D
     result.Diagnostics = append(result.Diagnostics, toAPICompileDiagnostic(diag))
   }
 
-  if err := json.NewEncoder(stdout).Encode(result); err != nil {
-    fmt.Fprintf(stderr, "ttsc api-compile: write result: %v\n", err)
+  if err := json.NewEncoder(c.stdout).Encode(result); err != nil {
+    fmt.Fprintf(c.stderr, "ttsc api-compile: write result: %v\n", err)
     return 3
   }
   if driver.CountErrors(diags) > 0 {
@@ -280,9 +280,9 @@ func prepareAPICompileLoadOptions(semanticConfigPath string, singleThreaded bool
 // Performance: Efficient algorithms: Native flag parsing scales with argv; loaded compiler/output work remains in the existing driver and JSON/emit owners.
 // Performance: Reuse equivalent work: No request or command-result cache is retained. Immutable input sharing belongs to a local test family with separately declared selected configurations and load modes.
 // Performance: Bound retention and release resources: One FlagSet and decoded argv/options value transfer to the synchronous caller; no Program lease or process is acquired during preparation.
-func prepareAPICompileInvocation(args []string) (apiCommandRequest, int) {
+func (c command) prepareAPICompileInvocation(args []string) (apiCommandRequest, int) {
   fs := flag.NewFlagSet("api-compile", flag.ContinueOnError)
-  fs.SetOutput(stderr)
+  fs.SetOutput(c.stderr)
   tsconfigPath := fs.String("tsconfig", "tsconfig.json", "path to tsconfig.json")
   cwdOverride := fs.String("cwd", "", "override the working directory")
   singleThreaded := fs.Bool("singleThreaded", false, "run TypeScript-Go single-threaded")
@@ -296,19 +296,21 @@ func prepareAPICompileInvocation(args []string) (apiCommandRequest, int) {
     return apiCommandRequest{}, 2
   }
 
-  cwd, err := cwdutil.Resolve(*cwdOverride, getwd)
+  cwd, err := cwdutil.Resolve(*cwdOverride, c.getwd)
   if err != nil {
-    fmt.Fprintf(stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
     return apiCommandRequest{}, 2
   }
 
   tsgoArgs, err := decodeTsgoArgs(*tsgoArgsRaw)
   if err != nil {
-    fmt.Fprintf(stderr, "ttsc: %v\n", err)
+    fmt.Fprintf(c.stderr, "ttsc: %v\n", err)
     return apiCommandRequest{}, 2
   }
 
-  return apiCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, options: prepareAPICompileLoadOptions(os.Getenv(driver.SemanticConfigPathEnv), *singleThreaded, *checkers, tsgoArgs), incrementalEmit: *incrementalEmit}, 0
+  options := prepareAPICompileLoadOptions(os.Getenv(driver.SemanticConfigPathEnv), *singleThreaded, *checkers, tsgoArgs)
+  options.LinkedPlugins = c.plugins
+  return apiCommandRequest{cwd: cwd, tsconfigPath: *tsconfigPath, options: options, incrementalEmit: *incrementalEmit}, 0
 }
 
 // apiCommandRequest carries the existing resolved API invocation until its

@@ -1,14 +1,13 @@
 import commonjs from "@rollup/plugin-commonjs";
 import nodeResolve from "@rollup/plugin-node-resolve";
 import { builtinModules, createRequire } from "node:module";
-import { globSync } from "tinyglobby";
+import { runtimeModules } from "../../config/runtime-modules.mjs";
 // `@rollup/plugin-typescript` is re-exported from the build-config package so
 // its `typescript` peer resolves to the legacy v6 compiler pinned there; native
 // TypeScript 7 drops the classic JS API the plugin needs.
 import typescript from "../../config/typescript-plugin.mjs";
 
 const manifest = createRequire(import.meta.url)("./package.json");
-const inputs = globSync("./src/**/*.ts");
 
 // Externalise Node builtins, the host `ttsc` (supplied by the consuming project,
 // never bundled), and every declared dependency — including the Metro/Expo peers
@@ -48,7 +47,7 @@ const output = (format, extension) => ({
 
 export default {
   external,
-  input: inputs,
+  input: runtimeModules(),
   output: [output("cjs", "js"), output("esm", "mjs")],
   plugins: [
     nodeResolve({

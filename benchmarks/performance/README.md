@@ -54,14 +54,19 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 | `launch` | `ttsc --noEmit`, `ttsc` and `ttsx`, without a plugin and with `@ttsc/strip`: empty cache, nothing changed, one file edited |
 | `lint` | `ttsc check` with the lint rules of the evidence template, and `ttsc format` |
 | `watch` | `ttsc --watch --noEmit`, without a plugin and with `@ttsc/lint`: first report, edits, and the memory at the peaks and at rest |
+| `automovie` | `ttsc --watch --noEmit` in `packages/human` of a clone of [samchon/automovie](https://github.com/samchon/automovie), with typia, `@ttsc/lint` and `@ttsc/evidence`: first report, edits of the entry file and of a shared type, a type error and its repair, and the memory |
 | `bundler` | A build and a watch session of Rollup, webpack and Rspack with `@ttsc/unplugin` |
 | `metro` | `withTtsc`, the cache key, and one transform worker |
 | `plugin-strip`, `plugin-lint` | The first build of a Go plugin, with no Go object to start from |
 
-- The project is a copy of `packages/ttsc/src`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
+- The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
+- On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit. `benchmark.yml` raises `kern.maxfilesperproc` for both variants and prints the limit.
+- On macOS, both variants must load the optional `fsevents` package, and the run stops without it. `ttsc --watch` would otherwise fall back to `fs.watch`, which hears an edit earlier and costs other memory. The installation runs no install script, because npm drops the package over one that its tarball does not have.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
 - The variants alternate in the order A B B A. The first turn is discarded.
-- Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time. Windows and macOS answer more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
+- Memory is the resident memory of the process and everything it started. It comes from turns of its own, because reading it takes processor time: as many as for the time in `launch` and `lint`, one in `plugin-strip` and `plugin-lint`, and three in the other lanes. Two equal variants with three samples each lie fully apart in one comparison of ten, so repeat such a row before you explain it. Windows answers more slowly than Linux, so a short peak can be missed there. A command that ends before its first reading adds no sample.
+- On macOS, the memory is the physical footprint instead. There the resident memory counts pages that a process has already returned: a resting compiler host had 206 to 220 MiB of it and a footprint of 137 to 144. The run compiles a small reader for it with `cc`, which the command line tools of Xcode bring.
+- A bundler or Metro that has nothing to do is measured in two parts. Its JavaScript counts by what the heaps and buffers of all threads still hold after a forced collection, because the resident memory of an idle Node process depends on when it last collected. In one version that moved from 698 to 1242 MiB. The native processes count by their resident memory.
 - A measure is `worse` or `better` when the middle halves of both sample lists lie apart.
 
 ## The matrix

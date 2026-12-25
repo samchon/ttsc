@@ -118,6 +118,10 @@ func Checker_isSymbolAccessibleAsValue(p0 *tscchecker.Checker, p1 *tscast.Symbol
   return tscchecker.Checker_isSymbolAccessibleAsValue(p0, p1, p2)
 }
 
+func Checker_isTypeIdenticalTo(p0 *tscchecker.Checker, p1 *tscchecker.Type, p2 *tscchecker.Type) bool {
+  return tscchecker.Checker_isTypeIdenticalTo(p0, p1, p2)
+}
+
 func Checker_isValidClassMemberOverridePair(p0 *tscchecker.Checker, p1 *tscast.Symbol, p2 *tscast.Symbol) bool {
   return tscchecker.Checker_isValidClassMemberOverridePair(p0, p1, p2)
 }

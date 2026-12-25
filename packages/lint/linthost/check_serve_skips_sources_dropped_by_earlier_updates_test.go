@@ -25,7 +25,7 @@ func TestCheckServeSkipsSourcesDroppedByEarlierUpdates(t *testing.T) {
   writeFile(t, a, "import \"./b\";\nexport const a = 1;\n")
   writeFile(t, b, "export var b = 1;\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
-  opts, err := parseSubcommandFlagsWithIO(
+  opts, err := parseFixtureFlags(
     "check-serve", []string{"--cwd", root, "--plugins-json", lintManifest(t)}, nil, nil,
   )
   if err != nil {

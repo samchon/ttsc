@@ -5,7 +5,9 @@ import (
   "encoding/hex"
   "errors"
   "os"
+  "os/exec"
   "path/filepath"
+  "strings"
   "testing"
 )
 
@@ -16,7 +18,7 @@ import (
 // workspace evaluated the config they share. Node starts a script config in the
 // directory of the check, so that one stays separate for each package.
 //
-//  1. Name executables that do not exist, so an evaluation fails at its start.
+//  1. Use a config memory whose evaluations fail at their start.
 //  2. Keep one evaluation of each format for the first package.
 //  3. Load it as the first and as the second package. Require the kept value, or
 //     the failed start where the second package has to evaluate.
@@ -27,16 +29,28 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The production loader selects the key by format and either returns the kept value or tries to start an evaluation.
 // @evidence contracts/testing.md#independent-expectations Each format states whether its process can observe the package that asks, which decides the outcome.
 // @evidence contracts/testing.md#distinguishing-cases All six executable extensions are asked by the package that evaluated them and by another one.
-// @evidence contracts/testing.md#execution-ownership The missing executables keep the case from starting a process. The configs are temporary, and their entries are removed.
+// @evidence contracts/testing.md#execution-ownership The memory of the test answers each start itself, so no process runs. The configs and the disk folder are temporary.
 func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
   workspace := realProjectPath(t.TempDir())
   t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
   t.Setenv("TTSC_NODE_BINARY", filepath.Join(workspace, "no-node"))
   t.Setenv("TTSC_TTSX_BINARY", filepath.Join(workspace, "no-ttsx"))
+  started := errors.New("evaluation started")
+  temporary := t.TempDir()
+  evaluations := newConfigEvaluations(
+    func() []string { return []string{temporary} },
+    func(*exec.Cmd) error { return started },
+  )
   first, second := filepath.Join(workspace, "first"), filepath.Join(workspace, "second")
+  // An evaluation starts only for a package whose folder exists.
+  for _, folder := range []string{first, second} {
+    if err := os.Mkdir(folder, 0o755); err != nil {
+      t.Fatal(err)
+    }
+  }
   const text = "export default authored;\n"
-  // keep stores an evaluation that read files as they are now.
-  keep := func(key string, files ...string) {
+  // keep stores an evaluation of config that read files as they are now.
+  keep := func(kind, config string, files ...string) {
     t.Helper()
     kept := cachedConfigEvaluation{
       Value:               map[string]any{"rules": map[string]any{"no-var": "error"}},
@@ -57,14 +71,7 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
         Scope:          configDependencyWatch,
       })
     }
-    configEvalCacheMu.Lock()
-    configEvalCache[key] = kept
-    configEvalCacheMu.Unlock()
-    t.Cleanup(func() {
-      configEvalCacheMu.Lock()
-      delete(configEvalCache, key)
-      configEvalCacheMu.Unlock()
-    })
+    evaluations.keep(kind+"\x00"+config, configCacheKey(kind, config, []byte(text)), kept)
   }
   for extension, shared := range map[string]bool{
     ".ts": true, ".cts": true, ".mts": true,
@@ -76,10 +83,10 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
     if !shared {
       kind += "\x00" + first
     }
-    keep(configCacheKey(kind, config, []byte(text)), config)
+    keep(kind, config, config)
     for project, kept := range map[string]bool{first: true, second: shared} {
-      evaluated, err := loadConfigFileEvaluationWithin(config, project, nil)
-      if (err == nil) != kept || kept && !isConfigObject(evaluated.value) {
+      evaluated, err := loadConfigFileEvaluationWithin(config, project, &configProofs{kept: evaluations})
+      if (err == nil) != kept || !kept && !strings.Contains(err.Error(), started.Error()) || kept && !isConfigObject(evaluated.value) {
         t.Errorf("%s from %s: value %v and error %v, want a kept value: %t", extension, filepath.Base(project), evaluated.value, err, kept)
       }
     }
@@ -91,7 +98,7 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
   config, helper := filepath.Join(workspace, "lint.config.ts"), filepath.Join(workspace, "level.js")
   writeFile(t, config, text)
   writeFile(t, helper, "first")
-  keep(configCacheKey("config-graph", config, []byte(text)), config, helper)
+  keep("config-graph", config, config, helper)
   // load answers as a package without a memo, which has to take the evaluation.
   load := func(project string, proofs *configProofs) (uint64, error) {
     _, generation, err := (&siblingLintState{}).loadSiblingRules(
@@ -99,7 +106,7 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
     )
     return generation, err
   }
-  check := &configProofs{}
+  check := &configProofs{kept: evaluations}
   if generation, err := load(first, check); err != nil || generation == 0 {
     t.Fatalf("the first package has generation %d and error %v", generation, err)
   }
@@ -107,7 +114,7 @@ func TestConfigCacheSharesATypedConfigBetweenPackages(t *testing.T) {
   if generation, err := load(second, check); err != nil || generation == 0 {
     t.Errorf("the second package of the check compared the inputs again: generation %d, %v", generation, err)
   }
-  if _, err := load(second, &configProofs{}); err == nil {
+  if _, err := load(second, &configProofs{kept: evaluations}); err == nil {
     t.Error("the next check took an evaluation of the module before its edit")
   }
   other := filepath.Join(workspace, "other.config.ts")

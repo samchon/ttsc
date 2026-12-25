@@ -55,9 +55,9 @@ func TestPrepareBuildInvocationReadsEveryOption(t *testing.T) {
     }},
   } {
     var got buildCommandRequest
-    status, _, report := captureCommand(t, func() int {
+    status, _, report := captureCommand(t, func(cmd command) int {
       var status int
-      got, status = prepareBuildInvocation(c.args)
+      got, status = cmd.prepareBuildInvocation(c.args)
       return status
     })
     if status != 0 || report != "" || !reflect.DeepEqual(got, c.want) {
@@ -72,8 +72,8 @@ func TestPrepareBuildInvocationReadsEveryOption(t *testing.T) {
     {[]string{"--emit", "--noEmit"}, "mutually exclusive"},
     {[]string{"--tsgo-args", "{"}, "invalid --tsgo-args"},
   } {
-    status, _, report := captureCommand(t, func() int {
-      _, status := prepareBuildInvocation(append([]string{"--cwd", root}, c.args...))
+    status, _, report := captureCommand(t, func(cmd command) int {
+      _, status := cmd.prepareBuildInvocation(append([]string{"--cwd", root}, c.args...))
       return status
     })
     if status != 2 || !strings.Contains(report, c.reason) {
@@ -92,30 +92,30 @@ func TestPrepareBuildInvocationReadsEveryOption(t *testing.T) {
   }
   for _, c := range []struct {
     name    string
-    prepare func([]string) (apiCommandRequest, int)
+    prepare func(command, []string) (apiCommandRequest, int)
     args    []string
     want    apiCommandRequest
   }{
-    {"compile defaults", prepareAPICompileInvocation, nil,
+    {"compile defaults", command.prepareAPICompileInvocation, nil,
       apiCommandRequest{cwd: root, tsconfigPath: "tsconfig.json", options: compile}},
-    {"compile with every option", prepareAPICompileInvocation, append([]string{"--incremental-emit"}, every...),
+    {"compile with every option", command.prepareAPICompileInvocation, append([]string{"--incremental-emit"}, every...),
       apiCommandRequest{cwd: root, tsconfigPath: "app.json", options: chosen(compile), incrementalEmit: true}},
-    {"transform defaults", prepareAPITransformInvocation, nil,
+    {"transform defaults", command.prepareAPITransformInvocation, nil,
       apiCommandRequest{cwd: root, tsconfigPath: "tsconfig.json", options: transform}},
-    {"transform with every option", prepareAPITransformInvocation, every,
+    {"transform with every option", command.prepareAPITransformInvocation, every,
       apiCommandRequest{cwd: root, tsconfigPath: "app.json", options: chosen(transform)}},
   } {
     var got apiCommandRequest
-    status, _, report := captureCommand(t, func() int {
+    status, _, report := captureCommand(t, func(cmd command) int {
       var status int
-      got, status = c.prepare(append([]string{"--cwd", root}, c.args...))
+      got, status = c.prepare(cmd, append([]string{"--cwd", root}, c.args...))
       return status
     })
     if status != 0 || report != "" || !reflect.DeepEqual(got, c.want) {
       t.Errorf("%s: %+v, status %d, %q, want %+v", c.name, got, status, report, c.want)
     }
-    status, _, report = captureCommand(t, func() int {
-      _, status := c.prepare([]string{"--cwd", root, "--tsgo-args", "{"})
+    status, _, report = captureCommand(t, func(cmd command) int {
+      _, status := c.prepare(cmd, []string{"--cwd", root, "--tsgo-args", "{"})
       return status
     })
     if status != 2 || !strings.Contains(report, "invalid --tsgo-args") {

@@ -1,7 +1,10 @@
-import { execFile, spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 
 /**
  * Follows the resident memory of one process and everything it starts.
@@ -10,12 +13,16 @@ import { setTimeout as sleep } from "node:timers/promises";
  * are counted alike. A process stays followed when its parent ends before it.
  */
 export class TtscBenchmarkPerformanceReleaseMemory {
-  private readonly members: Set<number> = new Set();
+  /** The program that writes the tables of macOS, once it is compiled. */
+  private static program: string | undefined;
+
+  private readonly members: Map<number, number> = new Map();
   private root: number = 0;
   private running: boolean = true;
   private failure: unknown;
   private taken: number = 0;
-  private current: number = 0;
+  private current: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
+    [];
   private largest: number = 0;
   private loop: Promise<void> = Promise.resolve();
 
@@ -41,7 +48,6 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    */
   public follow(root: number): void {
     this.root = root;
-    this.members.add(root);
     this.loop = this.repeat().catch((error: unknown): void => {
       // Closing the source ends the read that waits for it.
       if (this.running) this.failure = error;
@@ -56,15 +62,21 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     return this.largest === 0 ? undefined : this.largest;
   }
 
-  /** Returns the sum of a table that was read after this call, in MiB. */
-  public async now(): Promise<number> {
+  /**
+   * Returns the sum of a table that was read after this call, in MiB.
+   *
+   * @param except Identifiers of the processes that do not count.
+   */
+  public async now(except: readonly number[] = []): Promise<number> {
     // The table being read now may have begun before the call.
     const wanted: number = this.taken + 2;
     while (this.taken < wanted) {
       if (this.failure !== undefined) throw this.failure;
       await sleep(5);
     }
-    return this.current;
+    return TtscBenchmarkPerformanceReleaseMemory.sum(
+      this.current.filter((entry) => !except.includes(entry.pid)),
+    );
   }
 
   /** Forgets the peak, so that the next one belongs to what follows. */
@@ -86,37 +98,89 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       const table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
         await this.source.read();
       if (!this.running) return;
-      this.current = this.sum(table);
-      this.largest = Math.max(this.largest, this.current);
+      this.current = TtscBenchmarkPerformanceReleaseMemory.followed(
+        this.root,
+        this.members,
+        table,
+      );
+      this.largest = Math.max(
+        this.largest,
+        TtscBenchmarkPerformanceReleaseMemory.sum(this.current),
+      );
       ++this.taken;
       await sleep(this.source.pause);
     }
   }
 
-  private sum(
+  /**
+   * Returns the entries of a table that belong to a process and everything it
+   * started.
+   *
+   * Windows leaves the identifier of an ended parent in its children and gives
+   * it to a later process, which would then count them all. So a child must
+   * have started after its parent, and a member is known by its start too.
+   *
+   * @param root Identifier of the process at the top of the tree.
+   * @param members Start of each process of the tree by its identifier, as the
+   *   last table left it. It is brought up to date.
+   * @param table Every process of the system.
+   */
+  public static followed(
+    root: number,
+    members: Map<number, number>,
     table: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
-  ): number {
-    const alive: Set<number> = new Set(table.map((entry) => entry.pid));
-    for (const pid of this.members)
-      if (pid !== this.root && !alive.has(pid)) this.members.delete(pid);
+  ): TtscBenchmarkPerformanceReleaseMemory.IProcess[] {
+    const alive: Map<number, number> = new Map(
+      table.map((entry) => [entry.pid, entry.started]),
+    );
+    // The root stays, because it may start a process right before it ends.
+    for (const [pid, started] of members)
+      if (pid !== root && alive.get(pid) !== started) members.delete(pid);
+    if (!members.has(root)) {
+      const started: number | undefined = alive.get(root);
+      if (started === undefined) return [];
+      members.set(root, started);
+    }
     for (let grown: boolean = true; grown; ) {
       grown = false;
-      for (const entry of table)
-        if (this.members.has(entry.parent) && !this.members.has(entry.pid)) {
-          this.members.add(entry.pid);
+      for (const entry of table) {
+        const since: number | undefined = members.get(entry.parent);
+        if (
+          since !== undefined &&
+          (alive.get(entry.parent) ?? since) === since &&
+          entry.started >= since &&
+          !members.has(entry.pid)
+        ) {
+          members.set(entry.pid, entry.started);
           grown = true;
         }
+      }
     }
-    return table
-      .filter((entry) => this.members.has(entry.pid))
-      .reduce((total, entry) => total + entry.resident, 0);
+    return table.filter((entry) => members.get(entry.pid) === entry.started);
+  }
+
+  private static sum(
+    processes: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
+  ): number {
+    return processes.reduce((total, entry) => total + entry.resident, 0);
   }
 
   private static open(): TtscBenchmarkPerformanceReleaseMemory.ISource {
     if (process.platform === "linux")
       return { pause: 20, close: () => {}, read: async () => this.linux() };
-    if (process.platform === "win32") return this.windows();
-    return { pause: 20, close: () => {}, read: () => this.portable() };
+    if (process.platform === "darwin") return this.stream(this.macos(), []);
+    if (process.platform === "win32")
+      return this.stream("powershell", [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "while ($true) { " +
+          "$rows = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize,CreationDate | " +
+          'ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.WorkingSetSize) $($_.CreationDate.Ticks)" }; ' +
+          '[Console]::Out.WriteLine(($rows -join "`n") + "`n."); ' +
+          "Start-Sleep -Milliseconds 20 }",
+      ]);
+    throw new Error(`no process table can be read on ${process.platform}`);
   }
 
   /** Reads /proc, which starts no process beside the measured ones. */
@@ -132,62 +196,71 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         continue;
       }
       // The name in parentheses may hold spaces, so the fields start after it:
-      // the state, the parent, and 20 fields later the resident pages.
+      // the state, the parent, 18 fields later the start, and two fields later
+      // the resident pages.
       const fields: string[] = text.slice(text.lastIndexOf(")") + 2).split(" ");
       table.push({
         pid: Number(name),
         parent: Number(fields[1]),
+        started: Number(fields[19]),
         resident: (Number(fields[21]) * 4096) / 1_048_576,
       });
     }
     return table;
   }
 
-  private static async portable(): Promise<
-    TtscBenchmarkPerformanceReleaseMemory.IProcess[]
-  > {
-    const text: string = await new Promise((resolve, reject) => {
-      execFile(
-        "ps",
-        ["-A", "-o", "pid=,ppid=,rss="],
-        { maxBuffer: 1 << 26 },
-        (error, stdout) => (error ? reject(error) : resolve(stdout)),
+  /**
+   * Returns the program that writes the tables of macOS. The first call
+   * compiles it into a temporary directory, which goes when this process ends.
+   */
+  private static macos(): string {
+    if (this.program === undefined) {
+      const directory: string = fs.mkdtempSync(
+        path.join(os.tmpdir(), "ttsc-memory-"),
       );
-    });
-    return this.parse(text.split("\n"), 1024);
+      process.once("exit", () =>
+        fs.rmSync(directory, { force: true, recursive: true }),
+      );
+      const program: string = path.join(directory, "memory");
+      execFileSync(
+        "cc",
+        [
+          "-O2",
+          "-o",
+          program,
+          fileURLToPath(
+            new URL(
+              "TtscBenchmarkPerformanceReleaseMemory.macos.c",
+              import.meta.url,
+            ),
+          ),
+        ],
+        { stdio: "inherit" },
+      );
+      this.program = program;
+    }
+    return this.program;
   }
 
-  /** Reads tables from one PowerShell, whose start alone takes too long. */
-  private static windows(): TtscBenchmarkPerformanceReleaseMemory.ISource {
-    const child: ChildProcess = spawn(
-      "powershell",
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        "while ($true) { " +
-          "$rows = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,WorkingSetSize | " +
-          'ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.WorkingSetSize)" }; ' +
-          '[Console]::Out.WriteLine(($rows -join "`n") + "`n."); ' +
-          "Start-Sleep -Milliseconds 20 }",
-      ],
-      { stdio: ["ignore", "pipe", "inherit"], windowsHide: true },
-    );
+  /**
+   * Reads the tables that one program writes until it is closed. Starting a
+   * program for each table takes too long.
+   */
+  private static stream(
+    command: string,
+    arguments_: readonly string[],
+  ): TtscBenchmarkPerformanceReleaseMemory.ISource {
+    const child: ChildProcess = spawn(command, arguments_, {
+      stdio: ["ignore", "pipe", "inherit"],
+      windowsHide: true,
+    });
     let ended: boolean = false;
-    let lines: string[] = [];
-    let rest: string = "";
     let latest: TtscBenchmarkPerformanceReleaseMemory.IProcess[] | undefined;
     child.on("exit", () => (ended = true));
-    child.stdout!.setEncoding("utf8");
-    child.stdout!.on("data", (chunk: string) => {
-      const parts: string[] = (rest + chunk).split(/\r?\n/);
-      rest = parts.pop()!;
-      for (const line of parts)
-        if (line === ".") {
-          latest = this.parse(lines, 1);
-          lines = [];
-        } else lines.push(line);
-    });
+    child.stdout!.setEncoding("utf8").on(
+      "data",
+      this.tables((table) => (latest = table)),
+    );
     return {
       pause: 0,
       close: () => void child.kill(),
@@ -203,22 +276,38 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     };
   }
 
-  private static parse(
-    lines: readonly string[],
-    unit: number,
-  ): TtscBenchmarkPerformanceReleaseMemory.IProcess[] {
-    return lines.flatMap((line) => {
-      const [pid, parent, resident] = line.trim().split(/\s+/).map(Number);
-      return resident === undefined
-        ? []
-        : [
-            {
-              pid: pid!,
-              parent: parent!,
-              resident: (resident * unit) / 1_048_576,
-            },
-          ];
-    });
+  /**
+   * Returns a function that takes the output of such a program piece by piece.
+   *
+   * A line has the identifier, the identifier of the parent, the memory in
+   * bytes and the start, which Windows leaves out for its idle process. A dot
+   * ends a table.
+   *
+   * @param receive Takes each table when its end was read.
+   */
+  public static tables(
+    receive: (table: TtscBenchmarkPerformanceReleaseMemory.IProcess[]) => void,
+  ): (chunk: string) => void {
+    let table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] = [];
+    let rest: string = "";
+    return (chunk) => {
+      const lines: string[] = (rest + chunk).split("\n");
+      rest = lines.pop()!;
+      for (const line of lines) {
+        if (line.trim() === ".") {
+          receive(table);
+          table = [];
+          continue;
+        }
+        const [pid, parent, bytes, started] = line.split(" ").map(Number);
+        table.push({
+          pid: pid!,
+          parent: parent!,
+          started: started!,
+          resident: bytes! / 1_048_576,
+        });
+      }
+    };
   }
 }
 
@@ -232,7 +321,13 @@ export namespace TtscBenchmarkPerformanceReleaseMemory {
     /** Identifier of the process that started it. */
     parent: number;
 
-    /** Resident memory in MiB. */
+    /** When it started, in a unit of the system that only grows. */
+    started: number;
+
+    /**
+     * Resident memory in MiB. On macOS it is the physical footprint, because
+     * there the resident memory counts pages that the process has returned.
+     */
     resident: number;
   }
 

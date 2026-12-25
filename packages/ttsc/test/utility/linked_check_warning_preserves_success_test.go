@@ -10,7 +10,6 @@ import (
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // TestLinkedCheckWarningPreservesSuccess verifies check status and resident
@@ -24,11 +23,8 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The utility check, no-emit build and resident check report diagnostics from actual Program generations. Both transform commands still return TypeScript with a warning-only check.
 // @evidence contracts/testing.md#independent-expectations The probe assigns warning severity to the initial inputs and error severity to edits in either the source or the rule's input file.
 // @evidence contracts/testing.md#distinguishing-cases Warning-only cold and resident checks succeed. Source and external failures both recover without a second Program load. Only source edits update the Program.
-// @evidence contracts/testing.md#execution-ownership The Go utility test owns the real temporary project, fixed linked registration and in-process request and response pipes. Closing requests ends the host and releases its Program.
+// @evidence contracts/testing.md#execution-ownership The Go utility test owns the real temporary project, the linked probe it passes and in-process request and response pipes. Closing requests ends the host and releases its Program.
 func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  driver.RegisterPlugin(linkedCheckSeverityProbe{})
   t.Setenv("TTSC_LINKED_CHECK_DIAGNOSTICS", "1")
   root := t.TempDir()
   writeProjectFile(t, root, "tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"noEmit":true,"types":[]},"files":["main.ts"]}`)
@@ -38,28 +34,26 @@ func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
   args := []string{"--cwd", root, "--plugins-json", `[{"name":"severity","stage":"check"}]`}
   for _, command := range []struct {
     name string
-    run  func([]string, io.Writer, io.Writer) int
+    run  utilityCommand
     args []string
   }{
-    {"check", utility.RunCheckWithIO, args},
-    {"build", utility.RunBuildWithIO, append(append([]string{}, args...), "--noEmit")},
+    {"check", utilityRunCheck, args},
+    {"build", utilityRunBuild, append(append([]string{}, args...), "--noEmit")},
   } {
-    var stderr bytes.Buffer
-    if got := command.run(command.args, io.Discard, &stderr); got != 0 || !strings.Contains(stderr.String(), "linked warning") {
-      t.Errorf("%s warning: status=%d stderr=%q", command.name, got, stderr.String())
+    if got, _, stderr := runUtility(command.run, command.args, linkedCheckSeverityProbe{}); got != 0 || !strings.Contains(stderr, "linked warning") {
+      t.Errorf("%s warning: status=%d stderr=%q", command.name, got, stderr)
     }
   }
   source := filepath.Join(root, "main.ts")
-  var transformed, transformDiagnostics bytes.Buffer
-  transformStatus := utility.RunTransformWithIO(args, &transformed, &transformDiagnostics)
+  transformStatus, transformed, transformDiagnostics := runUtility(utilityRunTransform, args, linkedCheckSeverityProbe{})
   var transform apiTransformResult
-  if err := json.Unmarshal(transformed.Bytes(), &transform); err != nil ||
+  if err := json.Unmarshal([]byte(transformed), &transform); err != nil ||
     transformStatus != 0 || !strings.Contains(transform.TypeScript["main.ts"], "notice") ||
-    !strings.Contains(transformDiagnostics.String(), "linked warning") {
-    t.Errorf("transform warning: status=%d output=%q diagnostics=%q decode=%v", transformStatus, transformed.String(), transformDiagnostics.String(), err)
+    !strings.Contains(transformDiagnostics, "linked warning") {
+    t.Errorf("transform warning: status=%d output=%q diagnostics=%q decode=%v", transformStatus, transformed, transformDiagnostics, err)
   }
   var served bytes.Buffer
-  serveStatus := utility.RunServe(strings.NewReader(serveRequestLine(t, source)+"\n"), &served, args)
+  serveStatus := runServe(strings.NewReader(serveRequestLine(t, source)+"\n"), &served, args, linkedCheckSeverityProbe{})
   var reply serveResponse
   if err := json.Unmarshal(served.Bytes(), &reply); err != nil ||
     serveStatus != 0 || !reply.Found || !strings.Contains(reply.TypeScript, "notice") {
@@ -72,7 +66,7 @@ func TestLinkedCheckWarningPreservesSuccess(t *testing.T) {
   go func() {
     defer requests.Close()
     defer responses.Close()
-    done <- utility.RunCheckServe(requests, responses, args)
+    done <- runCheckServe(requests, responses, args, linkedCheckSeverityProbe{})
   }()
   t.Cleanup(func() {
     send.Close()

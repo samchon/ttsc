@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
@@ -24,15 +25,18 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Take the label that stored records carry around the edit: it moves exactly
  *    where the edit runs, so no patched ttsc serves the unpatched one's builds
  *    (samchon/ttsc#2625). It returns with the text.
- * 3. Count what the check reads: every file once, then none, then the changed one.
- *    Ask while the files are fresh, without a change time or a cache, below a
+ * 3. Count what the check reads: the files it is asked about, each with one read
+ *    into one buffer, and kept only once the process has nothing else to do, or
+ *    ends (samchon/ttsc#2898). Then the others, then none, then the changed
+ *    one. Let two processes read at once: the record holds what both read. Ask
+ *    while the files are fresh, without a change time or a cache, below a
  *    linked cache and with a broken record: nothing is kept or trusted, and
  *    every answer holds.
  * 4. Add files beside an edited one: the label follows the text of each that code
- *    can load.
+ *    can load, also behind the first buffer of a long one.
  *
  * @evidence contracts/testing.md#distinguishing-cases Each edit stands beside the same package without it, and the equal-length edit keeps the length and time of the packed file.
- * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran, and a comment that only separate files keep tells the copy of the other modules.
+ * @evidence contracts/testing.md#independent-expectations The edited text decides which copy ran, and the `require` that a module received tells the copy of the other modules.
  * @evidence contracts/testing.md#behavioral-verification The production packer writes each package, and Node loads it through its ordinary loader. Work is counted at the file system the check receives as its parameter.
  * @evidence contracts/testing.md#execution-ownership A unit case of the test-ttsc runner: no process starts, and the runner removes the packages.
  */
@@ -138,6 +142,11 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   assert.equal(place("lib/pack.js", "1"), labels.at(-1), "no separate file");
   fs.rmSync(path.join(extended, "driver"), { recursive: true });
   assert.equal(ask(extended, settled).label(), labels.at(-2));
+  const long = `// ${"x".repeat(100_000)}`;
+  assert.notEqual(
+    place("lib/added.js", `${long}1`),
+    place("lib/added.js", `${long}22`),
+  );
 
   // Without a change time, an edit could restore all that a stamp holds.
   const timeless = path.join(parent, "timeless", "node_modules", "ttsc");
@@ -164,8 +173,11 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     "lib/launcher/entry.js",
   ];
 
-  // A file that changed just now could change again without moving its time.
-  const { ctimeMs: written } = fs.statSync(path.join(root, "lib", "first.js"));
+  // A file that changed just now could change again without moving its time. The
+  // packer writes one file after the other, so the oldest one settles first.
+  const written = Math.min(
+    ...all.map((file) => fs.statSync(path.join(root, file)).ctimeMs),
+  );
   for (const now of [() => written + 2_000, () => written - 60_000]) {
     const fresh = ask(root, now);
     assert.equal(fresh.edited("lib/first.js"), false);
@@ -176,21 +188,65 @@ export function test_a_patched_package_runs_its_separate_files(): void {
     assert.equal(fs.existsSync(cache), false);
   }
 
-  // The first question about settled files answers for every later process.
+  // A start reads what it asks about, and writes nothing before it can wait.
   const first = ask(root, settled);
   assert.equal(first.edited("lib/first.js"), false);
-  assert.deepEqual(first.read(), all);
+  assert.equal(first.edited("lib/last.js"), false);
+  assert.deepEqual(first.read(), ["lib/first.js", "lib/last.js"]);
+  assert.equal(first.buffers(), 1);
+  assert.equal(first.reads(), 2, "no read only finds the end of a file");
+  assert.equal(fs.existsSync(cache), false);
+  first.idle();
   assert.deepEqual(fs.readdirSync(cache).sort(), [
     ".workspace-root",
     "identities",
   ]);
   const records = fs.readdirSync(path.join(cache, "identities"));
   assert.deepEqual(records, ["package.ttsc.json"]);
+  // Every settled file that was read answers for the later processes.
+  const others = ask(root, settled);
+  assert.equal(others.label(), undefined);
+  assert.deepEqual(others.read(), ["lib/inner.js", "lib/launcher/entry.js"]);
   const later = ask(root, settled);
   assert.equal(later.label(), undefined);
   assert.equal(later.edited("lib/inner.js"), false);
   assert.deepEqual(later.read(), []);
   assert.equal(later.stats(), all.length);
+
+  // A launcher and its program start together, and each keeps what it read.
+  fs.rmSync(cache, { recursive: true });
+  const together = ["lib/first.js", "lib/last.js"].map((key) => {
+    const process = ask(root, settled);
+    assert.equal(process.edited(key), false);
+    return process;
+  });
+  for (const process of together) process.idle();
+  const joined = ask(root, settled);
+  assert.equal(joined.label(), undefined);
+  assert.deepEqual(joined.read(), ["lib/inner.js", "lib/launcher/entry.js"]);
+
+  // The event loop turns, or the process ends before it does.
+  for (const end of ["turn", "exit"] as const) {
+    const host = new EventEmitter();
+    const turns = new Set<() => void>();
+    let runs = 0;
+    afterStart(
+      () => void ++runs,
+      host,
+      (run) => {
+        turns.add(run);
+        return run;
+      },
+      (run) => void turns.delete(run),
+    );
+    assert.equal(runs, 0, end);
+    if (end === "exit") host.emit("exit", 0);
+    else for (const run of turns) run();
+    assert.equal(runs, 1, end);
+    assert.equal(turns.size, 0, end);
+    host.emit("exit", 0);
+    assert.equal(runs, 1, end);
+  }
 
   // The change time tells an edit that restores both length and time.
   const file = path.join(root, "lib", "inner.js");
@@ -206,6 +262,7 @@ export function test_a_patched_package_runs_its_separate_files(): void {
   assert.equal(patched.edited("lib/last.js"), false);
   // `contents.js` tells that the edit is one of the version that runs.
   assert.deepEqual(patched.read(), ["lib/contents.js", "lib/inner.js"]);
+  patched.idle();
   const label = patched.label();
   // A kept content that differs from the packed one is still an edit.
   const known = ask(root, settled);
@@ -257,17 +314,24 @@ export function test_a_patched_package_runs_its_separate_files(): void {
 }
 
 const load = createRequire(import.meta.url);
-const { contents, pack } = load(
+const { afterStart, contents, pack } = load(
   fileURLToPath(
     new URL("../../../../../packages/ttsc/build/pack.cjs", import.meta.url),
   ),
 ) as {
+  afterStart(
+    task: () => void,
+    host: EventEmitter,
+    turn: (run: () => void) => () => void,
+    cancel: (run: () => void) => void,
+  ): void;
   contents(
     native: (name: string) => unknown,
     owner: { filename: string },
     digests: Record<string, string>,
     now: () => number,
-    configured?: string,
+    configured: string | undefined,
+    later: (task: () => void) => void,
   ): IContents;
   pack(
     root: string,
@@ -281,9 +345,9 @@ interface IContents {
   label(): string | undefined;
 }
 
-/** Only a separate file still has its comment, so the text tells the copy. */
+/** The pack gives its copy a `require` of its own, so that tells the copy. */
 const copy = (packed: string): string =>
-  `String(() => {\n// comment\n}).includes("comment") ? "file" : "${packed}"`;
+  `String(require).includes("locate(") ? "${packed}" : "file"`;
 
 /** Text of the module that the cases edit. */
 const inner = (value: string): string =>
@@ -310,23 +374,52 @@ function author(root: string): string {
 }
 
 /**
- * The check of one new process, with the files it reads and its stats.
- * `changed` is the change time that its file system reports for every file.
+ * The check of one new process, with the files it reads, the buffers it reads
+ * them into, its reads and its stats. `idle` runs what it leaves for the event
+ * loop. `changed` is the change time that its file system reports for every
+ * file.
  */
 function ask(
   root: string,
   now: () => number,
   configured?: string,
   changed?: number,
-): IContents & { read(): string[]; stats(): number } {
+): IContents & {
+  buffers(): number;
+  idle(): void;
+  read(): string[];
+  reads(): number;
+  stats(): number;
+} {
   const read = new Set<string>();
+  const buffers = new Set<Buffer>();
+  const tasks: (() => void)[] = [];
+  let reads = 0;
   let stats = 0;
+  const note = (file: string): void => {
+    if (file.endsWith(".js"))
+      read.add(path.relative(root, file).split(path.sep).join("/"));
+  };
   const counted = {
     ...fs,
+    openSync: (file: string, flags: string) => {
+      note(file);
+      return fs.openSync(file, flags);
+    },
     readFileSync: (file: string, ...rest: []) => {
-      if (file.endsWith(".js"))
-        read.add(path.relative(root, file).split(path.sep).join("/"));
+      note(file);
       return fs.readFileSync(file, ...rest);
+    },
+    readSync: (
+      descriptor: number,
+      buffer: Buffer,
+      offset: number,
+      length: number,
+      position: null,
+    ) => {
+      ++reads;
+      buffers.add(buffer);
+      return fs.readSync(descriptor, buffer, offset, length, position);
     },
     statSync: (file: string, options: fs.StatSyncOptions) => {
       ++stats;
@@ -348,6 +441,14 @@ function ask(
     digests,
     now,
     configured,
+    (task) => void tasks.push(task),
   );
-  return { ...answers, read: () => [...read].sort(), stats: () => stats };
+  return {
+    ...answers,
+    buffers: () => buffers.size,
+    idle: () => tasks.splice(0).forEach((task) => task()),
+    read: () => [...read].sort(),
+    reads: () => reads,
+    stats: () => stats,
+  };
 }

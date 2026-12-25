@@ -1,18 +1,30 @@
 package linthost
 
 import (
+  "encoding/json"
   "strings"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
 )
 
-type functionalParameters struct{ optionsRule }
-type functionalImmutableData struct{ optionsRule }
+// functionalPatternRule is embedded by the rules that take
+// functionalPatternOptions.
+type functionalPatternRule struct{ optionsRule }
+
+// ValidateOptions refuses a name pattern that can match no name. The text in
+// ignoreCodePattern may also be code to match exactly, such as `count++`, which
+// is no regular expression.
+func (functionalPatternRule) ValidateOptions(raw json.RawMessage) error {
+  return validatePatternOptions(raw, "ignoreIdentifierPattern")
+}
+
+type functionalParameters struct{ functionalPatternRule }
+type functionalImmutableData struct{ functionalPatternRule }
 type functionalNoClassInheritance struct{ optionsRule }
 type functionalNoClasses struct{ optionsRule }
 type functionalNoConditionalStatements struct{ optionsRule }
 type functionalNoExpressionStatements struct{ optionsRule }
-type functionalNoLet struct{ optionsRule }
+type functionalNoLet struct{ functionalPatternRule }
 type functionalNoLoopStatements struct{ optionsRule }
 type functionalNoMixedTypes struct{ optionsRule }
 type functionalNoPromiseReject struct{ optionsRule }
@@ -20,12 +32,31 @@ type functionalNoReturnVoid struct{ optionsRule }
 type functionalNoThisExpressions struct{ optionsRule }
 type functionalNoThrowStatements struct{ optionsRule }
 type functionalNoTryStatements struct{ optionsRule }
-type functionalPreferImmutableTypes struct{ optionsRule }
+type functionalPreferImmutableTypes struct{ functionalPatternRule }
 type functionalPreferPropertySignatures struct{ optionsRule }
-type functionalPreferReadonlyType struct{ optionsRule }
+type functionalPreferReadonlyType struct{ functionalPatternRule }
 type functionalPreferTacit struct{ optionsRule }
 type functionalReadonlyType struct{ optionsRule }
-type functionalTypeDeclarationImmutability struct{ optionsRule }
+type functionalTypeDeclarationImmutability struct{ functionalPatternRule }
+
+// ValidateOptions also judges the names that each entry of `rules` selects.
+func (r functionalTypeDeclarationImmutability) ValidateOptions(raw json.RawMessage) error {
+  if err := r.functionalPatternRule.ValidateOptions(raw); err != nil {
+    return err
+  }
+  var options struct {
+    Rules []json.RawMessage `json:"rules"`
+  }
+  if json.Unmarshal(raw, &options) != nil {
+    return nil
+  }
+  for _, rule := range options.Rules {
+    if err := validatePatternOptions(rule, "identifiers"); err != nil {
+      return err
+    }
+  }
+  return nil
+}
 
 func (functionalParameters) Name() string              { return "functional/functional-parameters" }
 func (functionalImmutableData) Name() string           { return "functional/immutable-data" }
@@ -302,7 +333,7 @@ func (functionalImmutableData) Check(ctx *Context, node *shimast.Node) {
     if expr == nil || expr.OperatorToken == nil || !isAssignmentOperator(expr.OperatorToken.Kind) {
       return
     }
-    if isMemberMutationTarget(expr.Left) {
+    if isMemberMutationTarget(expr.Left) && !functionalBuildsInstance(node) {
       if functionalShouldIgnore(ctx, opts.functionalPatternOptions, expr.Left, functionalIdentifierTexts(expr.Left)...) {
         return
       }
@@ -698,6 +729,19 @@ func isMemberMutationTarget(node *shimast.Node) bool {
   }
   node = stripParens(node)
   return node != nil && (node.Kind == shimast.KindPropertyAccessExpression || node.Kind == shimast.KindElementAccessExpression)
+}
+
+// functionalBuildsInstance reports whether an assignment gives a field to the
+// object that the constructor around it makes, as `this.size = 1` does. A
+// function inside the constructor can run later, when the object is in use.
+func functionalBuildsInstance(assignment *shimast.Node) bool {
+  target := unwrapReferenceExpression(assignment.AsBinaryExpression().Left)
+  member, ok := referenceMemberParts(target)
+  if !ok || unwrapReferenceExpression(member.object).Kind != shimast.KindThisKeyword {
+    return false
+  }
+  fn := nearestFunction(assignment)
+  return fn != nil && fn.Kind == shimast.KindConstructor
 }
 
 func functionalShouldIgnore(ctx *Context, opts functionalPatternOptions, node *shimast.Node, identifiers ...string) bool {

@@ -3,7 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { assertSharedHostCompatibility } from "../../../../../packages/ttsc/src/compiler/internal/sharedHost/assertSharedHostCompatibility";
-import { SourceNativeRetirement } from "../../../../../packages/ttsc/src/internal/SourceNativeRetirement";
 import { pluginLabel } from "../../../../../packages/ttsc/src/plugin/internal/load/pluginLabel";
 import { NativeSourcePackages } from "../../../../../packages/ttsc/src/plugin/internal/source/NativeSourcePackages";
 import type { ITtscLoadedNativePlugin } from "../../../../../packages/ttsc/src/structures/internal/ITtscLoadedNativePlugin";
@@ -112,16 +111,11 @@ export function test_native_source_classification_takes_the_package_go_selected(
           .join("\n"),
       };
     };
-    const retirement = SourceNativeRetirement.createScope("classification");
     try {
-      return {
-        lists,
-        value: go.run(() => SourceNativeRetirement.run(retirement, task)),
-      };
+      return { lists, value: go.run(task) };
     } finally {
-      assert.equal(retirement.resources.size, 0, "each copy is retired");
       for (const { command } of lists)
-        assert.equal(fs.existsSync(command.cwd), false, "and removed");
+        assert.equal(fs.existsSync(command.cwd), false, "a copy is removed");
     }
   };
   const main = { GoFiles: ["decoy.go"], Name: "main" };

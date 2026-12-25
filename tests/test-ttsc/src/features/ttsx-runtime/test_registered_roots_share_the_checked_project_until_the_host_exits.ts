@@ -122,7 +122,7 @@ export async function test_registered_roots_share_the_checked_project_until_the_
   assert.equal(system.childOf(worker!).unreferenced, true);
   // An interrupted host may not have reached its dependencies.
   next.finish(130);
-  assert.deepEqual(system.childOf(worker!).signals, ["SIGTERM"]);
+  assert.deepEqual(system.childOf(worker!).signals, ["SIGKILL"]);
   assert.equal(fs.existsSync(run), false);
 
   // The workers of a preparation that fails end with it: no later call would.
@@ -132,7 +132,7 @@ export async function test_registered_roots_share_the_checked_project_until_the_
   await assert.rejects(() => prepare(broken, "scripts/first.ts"));
   assert.deepEqual(
     system.workers.map((request) => system.childOf(request).signals),
-    [["SIGTERM"], ["SIGTERM"]],
+    [["SIGKILL"], ["SIGKILL"]],
   );
   broken.finish(1);
   write("src/index.ts", "export const index = 1;\n");

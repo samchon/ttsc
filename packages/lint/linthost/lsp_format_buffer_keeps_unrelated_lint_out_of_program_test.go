@@ -48,9 +48,7 @@ func TestLSPFormatBufferKeepsUnrelatedLintOutOfProgram(t *testing.T) {
     }
     assertFileText(t, target, disk)
 
-    work, previous := &lspCommandWork{}, commandWork
-    commandWork = work
-    t.Cleanup(func() { commandWork = previous })
+    work := watchLSPCommands(t)
     if got := executeLSPCommandAppliedTextForTest(t, root, uri, commandFormatDocument, disk); got != saved {
       t.Fatalf("formatted document = %q, want %q", got, saved)
     }

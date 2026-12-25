@@ -12,18 +12,20 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
-// incrementalWithholdingRule is a project rule that can refuse the proof of its
-// reads, which keeps a check from saving its lint state.
-type incrementalWithholdingRule struct{ withhold *bool }
+// incrementalFlakyRule can fail while a check runs it.
+var incrementalFlakyRule = declareFileRule(projectResultFileRuleTestDouble{
+  name:             "test/incremental-flaky",
+  scope:            publicrule.FileCacheTypes,
+  needsTypeChecker: true,
+})
 
-func (incrementalWithholdingRule) Name() string                 { return "test/incremental-withholding" }
-func (incrementalWithholdingRule) NeedsTypeChecker() bool       { return false }
-func (incrementalWithholdingRule) UsesProjectInputReader() bool { return true }
-func (r incrementalWithholdingRule) Check(ctx *publicrule.ProjectContext) {
-  if *r.withhold {
-    ctx.Inputs.Unavailable()
-  }
-}
+// incrementalWithholdingRule can refuse the proof of its reads, which keeps a
+// check from saving its lint state.
+var incrementalWithholdingRule = declareProjectRule(projectRuleTestDouble{
+  name:        "test/incremental-withholding",
+  untyped:     true,
+  readsInputs: true,
+})
 
 // incrementalConfigProof is a rule config with an authored proof of its files.
 type incrementalConfigProof struct {
@@ -60,42 +62,32 @@ func (p incrementalConfigProof) residentRuleConfigState() residentRuleConfigStat
 // @evidence contracts/testing.md#behavioral-verification RunCheckWithIO runs separate invocations that share only the incremental directory, and their printed reports are compared.
 // @evidence contracts/testing.md#independent-expectations The sources, the manifest and the disk of each step decide which rules have something to report.
 // @evidence contracts/testing.md#distinguishing-cases Findings that stand separate from findings whose import target, manifest or type moved, a failed rule from a passing one, and a check that saved its state from one that did not.
-// @evidence contracts/testing.md#execution-ownership Temporary project and incremental directories with buffered IO, in process; rule registrations end with the test.
+// @evidence contracts/testing.md#execution-ownership Temporary project and incremental directories with buffered IO, in process; the two rules of the test do nothing after it.
 func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
   panics, withhold, blocked := false, false, false
   root, incremental := realProjectPath(t.TempDir()), t.TempDir()
   buildInfo := filepath.Join(incremental, "check.tsbuildinfo")
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:             "test/incremental-flaky",
-    scope:            publicrule.FileCacheTypes,
-    needsTypeChecker: true,
-    check: func(ctx *publicrule.Context) {
-      if !strings.HasSuffix(string(ctx.File.FileName()), "/user.ts") {
-        return
+  incrementalFlakyRule.checks(t, func(ctx *publicrule.Context) {
+    if !strings.HasSuffix(string(ctx.File.FileName()), "/user.ts") {
+      return
+    }
+    if blocked {
+      // The check has read its build information and has not written it yet.
+      if err := os.RemoveAll(buildInfo); err != nil {
+        t.Error(err)
       }
-      if blocked {
-        // The check has read its build information and has not written it yet.
-        if err := os.RemoveAll(buildInfo); err != nil {
-          t.Error(err)
-        }
-        if err := os.MkdirAll(filepath.Join(buildInfo, "held"), 0o755); err != nil {
-          t.Error(err)
-        }
+      if err := os.MkdirAll(filepath.Join(buildInfo, "held"), 0o755); err != nil {
+        t.Error(err)
       }
-      if panics {
-        panic("flaky")
-      }
-    },
+    }
+    if panics {
+      panic("flaky")
+    }
   })
-  adapter, err := inspectProjectContributor(incrementalWithholdingRule{withhold: &withhold})
-  if err != nil {
-    t.Fatal(err)
-  }
-  registeredProjectRules[adapter.name] = adapter
-  invalidateRuntimeRuleCodes()
-  t.Cleanup(func() {
-    delete(registeredProjectRules, adapter.name)
-    invalidateRuntimeRuleCodes()
+  incrementalWithholdingRule.checks(t, func(ctx *publicrule.ProjectContext) {
+    if withhold {
+      ctx.Inputs.Unavailable()
+    }
   })
 
   write := func(name, text string) { writeFile(t, filepath.Join(root, filepath.FromSlash(name)), text) }
@@ -137,7 +129,7 @@ func TestCheckIncrementalReplaysOnlyFindingsThatStand(t *testing.T) {
     t.Helper()
     observations := filepath.Join(t.TempDir(), "observations.json")
     var stdout, stderr bytes.Buffer
-    RunCheckWithIO([]string{
+    checkFixture([]string{
       "--cwd=" + root,
       "--tsconfig=tsconfig.json",
       "--outDir=" + filepath.Join(root, outDir),

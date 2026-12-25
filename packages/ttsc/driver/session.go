@@ -42,6 +42,8 @@ type Session struct {
   cwd     string
   overlay *OverlayFS
   prog    *Program
+  // missed are the files of the Program that its resolutions did not find.
+  missed shimcompiler.MissedMembers
   // overridden holds the paths whose text ApplyAll put into the overlay.
   overridden map[string]struct{}
   // advancing is true while AdvanceContent applies its edits.
@@ -66,14 +68,16 @@ type Session struct {
 func NewSession(cwd, tsconfig string, options LoadProgramOptions) (*Session, []Diagnostic, error) {
   overlay := NewOverlayFS(DefaultFS())
   options.FS = overlay
-  prog, diags, err := loadProgram(cwd, tsconfig, options, false)
+  prog, diags, err := loadProgram(cwd, tsconfig, options, registeredPlugins(), nil)
   if err != nil {
     return nil, diags, err
   }
   if prog == nil {
     return nil, diags, nil
   }
-  return &Session{cwd: cwd, overlay: overlay, prog: prog}, nil, nil
+  session := &Session{cwd: cwd, overlay: overlay, prog: prog}
+  session.rememberMissed()
+  return session, nil, nil
 }
 
 // NewSessionFromProgram keeps an already loaded Program resident. The caller
@@ -91,18 +95,68 @@ func NewSession(cwd, tsconfig string, options LoadProgramOptions) (*Session, []D
 // than changing its signature for every host that calls it correctly.
 //
 // @evidence contracts/common.md#principled-implementation The same overlay the Program was loaded over is retained, so Apply edits reach the compiler exactly as for NewSession; a pooled Program panics so a resident Session never mixes multi-checker diagnostics with single-checker reads.
-// @evidence contracts/common.md#clear-and-simple-design A guarded field-only constructor with its established signature; loading stays with the caller and pooled Programs are refused at the Session boundary.
+// @evidence contracts/common.md#clear-and-simple-design A guarded constructor with its established signature; loading stays with the caller and pooled Programs are refused at the Session boundary.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No second Program is loaded, no compiler state is copied, and single-checker residency does not rely on callers clearing TTSC_BATCH.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the overlay precondition, ownership transfer and pooled-Program refusal.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The constructor stores supplied values and performs no native operation.
-// @evidenceExclude contracts/performance.md#efficient-algorithms Constant guard and field assignment.
+// @evidence contracts/performance.md#efficient-algorithms One pass over what the load observed and, if a lookup missed, one over the Program's files select the lookups that missed a member.
 // @evidence contracts/performance.md#reuse-equivalent-work The caller's loaded Program serves later edits instead of a second load.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The session takes the Program's checker lease and Close releases it; a refused pooled Program stays owned by the caller.
 func NewSessionFromProgram(cwd string, overlay *OverlayFS, prog *Program) *Session {
   if prog != nil && prog.pooled {
     panic("driver: cannot create a resident Session from a pooled Program: a resident session's diagnostics must come from the checker its reads use")
   }
-  return &Session{cwd: cwd, overlay: overlay, prog: prog}
+  session := &Session{cwd: cwd, overlay: overlay, prog: prog}
+  session.rememberMissed()
+  return session
+}
+
+// rememberMissed takes from the observations of the last construction which
+// files of the Program its resolutions looked for and did not find.
+func (s *Session) rememberMissed() {
+  s.missed = shimcompiler.MissedMembers{}
+  if s.prog == nil || s.prog.TSProgram == nil {
+    return
+  }
+  missed := s.prog.missedLookups()
+  s.missed = missed.Members(s.prog.TSProgram, s.overlay.disk())
+}
+
+// missedLookups lists the paths that the last construction did not find. A
+// projecting Program is built through sourceInputs, whose answers join the
+// observer's only when it is checked, so both are asked (samchon/ttsc#2925).
+func (p *Program) missedLookups() shimcompiler.MissedLookups {
+  var missed shimcompiler.MissedLookups
+  var listed map[string]observedInput
+  for _, observer := range []*inputObservationFS{p.inputObserver, p.sourceInputs} {
+    if observer == nil {
+      continue
+    }
+    // The second round reads the first record too, so both stay locked until the
+    // end. Nothing else holds one of these locks while it takes the other.
+    observer.mu.Lock()
+    defer observer.mu.Unlock()
+    for _, key := range observer.observationOrder {
+      observed, before := observer.observations[key], listed[key]
+      noFile, noDirectory := observed.noFile && !before.noFile, observed.noDirectory && !before.noDirectory
+      if !noFile && !noDirectory {
+        continue
+      }
+      // A key is spelled in lower case only where the disk ignores case.
+      path, ok := shimtspath.TryRootedPathFromNormalized(key)
+      if !ok {
+        continue
+      }
+      if noFile {
+        missed.Files = append(missed.Files, shimtspath.RootedFilePathFromPath(path))
+      }
+      if noDirectory {
+        missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
+      }
+    }
+    listed = observer.observations
+  }
+  return missed
 }
 
 // SessionEdit is the new content of one file of a resident Program.
@@ -230,15 +284,16 @@ func parsedFrom(file *ast.SourceFile, text string) bool {
 
 // Holds reports whether absPath names a file of the resident Program, and
 // whether that file was parsed from content, the file's text without the source
-// preamble. A host asks it with what the disk holds now, which neither an
-// applied edit nor a file read long ago has to equal (samchon/ttsc#2881).
+// preamble, while no lookup that missed it finds it by now. A host asks it with
+// what the disk holds now, which neither an applied edit nor a file read long
+// ago has to equal (samchon/ttsc#2881, samchon/ttsc#2884).
 //
-// @evidence contracts/common.md#principled-implementation The parsed text itself is compared, after the preamble that every read of the Program adds is added to content.
-// @evidence contracts/common.md#clear-and-simple-design One lookup and one comparison; the caller reads the disk.
+// @evidence contracts/common.md#principled-implementation The parsed text itself is compared, after the preamble that every read of the Program adds is added to content, and MissedMembers asks the failed lookups again.
+// @evidence contracts/common.md#clear-and-simple-design One lookup, one comparison and one question to the missed lookups; the caller reads the file.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text.
 // @evidence contracts/common.md#meaningful-documentation Native prose states both results, the preamble and who asks.
 // @evidence contracts/portability.md#os-neutral-implementation The compiler's rooted path conversion and case policy produce the lookup key.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and one comparison of the text.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and one comparison of the text. An equal text adds the disk questions of MissedMembers.Has.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The question coordinates no shared computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question acquires and retains nothing.
 func (s *Session) Holds(absPath, content string) (member, same bool) {
@@ -246,7 +301,19 @@ func (s *Session) Holds(absPath, content string) (member, same bool) {
   if file == nil {
     return false, false
   }
-  return true, parsedFrom(file, ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble))
+  return true, parsedFrom(file, ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble)) && !s.misses(absPath)
+}
+
+// misses reports whether a lookup of the resident Program that did not find one
+// of its members absPaths finds it by now.
+func (s *Session) misses(absPaths ...string) bool {
+  members := make([]shimtspath.PathKey, 0, len(absPaths))
+  for _, path := range absPaths {
+    if file := s.sourceFile(path); file != nil {
+      members = append(members, file.PathKey())
+    }
+  }
+  return s.missed.Has(s.overlay.disk(), members...)
 }
 
 // update replaces the resident generation after the file called name changed.
@@ -276,6 +343,9 @@ func (s *Session) update(name string) (built, reused bool) {
   }
   s.prog.Checker, s.prog.checkerRelease = nil, nil
   s.prog.TSProgram = newProg
+  if !reused {
+    s.rememberMissed()
+  }
   // The previous generation's answer and transforms would keep its Program
   // reachable.
   s.prog.wholeDiagnostics, s.prog.wholeDiagnosticsOf = nil, nil
@@ -311,7 +381,7 @@ func (s *Session) renew() {
   replaced := p.inputObserver.renew(p.configInputs)
   if p.sourceInputs != nil {
     // Checking the generation joined these answers to the observer's.
-    p.sourceInputs.renew(0)
+    p.sourceInputs.renew(nil)
   }
   // A batch constructs at most one Program, so these are the answers the last
   // graph was built with.
@@ -347,32 +417,42 @@ func (s *Session) Contains(absPath string) bool {
   return s.sourceFile(absPath) != nil
 }
 
-// Accepts reports whether ApplyAll can follow an edit of absPath: the file is a
-// member of the resident Program, and only its own text depends on it. A
+// Accepts reports whether ApplyAll can follow an edit of all absPaths: each file
+// is a member of the resident Program, and only its own text depends on it. A
 // project that imports its package.json or a tsconfig makes that file a member
 // too. A manifest also decides where modules resolve, and a config decides the
 // options and the root files. An update in place keeps all of those, so a host
-// loads a Program for such an edit (samchon/ttsc#2220).
+// loads a Program for such an edit (samchon/ttsc#2220). It keeps the imports as
+// well, so a member that was gone when they were resolved is refused once it is
+// back, also with the text the Program holds (samchon/ttsc#2884). A host asks
+// once for all files of a request.
 //
-// @evidence contracts/common.md#principled-implementation The refused files are the members the module resolver reads as manifests and those the project's configs, their extends chains and their references were parsed from.
+// @evidence contracts/common.md#principled-implementation The refused files are the members the module resolver reads as manifests, those the project's configs, their extends chains and their references were parsed from, and those a failed lookup finds by now.
 // @evidence contracts/common.md#clear-and-simple-design One predicate serves every host that applies edits.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A config is known by the parsed project and never by its file name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states why such a member exists and what the host does instead.
 // @evidence contracts/portability.md#os-neutral-implementation Configs are compared by the physical path the session's filesystem reports, under the Program's case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup for a source file; only a JSON member is compared with the configs.
+// @evidence contracts/performance.md#efficient-algorithms Two indexed lookups for each file, and one existence question for each package directory the load lacked, however many files are asked about; only a JSON member is compared with the configs.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work A membership query coordinates no shared computation.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query acquires and retains nothing.
-func (s *Session) Accepts(absPath string) bool {
-  file := s.sourceFile(absPath)
-  if file == nil {
-    return false
+func (s *Session) Accepts(absPaths ...string) bool {
+  for _, path := range absPaths {
+    if file := s.sourceFile(path); file == nil || s.configures(file) {
+      return false
+    }
   }
+  return !s.misses(absPaths...)
+}
+
+// configures reports whether file, a member of the Program, also decides what
+// the Program is: a manifest, or a config the project was parsed from.
+func (s *Session) configures(file *ast.SourceFile) bool {
   name := string(file.FileName())
   if !shimtspath.FileExtensionIs(name, ".json") {
-    return true
+    return false
   }
   if strings.EqualFold(shimtspath.GetBaseFileName(name), "package.json") {
-    return false
+    return true
   }
   program := s.prog.TSProgram
   identity := func(path shimtspath.RootedFilePath) shimtspath.PathKey {
@@ -392,7 +472,7 @@ func (s *Session) Accepts(absPath string) bool {
     visit(config)
     return true
   })
-  return !configures
+  return configures
 }
 
 // sourceFile looks absPath up in the current generation without hooks.

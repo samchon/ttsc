@@ -28,22 +28,21 @@ import type { ListingQuestion } from "./ListingQuestion";
  */
 export function runOnListingThread<Question extends ListingQuestion.Name>(
   question: Question,
-  [project, options]: ListingQuestion.Request,
+  [project, options, built]: ListingQuestion.Request,
   open: typeof openListingThread = openListingThread,
 ): Promise<ListingQuestion.Answer<Question>> {
   return new Promise((resolve, reject) => {
+    // The caller's own options can hold what no thread can receive.
+    const data = {
+      binary: options.binary,
+      compilerArgsCwd: options.compilerArgsCwd,
+      env: options.env,
+      passthrough: options.passthrough,
+      pinCompilerProject: options.pinCompilerProject,
+    };
     const worker = open({
       question,
-      request: [
-        project,
-        {
-          binary: options.binary,
-          compilerArgsCwd: options.compilerArgsCwd,
-          env: options.env,
-          passthrough: options.passthrough,
-          pinCompilerProject: options.pinCompilerProject,
-        },
-      ],
+      request: built === undefined ? [project, data] : [project, data, built],
     });
     worker.once(
       "message",

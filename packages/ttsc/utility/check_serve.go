@@ -12,6 +12,7 @@ import (
   "slices"
   "strings"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/diagnosticcompletion"
@@ -31,9 +32,12 @@ type checkServeRequest struct {
   // ProgramFilesHeld says that the client still holds the last file list this
   // host sent, so an equal one need not be sent again (samchon/ttsc#2771).
   ProgramFilesHeld bool `json:"programFilesHeld,omitempty"`
-  // Candidates asks, in place of a cycle, whether the resident Program holds
-  // other texts of these absolute paths than the disk (samchon/ttsc#2881).
+  // Candidates asks, in place of a cycle, whether the last one read these
+  // absolute paths otherwise than the disk has them (samchon/ttsc#2881).
   Candidates []string `json:"candidates,omitempty"`
+  // Lookups asks, in place of a cycle, where the compiler looks for what the
+  // resident Program could not resolve (samchon/ttsc#2895).
+  Lookups bool `json:"lookups,omitempty"`
 }
 
 // checkServeTelemetry reports how the resident Program served the cycle.
@@ -45,9 +49,9 @@ type checkServeTelemetry struct {
   // IncrementalDiagnostics reports that the resident Program carries per-file
   // semantic diagnostics to its next generation (#2011).
   IncrementalDiagnostics bool `json:"incrementalDiagnostics,omitempty"`
-  // CheckedFiles counts the files this cycle type-checked, including those a
-  // build-serve emit checked again for its plugins; an edit costs the
-  // files it affects, not the project.
+  // CheckedFiles counts the files this cycle's diagnostics type-checked, which
+  // are those an edit affects, and those of a whole check a build-serve emit
+  // needed.
   CheckedFiles int `json:"checkedFiles"`
 }
 
@@ -63,6 +67,11 @@ type checkServeResponse struct {
   AnswersCandidates bool `json:"answersCandidates,omitempty"`
   // Membership answers Candidates: "moved", "same" or "unknown".
   Membership string `json:"membership,omitempty"`
+
+  // AnswersLookups tells the launcher that it may ask for Lookups.
+  AnswersLookups bool `json:"answersLookups,omitempty"`
+  // Lookups answers Lookups. A host without a resident Program leaves it out.
+  Lookups *shimcompiler.UnresolvedLookups `json:"lookups,omitempty"`
 
   // ProgramFiles names the checked Program's files, default libraries under
   // their `bundled:///libs/` names, so the launcher needs no listing (#1865).
@@ -136,9 +145,9 @@ type checkServeState struct {
 // stays resident and a known changed source is applied incrementally through
 // driver.Session; an unknown path, an unreadable change or an invalidation
 // loads it again. A request with candidates checks nothing and compares the
-// resident Program's texts of those paths with the disk. Exit status 2 reports a
-// startup, read or response-write failure; check failures travel in each
-// response.
+// resident Program's texts of those paths, and the lookups that missed them,
+// with the disk. Exit status 2 reports a startup, read or response-write
+// failure; check failures travel in each response.
 //
 // @evidence contracts/common.md#principled-implementation Every request reports the current generation's diagnostics, linked check workspace inputs and hook outcome with check's status policy; residency is limited to Programs whose linked ProgramPlugins all answer through the non-mutating CheckProgram, and unknown or unreadable paths reload rather than guess.
 // @evidence contracts/common.md#clear-and-simple-design The loop owns the stream protocol while checkServeState owns the one resident Program and its reload policy.
@@ -147,23 +156,24 @@ type checkServeState struct {
 // @evidence contracts/portability.md#os-neutral-implementation Request paths are made absolute with filepath.Abs and read through the compiler's filesystem, which decodes them as a load does; Program file names pass through as the compiler spells them.
 // @evidence contracts/performance.md#efficient-algorithms A resident cycle re-parses each changed member and re-checks through the compiler's updated Program; diagnostics and file listing are linear in Program files. A reload costs one full load.
 // @evidence contracts/performance.md#reuse-equivalent-work One loaded Program serves every compatible cycle of a watch session.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits, and beside a failing load the dropped one the next load may borrow from; a successful load and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); exit does not wait for it, since exit returns all memory. Request and response buffers are per line, without a byte cap.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The state holds at most one Program and its overlay of applied edits, and beside a failing load the dropped one the next load may borrow from; a successful load and stream end close it. Once the host idles for residentmemory.IdlePeriod after its answers, a residentmemory.Releaser returns their garbage to the OS, and a request cancels a release that has not started (#2017); a host that never idles releases between answers once its heap outgrew the last release (#2137); the end of the stream cancels one that waits and does not join one that runs, since exit returns all memory. Request and response buffers are per line, without a byte cap.
 func RunCheckServe(in io.Reader, out io.Writer, args []string) int {
-  return serveChecks("check-serve", in, out, os.Stderr, args)
+  return serveChecks("check-serve", in, out, os.Stderr, args, nil, newAnswerMemory())
 }
 
-// newAnswerMemory makes the releaser each resident host keeps for its answers.
-// It is a variable so that a test can observe a host's releases.
-var newAnswerMemory = func() *residentmemory.Releaser {
+// newAnswerMemory makes the releaser a resident host keeps for its answers.
+func newAnswerMemory() *residentmemory.Releaser {
   return residentmemory.New(nil, residentmemory.IdlePeriod)
 }
 
-// serveChecks runs the request loop check-serve and build-serve share.
-func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []string) int {
+// serveChecks runs the request loop check-serve and build-serve share. linked is
+// hostOptions' linked, and memory releases the garbage of the answers.
+func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []string, linked []any, memory *residentmemory.Releaser) int {
   base, ok := parseHostOptions(command, args, io.Discard, errOut)
   if !ok {
     return 2
   }
+  base.linked = linked
   if command == "build-serve" && base.noEmit {
     fmt.Fprintln(errOut, "ttsc utility build-serve: --noEmit needs check-serve")
     return 2
@@ -171,11 +181,11 @@ func serveChecks(command string, in io.Reader, out, errOut io.Writer, args []str
   base.noEmit = command == "check-serve"
   state := &checkServeState{command: command, base: base}
   defer state.close()
-  // A running release is not joined on return: exit returns the memory
-  // anyway, and the launcher allows a host one second to exit after EOF. The
-  // loop calls BeforeRequest when a request arrives and AfterAnswer once its
-  // answer is written (#2017).
-  memory := newAnswerMemory()
+  // The loop calls BeforeRequest when a request arrives and AfterAnswer once its
+  // answer is written (#2017). A return cancels a release that waits for the
+  // host to idle. It does not join a running one: exit returns the memory
+  // anyway, and the launcher allows a host one second to exit after EOF.
+  defer memory.BeforeRequest()
   encoder := json.NewEncoder(out)
   reader := bufio.NewReader(in)
   for {
@@ -248,9 +258,12 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
   if len(req.Candidates) != 0 {
     return checkServeResponse{AnswersCandidates: true, Membership: s.membership(req.Candidates)}
   }
+  if req.Lookups {
+    return checkServeResponse{AnswersLookups: true, Lookups: s.lookups()}
+  }
   reused := s.apply(req)
   response = s.check(reused)
-  response.AnswersCandidates = true
+  response.AnswersCandidates, response.AnswersLookups = true, true
   if req.ProgramFilesHeld && len(s.listed) != 0 && slices.Equal(response.ProgramFiles, s.listed) {
     response.ProgramFiles, response.ProgramFilesUnchanged = nil, true
   } else if response.ProgramFiles != nil {
@@ -259,10 +272,23 @@ func (s *checkServeState) handle(line string) (response checkServeResponse) {
   return response
 }
 
+// lookups says where the compiler looks for what the resident Program left
+// unresolved, or nothing without a Program.
+func (s *checkServeState) lookups() *shimcompiler.UnresolvedLookups {
+  if s.session == nil || s.session.Program() == nil || s.session.Program().TSProgram == nil {
+    return nil
+  }
+  found := shimcompiler.UnresolvedLookupsOf(s.session.Program().TSProgram, driver.DefaultFS())
+  return &found
+}
+
 // membership compares what the resident Program was parsed from with the disk.
-// It answers moved when a candidate differs and same when none does. A path
-// outside the Program, or no resident Program, is unknown: this host cannot say
-// whether another load would have it.
+// It answers moved when a candidate differs, or when an import that missed the
+// candidate finds it by now, and same when neither is so. The emit of a cycle
+// resolves over what the Program's own load found, so this holds for its output
+// too. A path outside the Program, or no resident Program, is unknown: this host
+// cannot say whether another load would have it. So is a config or a manifest
+// inside, which decides more than its own text.
 func (s *checkServeState) membership(candidates []string) string {
   if s.session == nil {
     return "unknown"
@@ -276,6 +302,9 @@ func (s *checkServeState) membership(candidates []string) string {
     text, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(filepath.Clean(location)))
     if _, same := s.session.Holds(location, text); !ok || !same {
       return "moved"
+    }
+    if !s.session.Accepts(location) {
+      answer = "unknown"
     }
   }
   return answer
@@ -311,7 +340,7 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
   // read leaves the resident generation untouched for the reload. The compiler's
   // filesystem decodes the text as a load does (samchon/ttsc#2221).
   disk := driver.DefaultFS()
-  edits := make([]driver.SessionEdit, 0, len(req.Changed))
+  members := make([]string, 0, len(req.Changed))
   suspect := !req.Complete
   for _, location := range req.Changed {
     resolved, err := filepath.Abs(location)
@@ -325,16 +354,20 @@ func (s *checkServeState) apply(req checkServeRequest) bool {
       continue
     }
     suspect = suspect || s.session.Program().PreambleReads(resolved)
-    if !s.session.Accepts(resolved) {
-      s.retire()
-      return false
-    }
-    content, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(resolved))
+    members = append(members, resolved)
+  }
+  if !s.session.Accepts(members...) {
+    s.retire()
+    return false
+  }
+  edits := make([]driver.SessionEdit, len(members))
+  for index, member := range members {
+    content, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(member))
     if !ok {
       s.retire()
       return false
     }
-    edits = append(edits, driver.SessionEdit{Path: resolved, Content: content})
+    edits[index] = driver.SessionEdit{Path: member, Content: content}
   }
   // An update in place keeps the preamble the Program was loaded with.
   if suspect && !s.session.Program().PreambleIsCurrent() {

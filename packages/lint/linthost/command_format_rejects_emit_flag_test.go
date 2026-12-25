@@ -18,7 +18,7 @@ import (
 // @evidence contracts/testing.md#execution-ownership The function returns from its arguments alone.
 func TestCommandFormatRejectsEmitFlag(t *testing.T) {
   var stdout, stderr bytes.Buffer
-  code := runFormatWithIO([]string{"--emit"}, &stdout, &stderr)
+  code := fixtureProcess.runFormatWithIO([]string{"--emit"}, &stdout, &stderr)
   if code != 2 || stdout.Len() != 0 || stderr.String() != "@ttsc/lint format: --emit is not supported\n" {
     t.Fatalf("code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
   }

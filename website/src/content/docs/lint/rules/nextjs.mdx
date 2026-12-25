@@ -123,7 +123,7 @@ const module = {};
 
 Reject `async` function bodies on React Client Components.
 
-The client-side React runtime can't await a component's render, so an `async` `"use client"` component returns a pending promise that crashes hydration; do data fetching in a Server Component or in `useEffect` instead. The rule reads the default export of the file.
+The client-side React runtime can't await a component's render, so an `async` `"use client"` component returns a pending promise that crashes hydration; do data fetching in a Server Component or in `useEffect` instead. The rule reads the default export of the file, also one written as `export { Page as default }`.
 
 Example:
 
@@ -233,7 +233,7 @@ import Head from "next/head";
 
 ### `nextjs/no-html-link-for-pages`
 
-Prefer `next/link` for internal anchors with a static `href`, since `Link` performs client-side routing. An anchor with `target="_blank"` or `download` is not reported.
+Prefer `next/link` for internal anchors with a static `href`, since `Link` performs client-side routing. An anchor with `target="_blank"` or `download` is not reported. Neither is a link to `/api`, which holds route handlers and no page.
 
 Example:
 
@@ -246,7 +246,7 @@ const a = <a href="/about">about</a>;
 
 ### `nextjs/no-img-element`
 
-Prefer `next/image` over raw `<img>` elements so the framework can optimize the asset.
+Prefer `next/image` over raw `<img>` elements so the framework can optimize the asset. The files that draw an image for the app router, such as `app/opengraph-image.tsx`, `twitter-image`, `icon` and `apple-icon`, may use `<img>`.
 
 Example:
 

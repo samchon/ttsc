@@ -38,8 +38,8 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The type error separates a failing from a passing generation, the moved declaration a reused diagnostic from a recomputed one, the snapshot document a request-scoped variable from inherited state, and the unchanged source and library lending from reparsing.
 // @evidence contracts/testing.md#execution-ownership In-package Go unit over a temporary project; the one-shot oracle runs in the same process, with the request's variables set for its duration.
 func TestTransformServeAnswersAsOneShotTransform(t *testing.T) {
-  libraryfixture.ParseOwn(t)
   root := t.TempDir()
+  libraryfixture.ParseOwn(t, root)
   write := func(name, text string) string {
     t.Helper()
     file := filepath.Join(root, name)

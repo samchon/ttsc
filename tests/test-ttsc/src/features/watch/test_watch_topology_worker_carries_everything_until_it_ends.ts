@@ -24,7 +24,8 @@ import { passClock } from "../../../../utils/src/internal/passClock";
  *    repeatedly: it is sent once, and again only after a refused message or
  *    another list (samchon/ttsc#2840). Tell of a file restored just after the
  *    build ended, and of one restored long after: only the first asks for one
- *    more build.
+ *    more build. A build that may only repeat a result keeps the start of the
+ *    one that read (samchon/ttsc#2924).
  * 3. End the worker in each way: refuse a message, refuse the close, exit with an
  *    error after the close, and exit under an open request. Answer a question
  *    of a worker that is closing: nothing is sent.
@@ -165,6 +166,30 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   assert.deepEqual(heard.splice(0), [
     ["input", { kind: "compiler", path: "soon.ts" }],
   ]);
+  // A build that may only repeat a result is no read. A file time can lag the
+  // clock by 100 ms, so this one lies after the last read at the earliest.
+  const restored = startedAt - 100;
+  passClock(ended);
+  for (const [name, mayRepeat, requests] of [
+    ["repeated.ts", true, 1],
+    ["read.ts", false, 0],
+  ] as const) {
+    watch.topology.beginBuild(mayRepeat);
+    const told = watch.topology.refresh(true, ["a.ts"]);
+    const request = watch.worker.posted.at(-1);
+    watch.worker.accept();
+    await told;
+    assert.ok(request?.method === "refresh");
+    assert.equal(request.startedAt === startedAt, mayRepeat, name);
+    // A time of whole seconds is taken for a coarser one and proves no read.
+    if (restored % 1_000 === 0) continue;
+    watch.worker.emit("message", {
+      change: { kind: "compiler", path: name },
+      changedAt: restored,
+      event: "rewrite",
+    } satisfies WatchTopologyWorkerProtocol.Reply);
+    assert.equal(heard.splice(0).length, requests, name);
+  }
 
   // 3. Every end. A refused message leaves nothing behind that a clean close
   // would then miss.

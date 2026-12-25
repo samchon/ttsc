@@ -67,7 +67,7 @@ export async function test_runtimebuildcache_replays_only_changed_source_bytes()
       assert.ok(
         store !== undefined &&
           stats.every((entry) =>
-            PluginContentIdentities.separable(store.references, entry, true),
+            PluginContentIdentities.separable(store.references, entry),
           ),
         "the content store needs a later filesystem tick",
       );

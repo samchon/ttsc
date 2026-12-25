@@ -20,14 +20,16 @@ import {
  * 1. Rank a small graph by lookup and by tour, and again with four hundred
  *    unrelated names in the same file.
  * 2. Ask for the words of a name with a searched part and of one without: the
- *    second has none.
+ *    second has none. Rank a graph whose names report each split: both rankings
+ *    split the names with a part of the request and no other
+ *    (samchon/ttsc#2892).
  * 3. Ask for a name that starts with an acronym: its two words find a name that
  *    holds them the other way around, by lookup and before another flow by
  *    tour.
  * 4. Ask for a very long run of capitals: it is read once, not once from each of
  *    its letters (samchon/ttsc#2620).
  *
- * @evidence contracts/testing.md#behavioral-verification The real runLookup and runTour rank an authored graph. The hits and the tour's flow are asserted, so a ranking that matches nothing fails. The function both rankings take a name's words from gives none for a name without a searched part; that they take them there is read, not observed.
+ * @evidence contracts/testing.md#behavioral-verification The real runLookup and runTour rank an authored graph. The hits and the tour's flow are asserted, so a ranking that matches nothing fails. The names they rank are strings that report being split, so both rankings show which names they split.
  * @evidence contracts/testing.md#independent-expectations The matching names, their order and the four hundred unrelated ones are authored.
  * @evidence contracts/testing.md#distinguishing-cases A CamelCase part, a qualified member and a derived word ("cancellation" for `cancelOrder`) must match while the unrelated plain and qualified names grow. A reading of the capitals that starts at each of them exceeds the limit of its context.
  * @evidence contracts/testing.md#execution-ownership An exported unit entry over the in-process graph memory; no compiler, process or build.
@@ -51,6 +53,7 @@ export function test_ttscgraph_ranking_finds_a_name_by_its_words(): void {
   ]);
   assert.deepEqual(words("getHTTPResponse"), ["get", "http", "response"]);
   assert.deepEqual(words("UnrelatedOwner.run1"), []);
+  splitsOnlyMatchingNames();
 
   // 3.
   const other = declaration("function", "alphaStart", 1);
@@ -101,6 +104,57 @@ function declaration(
     external: false,
     evidence: { startLine: line },
   };
+}
+
+/** Rank names that report being split, most of which hold no searched part. */
+function splitsOnlyMatchingNames(): void {
+  const split = new Set<string>();
+  class Name extends String {
+    override replace(searched: any, replacement: any): string {
+      split.add(this.toString());
+      return super.replace(searched, replacement);
+    }
+  }
+  const nodes = [
+    declaration("method", "cancelOrder", 1, "OrderService"),
+    declaration("function", "chargeOrderCard", 2),
+    ...Array.from({ length: 20 }, (_, index) =>
+      declaration("method", `run${index}`, 3 + index, "UnrelatedOwner"),
+    ).map((node) => ({ ...node, file: "src/unrelated.ts" })),
+  ];
+  const graph = createSyntheticGraph(nodes, [
+    { from: nodes[0]!.id, to: nodes[1]!.id, kind: "calls" },
+  ]);
+  const reporting: typeof graph = Object.create(graph, {
+    nodes: {
+      value: graph.nodes.map((node) => ({
+        ...node,
+        name: new Name(node.name),
+        ...(node.qualifiedName === undefined
+          ? {}
+          : { qualifiedName: new Name(node.qualifiedName) }),
+      })),
+    },
+  });
+  const splits = (rank: () => unknown): string[] => {
+    split.clear();
+    rank();
+    return [...split].sort();
+  };
+  assert.deepEqual(
+    splits(() => runLookup(reporting, { type: "lookup", query: "cancel" })),
+    ["OrderService.cancelOrder", "cancelOrder"],
+  );
+  assert.deepEqual(
+    splits(() =>
+      runTour(
+        reporting,
+        { type: "tour", reinterpretations: ["cancellation"] },
+        "Undo purchases",
+      ),
+    ),
+    ["OrderService.cancelOrder", "cancelOrder"],
+  );
 }
 
 /** Rank one graph with pairs of unrelated names. */

@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual handleEditorEnvelope on a supplied deletion notification returns handled=false and emits a publishDiagnostics frame for the expected URI containing only the literal cached upstream message. A subsequent supplied change notification emits no editor bytes; that branch does not inspect retained plugin-cache contents or recomputation.
 // @evidence contracts/testing.md#independent-expectations The expected published diagnostic sets are literals for the deleted document.
 // @evidence contracts/testing.md#distinguishing-cases Plugin findings and compiler diagnostics for one URI are separate sets, and only the plugin set is cleared.
-// @evidence contracts/testing.md#execution-ownership This Go unit creates an actual Proxy with supported bytes.Buffer editor output, io.Discard upstream input and NullPluginSource, seeds its caches through their owning methods and invokes the actual notification handler. The emitted frame is decoded through actual frame/envelope readers and compared to literal URI/message expectations. No physical file, sidecar, compiler, process or product host runs; handled=false does not itself observe upstream forwarding.
+// @evidence contracts/testing.md#execution-ownership This Go unit creates an actual Proxy with supported bytes.Buffer editor output, io.Discard upstream input and NullPluginSource, seeds its caches directly and invokes the actual notification handler. The emitted frame is decoded through actual frame/envelope readers and compared to literal URI/message expectations. No physical file, sidecar, compiler, process or product host runs; handled=false does not itself observe upstream forwarding.
 func TestLSPDeletedWatchedFileWithdrawsPluginDiagnostics(t *testing.T) {
   const uri = "file:///project/src/gone.ts"
   var editor bytes.Buffer
@@ -32,10 +32,11 @@ func TestLSPDeletedWatchedFileWithdrawsPluginDiagnostics(t *testing.T) {
     UpstreamIn: io.Discard,
     Source:     NullPluginSource{},
   })
-  proxy.rememberUpstreamDiagnostics(uri, nil, []json.RawMessage{
+  found := cachedDiagnostics{diagnostics: marshalLSPDiagnostics([]LSPDiagnostic{{Message: "from the rule"}})}
+  proxy.upstreamDiagnostics[uri] = cachedDiagnostics{diagnostics: []json.RawMessage{
     json.RawMessage(`{"message":"from the compiler"}`),
-  })
-  proxy.rememberPluginDiagnostics(uri, nil, []LSPDiagnostic{{Message: "from the rule"}})
+  }}
+  proxy.pluginDiagnostics[uri] = found
 
   deletion, _ := json.Marshal(map[string]any{
     "changes": []any{map[string]any{"uri": uri, "type": fileChangeTypeDeleted}},
@@ -69,7 +70,7 @@ func TestLSPDeletedWatchedFileWithdrawsPluginDiagnostics(t *testing.T) {
 
   // Negative twin: a supplied ordinary change emits no notification here.
   editor.Reset()
-  proxy.rememberPluginDiagnostics(uri, nil, []LSPDiagnostic{{Message: "from the rule"}})
+  proxy.pluginDiagnostics[uri] = found
   change, _ := json.Marshal(map[string]any{
     "changes": []any{map[string]any{"uri": uri, "type": fileChangeTypeChanged}},
   })

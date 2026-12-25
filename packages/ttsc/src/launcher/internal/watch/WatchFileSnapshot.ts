@@ -246,7 +246,7 @@ export namespace WatchFileSnapshot {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The digest covers actual bytes up to the observed length or EOF.
    * @evidence contracts/common.md#meaningful-documentation The comment explains the single descriptor and buffer.
    * @evidence contracts/portability.md#os-neutral-implementation Node opens the native path. Directories rejected at open still receive a metadata probe.
-   * @evidence contracts/performance.md#efficient-algorithms Streaming SHA-256 costs linear work in bytes read and at most one fallback stat.
+   * @evidence contracts/performance.md#efficient-algorithms SHA-256 costs linear work in bytes read and at most one fallback stat; a file that fits the buffer is hashed in one call.
    * @evidence contracts/performance.md#reuse-equivalent-work Each isolate reuses one synchronous buffer and hashes before the next read.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally closes the descriptor even after a failed read. Each isolate holds 64 KiB of scratch space.
    */
@@ -259,20 +259,30 @@ export namespace WatchFileSnapshot {
       try {
         const stats = fs.fstatSync(descriptor, { bigint: true });
         if (!stats.isFile()) return { fingerprint: "", stats };
-        const hash = crypto.createHash("sha256");
         // Match readFileSync's snapshot length when stat reported a size.
         let remaining = Number(stats.size) || Infinity;
-        while (remaining > 0) {
-          const size = fs.readSync(
-            descriptor,
-            WATCH_FILE_READ_BUFFER,
+        const next = (): Buffer =>
+          WATCH_FILE_READ_BUFFER.subarray(
             0,
-            Math.min(remaining, WATCH_FILE_READ_BUFFER.length),
-            null,
+            fs.readSync(
+              descriptor,
+              WATCH_FILE_READ_BUFFER,
+              0,
+              Math.min(remaining, WATCH_FILE_READ_BUFFER.length),
+              null,
+            ),
           );
-          if (size === 0) break;
-          hash.update(WATCH_FILE_READ_BUFFER.subarray(0, size));
-          remaining -= size;
+        let bytes = next();
+        // Nearly every source fits the buffer, and one call that hashes it
+        // whole costs less than a hash object (samchon/ttsc#2894).
+        if (bytes.length === remaining)
+          return { fingerprint: crypto.hash("sha256", bytes, "hex"), stats };
+        const hash = crypto.createHash("sha256");
+        while (bytes.length !== 0) {
+          hash.update(bytes);
+          remaining -= bytes.length;
+          if (remaining <= 0) break;
+          bytes = next();
         }
         return { fingerprint: hash.digest("hex"), stats };
       } finally {

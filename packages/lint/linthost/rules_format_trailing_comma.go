@@ -1,6 +1,9 @@
 package linthost
 
 import (
+  "path/filepath"
+  "strings"
+
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcore "github.com/microsoft/typescript-go/shim/core"
   shimscanner "github.com/microsoft/typescript-go/shim/scanner"
@@ -257,15 +260,23 @@ func (formatTrailingComma) Check(ctx *Context, node *shimast.Node) {
 
 // typeParameterNeedsComma reports the one type parameter whose trailing comma
 // is part of the grammar: without it, `<T,>(x: T) => x` in a TSX file opens a
-// JSX element. A constraint tells the parser the same, so Prettier drops the
-// comma behind one. The caller has the last parameter of a list, which stands
-// alone when it is also the first.
+// JSX element, and an `.mts` or `.cts` file reserves the syntax (TS7060). A
+// constraint tells the parser the same, so Prettier drops the comma behind one.
+// The caller has the last parameter of a list, which stands alone when it is
+// also the first.
 func typeParameterNeedsComma(file *shimast.SourceFile, node *shimast.Node) bool {
-  if file.ScriptKind != shimcore.ScriptKindTSX || node.Parent.Kind != shimast.KindArrowFunction ||
-    node.Parent.TypeParameterList().Nodes[0] != node {
+  if node.Parent.Kind != shimast.KindArrowFunction || node.Parent.TypeParameterList().Nodes[0] != node ||
+    node.AsTypeParameterDeclaration().Constraint != nil {
     return false
   }
-  return node.AsTypeParameterDeclaration().Constraint == nil
+  if file.ScriptKind == shimcore.ScriptKindTSX {
+    return true
+  }
+  switch strings.ToLower(filepath.Ext(string(file.FileName()))) {
+  case ".mts", ".cts":
+    return true
+  }
+  return false
 }
 
 // isDynamicImportCall reports whether a CallExpression is a dynamic

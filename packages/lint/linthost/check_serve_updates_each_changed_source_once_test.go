@@ -26,7 +26,7 @@ func TestCheckServeUpdatesEachChangedSourceOnce(t *testing.T) {
   dependency := filepath.Join(root, "src", "dependency.ts")
   writeFile(t, dependency, "export var dependency = 1;\n")
   seedLintRules(t, root, map[string]string{"no-var": "error"})
-  opts, err := parseSubcommandFlagsWithIO(
+  opts, err := parseFixtureFlags(
     "check-serve", []string{"--cwd", root, "--plugins-json", lintManifest(t)}, nil, nil,
   )
   if err != nil {

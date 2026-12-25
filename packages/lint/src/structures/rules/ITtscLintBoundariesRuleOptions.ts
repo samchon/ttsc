@@ -38,12 +38,15 @@ export interface ITtscLintBoundariesElement {
   /**
    * File(s) inside the element that may be imported from outside that element.
    * Used by `boundaries/entry-point`.
+   *
+   * Relative to the folder of the element, so `index.ts` is only the file at
+   * its root.
    */
   entry?: string | readonly string[];
 
   /**
    * File(s) inside the element that may only be imported by the same element.
-   * Used by `boundaries/no-private`.
+   * Used by `boundaries/no-private`. Relative to the folder of the element.
    */
   private?: string | readonly string[];
 }

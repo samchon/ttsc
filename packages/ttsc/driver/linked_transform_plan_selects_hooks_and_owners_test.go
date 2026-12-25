@@ -46,10 +46,8 @@ func (planProjectionHook) SourceTransform(PluginContext) (func(*shimast.SourceFi
 // @evidence contracts/testing.md#behavioral-verification Reads authored plan files through the loader and asserts each rejection, each entry's decision, the projecting positions and the owner of every source in a loaded Program.
 // @evidence contracts/testing.md#independent-expectations The plan protocol and the hook sets written beside each case define the expectations.
 // @evidence contracts/testing.md#distinguishing-cases Each rejection differs from the valid plan in one field, and each registration differs from a per-file one in one hook or stage.
-// @evidence contracts/testing.md#execution-ownership In-package Go unit over one temporary project; it restores the registry and starts no process.
+// @evidence contracts/testing.md#execution-ownership In-package Go unit over one temporary project; each case holds its own registrations and starts no process.
 func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
-  registry := pluginRegistry
-  t.Cleanup(func() { pluginRegistry = registry })
   emit := planEmitHook{}
   preambled := struct {
     planEmitHook
@@ -71,7 +69,7 @@ func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
     directory := filepath.Join(root, name)
     return map[string]any{"cwd": directory, "tsconfig": filepath.Join(directory, "tsconfig.json"), "sources": []string{}}
   }
-  load := func(entries []PluginEntry, plan any) (*linkedTransformProjects, error) {
+  load := func(registry []any, entries []PluginEntry, plan any) (*linkedTransformProjects, error) {
     t.Helper()
     text, raw := plan.(string)
     if !raw {
@@ -82,14 +80,14 @@ func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
       text = string(encoded)
     }
     t.Setenv(linkedTransformProjectsEnv, write("plan.json", text))
-    return loadLinkedTransformProjects(entries)
+    return loadLinkedTransformProjects(entries, registry)
   }
   transform := PluginEntry{Name: "hook", Stage: "transform"}
 
   // 1. What a plan must name.
-  pluginRegistry = []any{emit}
+  single := []any{emit}
   t.Setenv(linkedTransformProjectsEnv, "")
-  if plan, err := loadLinkedTransformProjects([]PluginEntry{transform}); plan != nil || err != nil {
+  if plan, err := loadLinkedTransformProjects([]PluginEntry{transform}, single); plan != nil || err != nil {
     t.Fatalf("an absent plan: %+v %v", plan, err)
   }
   for file, want := range map[string]string{
@@ -97,11 +95,11 @@ func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
     filepath.Join(root, "missing.json"): "read file transform plan",
   } {
     t.Setenv(linkedTransformProjectsEnv, file)
-    if _, err := loadLinkedTransformProjects([]PluginEntry{transform}); err == nil || !strings.Contains(err.Error(), want) {
+    if _, err := loadLinkedTransformProjects([]PluginEntry{transform}, single); err == nil || !strings.Contains(err.Error(), want) {
       t.Fatalf("%s: %v, want %q", file, err, want)
     }
   }
-  if _, err := load([]PluginEntry{transform}, "{"); err == nil || !strings.Contains(err.Error(), "invalid "+linkedTransformProjectsEnv) {
+  if _, err := load(single, []PluginEntry{transform}, "{"); err == nil || !strings.Contains(err.Error(), "invalid "+linkedTransformProjectsEnv) {
     t.Fatalf("malformed plan: %v", err)
   }
   for _, invalid := range []struct {
@@ -122,18 +120,17 @@ func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
     {"projects", []any{map[string]any{"cwd": root, "tsconfig": "tsconfig.json"}}, "needs absolute config"},
   } {
     plan := map[string]any{"projects": []any{project("app")}, "entries": []int{0}}
-    if _, err := load([]PluginEntry{transform}, plan); err != nil {
+    if _, err := load(single, []PluginEntry{transform}, plan); err != nil {
       t.Fatalf("the valid plan: %v", err)
     }
     plan[invalid.field] = invalid.value
-    if _, err := load([]PluginEntry{transform}, plan); err == nil || !strings.Contains(err.Error(), invalid.want) {
+    if _, err := load(single, []PluginEntry{transform}, plan); err == nil || !strings.Contains(err.Error(), invalid.want) {
       t.Fatalf("%s=%v: %v, want %q", invalid.field, invalid.value, err, invalid.want)
     }
   }
 
   // 2. Which entries run. Project 0 is the default; 1 and 2 are siblings.
   type decision struct{ runs, owned bool }
-  pluginRegistry = []any{emit, preambled, programmed}
   for _, selection := range []struct {
     name          string
     entries       []int
@@ -155,7 +152,7 @@ func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
         entries[index].Stage = "check"
       }
     }
-    plan, err := load(entries, map[string]any{
+    plan, err := load([]any{emit, preambled, programmed}, entries, map[string]any{
       "projects": []any{project("app"), project("one"), project("two")}, "default": 0,
       "entries": selection.entries, "registrations": selection.registrations,
     })
@@ -199,8 +196,10 @@ func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
     {"another projection", "transform", projecting, []int{0, 1}},
     {"an unknown stage", "bundle", emit, nil},
   } {
-    pluginRegistry = []any{selection.plugin, projecting}
-    state := linkedPluginState{entries: []PluginEntry{{Stage: selection.stage}, {Stage: "transform"}}}
+    state := linkedPluginState{
+      entries:  []PluginEntry{{Stage: selection.stage}, {Stage: "transform"}},
+      registry: []any{selection.plugin, projecting},
+    }
     var got []int
     for _, slot := range state.sourceTransforms() {
       got = append(got, slot.index)
@@ -208,13 +207,12 @@ func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
     if !reflect.DeepEqual(got, selection.want) {
       t.Fatalf("beside %s: projecting %v, want %v", selection.name, got, selection.want)
     }
-    pluginRegistry = pluginRegistry[:1]
+    state.registry = state.registry[:1]
     if transforms := state.sourceTransforms(); transforms != nil {
       t.Fatalf("beside %s: projected without a registration: %v", selection.name, transforms)
     }
   }
-  pluginRegistry = []any{projecting}
-  alone := linkedPluginState{entries: []PluginEntry{transform}}
+  alone := linkedPluginState{entries: []PluginEntry{transform}, registry: []any{projecting}}
   if len(alone.sourceTransforms()) != 1 {
     t.Fatal("a lone projection was refused")
   }
@@ -222,12 +220,11 @@ func TestLinkedTransformPlanSelectsHooksAndOwners(t *testing.T) {
   if alone.sourceTransforms() != nil {
     t.Fatal("a per-file plan kept projecting the Program")
   }
-  if transforms := (linkedPluginState{entries: []PluginEntry{{Stage: "check"}}}).sourceTransforms(); transforms != nil {
+  if transforms := (linkedPluginState{entries: []PluginEntry{{Stage: "check"}}, registry: []any{projecting}}).sourceTransforms(); transforms != nil {
     t.Fatalf("a check alone projected: %v", transforms)
   }
 
   // 4. Which project owns each source.
-  pluginRegistry = nil
   t.Setenv(linkedTransformProjectsEnv, "")
   t.Setenv(LinkedPluginsEnv, "")
   write("tsconfig.json", `{"compilerOptions":{"lib":["es5"],"skipDefaultLibCheck":true,"types":[]},"files":["app.ts","one.ts","two.ts"]}`)

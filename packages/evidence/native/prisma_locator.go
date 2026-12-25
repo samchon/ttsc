@@ -118,7 +118,7 @@ func locatePrismaDeclarations(
     if file.err != nil {
       continue
     }
-    scan := prismaScans.scan(source, file)
+    scan := capture.scans.scan(source, file)
     for key, location := range scan.Locations {
       if _, exists := locations[key]; !exists {
         locations[key] = location

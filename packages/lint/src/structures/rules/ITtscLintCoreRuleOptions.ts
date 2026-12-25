@@ -248,6 +248,9 @@ export interface ITtscLintNoFallthroughRuleOptions {
    * (`/falls?\s?through/i`) entirely, so the standard `// falls through`
    * spellings stop being accepted unless the custom pattern matches them.
    *
+   * The pattern uses Go's RE2 `regexp` syntax. An invalid one is a
+   * configuration error.
+   *
    * @default "falls?\\s?through" (case-insensitive)
    */
   commentPattern?: string;
@@ -517,7 +520,11 @@ export interface ITtscLintCorePreferConstRuleOptions {
 export interface ITtscLintCoreDefaultCaseRuleOptions {
   /**
    * Regular-expression string that marks an intentionally omitted default
-   * clause. It replaces the default `^no default$` pattern.
+   * clause. It replaces the default `^no default$` pattern, which matches in
+   * any letter case.
+   *
+   * The pattern uses Go's RE2 `regexp` syntax. An invalid one is a
+   * configuration error.
    */
   commentPattern?: string;
 }

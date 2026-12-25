@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { HeldTerminationSignals } from "../../../../../packages/ttsc/src/internal/HeldTerminationSignals";
+import { cleanCompilerCaches } from "../../../../../packages/ttsc/src/internal/cleanCompilerCaches";
 import { acquireDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/acquireDependencyBuildLock";
 import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
 import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/reclaimDependencyBuildLock";
@@ -25,6 +26,9 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    event loop turns.
  * 3. Free the lock during its work, and replace a directory of a managed lock by a
  *    link: each release fails with a warning, and the work's answer stays.
+ * 4. Claim the directory, then clean it: only the clean starts the thread that
+ *    renews the lock, since deleting a large tree may take longer than a waiter
+ *    in another container waits for a sign of life.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the production wrapper over real lock files, with the production acquisition as the contender, and reads Node's listener list.
  * @evidence contracts/testing.md#independent-expectations Exclusion is asked of another acquisition at the authored moments, and Node's own list says what a signal would reach; ESRCH establishes the ended owner.
@@ -118,5 +122,26 @@ export async function test_runtime_directory_lock_serializes_claim_and_clean(): 
     assert.equal(releaseDependencyBuildLock(lock, kept), true);
   } finally {
     process.off("warning", warned);
+  }
+
+  // 4. Node reports a thread one turn after its start.
+  let threads = 0;
+  const started = (): void => void ++threads;
+  const cleaned = path.join(root, "cleaned");
+  TestProject.writeFiles(cleaned, { "package.json": '{"private":true}' });
+  process.on("worker", started);
+  try {
+    withRuntimeDirectoryLock(runtime, () => undefined);
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(threads, 0, "a claim is brief");
+    cleanCompilerCaches({
+      projectRoot: cleaned,
+      cacheDir: undefined,
+      env: { TTSC_CACHE_DIR: root },
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(threads, 1, "a thread renews the lock while a tree goes");
+  } finally {
+    process.off("worker", started);
   }
 }

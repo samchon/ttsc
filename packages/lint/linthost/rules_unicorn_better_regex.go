@@ -130,8 +130,9 @@ func unicornBetterRegexCheckLiteral(ctx *Context, node *shimast.Node) {
 
 // unicornBetterRegexCheckConstructor rewrites a `new RegExp("pattern", "flags")`
 // string argument via the clean-regexp table. Only a bare `new RegExp(...)`
-// with a string-literal first argument qualifies; a regex-literal argument is
-// left to the literal branch, and non-`RegExp` / non-string forms are ignored.
+// with a string-literal first argument qualifies, whose parentheses the fix
+// keeps; a regex-literal argument is left to the literal branch, and
+// non-`RegExp` / non-string forms are ignored.
 //
 // clean-regexp works on the literal's cooked value, so the rewritten pattern is
 // re-escaped through the shared escapeString port before it goes back into the
@@ -146,14 +147,14 @@ func unicornBetterRegexCheckConstructor(ctx *Context, node *shimast.Node) {
   if newExpr.Arguments == nil || len(newExpr.Arguments.Nodes) < 1 {
     return
   }
-  patternNode := newExpr.Arguments.Nodes[0]
-  if patternNode == nil || patternNode.Kind != shimast.KindStringLiteral {
+  patternNode := stripParens(newExpr.Arguments.Nodes[0])
+  if patternNode.Kind != shimast.KindStringLiteral {
     return
   }
   oldPattern := stringLiteralText(patternNode)
   flags := ""
   if len(newExpr.Arguments.Nodes) >= 2 {
-    if flagsNode := newExpr.Arguments.Nodes[1]; flagsNode != nil && flagsNode.Kind == shimast.KindStringLiteral {
+    if flagsNode := stripParens(newExpr.Arguments.Nodes[1]); flagsNode.Kind == shimast.KindStringLiteral {
       flags = stringLiteralText(flagsNode)
     }
   }
@@ -216,8 +217,10 @@ func containsAnyByte(s, set string) bool {
 
 // unicornBetterRegexIsSourceOrToString reports whether the regex literal is the
 // object of a non-optional, non-computed `.source` or `.toString` member
-// access, the one shape upstream reports without attaching a fix.
+// access, the one shape upstream reports without attaching a fix. Parentheses
+// around the literal change nothing.
 func unicornBetterRegexIsSourceOrToString(node *shimast.Node) bool {
+  node = skipParents(node)
   parent := node.Parent
   if parent == nil || parent.Kind != shimast.KindPropertyAccessExpression {
     return false

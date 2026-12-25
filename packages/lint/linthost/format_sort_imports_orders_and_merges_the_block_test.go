@@ -19,7 +19,7 @@ import (
 //
 // @evidence contracts/testing.md#behavioral-verification The rule decides parsed sources and its edits are applied to the text, so every case compares a whole file.
 // @evidence contracts/testing.md#independent-expectations Sources and expectations are authored by hand from ECMAScript's import clause grammar and Node's list of built-in modules.
-// @evidence contracts/testing.md#distinguishing-cases Each merge stands beside the comment, attribute, namespace, empty list or second default that forbids it. The same runtime block occurs with and without the unsafe option, and a built-in name beside a name that only resembles one.
+// @evidence contracts/testing.md#distinguishing-cases Each merge stands beside the comment, attribute, namespace, empty list, bare import or second default that forbids it. The same runtime block occurs with and without the unsafe option, and a built-in name beside a name that only resembles one.
 // @evidence contracts/testing.md#execution-ownership Each case parses one source and runs one rule in this process, without a disk, checker or child process.
 func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
   const (
@@ -178,6 +178,7 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
     {name: "named and named", options: unsafe, src: "import { b } from \"m\";\nimport { a } from \"m\";\na;\nb;\n", want: "import { a, b } from \"m\";\na;\nb;\n"},
     {name: "named and default", options: unsafe, src: "import { b } from \"m\";\nimport a from \"m\";\na;\nb;\n", want: "import a, { b } from \"m\";\na;\nb;\n"},
     {name: "both and named", options: unsafe, src: "import D, { a } from \"m\";\nimport { b } from \"m\";\n", want: "import D, { a, b } from \"m\";\n"},
+    {name: "empty list and named", options: unsafe, src: "import {} from \"m\";\nimport { a } from \"m\";\na;\n", want: "import { a } from \"m\";\na;\n"},
     {name: "one name twice", options: unsafe, src: "import { a } from \"m\";\nimport { a } from \"m\";\na;\n", want: "import { a } from \"m\";\na;\n"},
     {
       name:    "one name under two aliases",
@@ -235,6 +236,11 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
     "one alias twice":    "import { a as x } from \"m\";\nimport { b as x } from \"m\";\n",
     "name and alias":     "import { x } from \"m\";\nimport { b as x } from \"m\";\n",
     "comment at the end": "import { a } from \"m\" /* keep */;\nimport { b } from \"m\";\n",
+    // The compiler drops the clause when its names are types alone, and then
+    // only the bare import runs the module (#2958).
+    "bare and named":   "import \"m\";\nimport { a } from \"m\";\n",
+    "bare and default": "import a from \"m\";\nimport \"m\";\n",
+    "bare and empty":   "import \"m\";\nimport {} from \"m\";\n",
   } {
     cases = append(cases,
       formatRuleCase{name: "apart " + name, options: unsafe, src: "import { z } from \"z\";\n" + pair + "z;\n", want: pair + "import { z } from \"z\";\nz;\n"},
@@ -246,6 +252,7 @@ func TestFormatSortImportsOrdersAndMergesTheBlock(t *testing.T) {
   for name, pair := range map[string]string{
     "type default and type names": "import type D from \"m\";\nimport type { A } from \"m\";\n",
     "type default and value":      "import type D from \"m\";\nimport { x } from \"m\";\n",
+    "bare and type names":         "import \"m\";\nimport type { A } from \"m\";\n",
   } {
     cases = append(cases, formatRuleCase{
       name: "not combined " + name, options: combine, src: "import { z } from \"z\";\n" + pair + "z;\n", want: pair + "import { z } from \"z\";\nz;\n",

@@ -20,11 +20,9 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases The saved text lacks its semicolon too, so a command that read the disk would return an edit where none or another one is due.
 // @evidence contracts/testing.md#execution-ownership In-process requests over a temporary project; no editor or daemon starts.
 func TestLSPServeFormatsADocumentByName(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
   root := writeIncludedProject(t, map[string]string{"main.ts": "const saved = 1\n"})
   seedLintConfig(t, root, map[string]any{"format": map[string]any{}})
-  installResidentEditor(t)
-  base := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+  base := residentEditor(t, root)
   main := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
   arguments, err := json.Marshal([]string{main})
   if err != nil {

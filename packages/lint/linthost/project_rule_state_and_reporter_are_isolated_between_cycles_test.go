@@ -23,7 +23,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual consecutive Engine runs each publish a distinct sequence-one/two state. After late Report and Fail on the first retained result, its original reader supplies a fresh passed snapshot with the same state and no findings; the second cycle also remains clean and passed.
 // @evidence contracts/testing.md#independent-expectations Literal sequence counts, pointer inequality and empty findings independently define cycle isolation. A fresh snapshot from the original cycle after both late callbacks distinguishes actual reporter closure from an unchanged earlier snapshot or merely creating a fresh second cycle.
 // @evidence contracts/testing.md#distinguishing-cases A retained first result attempts both report and explicit failure after closure; the same Engine and same parsed sources run again, distinguishing fresh cycle ownership from replacing the engine or input.
-// @evidence contracts/testing.md#execution-ownership Actual project/file lifecycle runs twice in-process with restored registration and no native producer, watch process, installation or source-layout assertions.
+// @evidence contracts/testing.md#execution-ownership Actual project/file lifecycle runs twice in-process over a registry of the case and no native producer, watch process, installation or source-layout assertions.
 func TestProjectRuleStateAndReporterAreIsolatedBetweenCycles(t *testing.T) {
   const (
     projectRuleName = "project-isolation-test/project"
@@ -32,17 +32,17 @@ func TestProjectRuleStateAndReporterAreIsolatedBetweenCycles(t *testing.T) {
 
   type projectBinding struct{ sequence int }
   checks := 0
-  installProjectRuleTestDouble(t, projectRuleTestDouble{
+  project := projectRuleTestDouble{
     name: projectRuleName,
     check: func(ctx *publicrule.ProjectContext) {
       checks++
       ctx.SetState(&projectBinding{sequence: checks})
     },
-  })
+  }
 
   var observed []publicrule.ProjectRuleResult
   var firstContext *publicrule.Context
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+  observer := projectResultFileRuleTestDouble{
     name: fileRuleName,
     check: func(ctx *publicrule.Context) {
       if firstContext == nil {
@@ -50,12 +50,12 @@ func TestProjectRuleStateAndReporterAreIsolatedBetweenCycles(t *testing.T) {
       }
       observed = append(observed, ctx.ProjectResult(projectRuleName))
     },
-  })
+  }
 
-  engine := NewEngine(RuleConfig{
+  engine := contributedRegistry(t, []publicrule.Rule{observer}, project).newEngine(RuleConfig{
     projectRuleName: SeverityError,
     fileRuleName:    SeverityError,
-  })
+  }, false)
   files := []*shimast.SourceFile{parseTS(t, "export const value = 1;\n")}
   if findings := engine.Run(files, nil); len(findings) != 0 {
     t.Fatalf("first clean cycle returned findings: %#v", findings)

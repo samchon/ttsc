@@ -21,16 +21,16 @@ import { createScriptedTimers } from "../../internal/createScriptedTimers";
  * bridge that observes the project again without a compile answers nothing, and
  * must not lose the report.
  *
- * 1. Delete an early and a late input of one large wave, and register the first
- *    record during the yield with current evidence, with stale evidence or not
- *    at all.
+ * 1. Delete an early and a late input of one large wave, and require that the wave
+ *    yields before it reports. Register the first record during the yield with
+ *    current evidence, with stale evidence or not at all.
  * 2. When the late condition is owed, require that only the current evidence
  *    settled the first record.
  * 3. Observe a project again without a compile during the yield, with and without
  *    an edit, and require the report of the edit alone.
  *
  * @evidence contracts/testing.md#behavioral-verification The real bridge observes deleted files through its actual observer and writes actual records. A current replacement during the first yield must leave its record unowed and unmoved after the wave finishes; unchanged and stale-registration controls must still be signalled.
- * @evidence contracts/testing.md#independent-expectations Literal file-existence predicates describe the disk before and after deletion. A changed final padding condition establishes wave completion independently of its internal quota; record signal zero and owed false express a delivery that already answered the change.
+ * @evidence contracts/testing.md#independent-expectations Literal file-existence predicates describe the disk before and after deletion. A changed final padding condition, not owed at the yield and owed later, establishes that the wave yielded and completed, independently of its internal quota; record signal zero and owed false express a delivery that already answered the change.
  * @evidence contracts/testing.md#distinguishing-cases Current post-event evidence contrasts with no replacement and stale evidence under the old token. All three use the same large native wave and complete before aggregate failure reporting, so dropping every delayed report cannot pass. Each observation without a compile runs with and without an edit, so owing every run cannot pass either.
  * @evidence contracts/testing.md#execution-ownership This source unit invokes the real bridge and observer with supported quiet watch/poll capabilities over temporary files and records. It launches no native host or producer; finally closes each bridge and clears its timers.
  */
@@ -99,20 +99,12 @@ export async function test_watch_bridge_drops_a_wave_report_answered_during_a_yi
       fs.unlinkSync(first);
       fs.unlinkSync(last);
       emit("change", path.join(root, "ALIAS~1.TS"));
-      await new Promise<void>((resolve) =>
-        setTimeout(() => {
-          if (mode === "answered")
-            bridge.register(
-              record,
-              [input(first, false)],
-              false,
-              bridge.begin(),
-            );
-          if (mode === "stale")
-            bridge.register(record, [input(first, true)], false, old);
-          resolve();
-        }, 0),
-      );
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      assert.equal(bridge.owes(padding), false, "the wave yields");
+      if (mode === "answered")
+        bridge.register(record, [input(first, false)], false, bridge.begin());
+      if (mode === "stale")
+        bridge.register(record, [input(first, true)], false, old);
       await waitFor(
         () => bridge.owes(padding),
         "the final changed condition completes the wave",

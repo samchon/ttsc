@@ -1,10 +1,11 @@
 import path from "node:path";
-import { Worker } from "node:worker_threads";
 
 import { HostProcessStart } from "../../../compiler/internal/HostProcessStart";
+import type { ResidentCheckLookups } from "../../../compiler/internal/ResidentCheckLookups";
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
+import { afterDelay } from "../../../internal/afterDelay";
 import { restoreCompilerError } from "../../../internal/restoreCompilerError";
-import { workerModuleUrl } from "../../../internal/workerModuleUrl";
+import { startResidentWorker } from "../../../internal/startResidentWorker";
 import type { PluginContentIdentities } from "../../../plugin/internal/source/PluginContentIdentities";
 import type { ITtscCompilerDiagnostic } from "../../../structures/ITtscCompilerDiagnostic";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
@@ -21,6 +22,12 @@ import { unresolvedImportsOf } from "./unresolvedImportsOf";
  * only the restored state is then seen.
  */
 const UNDELIVERED_EDIT_MS = 1_000;
+
+/** How long the first build waits that nobody knows to be needed. */
+const FIRST_DOUBT_MS = 1_000;
+
+/** The longest delay of a Node timer; a longer one would end at once. */
+const LONGEST_DELAY_MS = 2 ** 31 - 1;
 
 /**
  * Keep one watch topology and its native subscriptions on a worker thread.
@@ -57,7 +64,10 @@ export class AsyncWatchTopology {
   >();
   private sequence = 0;
   private observedMembershipRevision = 0;
-  /** The build started last, in epoch milliseconds. */
+  /**
+   * The build started last, in epoch milliseconds. One that may only have
+   * repeated a result keeps the start of the last build that surely read.
+   */
   private build:
     | { endedAt?: number; sequence: number; startedAt: number }
     | undefined;
@@ -65,6 +75,14 @@ export class AsyncWatchTopology {
   private readonly rewrites = new Map<string, number>();
   /** Repeated rewrites the hosts are asked about; none of them rejects. */
   private readonly questions = new Set<Promise<void>>();
+  /**
+   * The files nobody could tell about, each with the delay of its last request
+   * and what cancels that request, or the build it asked for once it was made.
+   */
+  private readonly doubts = new Map<
+    string,
+    { delay: number; next: (() => void) | number }
+  >();
   /** The report the worker received last, which it keeps. */
   private reported: readonly string[] | undefined;
   private failure: unknown;
@@ -75,7 +93,8 @@ export class AsyncWatchTopology {
   /**
    * Capture data options and start the worker; callbacks remain caller-owned.
    * The optional factory supplies the worker transport, such as a connection to
-   * a thread other topologies share (`SharedWatchTopologyThread`).
+   * a thread other topologies share (`SharedWatchTopologyThread`). `delay`
+   * makes the later requests for builds that nobody knows to be needed.
    */
   public constructor(
     options: WatchTopologyWorkerProtocol.Options,
@@ -83,18 +102,14 @@ export class AsyncWatchTopology {
     createWorker: (
       options: WatchTopologyWorkerProtocol.Options,
     ) => WatchTopologyWorkerProtocol.Endpoint = (selected) =>
-      new Worker(
-        workerModuleUrl(
-          path.join(
-            __dirname,
-            `watchTopologyWorker${path.extname(__filename)}`,
-          ),
-        ),
+      startResidentWorker(
+        path.join(__dirname, `watchTopologyWorker${path.extname(__filename)}`),
         {
           env: SidecarEnvironment.merge(process.env, selected.env),
           workerData: HostProcessStart.handOn({ options: selected }),
         },
       ),
+    private readonly delay: typeof afterDelay = afterDelay,
   ) {
     // Callers also carry build callbacks. Select only the core's data options:
     // sending the invocation wholesale would attempt to clone those functions.
@@ -151,6 +166,9 @@ export class AsyncWatchTopology {
         case "candidates":
           void this.answer(reply.question, reply.paths);
           break;
+        case "lookups":
+          void this.answerLookups(reply.question);
+          break;
         case "debug":
           if (this.callbacks.onDebug !== undefined)
             this.callbacks.onDebug(reply.text);
@@ -203,21 +221,28 @@ export class AsyncWatchTopology {
    * to its former bytes while it runs requests one more build, since it may
    * have read what stood between (samchon/ttsc#2305, samchon/ttsc#2306).
    *
+   * @param mayRepeat Whether the build may answer with an earlier result and
+   *   read nothing. The start of the last build that surely read then stands,
+   *   or a file restored since would count as read (samchon/ttsc#2924).
    * @returns The membership revision the build's report has to match.
-   * @evidence contracts/common.md#principled-implementation The start is taken before the caller's build reads anything, on the clock file times are compared with; the revision is the one delivered at that moment.
+   * @evidence contracts/common.md#principled-implementation The start is taken before the caller's build reads anything, on the clock file times are compared with; a build that may read nothing does not move it. The revision is the one delivered at that moment.
    * @evidence contracts/common.md#clear-and-simple-design One call pairs the two facts every report needs.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The time belongs to the actual build rather than to an earlier notification.
-   * @evidence contracts/common.md#meaningful-documentation Prose states both uses of the start and the return value.
+   * @evidence contracts/common.md#meaningful-documentation Prose states both uses of the start, when an earlier one stands and the return value.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The method reads the clock and no native path.
    * @evidence contracts/performance.md#efficient-algorithms It visits the files rewritten during the last two builds, normally none.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The method reuses no result.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One build record is kept, and rewrites older than the previous build are dropped here.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources One build record is kept. Rewrites older than the previous build are dropped here, and so is a file in doubt whose requested build passed without another rewrite.
    */
-  public beginBuild(): number {
+  public beginBuild(mayRepeat = false): number {
     const sequence = (this.build?.sequence ?? 0) + 1;
     for (const [file, last] of this.rewrites)
       if (last < sequence - 1) this.rewrites.delete(file);
-    this.build = { sequence, startedAt: Date.now() };
+    for (const [file, { next }] of this.doubts)
+      if (typeof next === "number" && next < sequence - 1)
+        this.doubts.delete(file);
+    const read = mayRepeat ? this.build?.startedAt : undefined;
+    this.build = { sequence, startedAt: read ?? Date.now() };
     return this.observedMembershipRevision;
   }
 
@@ -355,7 +380,8 @@ export class AsyncWatchTopology {
 
   /**
    * Wait for delivered topology work and its preceding callback messages, and
-   * for the questions about rewrites those messages raised.
+   * for the questions about rewrites those messages raised. A build requested
+   * for later, because nobody could answer such a question, is not waited for.
    *
    * @evidence contracts/common.md#principled-implementation The worker's core barrier observes its scheduled owners, and callbacks sent before the completion reply arrive first on the same FIFO channel.
    * @evidence contracts/common.md#clear-and-simple-design One request exposes the core's complete queue ownership instead of duplicating queue flags here.
@@ -385,6 +411,7 @@ export class AsyncWatchTopology {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Closure rejects new requests and joins the worker; pending requests settle by replies or terminal failure. Native FSEvents stop errors are suppressed by its existing backend, so thread joining alone cannot certify that optional binding's physical cleanup.
    */
   public close(): Promise<void> {
+    this.dropDoubts();
     this.closing ??= this.finishClose();
     return this.closing;
   }
@@ -396,7 +423,8 @@ export class AsyncWatchTopology {
    * A build can rewrite one of its own inputs with equal bytes every time it
    * runs, as a code generator does. A file also rewritten during the build
    * before therefore requests nothing by itself, or the watch would never rest.
-   * It does when a host holds another text of it (samchon/ttsc#2881).
+   * It does when a host holds another text of it (samchon/ttsc#2881), and later
+   * when nobody can tell (samchon/ttsc#2884).
    */
   private decideRewrite(change: WatchInputChange, changedAt: number): void {
     const build = this.build;
@@ -411,28 +439,86 @@ export class AsyncWatchTopology {
     const last = this.rewrites.get(change.path);
     this.rewrites.set(change.path, build.sequence);
     if (last === undefined || last < build.sequence - 1) {
-      this.callbacks.onInputChange(change);
+      this.requestNow(change, change.path);
       return;
     }
-    const question: Promise<void> = this.reconsider(change, change.path).then(
-      () => void this.questions.delete(question),
-    );
+    const question: Promise<void> = this.reconsider(
+      change,
+      change.path,
+      build.sequence,
+    ).then(() => void this.questions.delete(question));
     this.questions.add(question);
   }
 
-  /** Request a build when a host holds another text of a rewritten file. */
+  /**
+   * Decide a rewrite that fell into `build` as one had into the build before.
+   * Only a proof that the build read the present text requests nothing. A
+   * config is read by this process and by the hosts, each for itself, so no
+   * host can prove it for all.
+   */
   private async reconsider(
     change: WatchInputChange,
     file: string,
+    build: number,
   ): Promise<void> {
-    let differs = false;
+    let answer: WatchMembershipAnswer = "unknown";
     try {
-      differs = (await this.callbacks.onRepeatedRewrite?.(file)) ?? false;
+      if (change.kind === "compiler")
+        answer = (await this.callbacks.onRepeatedRewrite?.(file)) ?? "unknown";
     } catch {
       // Nobody can tell, as without a host.
     }
-    if (differs && !this.failed && this.closing === undefined)
+    if (this.failed || this.closing !== undefined) return;
+    if (answer === "moved") this.requestNow(change, file);
+    else if (answer === "unknown") this.requestLater(change, file, build);
+  }
+
+  /** Request a build, which also stands for one the file still waits for. */
+  private requestNow(change: WatchInputChange, file: string): void {
+    this.dropDoubt(file);
+    this.callbacks.onInputChange(change);
+  }
+
+  /**
+   * Request a build after a delay, for a file rewritten during `build` that
+   * nobody can tell about.
+   *
+   * The delay doubles when the build requested last for the file met the
+   * rewrite. A generator that runs inside every build then costs ever fewer of
+   * them, and the last rewrite from outside is followed by a build that it does
+   * not touch. Other builds count for nothing, or ordinary edits would lengthen
+   * the delay without limit.
+   *
+   * A request that waits stands, whatever builds run meanwhile: a resident host
+   * reads only the files it is told about.
+   */
+  private requestLater(
+    change: WatchInputChange,
+    file: string,
+    build: number,
+  ): void {
+    const last = this.doubts.get(file);
+    if (typeof last?.next === "function" || (last?.next ?? 0) > build) return;
+    const delay =
+      last?.next === build
+        ? Math.min(last.delay * 2, LONGEST_DELAY_MS)
+        : FIRST_DOUBT_MS;
+    const cancel = this.delay(() => {
+      this.doubts.set(file, { delay, next: this.build!.sequence + 1 });
       this.callbacks.onInputChange(change);
+    }, delay);
+    this.doubts.set(file, { delay, next: cancel });
+  }
+
+  /** Forget what nobody could tell about a file, and the build it waits for. */
+  private dropDoubt(file: string): void {
+    const doubt = this.doubts.get(file);
+    if (typeof doubt?.next === "function") doubt.next();
+    this.doubts.delete(file);
+  }
+
+  private dropDoubts(): void {
+    for (const file of [...this.doubts.keys()]) this.dropDoubt(file);
   }
 
   /**
@@ -453,6 +539,23 @@ export class AsyncWatchTopology {
     // A closing or failed worker waits for no answer.
     if (this.failed || this.closing !== undefined) return;
     await this.request({ method: "answerCandidates", question, answer }).catch(
+      () => {},
+    );
+  }
+
+  /**
+   * Put the worker's question about unresolved imports to the launcher. Without
+   * an answer the worker starts the compiler.
+   */
+  private async answerLookups(question: number): Promise<void> {
+    let answer: ResidentCheckLookups | undefined;
+    try {
+      answer = await this.callbacks.onUnresolvedLookups?.();
+    } catch {
+      // The compiler tells the places instead.
+    }
+    if (this.failed || this.closing !== undefined) return;
+    await this.request({ method: "answerLookups", question, answer }).catch(
       () => {},
     );
   }
@@ -498,6 +601,7 @@ export class AsyncWatchTopology {
     if (this.failed) return;
     this.failed = true;
     this.failure = error;
+    this.dropDoubts();
     for (const waiting of this.pending.values()) waiting.reject(error);
     this.pending.clear();
     this.callbacks.onFailure(error);

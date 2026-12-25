@@ -4,6 +4,8 @@ Vitest test source rules from `@vitest/eslint-plugin`.
 
 Vitest reuses much of Jest's testing surface but ships its own runner and configuration.
 
+A name counts as Vitest's when the file does not declare it, or when it is imported from `vitest`. The import may give it another name or a namespace. A name imported from a project file or a fixture package and the result of `test.extend(...)` count too. One of another test library does not.
+
 These rules mirror the ergonomic subset of `eslint-plugin-jest` adapted for Vitest semantics, including focused tests, identical titles, conditional logic, valid `expect` shape.
 
 Source: [`@vitest/eslint-plugin`](https://github.com/vitest-dev/eslint-plugin-vitest) (MIT).
@@ -51,7 +53,7 @@ test("loads", () => {
 
 Reject `expect(...)` calls in a branch of a Vitest test: `if`, `switch`, a conditional expression, `catch`, the callback of `.catch(...)`, a loop, or the right side of `&&`, `||` and `??`.
 
-A branch that never runs turns the assertion into a silent no-op rather than a failure.
+A branch that never runs turns the assertion into a silent no-op rather than a failure. An `expect` in the condition itself or in the body of a `do` loop always runs, so it is not reported.
 
 Example:
 
@@ -244,7 +246,7 @@ describe("suite", async () => {
 
 Validate `expect(...)` arity and matcher chaining: a value with an optional message, terminated by a matcher call, and async matchers properly awaited.
 
-A matcher after `resolves` or `rejects` and every matcher of `expect.poll(...)` return a Promise. The test must await it or return it, alone or through `Promise.all([...])`.
+A matcher after `resolves` or `rejects` and every matcher of `expect.poll(...)` and `expect.element(...)` return a Promise. The test must await it or return it, alone or through `Promise.all([...])`.
 
 Malformed expects either throw at runtime or pass without asserting anything.
 

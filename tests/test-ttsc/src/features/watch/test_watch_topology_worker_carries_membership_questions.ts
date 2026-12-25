@@ -24,6 +24,8 @@ import type { ITtscCompilerDiagnostic } from "../../../../../packages/ttsc/src/s
  * 3. Report builds without, with and again without an unresolved import: each
  *    crosses to the worker, which also looks for the imports no diagnostic
  *    names (#2231, #2449).
+ * 4. Ask where unresolved imports are looked for: the launcher's answer arrives
+ *    unchanged, and a failing host or none leaves it out (samchon/ttsc#2895).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual client and the actual worker server exchange messages over a real channel; the delivered answer and the barrier's completion are observed.
  * @evidence contracts/testing.md#independent-expectations The test authors each launcher's answer, and a missing or failing one has only `unknown` to say.
@@ -33,8 +35,14 @@ import type { ITtscCompilerDiagnostic } from "../../../../../packages/ttsc/src/s
 export async function test_watch_topology_worker_carries_membership_questions(): Promise<void> {
   const ask = async (
     onMembershipCandidates: WatchTopologyWorkerProtocol.Callbacks["onMembershipCandidates"],
-  ): Promise<{ answer: WatchMembershipAnswer; question: number }> => {
+    onUnresolvedLookups?: WatchTopologyWorkerProtocol.Callbacks["onUnresolvedLookups"],
+  ): Promise<{
+    answer: WatchMembershipAnswer;
+    lookups: [question: number, answer: unknown];
+    question: number;
+  }> => {
     const channel = new MessageChannel();
+    const looked = Promise.withResolvers<[number, unknown]>();
     const answered = Promise.withResolvers<{
       answer: WatchMembershipAnswer;
       question: number;
@@ -47,6 +55,7 @@ export async function test_watch_topology_worker_carries_membership_questions():
       },
       whenIdle: async () => {
         await answered.promise;
+        await looked.promise;
       },
     } as unknown as WatchTopology;
     serveWatchTopologyWorker(
@@ -54,6 +63,7 @@ export async function test_watch_topology_worker_carries_membership_questions():
       channel.port1,
       () => ({ revision: 0, since: 0 }),
       (question, answer) => answered.resolve({ answer, question }),
+      (question, answer) => looked.resolve([question, answer]),
     );
     const client = new AsyncWatchTopology(
       { cwd: process.cwd(), files: [], tsconfig: "tsconfig.json" },
@@ -67,6 +77,7 @@ export async function test_watch_topology_worker_carries_membership_questions():
         onInputChange: () => {},
         onMembershipCandidates,
         onTopologyChange: () => {},
+        onUnresolvedLookups,
       },
       () => new ChannelWorker(channel.port2) as unknown as Worker,
     );
@@ -89,27 +100,44 @@ export async function test_watch_topology_worker_carries_membership_questions():
       paths: ["/project/src/created.ts"],
       question: 7,
     } satisfies WatchTopologyWorkerProtocol.Reply);
+    channel.port1.postMessage({
+      event: "lookups",
+      question: 8,
+    } satisfies WatchTopologyWorkerProtocol.Reply);
     await idle;
     await client.close();
-    return answered.promise;
+    return { ...(await answered.promise), lookups: await looked.promise };
   };
+  const found = { files: ["/project/absent.ts"], lines: ["one", "two"] };
 
   const asked: (readonly string[])[] = [];
   assert.deepEqual(
-    await ask(async (paths) => {
-      asked.push(paths);
-      return "moved";
-    }),
-    { answer: "moved", question: 7 },
+    await ask(
+      async (paths) => {
+        asked.push(paths);
+        return "moved";
+      },
+      async () => found,
+    ),
+    { answer: "moved", lookups: [8, found], question: 7 },
   );
   assert.deepEqual(asked, [["/project/src/created.ts"]]);
   assert.deepEqual(
-    await ask(async () => {
-      throw new Error("the host is gone");
-    }),
-    { answer: "unknown", question: 7 },
+    await ask(
+      async () => {
+        throw new Error("the host is gone");
+      },
+      async () => {
+        throw new Error("the host is gone");
+      },
+    ),
+    { answer: "unknown", lookups: [8, undefined], question: 7 },
   );
-  assert.deepEqual(await ask(undefined), { answer: "unknown", question: 7 });
+  assert.deepEqual(await ask(undefined), {
+    answer: "unknown",
+    lookups: [8, undefined],
+    question: 7,
+  });
 }
 
 /** A worker whose transport is one end of a channel served in this thread. */

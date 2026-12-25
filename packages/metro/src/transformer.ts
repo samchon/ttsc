@@ -18,6 +18,11 @@
  * async context; the worker wrapper attaches it to the result and wrapped cache
  * stores validate it before reusing output (samchon/ttsc#2138).
  *
+ * Metro asks for the static key once per run. A root file added or removed
+ * later in that run changes what a module compiles to and not the key it is
+ * stored under, so the evidence names the root files as well
+ * (samchon/ttsc#2921).
+ *
  * The adapter passes no `watching` declaration in its hooks, so a project whose
  * plugin observations are unavailable (a generation the core can only serve
  * fresh) fails the transform with an explicit error instead of caching it: the
@@ -252,6 +257,9 @@ export async function transform(
         // that cannot change between two inputs of one file
         // (samchon/ttsc#1316).
         reuseWatchInputs: true,
+        // The run's key cannot follow a root file that joins or leaves later,
+        // so each result proves the root files it was compiled with.
+        membership: "apart",
         addWatchFiles: (inputs, failed, environmentInputs) => {
           if (failed === true) capturedVolatile = true;
           const batch = [...project.discoveryInputs, ...inputs];
@@ -332,10 +340,12 @@ export async function transform(
  *   (samchon/ttsc#2138).
  *
  * Adding or removing an included root file or editing a config source still
- * re-keys every transformed file, because either can affect any module.
- * Resolving the upstream is deliberately non-fatal here: a missing peer must
- * not crash cache-key computation, but a failed upstream key withdraws reuse
- * with a nonce. See the README "Caveats" and samchon/ttsc#721.
+ * re-keys every transformed file, because either can affect any module. A
+ * result stored after such a change in a running server carries the root files
+ * it was compiled with, so a later run that restores the old set does not reuse
+ * it. Resolving the upstream is deliberately non-fatal here: a missing peer
+ * must not crash cache-key computation, but a failed upstream key withdraws
+ * reuse with a nonce. See the README "Caveats" and samchon/ttsc#721.
  *
  * @evidence contracts/common.md#principled-implementation
  *   Node sha256 combines package identity, stable resolved options, forwarded
@@ -400,7 +410,7 @@ export function transformKey(
     worker.environment,
   );
   const hash = createHash("sha256");
-  hash.update(`@ttsc/metro:evidence-v2:${packageVersion()}`);
+  hash.update(`@ttsc/metro:evidence-v3:${packageVersion()}`);
   hash.update(
     stableStringify({
       ttsc: JSON.stringify(opts.ttsc),

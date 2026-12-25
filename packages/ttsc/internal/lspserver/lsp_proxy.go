@@ -222,10 +222,13 @@ type Proxy struct {
   // the notification upstream, and must never wait on a publication.
   diagnosticsMu sync.Mutex
 
-  upstreamDiagnostics         map[string]cachedDiagnostics
-  pluginDiagnostics           map[string]cachedDiagnostics
-  projectDiagnostics          cachedDiagnostics
-  projectDiagnosticsURI       string
+  upstreamDiagnostics   map[string]cachedDiagnostics
+  pluginDiagnostics     map[string]cachedDiagnostics
+  projectDiagnostics    cachedDiagnostics
+  projectDiagnosticsURI string
+  // upstreamSpellings holds the address the editor knows each configuration by
+  // that upstream names in another way. See shownURILocked.
+  upstreamSpellings           map[string]string
   projectDiagnosticGeneration uint64
   diagnosticGeneration        map[string]uint64
   documentGeneration          map[string]uint64
@@ -242,6 +245,19 @@ type Proxy struct {
   // handler falls back to a disk read. Guarded by diagnosticsMu like the
   // other per-uri document state.
   documentText map[string]*documentLines
+
+  // openDocuments holds the documents the editor has open, and openedDocuments
+  // counts how many it opened. pluginState counts the changes that can move the
+  // findings of every document, following is the request that brings one of them
+  // up to date, and savesInProgress counts the saved documents still waiting
+  // for their own answer. See followOpenDocuments.
+  openDocuments   map[string]*openDocument
+  openedDocuments uint64
+  pluginState     uint64
+  following       followingAnswer
+  savesInProgress int
+
+  openDocumentsRefresh coalescingRefresh
 
   // decodeParams reads the params of a document notification; nil is
   // json.Unmarshal.
@@ -335,6 +351,7 @@ func NewProxy(opts ProxyOptions) *Proxy {
     pendingInitialize:              make(map[string]struct{}),
     upstreamCodeActionProvider:     true,
     upstreamDiagnostics:            make(map[string]cachedDiagnostics),
+    upstreamSpellings:              make(map[string]string),
     pluginDiagnostics:              make(map[string]cachedDiagnostics),
     diagnosticGeneration:           make(map[string]uint64),
     documentGeneration:             make(map[string]uint64),
@@ -412,6 +429,7 @@ func (p *Proxy) Run(ctx context.Context) error {
   defer stopSourceCancellation()
   defer p.stopProjectDiagnosticRefresh()
   defer p.shutdownResidentPlugins()
+  defer p.openDocumentsRefresh.close()
   editorDone := make(chan error, 1)
   upstreamDone := make(chan error, 1)
   go func() { editorDone <- p.pumpEditorToUpstream(ctx) }()
@@ -543,6 +561,7 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     if env.IsNotification() {
       if opened, ok := p.decodeDocumentNotification(env); ok {
         p.cacheDidOpenText(opened)
+        p.rememberOpenDocument(opened.TextDocument.URI)
         if err := p.publishPluginDiagnosticsForDidOpen(opened); err != nil {
           return false, err
         }
@@ -550,19 +569,16 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     }
   case methodDidSave:
     if env.IsNotification() {
-      saved, ok := p.decodeDocumentNotification(env)
-      if ok {
-        p.rememberSave(saved.TextDocument.URI)
-        p.invalidateResidentPluginsForURIs(saved.TextDocument.URI)
+      if saved, ok := p.decodeDocumentNotification(env); ok {
+        p.followFileOfDocument(saved)
       } else {
         // A save that names no document may be any document.
         p.invalidateResidentPluginsForURIs()
+        p.movePluginState()
+        p.refreshPluginCompletionHints()
+        p.followOpenDocuments()
+        p.resumePendingProjectDiagnosticRefresh()
       }
-      p.refreshPluginCompletionHints()
-      if ok {
-        p.publishPluginDiagnosticsForSavedDocument(saved)
-      }
-      p.resumePendingProjectDiagnosticRefresh()
     }
   case methodDidChangeConfiguration:
     if env.IsNotification() && !startConfiguration {
@@ -575,12 +591,12 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
     }
   case methodDidChange:
     if env.IsNotification() {
-      // No resident invalidation on didChange: the buffer is dirty but disk is
-      // unchanged, so the warm Program (built from disk) stays valid, and plugin
-      // diagnostics and code actions are suppressed while dirty anyway. didSave
-      // updates the Program incrementally once the edit reaches disk. No corpus
-      // refresh either, for the same reason plus a sharper one: a refresh spawns
-      // a sidecar per plugin, and completion is on the live-buffer hot path.
+      // No resident invalidation for an unsaved text: disk is unchanged, so the
+      // warm Program (built from disk) stays valid, and plugin diagnostics and
+      // code actions are suppressed while dirty anyway. didSave updates the
+      // Program incrementally once the edit reaches disk. No corpus refresh
+      // either, for the same reason plus a sharper one: a refresh spawns a
+      // sidecar per plugin, and completion is on the live-buffer hot path.
       changed, ok := p.decodeDocumentNotification(env)
       if uri := changed.TextDocument.URI; uri != "" {
         if ok {
@@ -589,17 +605,30 @@ func (p *Proxy) handleEditorEnvelope(env Envelope, body []byte) (bool, error) {
           // The edit is lost, so the cached text is no longer the buffer.
           p.evictDocumentText(uri)
         }
+        // The findings on the screen belong to the text before the edit.
         if err := p.markDocumentDirty(uri, changed.TextDocument.Version); err != nil {
           return false, err
+        }
+        // An editor that reloads a changed file, or undoes every edit, sends an
+        // edit and no save.
+        if ok && p.documentHasTextOfFile(uri) {
+          p.followFileOfDocument(changed)
         }
       }
     }
   case methodDidClose:
     if env.IsNotification() {
       if closed, ok := p.decodeDocumentNotification(env); ok {
+        unsaved := p.isDocumentDirty(closed.TextDocument.URI)
         p.evictDocumentText(closed.TextDocument.URI)
         delete(p.savedDocuments, closed.TextDocument.URI)
         p.clearDocumentDiagnostics(closed.TextDocument.URI)
+        if unsaved {
+          // Plugins answered about the other documents from the text that the
+          // editor just gave up.
+          p.movePluginState()
+          p.followOpenDocuments()
+        }
       }
       p.resumePendingProjectDiagnosticRefresh()
     }
@@ -1254,18 +1283,6 @@ func (p *Proxy) valueContainsDirtyDocument(value any) bool {
   return false
 }
 
-func (p *Proxy) workspaceEditTargetsDirtyDocument(edit *LSPWorkspaceEdit) bool {
-  if edit == nil {
-    return false
-  }
-  for uri := range edit.Changes {
-    if p.isDocumentDirty(uri) {
-      return true
-    }
-  }
-  return false
-}
-
 func (p *Proxy) documentGenerationsForArguments(args []json.RawMessage) map[string]uint64 {
   values := map[string]struct{}{}
   for _, arg := range args {
@@ -1404,8 +1421,8 @@ func (p *Proxy) pumpUpstreamToEditor(_ context.Context) error {
       continue
     }
     if env.IsNotification() && env.Method == methodPublishDiagnostics {
-      publishPlugin := p.prepareUpstreamPublishDiagnostics(env)
-      if err := p.writeEditorFrame(body); err != nil {
+      publishPlugin, err := p.passUpstreamDiagnostics(env, body)
+      if err != nil {
         return err
       }
       if publishPlugin != nil {
@@ -1484,40 +1501,100 @@ func (p *Proxy) completeCodeActionResponse(request context.Context, finish func(
   p.reportAsyncError(p.writeEditorFrame(body))
 }
 
-func (p *Proxy) prepareUpstreamPublishDiagnostics(env Envelope) func() {
+// passUpstreamDiagnostics writes a publication of upstream to the editor, and
+// returns the request that asks the plugins about its document, or nil when the
+// document has an unsaved text.
+//
+// The editor replaces everything it shows under an address with each
+// publication. Upstream publishes the findings of a configuration file, and an
+// empty list whenever it loads that project, so its frame takes along what ttsc
+// shows there: the findings of the project would vanish otherwise
+// (samchon/ttsc#2927). A frame that has no companion passes byte for byte.
+func (p *Proxy) passUpstreamDiagnostics(env Envelope, body []byte) (func(), error) {
   var params struct {
     URI         string            `json:"uri"`
     Version     *int              `json:"version,omitempty"`
     Diagnostics []json.RawMessage `json:"diagnostics"`
   }
   if err := json.Unmarshal(env.Params, &params); err != nil || params.URI == "" {
-    return nil
+    return nil, p.writeEditorFrame(body)
   }
-  if p.isDocumentDirty(params.URI) {
-    if p.shouldRememberDirtyUpstreamDiagnostics(params.URI, params.Version) {
-      p.rememberUpstreamDiagnostics(params.URI, params.Version, params.Diagnostics)
-    }
-    return nil
+  p.writeMu.Lock()
+  defer p.writeMu.Unlock()
+  p.diagnosticsMu.Lock()
+  uri := p.shownURILocked(params.URI)
+  _, dirty := p.dirtyDocuments[uri]
+  if !dirty || p.describesUnsavedTextLocked(uri, params.Version) {
+    p.rememberUpstreamDiagnosticsLocked(uri, params.Version, params.Diagnostics)
   }
-  p.rememberUpstreamDiagnostics(params.URI, params.Version, params.Diagnostics)
-  generation, projectGeneration := p.nextDiagnosticsGenerations(params.URI)
+  if own := p.ownDiagnosticsLocked(uri, params.Version); uri != params.URI || len(own) != 0 {
+    body = p.publishDiagnosticsBody(uri, params.Version, append(params.Diagnostics, own...))
+  }
+  p.diagnosticsMu.Unlock()
+  if dirty {
+    return nil, WriteFrame(p.editorOut, body)
+  }
+  generation, projectGeneration := p.nextDiagnosticsGenerations(uri)
   return func() {
-    p.publishMergedPluginDiagnostics(params.URI, params.Version, true, generation, projectGeneration)
+    p.publishMergedPluginDiagnostics(uri, params.Version, true, generation, projectGeneration)
+  }, WriteFrame(p.editorOut, body)
+}
+
+// shownURILocked returns the address the editor knows a document of upstream by.
+//
+// Upstream escapes a path in its own way and may spell its letters differently,
+// while ttsc publishes a project under the spelling the editor opened it with.
+// An editor that compares paths takes both for one document and shows the later
+// publication alone, and one that compares text lists the file twice. Both
+// sources therefore share the address of ttsc. A spelling stays known once it
+// was seen, so that the last clearing of a deleted configuration still finds it,
+// and writeProjectDiagnosticsIfCurrent moves it when the project's address does.
+func (p *Proxy) shownURILocked(uri string) string {
+  if shown, known := p.upstreamSpellings[uri]; known {
+    return shown
   }
+  if uri == p.projectDiagnosticsURI || !namesSameFile(uri, p.projectDiagnosticsURI) {
+    return uri
+  }
+  p.upstreamSpellings[uri] = p.projectDiagnosticsURI
+  return p.projectDiagnosticsURI
+}
+
+// namesSameFile reports whether two addresses name one file. Paths that differ
+// in the case of letters alone do so when the file system says it, because a
+// folder can distinguish case on every platform.
+func namesSameFile(left string, right string) bool {
+  leftPath, leftOK := filePathFromURI(left)
+  rightPath, rightOK := filePathFromURI(right)
+  if !leftOK || !rightOK || !strings.EqualFold(leftPath, rightPath) {
+    return false
+  }
+  if leftPath == rightPath {
+    return true
+  }
+  leftFile, leftErr := os.Stat(leftPath)
+  rightFile, rightErr := os.Stat(rightPath)
+  return leftErr == nil && rightErr == nil && os.SameFile(leftFile, rightFile)
 }
 
 func (p *Proxy) publishPluginDiagnosticsForSavedDocument(params documentNotification) {
   p.markDocumentClean(params.TextDocument.URI)
   generation, projectGeneration := p.nextDiagnosticsGenerations(params.TextDocument.URI)
-  go p.publishMergedPluginDiagnostics(params.TextDocument.URI, params.TextDocument.Version, false, generation, projectGeneration)
+  p.diagnosticsMu.Lock()
+  p.savesInProgress++
+  p.diagnosticsMu.Unlock()
+  go func() {
+    p.publishMergedPluginDiagnostics(params.TextDocument.URI, params.TextDocument.Version, false, generation, projectGeneration)
+    p.diagnosticsMu.Lock()
+    p.savesInProgress--
+    p.diagnosticsMu.Unlock()
+    p.followOpenDocuments()
+  }()
 }
 
 func (p *Proxy) publishPluginDiagnosticsForDidOpen(params documentNotification) error {
   if !documentTextMatchesDisk(params.TextDocument.URI, params.TextDocument.Text) {
-    if p.markDocumentDirtyURI(params.TextDocument.URI, params.TextDocument.Version) {
-      return p.writePublishDiagnostics(params.TextDocument.URI, params.TextDocument.Version, []json.RawMessage{})
-    }
-    return nil
+    return p.markDocumentDirty(params.TextDocument.URI, params.TextDocument.Version)
   }
   p.markDocumentClean(params.TextDocument.URI)
   // A clean open is a disk-snapshot boundary, not merely a diagnostics trigger.
@@ -1528,9 +1605,9 @@ func (p *Proxy) publishPluginDiagnosticsForDidOpen(params documentNotification) 
   // asynchronous Diagnostics call below is scheduled, so the published findings
   // describe the text the editor just opened.
   //
-  // The dirty branch above deliberately does not invalidate: it publishes an
-  // empty set and reports nothing until the buffer reaches disk, so there is no
-  // stale answer to prevent.
+  // The dirty branch above deliberately does not invalidate: it withdraws the
+  // plugins' findings and reports nothing until the buffer reaches disk, so
+  // there is no stale answer to prevent.
   p.invalidateResidentPluginsForURIs(params.TextDocument.URI)
   generation, projectGeneration := p.nextDiagnosticsGenerations(params.TextDocument.URI)
   go p.publishMergedPluginDiagnostics(params.TextDocument.URI, params.TextDocument.Version, false, generation, projectGeneration)
@@ -1538,18 +1615,16 @@ func (p *Proxy) publishPluginDiagnosticsForDidOpen(params documentNotification) 
 }
 
 func (p *Proxy) publishMergedPluginDiagnostics(uri string, version *int, adoptCachedVersion bool, generation uint64, projectGeneration uint64) {
-  if !p.isLatestPluginDiagnosticsGeneration(uri, generation) || p.isDocumentDirty(uri) {
+  if !p.startDiagnosticsRequest(uri, generation) {
     return
   }
   diagnostics := p.source.Diagnostics(LSPDocumentVersion{
     URI:     uri,
     Version: version,
   })
-  version, merged, ok := p.prepareMergedPluginDiagnostics(uri, version, adoptCachedVersion, generation, diagnostics.Document)
-  if ok {
-    p.reportAsyncError(p.writePublishDiagnosticsIfCurrent(uri, version, merged, generation))
-  }
-  if diagnostics.Project != nil && !p.hasDirtyDocuments() {
+  p.reportAsyncError(p.writePluginDiagnosticsIfCurrent(uri, version, adoptCachedVersion, generation, diagnostics.Document))
+  if diagnostics.Project != nil && !p.hasDirtyDocuments() &&
+    !p.followingAnswerTellsNoProjectNews(uri, generation, diagnostics.Project) {
     writeResult, err := p.writeProjectDiagnosticsIfCurrent(
       diagnostics.Project,
       projectGeneration,
@@ -1566,21 +1641,49 @@ func (p *Proxy) publishMergedPluginDiagnostics(uri string, version *int, adoptCa
   }
 }
 
-func (p *Proxy) writePublishDiagnostics(uri string, version *int, diagnostics []json.RawMessage) error {
-  return p.writeEditorFrame(p.publishDiagnosticsBody(uri, version, diagnostics))
-}
-
-func (p *Proxy) writePublishDiagnosticsIfCurrent(uri string, version *int, diagnostics []json.RawMessage, generation uint64) error {
-  body := p.publishDiagnosticsBody(uri, version, diagnostics)
+// writePluginDiagnosticsIfCurrent keeps the findings of plugins for one document
+// and publishes them with what else the editor shows there, unless a newer
+// request or an unsaved text revoked them. Findings that were empty and stay so
+// need no frame.
+//
+// The findings are kept only together with their frame. Kept without it, they
+// would pass for shown, and an empty answer after them would leave older
+// findings on the screen.
+func (p *Proxy) writePluginDiagnosticsIfCurrent(
+  uri string,
+  version *int,
+  adoptCachedVersion bool,
+  generation uint64,
+  diagnostics []LSPDiagnostic,
+) error {
+  if uri == "" {
+    return nil
+  }
+  rawDiagnostics := marshalLSPDiagnostics(diagnostics)
   p.writeMu.Lock()
   defer p.writeMu.Unlock()
   p.diagnosticsMu.Lock()
+  cached := p.upstreamDiagnostics[uri]
   _, dirty := p.dirtyDocuments[uri]
-  current := p.diagnosticGeneration[uri] == generation && !dirty
-  p.diagnosticsMu.Unlock()
-  if !current {
+  if dirty || p.diagnosticGeneration[uri] != generation ||
+    version != nil && cached.version != nil && *version != *cached.version {
+    p.diagnosticsMu.Unlock()
     return nil
   }
+  hadDiagnostics := len(p.pluginDiagnostics[uri].diagnostics) > 0
+  p.pluginDiagnostics[uri] = cachedDiagnostics{
+    version:     copyIntPtr(version),
+    diagnostics: rawDiagnostics,
+  }
+  if len(rawDiagnostics) == 0 && !hadDiagnostics {
+    p.diagnosticsMu.Unlock()
+    return nil
+  }
+  if adoptCachedVersion && cached.version != nil {
+    version = cached.version
+  }
+  body := p.publishDiagnosticsBody(uri, version, p.mergedDiagnosticsLocked(uri))
+  p.diagnosticsMu.Unlock()
   return WriteFrame(p.editorOut, body)
 }
 
@@ -1592,11 +1695,7 @@ func (p *Proxy) writeProjectDiagnosticsIfCurrent(
   if publication == nil || publication.URI == "" {
     return projectDiagnosticsWriteResult{}, nil
   }
-  diagnostics := append([]LSPDiagnostic(nil), publication.Diagnostics...)
-  for index := range diagnostics {
-    diagnostics[index].Range = LSPRange{}
-  }
-  rawDiagnostics := marshalLSPDiagnostics(diagnostics)
+  rawDiagnostics := marshalProjectDiagnostics(publication)
   p.writeMu.Lock()
   defer p.writeMu.Unlock()
   p.diagnosticsMu.Lock()
@@ -1618,10 +1717,31 @@ func (p *Proxy) writeProjectDiagnosticsIfCurrent(
 
   p.projectDiagnosticsURI = publication.URI
   p.projectDiagnostics = cachedDiagnostics{diagnostics: copyRawDiagnostics(rawDiagnostics)}
+  if previousURI != publication.URI {
+    // The spellings upstream uses for this file lead to its present address. One
+    // of another file keeps its last address, for the clearing of a deleted one.
+    delete(p.upstreamSpellings, publication.URI)
+    for spelling, shown := range p.upstreamSpellings {
+      if namesSameFile(shown, publication.URI) {
+        p.upstreamSpellings[spelling] = publication.URI
+      }
+    }
+    // What upstream published before this address was known moves to it.
+    for uri, cached := range p.upstreamDiagnostics {
+      if p.shownURILocked(uri) == uri {
+        continue
+      }
+      delete(p.upstreamDiagnostics, uri)
+      p.upstreamDiagnostics[publication.URI] = cached
+      if len(cached.diagnostics) != 0 {
+        frames = append(frames, p.publishDiagnosticsBody(uri, nil, nil))
+      }
+    }
+  }
   if len(rawDiagnostics) == 0 &&
     !publishEmpty &&
     !previousHadDiagnostics &&
-    !changedURI {
+    len(frames) == 0 {
     p.diagnosticsMu.Unlock()
     return projectDiagnosticsWriteResult{accepted: true}, nil
   }
@@ -1643,6 +1763,16 @@ type projectDiagnosticsWriteResult struct {
   frameWritten bool
 }
 
+// marshalProjectDiagnostics drops the ranges, because a finding of the whole
+// project has no place in the text of its configuration.
+func marshalProjectDiagnostics(publication *LSPProjectDiagnostics) []json.RawMessage {
+  diagnostics := append([]LSPDiagnostic(nil), publication.Diagnostics...)
+  for index := range diagnostics {
+    diagnostics[index].Range = LSPRange{}
+  }
+  return marshalLSPDiagnostics(diagnostics)
+}
+
 func marshalLSPDiagnostics(diagnostics []LSPDiagnostic) []json.RawMessage {
   rawDiagnostics := make([]json.RawMessage, 0, len(diagnostics))
   for _, diagnostic := range diagnostics {
@@ -1653,17 +1783,22 @@ func marshalLSPDiagnostics(diagnostics []LSPDiagnostic) []json.RawMessage {
 }
 
 func (p *Proxy) mergedDiagnosticsLocked(uri string) []json.RawMessage {
-  upstream := p.upstreamDiagnostics[uri].diagnostics
-  document := p.pluginDiagnostics[uri].diagnostics
-  project := []json.RawMessage(nil)
-  if p.projectDiagnosticsURI == uri {
-    project = p.projectDiagnostics.diagnostics
+  return append(copyRawDiagnostics(p.upstreamDiagnostics[uri].diagnostics), p.ownDiagnosticsLocked(uri, nil)...)
+}
+
+// ownDiagnosticsLocked returns the findings that ttsc shows beside those of
+// upstream: the plugins' for the document, and those of the project whose
+// configuration it is. Findings of the document that belong to another version
+// than the asked one stay out.
+func (p *Proxy) ownDiagnosticsLocked(uri string, version *int) []json.RawMessage {
+  var own []json.RawMessage
+  if document := p.pluginDiagnostics[uri]; version == nil || document.version == nil || *version == *document.version {
+    own = append(own, copyRawDiagnostics(document.diagnostics)...)
   }
-  merged := make([]json.RawMessage, 0, len(upstream)+len(document)+len(project))
-  merged = append(merged, copyRawDiagnostics(upstream)...)
-  merged = append(merged, copyRawDiagnostics(document)...)
-  merged = append(merged, copyRawDiagnostics(project)...)
-  return merged
+  if p.projectDiagnosticsURI == uri {
+    own = append(own, copyRawDiagnostics(p.projectDiagnostics.diagnostics)...)
+  }
+  return own
 }
 
 func (p *Proxy) writeLocalCodeActionsResultIfCurrent(id json.RawMessage, actions []LSPCodeAction, pending pendingCodeActionRequest) error {
@@ -1714,10 +1849,11 @@ func (p *Proxy) publishDiagnosticsBody(uri string, version *int, diagnostics []j
 func (p *Proxy) clearDocumentDiagnostics(uri string) {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
-  delete(p.upstreamDiagnostics, uri)
+  p.forgetUpstreamDiagnosticsLocked(uri)
   delete(p.pluginDiagnostics, uri)
   delete(p.dirtyDocuments, uri)
   delete(p.dirtyVersions, uri)
+  delete(p.openDocuments, uri)
   p.diagnosticGeneration[uri]++
   p.documentGeneration[uri]++
 }
@@ -1891,13 +2027,23 @@ func (p *Proxy) cachedLinePrefix(uri string, position lspPositionWire) (string, 
   return text.linePrefix(position)
 }
 
+// markDocumentDirty records that the editor's text of a document is not the one
+// on disk, and withdraws the plugins' findings for it. What else is shown under
+// the address stays: the findings of a project do not depend on the unsaved text
+// of its configuration.
 func (p *Proxy) markDocumentDirty(uri string, version *int) error {
   if !p.markDocumentDirtyURI(uri, version) {
     return nil
   }
-  return p.writePublishDiagnostics(uri, version, []json.RawMessage{})
+  p.writeMu.Lock()
+  defer p.writeMu.Unlock()
+  p.diagnosticsMu.Lock()
+  body := p.publishDiagnosticsBody(uri, version, p.mergedDiagnosticsLocked(uri))
+  p.diagnosticsMu.Unlock()
+  return WriteFrame(p.editorOut, body)
 }
 
+// markDocumentDirtyURI reports whether plugins had findings for the document.
 func (p *Proxy) markDocumentDirtyURI(uri string, version *int) bool {
   p.diagnosticsMu.Lock()
   defer p.diagnosticsMu.Unlock()
@@ -1910,7 +2056,7 @@ func (p *Proxy) markDocumentDirtyURI(uri string, version *int) bool {
     delete(p.dirtyVersions, uri)
   }
   delete(p.pluginDiagnostics, uri)
-  delete(p.upstreamDiagnostics, uri)
+  p.forgetUpstreamDiagnosticsLocked(uri)
   p.diagnosticGeneration[uri]++
   p.projectDiagnosticGeneration++
   p.documentGeneration[uri]++
@@ -1947,12 +2093,24 @@ func (p *Proxy) isDocumentCleanAt(uri string, generation uint64) bool {
   return !dirty && p.documentGeneration[uri] == generation
 }
 
-func (p *Proxy) shouldRememberDirtyUpstreamDiagnostics(uri string, version *int) bool {
-  if version == nil {
-    return false
+// forgetUpstreamDiagnosticsLocked drops what upstream said about a text that is
+// no longer the document's. Its findings of a configuration belong to the
+// project instead of a text, and stay on the screen until upstream replaces
+// them.
+func (p *Proxy) forgetUpstreamDiagnosticsLocked(uri string) {
+  if uri != p.projectDiagnosticsURI {
+    delete(p.upstreamDiagnostics, uri)
   }
-  p.diagnosticsMu.Lock()
-  defer p.diagnosticsMu.Unlock()
+}
+
+// describesUnsavedTextLocked reports whether a publication of upstream still
+// holds for a document with unsaved text: it names the version of that text, or
+// it is about the configuration of the project, which upstream publishes
+// without a version.
+func (p *Proxy) describesUnsavedTextLocked(uri string, version *int) bool {
+  if version == nil {
+    return uri == p.projectDiagnosticsURI
+  }
   dirtyVersion := p.dirtyVersions[uri]
   return dirtyVersion != nil && *dirtyVersion == *version
 }
@@ -2003,91 +2161,6 @@ func (p *Proxy) nextDiagnosticsGenerations(uri string) (uint64, uint64) {
   p.diagnosticGeneration[uri] = next
   p.projectDiagnosticGeneration++
   return next, p.projectDiagnosticGeneration
-}
-
-func (p *Proxy) isLatestPluginDiagnosticsGeneration(uri string, generation uint64) bool {
-  p.diagnosticsMu.Lock()
-  defer p.diagnosticsMu.Unlock()
-  return p.diagnosticGeneration[uri] == generation
-}
-
-func (p *Proxy) cachedUpstreamDiagnostics(uri string) cachedDiagnostics {
-  p.diagnosticsMu.Lock()
-  defer p.diagnosticsMu.Unlock()
-  cached := p.upstreamDiagnostics[uri]
-  diagnostics := make([]json.RawMessage, len(cached.diagnostics))
-  copy(diagnostics, cached.diagnostics)
-  version := cached.version
-  if version != nil {
-    copied := *version
-    version = &copied
-  }
-  return cachedDiagnostics{version: version, diagnostics: diagnostics}
-}
-
-func (p *Proxy) prepareMergedPluginDiagnostics(
-  uri string,
-  version *int,
-  adoptCachedVersion bool,
-  generation uint64,
-  diagnostics []LSPDiagnostic,
-) (*int, []json.RawMessage, bool) {
-  if uri == "" {
-    return nil, nil, false
-  }
-  rawDiagnostics := marshalLSPDiagnostics(diagnostics)
-  inputVersion := copyIntPtr(version)
-
-  p.diagnosticsMu.Lock()
-  defer p.diagnosticsMu.Unlock()
-  if p.diagnosticGeneration[uri] != generation {
-    return nil, nil, false
-  }
-  if _, dirty := p.dirtyDocuments[uri]; dirty {
-    return nil, nil, false
-  }
-  cached := p.upstreamDiagnostics[uri]
-  if inputVersion != nil && cached.version != nil && *inputVersion != *cached.version {
-    return nil, nil, false
-  }
-  previousPluginDiagnostics := len(p.pluginDiagnostics[uri].diagnostics) > 0
-  p.pluginDiagnostics[uri] = cachedDiagnostics{
-    version:     copyIntPtr(inputVersion),
-    diagnostics: copyRawDiagnostics(rawDiagnostics),
-  }
-  if adoptCachedVersion && cached.version != nil {
-    version = cached.version
-  } else {
-    version = inputVersion
-  }
-  if len(rawDiagnostics) == 0 && !previousPluginDiagnostics {
-    return nil, nil, false
-  }
-  merged := p.mergedDiagnosticsLocked(uri)
-  return copyIntPtr(version), merged, true
-}
-
-func (p *Proxy) rememberPluginDiagnostics(uri string, version *int, diagnostics []LSPDiagnostic) bool {
-  if uri == "" {
-    return false
-  }
-  rawDiagnostics := make([]json.RawMessage, 0, len(diagnostics))
-  for _, diagnostic := range diagnostics {
-    raw, _ := json.Marshal(diagnostic)
-    rawDiagnostics = append(rawDiagnostics, raw)
-  }
-  if version != nil {
-    versionCopy := *version
-    version = &versionCopy
-  }
-  p.diagnosticsMu.Lock()
-  defer p.diagnosticsMu.Unlock()
-  previous := p.pluginDiagnostics[uri]
-  p.pluginDiagnostics[uri] = cachedDiagnostics{
-    version:     version,
-    diagnostics: rawDiagnostics,
-  }
-  return len(previous.diagnostics) > 0
 }
 
 func (p *Proxy) augmentInitializeResult(env Envelope) ([]byte, bool) {
@@ -2516,7 +2589,9 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   }
   if len(env.Params) == 0 || json.Unmarshal(env.Params, &params) != nil {
     p.invalidateResidentPluginsForURIs()
+    p.movePluginState()
     p.refreshPluginCompletionHints()
+    p.followOpenDocuments()
     return nil
   }
   if len(params.Changes) == 0 {
@@ -2588,12 +2663,16 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     )
   }
   // A completion corpus projects the whole Program, so it cannot be invalidated
-  // per URI the way the resident daemon's is: any reported change can change it.
-  // The refresh of a save already read what the watcher tells of that save.
+  // per URI the way the resident daemon's is: any reported change can change it,
+  // and the findings of every open document. The refresh and the requests of a
+  // save already read what the watcher tells of that save.
+  moved := false
   for index, change := range params.Changes {
     _, external := externalSet[change.URI]
     if (external || watchedChangesMayAffectProgram(params.Changes[index:index+1])) &&
       !p.watcherRepeatsSave(change.URI, change.Type) {
+      moved = true
+      p.movePluginState()
       p.refreshPluginCompletionHints()
       break
     }
@@ -2609,6 +2688,9 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     if err := p.withdrawPluginDiagnosticsForDeletedDocument(uri); err != nil {
       return err
     }
+  }
+  if moved {
+    p.followOpenDocuments()
   }
   return nil
 }
@@ -3115,23 +3197,10 @@ func mergeCommandIDs(existing any, additions []string) []string {
   return out
 }
 
-func (p *Proxy) rememberUpstreamDiagnostics(uri string, version *int, diagnostics []json.RawMessage) {
-  if uri == "" {
-    return
-  }
-  copied := make([]json.RawMessage, len(diagnostics))
-  for i, diagnostic := range diagnostics {
-    copied[i] = append(json.RawMessage(nil), diagnostic...)
-  }
-  if version != nil {
-    versionCopy := *version
-    version = &versionCopy
-  }
-  p.diagnosticsMu.Lock()
-  defer p.diagnosticsMu.Unlock()
+func (p *Proxy) rememberUpstreamDiagnosticsLocked(uri string, version *int, diagnostics []json.RawMessage) {
   p.upstreamDiagnostics[uri] = cachedDiagnostics{
-    version:     version,
-    diagnostics: copied,
+    version:     copyIntPtr(version),
+    diagnostics: copyRawDiagnostics(diagnostics),
   }
 }
 

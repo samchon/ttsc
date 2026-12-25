@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 
@@ -17,6 +18,9 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
  * projects below them, so that every project resolves the same packages. No
  * project names a plugin package in its manifest, because ttsc would then load
  * that plugin by itself. Temporary files and Go caches are separate as well.
+ *
+ * The automovie lane has a clone of that workspace in `<root>/<variant>`
+ * instead, whose own packages are its dependencies.
  */
 export class TtscBenchmarkPerformanceReleaseInstallation {
   /** Both variants, the published one first. */
@@ -31,6 +35,13 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   private static readonly ADDITION: string =
     '\nexport const probe% = "probe-%-end";\n' +
     'export function drop%(): void { console.log("strip-me-%"); }\n';
+
+  /** Projects that are a copy of ttsc's own sources. */
+  private static readonly COPIES = ["plain", "strip", "lint"] as const;
+
+  /** Commit of AutoMovie that is measured, the one automovie.yml watches. */
+  private static readonly AUTOMOVIE: string =
+    "db8bca053c840840fd15e6354cd0fc0e4eec9593";
 
   /** Packages of ttsc that both variants install. */
   private static readonly PACKAGES: readonly string[] = [
@@ -78,23 +89,14 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
   /** Packs the built checkout and installs both variants with their projects. */
   public install(): void {
     const repository: string = TtscBenchmarkConstant.REPOSITORY_ROOT;
-    const packed: string = path.join(this.root, "packed");
-    fs.mkdirSync(packed);
-    const tarballs: string[] = [
-      ...TtscBenchmarkPerformanceReleaseInstallation.PACKAGES,
-      `ttsc-${process.platform}-${process.arch}`,
-    ].map((name) => {
-      const file: string = path.join(packed, `${name}.tgz`);
-      this.shell.shell(
-        `pnpm pack --out ${this.shell.quote(file)}`,
-        path.join(repository, "packages", name),
-      );
-      return file;
-    });
+    const tarballs: string[] = this.pack(
+      path.join(this.root, "packed"),
+      TtscBenchmarkPerformanceReleaseInstallation.PACKAGES,
+    );
     const published: string[] =
       TtscBenchmarkPerformanceReleaseInstallation.PACKAGES.map(
         (name) =>
-          `${name === "ttsc" ? name : `@ttsc/${name}`}@${process.env.TTSC_BENCH_RELEASE ?? "latest"}`,
+          `${name === "ttsc" ? name : `@ttsc/${name}`}@${TtscBenchmarkPerformanceReleaseInstallation.release()}`,
       );
     const installed = (name: string): string =>
       `${name}@${TtscBenchmarkPerformancePackage.readRequiredVersion(
@@ -120,11 +122,83 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       ]
         .map((spec) => this.shell.quote(spec.replaceAll("\\", "/")))
         .join(" ");
-      this.shell.shell(`npm install --no-audit --no-fund ${specs}`, directory);
-      for (const name of ["tmp", "go", "gotmp"])
-        fs.mkdirSync(path.join(this.state(variant), name), { recursive: true });
-      for (const kind of ["plain", "strip", "lint"] as const)
+      // No package here needs an install script. npm takes the one of
+      // fsevents from the registry, which names a build that its tarball cannot
+      // do, and then removes the package without a word.
+      this.shell.shell(
+        `npm install --ignore-scripts --no-audit --no-fund ${specs}`,
+        directory,
+      );
+      this.requireStreams(variant);
+      this.createState(variant);
+      for (const kind of TtscBenchmarkPerformanceReleaseInstallation.COPIES)
         this.writeProject(variant, kind);
+    }
+  }
+
+  /**
+   * Packs the built checkout and clones AutoMovie once for each variant. The
+   * clones differ only in their ttsc packages.
+   */
+  public installAutomovie(): void {
+    const repository: string = TtscBenchmarkConstant.REPOSITORY_ROOT;
+    const scripts: string = path.join(repository, ".github/workflows/scripts");
+    const script = (name: string, ...arguments_: string[]): void =>
+      void this.shell.shell(
+        ["node", path.join(scripts, name), ...arguments_]
+          .map((part) => this.shell.quote(part.replaceAll("\\", "/")))
+          .join(" "),
+        repository,
+      );
+    // consumer.cjs takes the tarballs from here.
+    this.pack(
+      path.join(repository, "experimental/tarballs"),
+      ["ttsc", "unplugin", "lint", "evidence"],
+      "ttsc-",
+    );
+    const release: string = this.shell
+      .shell(
+        `npm view ttsc@${TtscBenchmarkPerformanceReleaseInstallation.release()} version`,
+        repository,
+        { quiet: true },
+      )
+      .stdout.trim();
+    for (const variant of TtscBenchmarkPerformanceReleaseInstallation.VARIANTS) {
+      const directory: string = path.join(this.root, variant);
+      fs.mkdirSync(directory);
+      for (const command of [
+        "init --quiet",
+        "config core.longpaths true",
+        `fetch --quiet --depth 1 https://github.com/samchon/automovie ${TtscBenchmarkPerformanceReleaseInstallation.AUTOMOVIE}`,
+        "checkout --quiet FETCH_HEAD",
+      ])
+        this.shell.shell(`git ${command}`, directory);
+      if (variant === "candidate")
+        script(
+          "consumer.cjs",
+          directory,
+          "--package=@ttsc/lint",
+          "--package=@ttsc/evidence",
+        );
+      script(
+        "automovie-watch.cjs",
+        "--pin",
+        directory,
+        ...(variant === "release" ? [release] : []),
+      );
+      // An older pnpm cannot start the one that the clone names on every system.
+      // npx runs outside the clone, whose devEngines name another Node.
+      const { packageManager } =
+        TtscBenchmarkPerformancePackage.parseJsonRecord(
+          fs.readFileSync(path.join(directory, "package.json"), "utf8"),
+          "package.json of AutoMovie",
+        );
+      this.shell.shell(
+        `npx --yes ${this.shell.quote(String(packageManager))} --dir ${variant} install --no-frozen-lockfile`,
+        this.root,
+      );
+      this.requireStreams(variant);
+      this.createState(variant);
     }
   }
 
@@ -138,7 +212,11 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     variant: ITtscBenchmarkPerformanceRelease.Variant,
     kind: ITtscBenchmarkPerformanceRelease.Kind,
   ): string {
-    return path.join(this.root, variant, kind);
+    return path.join(
+      this.root,
+      variant,
+      kind === "automovie" ? "packages/human" : kind,
+    );
   }
 
   /** Absolute path of a file in an installed ttsc package. */
@@ -213,9 +291,12 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     }
     for (const directory of [
       path.join(this.root, variant),
-      ...(["plain", "strip", "lint"] as const).map((kind) =>
-        this.project(variant, kind),
-      ),
+      ...(
+        [
+          ...TtscBenchmarkPerformanceReleaseInstallation.COPIES,
+          "automovie",
+        ] as const
+      ).map((kind) => this.project(variant, kind)),
     ]) {
       const cache: string = path.join(directory, "node_modules/.cache");
       clear(cache, new Set(["ttsc"]));
@@ -226,7 +307,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
           : TtscBenchmarkPerformanceReleaseInstallation.PLUGIN_ENTRIES,
       );
     }
-    for (const kind of ["plain", "strip", "lint"] as const)
+    for (const kind of TtscBenchmarkPerformanceReleaseInstallation.COPIES)
       clear(path.join(this.project(variant, kind), "lib"));
   }
 
@@ -264,10 +345,17 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     memory?.follow(child.pid!);
     let stdout: string = "";
     let stderr: string = "";
-    let idle: Promise<number> | undefined;
+    let rest:
+      | Promise<Pick<ITtscBenchmarkPerformanceRelease.IRun, "native" | "peak">>
+      | undefined;
     child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
-      if (memory !== undefined && /^IDLE$/m.test(stdout)) idle ??= memory.now();
+      const idle: string | undefined = /^IDLE (.*)\n/m.exec(stdout)?.[1];
+      // What the process measures after that belongs to no peak.
+      if (memory !== undefined && idle !== undefined)
+        rest ??= memory
+          .now(idle.split(" ").map(Number))
+          .then((native) => ({ native, peak: memory.peak }));
     });
     child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
       stderr += chunk;
@@ -284,7 +372,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     );
     const wall: number = performance.now() - started;
     clearTimeout(limit);
-    const kept: number | undefined = await idle;
+    const rested = await rest;
     const peak: number | undefined = await memory?.stop();
     if (status !== 0)
       throw new Error(
@@ -295,7 +383,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
       wall,
       peak,
       stdout,
-      ...(kept === undefined ? {} : { idle: kept }),
+      ...rested,
     };
   }
 
@@ -307,8 +395,59 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     return this.ADDITION.replaceAll("%", String(index));
   }
 
+  /** Published version, or its tag, that the release variant installs. */
+  private static release(): string {
+    return process.env.TTSC_BENCH_RELEASE ?? "latest";
+  }
+
+  /**
+   * Packs packages of the checkout together with the platform package of this
+   * machine, and returns the tarballs.
+   *
+   * @param prefix What the file name of a scoped package starts with.
+   */
+  private pack(
+    directory: string,
+    names: readonly string[],
+    prefix: string = "",
+  ): string[] {
+    fs.mkdirSync(directory, { recursive: true });
+    return [...names, `ttsc-${process.platform}-${process.arch}`].map(
+      (name) => {
+        const file: string = path.join(
+          directory,
+          `${name.startsWith("ttsc") ? "" : prefix}${name}.tgz`,
+        );
+        this.shell.shell(
+          `pnpm pack --out ${this.shell.quote(file)}`,
+          path.join(TtscBenchmarkConstant.REPOSITORY_ROOT, "packages", name),
+        );
+        return file;
+      },
+    );
+  }
+
+  /**
+   * Loads the event streams that `ttsc --watch` uses on macOS from where the
+   * installed ttsc loads them. Without them ttsc falls back to one `fs.watch`
+   * for each file, and a lane would measure that instead.
+   */
+  private requireStreams(
+    variant: ITtscBenchmarkPerformanceRelease.Variant,
+  ): void {
+    if (process.platform === "darwin")
+      createRequire(
+        fs.realpathSync(this.file(variant, "ttsc", "package.json")),
+      )("fsevents");
+  }
+
   private state(variant: ITtscBenchmarkPerformanceRelease.Variant): string {
     return path.join(this.root, `state-${variant}`);
+  }
+
+  private createState(variant: ITtscBenchmarkPerformanceRelease.Variant): void {
+    for (const name of ["tmp", "go", "gotmp"])
+      fs.mkdirSync(path.join(this.state(variant), name), { recursive: true });
   }
 
   private copySources(target: string): void {

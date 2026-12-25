@@ -25,20 +25,16 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual AST-only worker dispatch visits all 32 files, deduplicates shared and parity reports into exactly three detached error findings sorted even/odd/shared, and excludes recovered execution failures.
 // @evidence contracts/testing.md#independent-expectations Literal 32 callback arrivals and the authored three-message sequence independently define full population, deduplication and deterministic order. Explicit nonserial configuration prevents a serial fixture from certifying the concurrency lane.
 // @evidence contracts/testing.md#distinguishing-cases Two earliest callbacks synchronize overlapping lifetimes when the native worker budget exceeds one CPU; one-CPU hosts retain all original messages/counts. The project fixture explicitly declines a checker so a conservative project default cannot silently force serial dispatch.
-// @evidence contracts/testing.md#execution-ownership Real Engine workers and shared project reporter run in-process over parsed files with registration restoration; an atomic counter/channel provides synchronization without sleeps, native producer builds, installation or external hosts.
+// @evidence contracts/testing.md#execution-ownership Real Engine workers and shared project reporter run in-process over parsed files and a registry of the case; an atomic counter/channel provides synchronization without sleeps, native producer builds, installation or external hosts.
 func TestProjectRuleLiveReportsAreConcurrentAndDeterministic(t *testing.T) {
   const (
     projectRuleName = "project-concurrency-test/project"
     fileRuleName    = "project-concurrency-test/reporter"
   )
 
-  installProjectRuleTestDouble(t, projectRuleTestDouble{name: projectRuleName})
-  projectAdapter := registeredProjectRules[projectRuleName]
-  projectAdapter.declinesTypeChecker = true
-  registeredProjectRules[projectRuleName] = projectAdapter
   var arrivals atomic.Int32
   release := make(chan struct{})
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
+  registry := contributedRegistry(t, []publicrule.Rule{projectResultFileRuleTestDouble{
     name: fileRuleName,
     check: func(ctx *publicrule.Context) {
       if arrival := arrivals.Add(1); runtime.NumCPU() > 1 && arrival <= 2 {
@@ -55,7 +51,7 @@ func TestProjectRuleLiveReportsAreConcurrentAndDeterministic(t *testing.T) {
         result.Report("odd")
       }
     },
-  })
+  }}, projectRuleTestDouble{name: projectRuleName, untyped: true})
 
   files := make([]*shimast.SourceFile, 0, 32)
   for i := range 32 {
@@ -65,10 +61,10 @@ func TestProjectRuleLiveReportsAreConcurrentAndDeterministic(t *testing.T) {
       fmt.Sprintf("export const value%d = %d;\n", i, i),
     ))
   }
-  engine := NewEngine(RuleConfig{
+  engine := registry.newEngine(RuleConfig{
     projectRuleName: SeverityError,
     fileRuleName:    SeverityError,
-  })
+  }, false)
   if err := engine.ConfigError(); err != nil || engine.runsSerial() {
     t.Fatalf("concurrency fixture must select real AST-only workers: %v / serial=%v", err, engine.runsSerial())
   }

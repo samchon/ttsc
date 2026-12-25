@@ -22,14 +22,12 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases A named document and an omitted one differ in one field, and the saved text gives the other count. The failed request carries the only report of the sibling's change.
 // @evidence contracts/testing.md#execution-ownership In-process requests over a temporary project; no editor or daemon starts.
 func TestLSPServeKeepsAnUnchangedBuffer(t *testing.T) {
-  t.Setenv(pluginConfigDirEnv, "")
   root := writeIncludedProject(t, map[string]string{
     "main.ts":    "export var main = 1;\n",
     "sibling.ts": "export const sibling = 1;\n",
   })
   seedLintRules(t, root, map[string]string{"no-var": "error"})
-  installResidentEditor(t)
-  base := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+  base := residentEditor(t, root)
   main := lintTestFileURI(t, filepath.Join(root, "src", "main.ts"))
   siblingPath := filepath.Join(root, "src", "sibling.ts")
   sibling := lintTestFileURI(t, siblingPath)

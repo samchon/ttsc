@@ -9,6 +9,13 @@ import (
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
 )
 
+var cascadeRules = struct{ rewrite, cached, typed, open *fixtureFileRule }{
+  rewrite: declareFileRule(projectResultFileRuleTestDouble{name: "cascade-update/rewrite", scope: publicrule.FileCacheAST}),
+  cached:  declareFileRule(projectResultFileRuleTestDouble{name: "cascade-update/cached", scope: publicrule.FileCacheAST}),
+  typed:   declareFileRule(projectResultFileRuleTestDouble{name: "cascade-update/typed", scope: publicrule.FileCacheTypes, needsTypeChecker: true}),
+  open:    declareFileRule(projectResultFileRuleTestDouble{name: "cascade-update/open"}),
+}
+
 // TestFixCascadeUpdatesOneProgram verifies ttsc fix updates one Program from
 // the files a pass wrote and reuses lint results the edit cannot reach.
 //
@@ -23,43 +30,18 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases One written file, its importer, and an unrelated file distinguish parse reuse, type-affect, and unscoped rules.
 // @evidence contracts/testing.md#execution-ownership Calls the in-process fix command. No product binary is started.
 func TestFixCascadeUpdatesOneProgram(t *testing.T) {
-  runAlone(t)
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-  const (
-    rewrite = "cascade-update/rewrite"
-    cached  = "cascade-update/cached"
-    typed   = "cascade-update/typed"
-    open    = "cascade-update/open"
-  )
   var cachedVisits, typedVisits, openVisits atomic.Int64
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:  rewrite,
-    scope: publicrule.FileCacheAST,
-    check: func(ctx *publicrule.Context) {
-      text := ctx.File.Text()
-      at := strings.Index(text, "NEED")
-      if at < 0 {
-        return
-      }
-      ctx.ReportRangeFix(at, at+4, "rewrite", publicrule.TextEdit{Pos: at, End: at + 4, Text: "DONE"})
-    },
+  cascadeRules.rewrite.checks(t, func(ctx *publicrule.Context) {
+    text := ctx.File.Text()
+    at := strings.Index(text, "NEED")
+    if at < 0 {
+      return
+    }
+    ctx.ReportRangeFix(at, at+4, "rewrite", publicrule.TextEdit{Pos: at, End: at + 4, Text: "DONE"})
   })
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:  cached,
-    scope: publicrule.FileCacheAST,
-    check: func(*publicrule.Context) { cachedVisits.Add(1) },
-  })
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:             typed,
-    scope:            publicrule.FileCacheTypes,
-    needsTypeChecker: true,
-    check:            func(*publicrule.Context) { typedVisits.Add(1) },
-  })
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:  open,
-    check: func(*publicrule.Context) { openVisits.Add(1) },
-  })
+  cascadeRules.cached.checks(t, func(*publicrule.Context) { cachedVisits.Add(1) })
+  cascadeRules.typed.checks(t, func(*publicrule.Context) { typedVisits.Add(1) })
+  cascadeRules.open.checks(t, func(*publicrule.Context) { openVisits.Add(1) })
 
   root := writeCascadeProject(t, map[string]string{
     "a.ts": "export const marker = \"NEED\";\n",
@@ -67,15 +49,13 @@ func TestFixCascadeUpdatesOneProgram(t *testing.T) {
     "c.ts": "export const alone = 1;\n",
   })
   seedLintRules(t, root, map[string]string{
-    rewrite: "error",
-    cached:  "error",
-    typed:   "error",
-    open:    "error",
+    cascadeRules.rewrite.name: "error",
+    cascadeRules.cached.name:  "error",
+    cascadeRules.typed.name:   "error",
+    cascadeRules.open.name:    "error",
   })
   passes := []cascadePass{}
-  previous := cascadeObserved
-  cascadeObserved = &passes
-  t.Cleanup(func() { cascadeObserved = previous })
+  useProcess(t, &lintProcess{wrapHost: shareFixtureLibraries, cascadeWork: &passes})
 
   code, stdout, stderr := runCommand(t, []string{"fix", "--cwd", root, "--plugins-json", lintManifest(t)})
   if code != 0 {

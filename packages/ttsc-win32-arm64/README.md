@@ -12,6 +12,8 @@ This package intentionally ships the prebuilt `win32-arm64` artifacts for `ttsc`
 
 - `bin/ttsc.exe`: the native command helper.
 - `bin/ttscserver.exe`: the native language-server wrapper.
+- `bin/ttsc-cache.exe`: the Go build cache helper of source plugins.
+- `bin/ttsc-compile.exe`: the process that keeps the compiler's Program in a watch.
 - `bin/go/`: a pruned Go SDK used to compile source plugins into cached plugin binaries.
 
 Source and build entrypoint: [`packages/ttsc`](https://github.com/samchon/ttsc/tree/master/packages/ttsc) and [`packages/ttsc/build/platform-package.cjs`](https://github.com/samchon/ttsc/blob/master/packages/ttsc/build/platform-package.cjs).

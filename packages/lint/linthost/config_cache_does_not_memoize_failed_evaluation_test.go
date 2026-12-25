@@ -38,10 +38,11 @@ func TestConfigCacheDoesNotMemoizeFailedEvaluation(t *testing.T) {
     return nil, failure
   }
 
-  if _, err := loadCachedConfigFile(cfg, eval); !errors.Is(err, failure) {
+  kept := configEvaluationsIn(t.TempDir())
+  if _, err := loadCachedConfigFile(kept, cfg, eval); !errors.Is(err, failure) {
     t.Fatalf("first load: expected evaluator failure, got %v", err)
   }
-  if _, err := loadCachedConfigFile(cfg, eval); !errors.Is(err, failure) {
+  if _, err := loadCachedConfigFile(kept, cfg, eval); !errors.Is(err, failure) {
     t.Fatalf("second load: expected evaluator failure, got %v", err)
   }
   if calls != 2 {
@@ -52,7 +53,7 @@ func TestConfigCacheDoesNotMemoizeFailedEvaluation(t *testing.T) {
     return "recovered", nil
   }
   for attempt := 0; attempt < 2; attempt++ {
-    value, err := loadCachedConfigFile(cfg, recover)
+    value, err := loadCachedConfigFile(kept, cfg, recover)
     if err != nil || value != "recovered" {
       t.Fatalf("recovery load %d: value=%v error=%v", attempt, value, err)
     }

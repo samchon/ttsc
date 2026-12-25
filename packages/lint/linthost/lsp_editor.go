@@ -16,10 +16,28 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
 
-// editorLintState is the one resident lint state of the lsp-serve process.
-// The daemon serves one project, so one parse cache and one overlay are
-// enough. A nil state is every one-shot verb: those build a fresh engine and
-// read the operating system.
+// lspResidency is what the lsp-serve daemon keeps between its requests: the
+// rules, the Programs and the editor's lint state of its one project. The
+// daemon owns the value and hands it to every request. The zero value is every
+// one-shot verb, which loads for itself and keeps nothing.
+type lspResidency struct {
+  rules    *residentRuleCache
+  programs *residentProgramCache
+  editor   *editorLintState
+}
+
+func newLSPResidency() lspResidency {
+  return lspResidency{
+    rules:    &residentRuleCache{},
+    programs: newResidentProgramCache(),
+    editor:   newEditorLintState(),
+  }
+}
+
+// editorLintState is the editor's part of the daemon's state. The daemon
+// serves one project, so one parse cache and one overlay are enough. A nil
+// state is every one-shot verb: those build a fresh engine and read the
+// operating system.
 //
 // Linting and formatting run on two engines. A check state belongs to one
 // engine and drops its findings when that engine changes, so each engine has
@@ -64,13 +82,6 @@ func (s *editorLintState) followChanges(complete bool, changed []string) {
   s.format.followChanges(complete, changed)
 }
 
-// editorLint is installed only by RunLSPServe.
-var editorLint *editorLintState
-
-// commandWork collects copy and parse counts for the LSP command under test.
-// Production leaves it nil.
-var commandWork *lspCommandWork
-
 // lspCommandWork is one command's copy, load and per-pass parse counts. A
 // command on a Program counts the parses behind each writing pass, and one that
 // formats a text alone the parse in front of every pass.
@@ -98,10 +109,6 @@ func (w *lspCommandWork) parsed(n int) {
   }
 }
 
-// cascadeObserved receives one entry per CLI fix or format refresh.
-// Production leaves it nil.
-var cascadeObserved *[]cascadePass
-
 // cascadePass is the program update that followed one writing pass.
 type cascadePass struct {
   Parsed  int
@@ -109,8 +116,8 @@ type cascadePass struct {
   Updates int
 }
 
-func beginEditorLint() {
-  editorLint = &editorLintState{
+func newEditorLintState() *editorLintState {
+  return &editorLintState{
     overlay:        driver.NewOverlayFS(osvfs.FS()),
     parsed:         shimcompiler.NewParsedFileCache(),
     overlaid:       map[string]overlaidBuffer{},
@@ -118,17 +125,15 @@ func beginEditorLint() {
   }
 }
 
-func endEditorLint() {
-  editorLint = nil
-}
-
-func applyEditorLoadOptions(options loadProgramOptions) loadProgramOptions {
-  if editorLint == nil {
+// loadOptions lets a load read the overlay and take the files the daemon
+// parsed before.
+func (s *editorLintState) loadOptions(options loadProgramOptions) loadProgramOptions {
+  if s == nil {
     return options
   }
-  options.fs = editorLint.overlay
+  options.fs = s.overlay
   if options.parsedFiles == nil {
-    options.parsedFiles = editorLint.parsed
+    options.parsedFiles = s.parsed
   }
   return options
 }
@@ -140,10 +145,10 @@ func loadEditorRules(opts *lspCommandOptions, format bool) (RuleResolver, uint64
   var rules RuleResolver
   var generation uint64
   var err error
-  if residentRules == nil {
+  if memo := opts.resident.rules; memo == nil {
     rules, err = loadRules(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   } else {
-    rules, generation, err = residentRules.acquire(opts.pluginsJSON, opts.cwd, opts.tsconfig)
+    rules, generation, err = memo.acquire(opts.pluginsJSON, opts.cwd, opts.tsconfig)
   }
   rules, err = orFormatDefaults(rules, err, format)
   return rules, generation, err
@@ -160,15 +165,15 @@ func orFormatDefaults(rules RuleResolver, err error, format bool) (RuleResolver,
 
 // lintEngineFor returns the daemon's lint engine for this generation of rules,
 // or a fresh engine outside the daemon and without a proved generation.
-func lintEngineFor(rules RuleResolver, generation uint64, cwd string) *Engine {
-  if editorLint == nil || generation == 0 {
+func (s *editorLintState) lintEngineFor(rules RuleResolver, generation uint64, cwd string) *Engine {
+  if s == nil || generation == 0 {
     return newDocumentEngine(rules, false, cwd)
   }
-  if editorLint.lintEngine == nil || editorLint.lintGen != generation {
-    editorLint.lintEngine = newDocumentEngine(rules, false, cwd)
-    editorLint.lintGen = generation
+  if s.lintEngine == nil || s.lintGen != generation {
+    s.lintEngine = newDocumentEngine(rules, false, cwd)
+    s.lintGen = generation
   }
-  return editorLint.lintEngine
+  return s.lintEngine
 }
 
 // formatEngineFor returns the engine that formats target. The daemon keeps one
@@ -176,21 +181,21 @@ func lintEngineFor(rules RuleResolver, generation uint64, cwd string) *Engine {
 //
 // target is the editor's document even when cwd is a temporary copy, because
 // the defaults follow the settings beside the document.
-func formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) (*Engine, error) {
+func (s *editorLintState) formatEngineFor(rules RuleResolver, generation uint64, target string, cwd string) (*Engine, error) {
   resolver, err := newFormatCommandResolver(rules, filepath.Dir(target), vscodeLanguageID(target))
   if err != nil {
     return nil, err
   }
-  if editorLint == nil || generation == 0 {
+  if s == nil || generation == 0 {
     return newDocumentEngine(resolver, true, cwd), nil
   }
-  if editorLint.formatEngine == nil || editorLint.formatGen != generation ||
-    !equalRuleOptions(editorLint.formatOptions, resolver.defaultOptions) {
-    editorLint.formatEngine = newDocumentEngine(resolver, true, cwd)
-    editorLint.formatGen = generation
-    editorLint.formatOptions = resolver.defaultOptions
+  if s.formatEngine == nil || s.formatGen != generation ||
+    !equalRuleOptions(s.formatOptions, resolver.defaultOptions) {
+    s.formatEngine = newDocumentEngine(resolver, true, cwd)
+    s.formatGen = generation
+    s.formatOptions = resolver.defaultOptions
   }
-  return editorLint.formatEngine, nil
+  return s.formatEngine, nil
 }
 
 func equalRuleOptions(left, right RuleOptionsMap) bool {
@@ -213,10 +218,10 @@ func commandEngine(opts *lspCommandOptions, target string) (*Engine, error) {
     return nil, err
   }
   if !format {
-    engine := lintEngineFor(rules, generation, opts.cwd)
+    engine := opts.resident.editor.lintEngineFor(rules, generation, opts.cwd)
     return engine, engine.ConfigError()
   }
-  engine, err := formatEngineFor(rules, generation, target, opts.cwd)
+  engine, err := opts.resident.editor.formatEngineFor(rules, generation, target, opts.cwd)
   if err != nil {
     return nil, err
   }
@@ -226,13 +231,13 @@ func commandEngine(opts *lspCommandOptions, target string) (*Engine, error) {
 // bindEditorCycle attaches the file cache, project results and dependency graph
 // the daemon keeps for one of its two engines. The returned function detaches
 // them. Outside the daemon it is a no-op.
-func bindEditorCycle(prog *program, engine *Engine, format bool) func() {
-  if editorLint == nil || prog == nil || engine == nil {
+func (s *editorLintState) bindEditorCycle(prog *program, engine *Engine, format bool) func() {
+  if s == nil || prog == nil || engine == nil {
     return func() {}
   }
-  state := &editorLint.LoadedProgramCheckState
+  state := &s.LoadedProgramCheckState
   if format {
-    state = &editorLint.format
+    state = &s.format
   }
   state.prepareLintCycle(prog, engine, nil)
   return func() { state.finishLintCycle(prog) }
@@ -244,8 +249,9 @@ func bindEditorCycle(prog *program, engine *Engine, format bool) func() {
 // is not treated as a topology change.
 //
 // held names further dirty buffers whose text an earlier request brought. The
-// result is false when one of them is not here, so its text is missing.
-func (s *editorLintState) syncOverlays(overlays []serveOverlay, held ...string) bool {
+// result is false when one of them is not here, so its text is missing. The
+// cached programs follow the buffers of files they already contain.
+func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays []serveOverlay, held ...string) bool {
   if s == nil || s.overlay == nil {
     return false
   }
@@ -283,14 +289,14 @@ func (s *editorLintState) syncOverlays(overlays []serveOverlay, held ...string) 
     }
     var spellings []string
     if !known {
-      spellings = residentPrograms.spellings(path)
+      spellings = programs.spellings(path)
     }
     changed = append(changed, s.hold(path, text, spellings)...)
   }
-  if len(changed) == 0 || residentPrograms == nil {
+  if len(changed) == 0 || programs == nil {
     return complete
   }
-  applied := residentPrograms.applyKnownSources(changed)
+  applied := programs.applyKnownSources(changed)
   if len(applied) > 0 {
     s.followChanges(true, applied)
   }
@@ -401,11 +407,6 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   return applied
 }
 
-// noteCopiedFile records one file the temp-workspace command copied.
-func noteCopiedFile() {
-  commandWork.copyFile()
-}
-
 // lspOverlayCommand runs a fix or format cascade on an overlay over the real
 // project. A warm daemon borrows its Program and restores the previous buffer
 // before returning, so a pass the editor has not applied does not become the
@@ -463,14 +464,14 @@ func lspOverlayCommand(
       converged = true
       break
     }
-    if err := setOverlayText(prog, target, next); err != nil {
+    if err := opts.resident.editor.setOverlayText(prog, target, next); err != nil {
       fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
       return nil, 2
     }
     before := prog.tsProgram
     prog.applyChange(target)
-    if commandWork != nil {
-      commandWork.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
+    if work := opts.process.commands(); work != nil {
+      work.parsed(replacedSources(before.SourceFiles(), prog.tsProgram.SourceFiles()))
     }
   }
   if !converged {
@@ -494,20 +495,20 @@ func borrowOverlayProgram(
 ) (prog *program, restore func(), release func(), code int) {
   restore = func() {}
   release = func() {}
-  if residentPrograms != nil && editorLint != nil && editorLint.overlay != nil {
+  if editor := opts.resident.editor; opts.resident.programs != nil && editor != nil && editor.overlay != nil {
     acquired, diags, _, err := acquireProgram(opts, engine.needsStandalone)
     if err == nil && len(diags) == 0 && acquired != nil && acquired.sourceFS != nil {
-      prev, had := editorLint.overlay.Get(target)
+      prev, had := editor.overlay.Get(target)
       putBack := acquired.rememberGeneration()
-      if err := setOverlayText(acquired, target, start); err != nil {
+      if err := editor.setOverlayText(acquired, target, start); err != nil {
         return nil, restore, release, 2
       }
       acquired.applyChange(target)
       restore = func() {
         if had {
-          _ = setOverlayText(acquired, target, prev)
+          _ = editor.setOverlayText(acquired, target, prev)
         } else {
-          unsetOverlayText(acquired, target)
+          editor.unsetOverlayText(acquired, target)
         }
         putBack()
         // The saved text can have moved while the command ran.
@@ -520,13 +521,14 @@ func borrowOverlayProgram(
   for _, path := range lspOverlaySourcePaths(opts.cwd, target) {
     overlay.Set(path, start)
   }
-  commandWork.load()
+  opts.process.commands().load()
   loaded, diags, err := loadProgram(opts.cwd, opts.tsconfig, loadProgramOptions{
     fs:               overlay,
     forceNoEmit:      true,
     needsRuleChecker: engine.needsStandalone,
     parsedFiles:      shimcompiler.NewParsedFileCache(),
     projectIdentity:  opts.projectIdentity,
+    process:          opts.process,
   })
   if err != nil {
     fmt.Fprintf(opts.stderrWriter(), "@ttsc/lint: %v\n", err)
@@ -587,15 +589,16 @@ func overlayPathsForProgram(prog *program, path string) []string {
 
 // setOverlayText stores text for the path the compiler reads. The resident
 // overlay and a private program's source filesystem are the same OverlayFS
-// the host was loaded over.
-func setOverlayText(prog *program, path string, text string) error {
+// the host was loaded over. The state keeps the buffer when the overlay is its
+// own.
+func (s *editorLintState) setOverlayText(prog *program, path string, text string) error {
   overlay, ok := prog.sourceFS.(*driver.OverlayFS)
   if !ok || overlay == nil {
     return errOverlayMissing
   }
   paths := overlayPathsForProgram(prog, path)
-  if editorLint != nil && editorLint.overlay == overlay {
-    editorLint.hold(path, text, paths)
+  if s != nil && s.overlay == overlay {
+    s.hold(path, text, paths)
     return nil
   }
   for _, entry := range paths {
@@ -605,7 +608,7 @@ func setOverlayText(prog *program, path string, text string) error {
 }
 
 // unsetOverlayText removes every spelling setOverlayText wrote for path.
-func unsetOverlayText(prog *program, path string) {
+func (s *editorLintState) unsetOverlayText(prog *program, path string) {
   if prog == nil {
     return
   }
@@ -613,8 +616,8 @@ func unsetOverlayText(prog *program, path string) {
   if !ok || overlay == nil {
     return
   }
-  if editorLint != nil && editorLint.overlay == overlay {
-    editorLint.discard(path)
+  if s != nil && s.overlay == overlay {
+    s.discard(path)
     return
   }
   for _, entry := range overlayPathsForProgram(prog, path) {

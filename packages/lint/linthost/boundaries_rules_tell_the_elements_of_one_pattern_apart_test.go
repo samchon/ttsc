@@ -9,7 +9,8 @@ import (
 // boundary rules put into one element, and what they leave unchecked inside it.
 //
 // An element once was everything below the first wildcard of its pattern, so all
-// features of `features/*/**` and all packages of a repository were one.
+// features of `features/*/**` and all packages of a repository were one. The
+// entry `index.ts` once stood for every `index.ts` below the element.
 //
 //  1. Lay out two features, two packages and files next to a pattern's root.
 //  2. Import between them under each rule and require the exact specifiers.
@@ -24,7 +25,7 @@ func TestBoundariesRulesTellTheElementsOfOnePatternApart(t *testing.T) {
   for _, path := range []string{
     "src/a.ts", "src/b.ts", "src/deep/er/c.ts",
     "src/features/cart/index.ts", "src/features/cart/internal/own.ts",
-    "src/features/user/index.ts", "src/features/user/view.ts", "src/features/user/internal/secret.ts",
+    "src/features/user/index.ts", "src/features/user/view.ts", "src/features/user/internal/secret.ts", "src/features/user/parts/index.ts",
     "packages/one/src/domain/model.ts", "packages/two/src/domain/index.ts", "packages/two/src/domain/model.ts",
   } {
     files[path] = "export {};"
@@ -55,6 +56,13 @@ func TestBoundariesRulesTellTheElementsOfOnePatternApart(t *testing.T) {
     {"no-private", inFeature, toFeatures, `{` + nested + `}`, []string{`"../user/internal/secret"`}},
     {"element-types", inFeature, toFeatures, `{` + feature + `,"default":"disallow"}`, []string{`"../user"`, `"../user/view"`, `"../user/internal/secret"`}},
     {"dependencies", inFeature, toFeatures, `{` + feature + `}`, []string{`"../user"`, `"../user/view"`, `"../user/internal/secret"`}},
+
+    // A name without a folder is the file at the root of the element.
+    {"entry-point", inFeature, `import "../user"; import "../user/parts";`, `{` + feature + `}`, []string{`"../user/parts"`}},
+    {"entry-point", inFeature, `import "../user"; import "../user/parts";`, `{"elements":[{"type":"feature","pattern":"src/features/*/**","entry":"**/index.ts"}]}`, nil},
+    {"no-private", inFeature, `import "../user"; import "../user/parts";`, `{"elements":[{"type":"feature","pattern":"src/features/*/**","private":"index.ts"}]}`, []string{`"../user"`}},
+    {"dependencies", inFeature, `import "../user"; import "../user/parts";`, `{` + feature + `,"default":"allow","policies":[{"from":"feature","disallow":{"to":{"path":"index.ts"}}}]}`, []string{`"../user"`}},
+    {"dependencies", inFeature, `import("../user", { with: {} }); import("../user"); require("../user", 1); load("../user");`, `{` + feature + `}`, []string{`"../user"`, `"../user"`, `"../user"`}},
 
     {"entry-point", inPackage, toPackages, `{` + domain + `}`, []string{`"../../../two/src/domain/model"`}},
     {"no-private", inPackage, toPackages, `{` + domain + `}`, []string{`"../../../two/src/domain/model"`}},

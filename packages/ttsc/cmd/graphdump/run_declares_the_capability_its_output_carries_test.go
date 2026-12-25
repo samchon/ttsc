@@ -100,7 +100,7 @@ export function subject(): void {}
 // runGraphdump runs the command over a one-file project and returns its stdout.
 //
 // It consumes this command's actual preparation and encoder with explicit empty
-// ignore membership. The package streams preserve its producer claim without
+// ignore membership. The command's own streams preserve its producer claim without
 // routing portable capability assertions through a Git child process.
 func runGraphdump(t *testing.T, source string) string {
   t.Helper()
@@ -121,11 +121,8 @@ func runGraphdump(t *testing.T, source string) string {
   writeGraphdumpFile(t, filepath.Join(root, "src", "main.ts"), source)
 
   var out, errOut bytes.Buffer
-  restoreStdout, restoreStderr := stdout, stderr
-  stdout, stderr = &out, &errOut
-  defer func() { stdout, stderr = restoreStdout, restoreStderr }()
-
-  if code := run([]string{"--cwd", root, "--tsconfig", "tsconfig.json"}, noGit); code != 0 {
+  graphdump := command{stdout: &out, stderr: &errOut}
+  if code := graphdump.run([]string{"--cwd", root, "--tsconfig", "tsconfig.json"}, noGit); code != 0 {
     t.Fatalf("graphdump exited %d: %s", code, errOut.String())
   }
   return out.String()

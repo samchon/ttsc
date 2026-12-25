@@ -13,7 +13,8 @@
 // `>=`, `>`) only the canonical orientation `indexOf(x) <op> <literal>`
 // is recognized; the swapped form (`0 < indexOf(x)`) has different
 // semantics (e.g. "found at index >= 1") and is intentionally NOT
-// rewritten to `includes`.
+// rewritten to `includes`. `_.indexOf(list, x)` takes the list as an argument, so
+// lodash and calls of more than two arguments pass.
 // https://github.com/sindresorhus/eslint-plugin-unicorn/blob/main/docs/rules/prefer-includes.md
 package linthost
 
@@ -90,7 +91,11 @@ func unicornPreferIncludesMatches(
     return false
   }
   access := call.Expression.AsPropertyAccessExpression()
-  if access == nil || identifierText(access.Name()) != "indexOf" {
+  if access == nil || identifierText(access.Name()) != "indexOf" || len(callSide.Arguments()) > 2 {
+    return false
+  }
+  switch identifierText(stripParens(access.Expression)) {
+  case "_", "lodash", "underscore":
     return false
   }
   // `> -1`, `>= 0`, `< 0`, `=== -1`, `!== -1`, `== -1`, `!= -1`.

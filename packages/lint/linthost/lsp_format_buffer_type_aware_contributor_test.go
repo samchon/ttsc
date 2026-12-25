@@ -65,9 +65,7 @@ const value = imported;
 const bufferOnly = "FINAL";
 `
 
-    work, previous := &lspCommandWork{}, commandWork
-    commandWork = work
-    t.Cleanup(func() { commandWork = previous })
+    work := watchLSPCommands(t)
     got := executeLSPFormatBufferAppliedTextForTest(t, root, uri, buffer, buffer)
     if got != want {
       t.Fatalf("type-aware dirty-buffer format:\nwant %q\ngot  %q", want, got)

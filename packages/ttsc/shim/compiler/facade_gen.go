@@ -119,6 +119,12 @@ func LendParsedFiles(p0 *tsccompiler.Program, p1 tsccompiler.CompilerHost) (tscc
 
 type LibFile = tsccompiler.LibFile
 
+type MissedLookupRecorder = tsccompiler.MissedLookupRecorder
+
+type MissedLookups = tsccompiler.MissedLookups
+
+type MissedMembers = tsccompiler.MissedMembers
+
 // NewCachedFSCompilerHost holds the bridge function: its signature uses a type no bridge
 // exposes (github.com/microsoft/TypeScript/tsc/internal/diagnostics.Message).
 var NewCachedFSCompilerHost = tsccompiler.NewCachedFSCompilerHost
@@ -201,6 +207,10 @@ type ProgramResolutions = tsccompiler.ProgramResolutions
 
 type ProjectHosts = tsccompiler.ProjectHosts
 
+func RecordMissedLookups(p0 tscvfs.FS) *tsccompiler.MissedLookupRecorder {
+  return tsccompiler.RecordMissedLookups(p0)
+}
+
 func ReplayAutomaticTypeDirectiveDiscovery(p0 *tsccompiler.Program, p1 tscvfs.FS) {
   tsccompiler.ReplayAutomaticTypeDirectiveDiscovery(p0, p1)
 }
@@ -267,6 +277,12 @@ func SourceResolutionTasks(p0 *tsccompiler.Program, p1 map[*tscast.SourceFile]st
 
 func TargetedEmitOptions(p0 *tscast.SourceFile, p1 tsccompiler.WriteFile) tsccompiler.EmitOptions {
   return tsccompiler.TargetedEmitOptions(p0, p1)
+}
+
+type UnresolvedLookups = tsccompiler.UnresolvedLookups
+
+func UnresolvedLookupsOf(p0 *tsccompiler.Program, p1 tscvfs.FS) tsccompiler.UnresolvedLookups {
+  return tsccompiler.UnresolvedLookupsOf(p0, p1)
 }
 
 func UpdateProgram(p0 *tsccompiler.Program, p1 tsctspath.PathKey, p2 tsccompiler.CompilerHost) (*tsccompiler.Program, *tscast.SourceFile, bool) {

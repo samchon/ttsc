@@ -17,7 +17,21 @@ type editorReuseProjectRule struct {
   checks *atomic.Int64
 }
 
+// One test enables the rules of editorReuseRules and counts their checks.
+var (
+  editorReuseProject = editorReuseProjectRule{name: "editor-reuse/project", checks: new(atomic.Int64)}
+  editorReuseRules   = struct{ cached, open, layout *fixtureFileRule }{
+    cached: declareFileRule(projectResultFileRuleTestDouble{name: "editor-reuse/cached", scope: publicrule.FileCacheAST}),
+    open:   declareFileRule(projectResultFileRuleTestDouble{name: "editor-reuse/open"}),
+    layout: declareFileRule(projectResultFileRuleTestDouble{name: "editor-reuse/layout", format: true}),
+  }
+)
+
+func init() { publicrule.RegisterProject(editorReuseProject) }
+
 func (r editorReuseProjectRule) Name() string { return r.name }
+
+func (r editorReuseProjectRule) NeedsTypeChecker() bool { return false }
 
 func (r editorReuseProjectRule) UsesProjectInputReader() bool { return true }
 
@@ -67,43 +81,17 @@ func (r editorReuseProjectRule) ReuseProjectState(state any, changes publicrule.
 // @evidence contracts/testing.md#distinguishing-cases Repeats an unchanged request, puts code actions between two diagnostics, edits a sibling, moves an external input under both reports, disables the project rule, and repeats an unsaved overlay. Each changes a different count.
 // @evidence contracts/testing.md#execution-ownership Calls the resident request handler in process. No language-server process is started.
 func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
-  t.Setenv("TTSC_LINT_DISABLE_CONFIG_CACHE", "")
-  t.Setenv(pluginConfigDirEnv, "")
-
-  const (
-    projectName = "editor-reuse/project"
-    cachedName  = "editor-reuse/cached"
-    openName    = "editor-reuse/open"
-    layoutName  = "editor-reuse/layout"
-    siblingNote = "sibling contributed"
-  )
-  var projectChecks, cachedVisits, openVisits atomic.Int64
-  previous, existed := registeredProjectRules[projectName]
-  registeredProjectRules[projectName] = projectRuleAdapter{
-    inner:               editorReuseProjectRule{name: projectName, checks: &projectChecks},
-    name:                projectName,
-    declinesTypeChecker: true,
-  }
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[projectName] = previous
-    } else {
-      delete(registeredProjectRules, projectName)
+  const siblingNote = "sibling contributed"
+  projectName, projectChecks := editorReuseProject.name, editorReuseProject.checks
+  projectChecks.Store(0)
+  cachedName, openName, layoutName := editorReuseRules.cached.name, editorReuseRules.open.name, editorReuseRules.layout.name
+  var cachedVisits, openVisits atomic.Int64
+  editorReuseRules.cached.checks(t, func(*publicrule.Context) { cachedVisits.Add(1) })
+  editorReuseRules.open.checks(t, func(ctx *publicrule.Context) {
+    openVisits.Add(1)
+    if strings.HasSuffix(string(ctx.File.FileName()), "sibling.ts") {
+      ctx.ProjectResult(projectName).Report(siblingNote)
     }
-  })
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name:  cachedName,
-    scope: publicrule.FileCacheAST,
-    check: func(*publicrule.Context) { cachedVisits.Add(1) },
-  })
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{
-    name: openName,
-    check: func(ctx *publicrule.Context) {
-      openVisits.Add(1)
-      if strings.HasSuffix(string(ctx.File.FileName()), "sibling.ts") {
-        ctx.ProjectResult(projectName).Report(siblingNote)
-      }
-    },
   })
 
   root := writeIncludedProject(t, map[string]string{
@@ -117,8 +105,7 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
     cachedName:  "error",
     openName:    "error",
   })
-  installResidentEditor(t)
-  base := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", pluginsJSON: lintManifest(t)}
+  base := residentEditor(t, root)
   mainFile := filepath.Join(root, "src", "main.ts")
   mainURI := lintTestFileURI(t, mainFile)
   siblingFile := filepath.Join(root, "src", "sibling.ts")
@@ -205,7 +192,7 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
 
   // The graph releases the Program after its artifacts (samchon/ttsc#2518). The
   // rules stay, and the next verb loads another Program for them.
-  rules := residentRules
+  rules, programs := base.resident.rules, base.resident.programs
   _, generation, err := rules.acquire(base.pluginsJSON, base.cwd, base.tsconfig)
   if err != nil {
     t.Fatal(err)
@@ -214,8 +201,8 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
     req      serveLSPRequest
     programs int
   }{{serveLSPRequest{Invalidate: true}, 0}, {serveLSPRequest{Verb: "graph-nodes"}, 1}} {
-    if resp := sendEditorRequest(t, base, step.req); resp.Code != 0 || len(residentPrograms.entries) != step.programs {
-      t.Fatalf("request %+v: code %d with %d Programs, want 0 with %d", step.req, resp.Code, len(residentPrograms.entries), step.programs)
+    if resp := sendEditorRequest(t, base, step.req); resp.Code != 0 || len(programs.entries) != step.programs {
+      t.Fatalf("request %+v: code %d with %d Programs, want 0 with %d", step.req, resp.Code, len(programs.entries), step.programs)
     }
   }
   if _, after, err := rules.acquire(base.pluginsJSON, base.cwd, base.tsconfig); err != nil || after != generation {
@@ -257,7 +244,6 @@ func TestLSPEditorDocumentReusesOneFileAndProjectResults(t *testing.T) {
     t.Fatalf("repeated overlay diagnostics = %#v, want none", repeated.Document)
   }
 
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{name: layoutName, format: true})
   seedLintRules(t, root, map[string]string{
     "no-var":    "error",
     projectName: "error",

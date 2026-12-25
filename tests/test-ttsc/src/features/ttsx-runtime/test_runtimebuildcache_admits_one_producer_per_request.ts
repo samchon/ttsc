@@ -5,6 +5,9 @@ import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import { workerModuleUrl } from "../../../../../packages/ttsc/src/internal/workerModuleUrl";
+import type { DependencyBuildLockFence } from "../../../../../packages/ttsc/src/launcher/internal/runtime/DependencyBuildLockFence";
+import { inspectDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/inspectDependencyBuildLock";
+import { reclaimDependencyBuildLock } from "../../../../../packages/ttsc/src/launcher/internal/runtime/reclaimDependencyBuildLock";
 import { TestProject } from "../../../../utils/src/TestProject";
 import { waitFor } from "../../../../utils/src/internal/waitFor";
 import type {
@@ -31,10 +34,17 @@ import type {
  *    other, so N concurrent runs cost two builds of time, not N. A park-in
  *    producer whose build is over the store's byte limit while a run waits must
  *    still leave its build to the launcher, and the waiter builds.
+ * 5. Take the lock from a producer that builds, as a waiter in another container
+ *    does after two minutes, and let a second run build as well. Whichever ends
+ *    last, both must serve their own build, only the second may free its lock,
+ *    and a later run must reuse a whole record (samchon/ttsc#2896).
  *
- * @evidence contracts/testing.md#behavioral-verification Threads that load the store separately drive RuntimeBuildCache.run against one directory; each reports whether its build ran and which run's bytes it served, and the store's files show whether a record or a park request was written.
+ * No run of any scenario may start a thread: one that renewed the lock during a
+ * compile took about 14 MiB of every run (samchon/ttsc#2896).
+ *
+ * @evidence contracts/testing.md#behavioral-verification Threads that load the store separately drive RuntimeBuildCache.run against one directory; each reports whether its build ran, which run's bytes it served and how many threads Node saw it start, and the store's files show whether a record or a park request was written.
  * @evidence contracts/testing.md#independent-expectations Gates decide which run builds first and when it publishes, so "one build, the waiter serves the producer's bytes" follows from the scenario, not from the admission code.
- * @evidence contracts/testing.md#distinguishing-cases A deferred publication, a park-in producer with and without a waiter, an oversized one with a waiter, an adoption of a parked build and a failed producer each take a different admission path; a waiter that built would report its own bytes, and a waiter that waited behind another would never reach its build while both are held open.
+ * @evidence contracts/testing.md#distinguishing-cases A deferred publication, a park-in producer with and without a waiter, an oversized one with a waiter, an adoption of a parked build and a failed producer each take a different admission path; a waiter that built would report its own bytes, and a waiter that waited behind another would never reach its build while both are held open. A producer that lost its lock ends before and after its successor.
  * @evidence contracts/testing.md#execution-ownership Three threads serve every scenario in turn and start no process; every gate is opened before they are ended.
  */
 export async function test_runtimebuildcache_admits_one_producer_per_request(): Promise<void> {
@@ -92,6 +102,15 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
         const current = locked("current");
         return current !== undefined && fs.existsSync(current);
       },
+      holder: () => {
+        const seen = inspectDependencyBuildLock(locked()!, Date.now());
+        return seen.state === "active" ? seen.fence : undefined;
+      },
+      take: () =>
+        assert.equal(
+          reclaimDependencyBuildLock(locked()!, context.holder()!),
+          true,
+        ),
       waiting: (count = 1) => {
         try {
           return (
@@ -127,6 +146,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
     built: true,
     text: `built by ${role}`,
     status: 0,
+    threads: 0,
   });
   const reused = (role: string): IRuntimeBuildReport => ({
     ...built(role),
@@ -207,7 +227,7 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
           "b and c to build at once",
         );
         c.open("b-finish", "b-publish", "c-finish", "c-publish");
-        assert.deepEqual(await a, { built: true, text: "", status: 1 });
+        assert.deepEqual(await a, { ...built("a"), text: "", status: 1 });
         assert.deepEqual(await Promise.all(waiters), [built("b"), built("c")]);
       },
     );
@@ -226,6 +246,36 @@ export async function test_runtimebuildcache_admits_one_producer_per_request(): 
         assert.notEqual(c.requests("a"), 0, "a park request for the launcher");
       },
     );
+
+    for (const [first, last] of [
+      ["a", "b"],
+      ["b", "a"],
+    ] as const)
+      await scenario(
+        `a producer lost its lock, and ${last} ends last`,
+        async (c) => {
+          const a = c.start("a", "defer");
+          await c.wait(() => c.has("a-building"), "a");
+          c.take();
+          const b = c.start("b", "defer");
+          await c.wait(() => c.has("b-building"), "b to build as well");
+          const successor = c.holder();
+          assert.ok(successor);
+          const runs = { a, b };
+          c.open(`${first}-finish`, `${first}-publish`);
+          assert.deepEqual(await runs[first], built(first));
+          assert.deepEqual(
+            c.holder(),
+            first === "a" ? successor : undefined,
+            "only b frees the lock b holds",
+          );
+          c.open(`${last}-finish`, `${last}-publish`);
+          assert.deepEqual(await runs[last], built(last));
+          assert.equal(c.holder(), undefined);
+          c.open("c-finish", "c-publish");
+          assert.deepEqual(await c.start("c", "defer"), reused(last));
+        },
+      );
   } finally {
     await Promise.all(
       [...workers.values()].map((worker) => worker.terminate()),
@@ -245,6 +295,10 @@ interface IContext {
   has(name: string): boolean;
   wait(predicate: () => boolean, label: string): Promise<void>;
   held(): boolean;
+  /** The fence of the generation that holds the request. */
+  holder(): DependencyBuildLockFence | undefined;
+  /** Take the lock from its live holder. */
+  take(): void;
   waiting(count?: number): boolean;
   records(): number;
   requests(role: string): number;

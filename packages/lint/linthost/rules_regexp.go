@@ -2,6 +2,7 @@ package linthost
 
 import (
   "regexp"
+  "slices"
   "sort"
   "strconv"
   "strings"
@@ -541,20 +542,27 @@ func regexpUselessFlagMessage(useless string) string {
   return "Unexpected useless regular expression flags " + strings.Join(quoted, " and ") + "."
 }
 
-func regexpHasPreferD(parts regexpLiteralParts) bool {
-  return regexpPatternHasUnescaped(parts.pattern, "[0-9]")
-}
-
-func regexpHasPreferW(parts regexpLiteralParts) bool {
-  return regexpPatternHasUnescaped(parts.pattern, "[A-Za-z0-9_]") ||
-    regexpPatternHasUnescaped(parts.pattern, "[a-zA-Z0-9_]")
+// regexpHasClass reports whether the pattern holds a character class spelled as
+// one of `spellings`. Classes nest with the `v` flag alone. Without it, the inner
+// bracket of `[[0-9]` is a member of the class it stands in.
+func regexpHasClass(spellings ...string) func(regexpLiteralParts) bool {
+  return func(parts regexpLiteralParts) bool {
+    if strings.Contains(parts.flags, "v") {
+      return slices.ContainsFunc(spellings, func(spelling string) bool {
+        return regexpPatternHasUnescaped(parts.pattern, "["+spelling+"]")
+      })
+    }
+    return walkRegexpCharacterClasses(parts.pattern, func(content string) bool {
+      return slices.Contains(spellings, content)
+    })
+  }
 }
 
 // regexpPatternHasUnescaped reports whether needle occurs with its first byte
 // unescaped. A bracket preceded by an odd run of backslashes is a literal
 // bracket and opens no character class, so the pattern `\[0-9]` holds no digit
-// class. The match stays a substring test so a spelled-out class nested in a
-// `v`-mode class is still reported, which the class walk would not see.
+// class. The match is a substring test because a class nested in a `v`-mode class
+// is one that the class walk would not see.
 func regexpPatternHasUnescaped(pattern, needle string) bool {
   for offset := 0; ; {
     index := strings.Index(pattern[offset:], needle)
@@ -848,10 +856,10 @@ func walkRegexpCharacterClasses(pattern string, visit func(content string) bool)
 // atom before it the way a bare character could, and it is a complete atom, so
 // a following quantifier keeps applying to the same thing.
 //
-// The class walk is stricter than the substring test that decides the finding:
-// it will not see a spelled-out class nested inside a `v`-mode class, so such a
-// literal is reported without a fix rather than rewritten through a bracket
-// that is not the class boundary.
+// The class walk is stricter than the substring test that decides the finding
+// under `v`: it will not see a spelled-out class nested inside a `v`-mode class,
+// so such a literal is reported without a fix rather than rewritten through a
+// bracket that is not the class boundary.
 func regexpClassShorthandRepair(
   shorthand string,
   spellings ...string,
@@ -1087,7 +1095,7 @@ func init() {
   })
   Register(regexpSourceRule{
     name:   "regexp/prefer-d",
-    check:  regexpHasPreferD,
+    check:  regexpHasClass("0-9"),
     repair: regexpClassShorthandRepair("\\d", "0-9"),
   })
   Register(regexpSourceRule{
@@ -1107,7 +1115,7 @@ func init() {
   })
   Register(regexpSourceRule{
     name:   "regexp/prefer-w",
-    check:  regexpHasPreferW,
+    check:  regexpHasClass("A-Za-z0-9_", "a-zA-Z0-9_"),
     repair: regexpClassShorthandRepair("\\w", "A-Za-z0-9_", "a-zA-Z0-9_"),
   })
   Register(regexpSourceRule{

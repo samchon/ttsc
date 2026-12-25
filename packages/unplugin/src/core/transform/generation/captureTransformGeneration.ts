@@ -859,6 +859,7 @@ export async function captureTransformGeneration(props: {
       cached,
       externalInputPaths,
       adopted === undefined ? dependencyWitness : undefined,
+      props.predecessor?.cached,
     );
     cached.externalDependencyInputs = externalInputSnapshot.dependencies;
     cached.externalInputHashes = externalInputSnapshot.hashes;

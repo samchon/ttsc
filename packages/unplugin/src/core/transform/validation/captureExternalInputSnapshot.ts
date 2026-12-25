@@ -21,6 +21,7 @@ import { toProjectKey } from "../project/toProjectKey";
 import { isDeclarationFile } from "../utils/isDeclarationFile";
 import { MISSING_INPUT_STATE } from "./MISSING_INPUT_STATE";
 import type { TtscExternalDependencyWitness } from "./TtscExternalDependencyWitness";
+import { inheritedGraphTextHash } from "./inheritedGraphTextHash";
 
 /**
  * Capture external-input hashes without attaching post-compile state to an
@@ -49,6 +50,9 @@ import type { TtscExternalDependencyWitness } from "./TtscExternalDependencyWitn
  * @param witness The dependency states read before the compile, or `undefined`
  *   for an adopted compile, whose publisher already proved the state it
  *   published and whose adopter matches it against that publication.
+ * @param predecessor The project's last accepted generation. It lends the hash
+ *   of an input whose metadata did not move since, in place of a read
+ *   (`inheritedGraphTextHash`).
  * @evidence contracts/common.md#principled-implementation Compiler predicates qualify realized graph sources; plugin-only dependencies require a stable precompile witness, so postcompile reads cannot invent an earlier coherent state.
  * @evidence contracts/common.md#clear-and-simple-design One capture separates predicate observations, content identities and dependency witnesses while shared codec helpers own their native meanings.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing or conflicting compiler proof remains an explicit failure; neither a new host read nor a guessed dependency baseline repairs it.
@@ -64,7 +68,9 @@ import type { TtscExternalDependencyWitness } from "./TtscExternalDependencyWitn
  *   failure witnesses do not bound examined inputs or their byte/path sizes.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The capture shares its generation derivation/identity context and graph
- *   indexes. A successful predicate replay or matching graph/witnessed content
+ *   indexes. An unchanged input of the last accepted generation lends its hash,
+ *   so an edit costs no read of the libraries and packages it did not touch. A
+ *   successful predicate replay or matching graph/witnessed content
  *   can earn a separable metadata signature; ordinary host/resolver/config paths
  *   also record current signatures here, with evaluation-time admission owned
  *   elsewhere. Stable before/after metadata is not atomicity, and later reuse
@@ -74,6 +80,7 @@ export function captureExternalInputSnapshot(
   cached: TtscCachedProjectTransform,
   paths: readonly string[],
   witness: ReadonlyMap<string, TtscExternalDependencyWitness> | undefined,
+  predecessor?: TtscCachedProjectTransform,
 ): {
   /** Whether every external input retained the authority required for reuse. */
   complete: boolean;
@@ -184,11 +191,16 @@ export function captureExternalInputSnapshot(
         continue;
       }
       const before = inputMetadataEvidence(input, filesystem);
+      const read = predicateObservation.readFile;
       const mismatches = graphInputObservationFailures(
         input,
         predicateObservation,
         filesystem,
         state.identityContext,
+        read?.ok === true &&
+          inheritedGraphTextHash(predecessor, input, before) === read.hash
+          ? { codec: "text", hash: read.hash, lends: true }
+          : undefined,
       );
       const after = inputMetadataSignature(input, filesystem);
       if (mismatches.length !== 0) complete = false;
@@ -241,7 +253,11 @@ export function captureExternalInputSnapshot(
         continue;
       }
       const before = inputMetadataEvidence(input, filesystem);
-      const currentHash = graphInputStateHash(input, filesystem);
+      const currentHash =
+        proof.hash !== null &&
+        inheritedGraphTextHash(predecessor, input, before) === proof.hash
+          ? proof.hash
+          : graphInputStateHash(input, filesystem);
       const currentRealpath = hostInputRealpath(input, filesystem);
       const after = inputMetadataSignature(input, filesystem);
       const realpathMatches = sameHostInputRealpath(

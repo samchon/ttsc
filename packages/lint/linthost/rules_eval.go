@@ -48,7 +48,8 @@ func callOfFunction(function *shimast.Node) *shimast.Node {
 }
 
 // noScriptUrl: forbid `"javascript:..."` literals. Often used to inject
-// inline JS via DOM `href`/`src`; legacy and dangerous.
+// inline JS via DOM `href`/`src`; legacy and dangerous. The text of a tagged
+// template is what its tag makes of it.
 // https://eslint.org/docs/latest/rules/no-script-url
 type noScriptURL struct{}
 
@@ -58,7 +59,7 @@ func (noScriptURL) Visits() []shimast.Kind {
 }
 func (noScriptURL) Check(ctx *Context, node *shimast.Node) {
   text := stringLiteralText(node)
-  if isJavaScriptURL(text) {
+  if isJavaScriptURL(text) && !isTaggedTemplateQuasi(node) {
     ctx.Report(node, "Script URL is a form of eval.")
   }
 }

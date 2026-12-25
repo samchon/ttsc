@@ -45,7 +45,9 @@ export type FilesystemPathIdentityOperations = {
 
   /**
    * Link-preserving stat the default case-sensitivity probe uses to test
-   * whether a name opens under its alternate case. Defaults to `fs.lstatSync`.
+   * whether a name opens under its alternate case. Defaults to `fs.lstatSync`
+   * with bigint numbers: two names of one exact entry number are one entry,
+   * which spares their real paths.
    *
    * @evidence contracts/common.md#principled-implementation Link-preserving metadata lets the default case probe test a candidate name without confusing that entry with a followed link target; native errors preserve whether the alternate spelling was absent or observation failed.
    * @evidence contracts/common.md#clear-and-simple-design This optional primitive supports the default capability probe, with omitted-operation defaulting owned by the creator and case classification owned by that probe.

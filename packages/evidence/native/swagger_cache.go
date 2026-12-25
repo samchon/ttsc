@@ -16,45 +16,6 @@ import (
 // a project sitting exactly on the limit still gets hits.
 const swaggerCacheLimit = 64
 
-// swaggerDocuments remembers normalization outcomes by document content.
-//
-// This is the rule's own state, not the project state the host publishes. The
-// `@ttsc/lint` contributor contract forbids caching a `SetState` value across Program
-// cycles because the host owns that wrapper's lifetime; nothing there governs
-// memory a rule keeps for itself, and the parallel walk never reaches this
-// because a project rule runs before any file rule. The mutex is not for that
-// walk — it is because a resident host may hold several projects at once, and
-// paying for a lock on a path that skips a process spawn is not a trade worth
-// thinking about.
-//
-// The entry lives as long as the process does. Both hosts that reuse it are
-// line-protocol loops in one process, so exit disposes it; the contributor API
-// exposes no earlier disposal hook, which is why the bound above exists rather
-// than being a tuning knob.
-var swaggerDocuments = newSwaggerCache()
-
-// swaggerRemoteDocuments remembers a URL's operations for the process lifetime,
-// keyed by the address rather than by content, within the same entry bound as
-// the local cache: a session reading more distinct URLs than the bound fetches
-// the oldest again.
-//
-// A remote document has no key without fetching it, so it cannot be revalidated
-// the way a local file is. The choice is therefore not "cache or revalidate" but
-// "fetch once or fetch forever", and a resident session that refetched on every
-// rebuild would put a network round trip on the edit loop — and make an editor
-// depend on connectivity to report anything at all.
-//
-// The freshness this gives up is real and bounded by the process: a served
-// document that changes mid-session is not seen until the session restarts. A
-// one-shot `ttsc check` is a fresh process, so it always fetches.
-//
-// **A rejection is never remembered here.** The key is the address, so nothing
-// an author can do would clear it — one refused connection would poison the URL
-// for the whole session with no edit able to invalidate the entry. Failure stays
-// per-evaluation, which is also what makes a transient outage recoverable
-// without restarting the editor.
-var swaggerRemoteDocuments = newSwaggerCache()
-
 // swaggerDocumentOutcome is what one document's bytes normalized to.
 //
 // Failure is remembered as deliberately as success. A document the normalizer
@@ -84,6 +45,7 @@ func newSwaggerCache() *swaggerCache {
   return &swaggerCache{entries: map[string]swaggerDocumentOutcome{}}
 }
 
+// swaggerCache holds outcomes under one kind of key. A nil cache holds none.
 type swaggerCache struct {
   mutex   sync.Mutex
   entries map[string]swaggerDocumentOutcome
@@ -91,7 +53,7 @@ type swaggerCache struct {
 }
 
 func (cache *swaggerCache) lookup(digest string) (swaggerDocumentOutcome, bool) {
-  if digest == "" {
+  if cache == nil || digest == "" {
     return swaggerDocumentOutcome{}, false
   }
   cache.mutex.Lock()
@@ -107,7 +69,7 @@ func (cache *swaggerCache) lookup(digest string) (swaggerDocumentOutcome, bool) 
 }
 
 func (cache *swaggerCache) store(digest string, outcome swaggerDocumentOutcome) {
-  if digest == "" {
+  if cache == nil || digest == "" {
     return
   }
   cache.mutex.Lock()
@@ -189,7 +151,7 @@ func swaggerSourcePath(root string, source string) string {
 //
 // A refusal that read a URL is skipped too. The served document may be what is
 // wrong, and no local byte would tell that it was repaired (samchon/ttsc#2817).
-func rememberSwaggerDocument(
+func (memory evidenceMemory) rememberSwaggerDocument(
   root string,
   source string,
   digest string,
@@ -197,14 +159,14 @@ func rememberSwaggerDocument(
 ) {
   if isRemoteSwaggerSource(source) {
     if !outcome.Rejected {
-      swaggerRemoteDocuments.store(source, outcome)
+      memory.remotes.store(source, outcome)
     }
     return
   }
   if outcome.Rejected && refersToRemoteSwagger(outcome.References) {
     return
   }
-  swaggerDocuments.store(swaggerDocumentKey(root, source, digest, outcome.References), outcome)
+  memory.documents.store(swaggerDocumentKey(root, source, digest, outcome.References), outcome)
 }
 
 // refersToRemoteSwagger reports whether an outcome was read from a URL.
@@ -242,11 +204,11 @@ func lastingSwaggerOutcomes(root string, result swaggerNormalizationResult) map[
 
 // recallSwaggerDocument puts the outcome an earlier launch kept into memory,
 // where lookupSwaggerDocument judges the files it refers to.
-func recallSwaggerDocument(kept *bridgeAnswers, root string, source string, digest string) bool {
+func (memory evidenceMemory) recallSwaggerDocument(kept *bridgeAnswers, root string, source string, digest string) bool {
   for _, key := range []string{digest, locatedSwaggerDigest(root, source, digest)} {
     outcome := swaggerDocumentOutcome{}
     if kept.find(key, &outcome) {
-      swaggerDocuments.store(key, outcome)
+      memory.documents.store(key, outcome)
       return true
     }
   }
@@ -272,19 +234,19 @@ func locatedSwaggerDigest(root string, source string, digest string) string {
 // it was read from. Those reads go through the host's reader, which makes every
 // such file an input of the cycle. A referred URL is fetched once per process,
 // as a configured one is, and like it lets no cycle stand for the next.
-func lookupSwaggerDocument(
+func (memory evidenceMemory) lookupSwaggerDocument(
   root string,
   source string,
   digest string,
   inputs evidenceInputReader,
 ) (swaggerDocumentOutcome, bool) {
   if isRemoteSwaggerSource(source) {
-    return swaggerRemoteDocuments.lookup(source)
+    return memory.remotes.lookup(source)
   }
-  if outcome, hit := swaggerDocuments.lookup(digest); hit || digest == "" {
+  if outcome, hit := memory.documents.lookup(digest); hit || digest == "" {
     return outcome, hit
   }
-  outcome, hit := swaggerDocuments.lookup(locatedSwaggerDigest(root, source, digest))
+  outcome, hit := memory.documents.lookup(locatedSwaggerDigest(root, source, digest))
   if !hit {
     return swaggerDocumentOutcome{}, false
   }

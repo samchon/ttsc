@@ -6,7 +6,7 @@ Every rule operates on the _resolved source file_ of an import. Relative imports
 
 An element's `pattern` matches any suffix of a file's path. `*` and `?` stay within one path segment, and a `**` segment stands for any number of directories, including none. Braces and brackets are literal.
 
-Each folder that the pattern matches before its file part is an element of its own. `src/features/*/**` declares one element per feature, and `src/app/**` one per package that has a `src/app`. `entry` and `private` are relative to that folder.
+Each folder that the pattern matches before its file part is an element of its own. `src/features/*/**` declares one element per feature, and `src/app/**` one per package that has a `src/app`. `entry` and `private` are relative to that folder: `index.ts` is the file at its root, and `**/index.ts` the one of every folder below it.
 
 Source: ported from [`eslint-plugin-boundaries`](https://github.com/javierbrea/eslint-plugin-boundaries) (MIT).
 
@@ -221,7 +221,7 @@ import "../shared/util";
 
 Unified, direction-aware dependency policy from upstream `eslint-plugin-boundaries`.
 
-The rule classifies TypeScript-resolved targets, including `paths` aliases and re-exports, before evaluating policy. It recognizes static imports, exports, `import = require`, dynamic `import()`, static `require()`, and `import()` type nodes. Declaration files use the same policy.
+The rule classifies TypeScript-resolved targets, including `paths` aliases and re-exports, before evaluating policy. It recognizes static imports, exports, `import = require`, dynamic `import()`, static `require()`, and `import()` type nodes. Declaration files use the same policy. A package that the project describes with `declare module "name"` stays external.
 
 Policies are processed in order and the last matching effect wins. Within one policy, `disallow` is checked before `allow`. String selectors remain shorthand for element types; object selectors can also match `origin`, `source`, element-local `path`, and `entry` / `private` / `unknown` classification.
 

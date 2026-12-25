@@ -16,7 +16,8 @@ import { ProcessTree } from "../../../../../packages/ttsc/src/launcher/internal/
  *
  * 1. Start a worker on each platform and read the exact request.
  * 2. Stop running, ended and unstarted workers, with a group that accepts and one
- *    that refuses the signal, and settle only when the worker closed.
+ *    that refuses the signal, and settle only when the worker closed. The
+ *    signal is the one that no preload of the program can handle.
  * 3. Follow an owner on each platform, with a thread that starts, fails and cannot
  *    start, and run the watcher's own script against an owner that stays, one
  *    that is gone and one that goes later.
@@ -63,18 +64,19 @@ export async function test_processtree_ends_a_worker_with_everything_it_runs(): 
     const stopped = ProcessTree.stop(worker, system).then(() => {
       settled = true;
     });
-    assert.deepEqual(signals, posix ? [[-41, "SIGTERM"]] : []);
-    assert.equal(worker.kills, posix ? 0 : 1);
+    // A preload of the program can handle every signal but this one.
+    assert.deepEqual(signals, posix ? [[-41, "SIGKILL"]] : []);
+    assert.deepEqual(worker.kills, posix ? [] : ["SIGKILL"]);
     await Promise.resolve();
     assert.equal(settled, false);
-    worker.emit("close", null, "SIGTERM");
+    worker.emit("close", null, "SIGKILL");
     await stopped;
 
     // A group that refuses the signal, or a child that never got a pid.
     refused = true;
     for (const alone of [child(42), child(undefined)]) {
       ProcessTree.killSync(alone, system);
-      assert.equal(alone.kills, 1);
+      assert.deepEqual(alone.kills, ["SIGKILL"]);
     }
     refused = false;
     signals.length = 0;
@@ -86,7 +88,7 @@ export async function test_processtree_ends_a_worker_with_everything_it_runs(): 
     ]) {
       ProcessTree.killSync(ended, system);
       await ProcessTree.stop(ended, system);
-      assert.equal(ended.kills, 0);
+      assert.deepEqual(ended.kills, []);
       assert.equal(ended.listenerCount("close"), 0);
     }
     assert.deepEqual(signals, []);
@@ -159,7 +161,7 @@ export async function test_processtree_ends_a_worker_with_everything_it_runs(): 
   }
 }
 
-type Child = ChildProcess & { kills: number };
+type Child = ChildProcess & { kills: unknown[] };
 
 /** A running child as Node hands it over. */
 function child(pid: number | undefined): Child {
@@ -167,9 +169,9 @@ function child(pid: number | undefined): Child {
     pid,
     exitCode: null,
     signalCode: null,
-    kills: 0,
-    kill: () => {
-      made.kills++;
+    kills: [] as unknown[],
+    kill: (signal?: unknown) => {
+      made.kills.push(signal);
       return true;
     },
   });

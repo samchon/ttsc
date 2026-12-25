@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 
+import { readPackages } from "./package-manifests.cjs";
+
 // The full build remains the release and cross-platform verification boundary.
 // E2E installs only the platform packages of its own system, so `--host` leaves
 // out those of the others and builds every remaining package.
@@ -9,6 +11,16 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const options = process.argv.slice(2);
 if (options.some((option) => option !== "--host"))
   throw new Error("Unknown build option: " + options.join(" "));
+
+// A package that names a wrong file must not reach a release.
+const faults = readPackages(
+  fileURLToPath(new URL("../packages/", import.meta.url)),
+).flatMap((published) => published.faults());
+if (faults.length !== 0)
+  throw new Error(
+    "A package.json does not fit its package. Repair the field, or name the file" +
+      ` in config/package-manifests.cjs:\n${faults.join("\n")}`,
+  );
 
 const filters = ["./packages/*", "lint-contributor-demo"];
 if (options.includes("--host")) {

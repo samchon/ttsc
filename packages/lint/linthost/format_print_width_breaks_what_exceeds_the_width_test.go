@@ -146,6 +146,21 @@ func TestFormatPrintWidthBreaksWhatExceedsTheWidth(t *testing.T) {
     },
     {name: "semicolon past the width", options: `{"printWidth":26}`, src: callback, want: "const x = run(\n  (v) => v.ok,\n);\n"},
     {name: "semicolon at the width", options: `{"printWidth":27}`, src: callback},
+    // What follows a nested node counts as well (#2953).
+    {
+      name:    "comma past the width",
+      options: `{"printWidth":20}`,
+      src:     "run([alpha, bravo1234], charlie);\n",
+      want:    "run(\n  [\n    alpha,\n    bravo1234,\n  ],\n  charlie,\n);\n",
+    },
+    {name: "comma at the width", options: `{"printWidth":21}`, src: "run([alpha, bravo1234], charlie);\n", want: "run(\n  [alpha, bravo1234],\n  charlie,\n);\n"},
+    {
+      name:    "semicolon past the width in a callback",
+      options: `{"printWidth":20}`,
+      src:     "run(() => { call(alpha, bravo); });\n",
+      want:    "run(() => {\n  call(\n    alpha,\n    bravo,\n  );\n});\n",
+    },
+    {name: "semicolon at the width in a callback", options: `{"printWidth":21}`, src: "run(() => { call(alpha, bravo); });\n", want: "run(() => {\n  call(alpha, bravo);\n});\n"},
     {name: "comment behind the call", options: `{"printWidth":30}`, src: "myCall(arg1, arg2, arg3); // hi\n"},
     {name: "comment behind the last argument", options: `{"printWidth":10}`, src: "foo(a, b /* tail */);\n"},
     {name: "nested object that fits", options: `{"printWidth":80}`, src: nested, want: "register(\"svc\", {\n  name: \"alpha\",\n  opts: { retries: 3, timeout: 1000 },\n});\n"},

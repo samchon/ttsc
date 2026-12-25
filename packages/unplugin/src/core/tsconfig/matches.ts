@@ -7,6 +7,8 @@ import { matchesRootComponent } from "./matchesRootComponent";
  *
  * A directory needs a remaining filename component; completing an exact file
  * pattern does not authorize traversal into a directory with that file's name.
+ * An `exclude` pattern is complete as soon as it matches an ancestor, and its
+ * wildcards match every name.
  *
  * @evidence contracts/common.md#principled-implementation
  *   State expansion allows recursive components to consume zero directories;
@@ -53,23 +55,29 @@ export function matches(
   };
   for (const part of parts) {
     expand();
+    if (pattern.exclude && states.has(components.length)) return true;
     const next = new Set<number>();
     let minJs: boolean | undefined;
     for (const state of states) {
       const component = components[state];
       if (component === undefined) continue;
       if (!pattern.literal && component === "**") {
-        if (!part.startsWith(".") && !isPackageDirectory(part)) next.add(state);
+        if (
+          pattern.exclude ||
+          (!part.startsWith(".") && !isPackageDirectory(part))
+        )
+          next.add(state);
       } else if (typeof component !== "string") {
         if (
           (!component.wildcard ||
+            pattern.exclude ||
             (!isPackageDirectory(part) &&
               // TypeScript-Go's file matcher leaves a `.min.js` name out of
               // every wildcard that does not spell `.min.` itself.
               (directory ||
                 component.mentionsMin ||
                 !(minJs ??= hasMinJsSuffix(part, pattern.caseSensitive))))) &&
-          matchesRootComponent(part, component.expression)
+          matchesRootComponent(part, component.expression, pattern.exclude)
         )
           next.add(state + 1);
       } else if (component === part) {

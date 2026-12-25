@@ -9,6 +9,8 @@ import (
 
 type remoteProjectInputRule struct{}
 
+func init() { publicrule.RegisterProject(remoteProjectInputRule{}) }
+
 func (remoteProjectInputRule) Name() string                     { return "test/remote-project-input" }
 func (remoteProjectInputRule) Check(*publicrule.ProjectContext) {}
 func (remoteProjectInputRule) ProjectInputs(*publicrule.ProjectInputContext) []publicrule.ProjectInput {
@@ -32,24 +34,10 @@ func (remoteProjectInputRule) ProjectInputs(*publicrule.ProjectInputContext) []p
 // @evidence contracts/testing.md#behavioral-verification Actual configured project input publication rejects an authored HTTPS exact-file declaration with the is not a filesystem dependency diagnostic instead of manufacturing a local pseudo-path.
 // @evidence contracts/testing.md#independent-expectations Literal https://example.com/openapi.json identifies a network resource independently of platform path conversion; the contextual error is required by the filesystem-only invalidation contract.
 // @evidence contracts/testing.md#distinguishing-cases An enabled publisher with explicit project root isolates remote input rejection from absent registration or root; sibling missing local paths and unmatched globs provide allowed-filesystem controls.
-// @evidence contracts/testing.md#execution-ownership Real collector calls a registered public project input publisher directly in-process with restored registration and temporary cwd; no HTTP request, installed native plugin or watcher process runs.
+// @evidence contracts/testing.md#execution-ownership Real collector calls a registered public project input publisher directly in-process with a temporary cwd; no HTTP request, installed native plugin or watcher process runs.
 func TestProjectInputSnapshotRejectsRemoteURLs(t *testing.T) {
   root := t.TempDir()
-  name := "test/remote-project-input"
-  previous, existed := registeredProjectRules[name]
-  registeredProjectRules[name] = projectRuleAdapter{
-    inner:          remoteProjectInputRule{},
-    name:           name,
-    acceptsOptions: true,
-  }
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[name] = previous
-    } else {
-      delete(registeredProjectRules, name)
-    }
-  })
-  _, err := collectProjectInputs(RuleConfig{name: SeverityError}, publicrule.ProjectIdentity{
+  _, err := collectProjectInputs(RuleConfig{remoteProjectInputRule{}.Name(): SeverityError}, publicrule.ProjectIdentity{
     InvocationCwd:       root,
     PhysicalProjectRoot: root,
   })

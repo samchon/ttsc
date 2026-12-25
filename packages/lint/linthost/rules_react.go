@@ -470,10 +470,19 @@ func checkReactJSXNoScriptURL(ctx *Context, node *shimast.Node) {
   info := reactJSXElementFromNode(node)
   for _, name := range []string{"href", "src", "action", "formAction"} {
     attr, ok := reactFindJSXAttr(info.attrs, name)
-    if ok && attr.known && strings.HasPrefix(strings.ToLower(strings.TrimSpace(attr.value)), "javascript:") {
+    if ok && attr.known && reactIsScriptURL(attr.value) {
       ctx.Report(attr.node, "Do not use javascript: URLs in JSX props.")
     }
   }
+}
+
+// reactIsScriptURL reports whether a browser reads value as a `javascript:` URL.
+// It drops spaces and control characters in front, and tabs and line breaks
+// anywhere, as the URL standard says.
+func reactIsScriptURL(value string) bool {
+  value = strings.TrimLeftFunc(value, func(r rune) bool { return r <= ' ' })
+  value = strings.NewReplacer("\t", "", "\n", "", "\r", "").Replace(value)
+  return strings.HasPrefix(strings.ToLower(value), "javascript:")
 }
 
 func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
@@ -482,10 +491,14 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
     return
   }
   target, ok := reactFindJSXAttr(info.attrs, "target")
-  if !ok || !target.known {
+  if !ok {
     return
   }
-  if strings.TrimSpace(target.value) != "_blank" {
+  isBlank := func(value string) bool { return strings.EqualFold(strings.TrimSpace(value), "_blank") }
+  // Either arm of `target={external ? "_blank" : undefined}` can open the page.
+  choice := reactJSXAttrChoice(target)
+  if !isBlank(target.value) && (choice == nil ||
+    !isBlank(stringLiteralText(choice.whenTrue)) && !isBlank(stringLiteralText(choice.whenFalse))) {
     return
   }
   // Without an href nothing opens.
@@ -493,10 +506,52 @@ func checkReactJSXNoTargetBlank(ctx *Context, node *shimast.Node) {
     return
   }
   rel, ok := reactFindJSXAttr(info.attrs, "rel")
-  if ok && rel.known && strings.Contains(rel.value, "noreferrer") {
-    return
+  if ok {
+    protects := func(value string) bool { return strings.Contains(strings.ToLower(value), "noreferrer") }
+    if protects(rel.value) {
+      return
+    }
+    if relChoice := reactJSXAttrChoice(rel); relChoice != nil {
+      whenTrue, whenFalse := protects(stringLiteralText(relChoice.whenTrue)), protects(stringLiteralText(relChoice.whenFalse))
+      if choice != nil && (sameReferenceExpression(choice.condition, relChoice.condition) ||
+        nodeText(ctx.File, choice.condition) == nodeText(ctx.File, relChoice.condition)) {
+        // Both attributes take the same arm, so the one without a new page needs
+        // no protection. One render gives equal conditions one answer, calls too.
+        whenTrue = whenTrue || !isBlank(stringLiteralText(choice.whenTrue))
+        whenFalse = whenFalse || !isBlank(stringLiteralText(choice.whenFalse))
+      }
+      if whenTrue && whenFalse {
+        return
+      }
+    }
   }
   ctx.Report(info.opening, "JSX elements with `target=\"_blank\"` must include `rel=\"noreferrer\"` (or `noopener noreferrer`).")
+}
+
+// reactJSXChoice is a conditional expression. Its condition starts with no `!`:
+// the arms of `!a ? b : c` stand here as those of `a ? c : b`.
+type reactJSXChoice struct {
+  condition, whenTrue, whenFalse *shimast.Node
+}
+
+// reactJSXAttrChoice returns the conditional expression that gives an attribute
+// its value, or nil.
+func reactJSXAttrChoice(attr reactJSXAttr) *reactJSXChoice {
+  value := unwrapReferenceExpression(reactJSXAttrExpression(attr))
+  if value == nil || value.Kind != shimast.KindConditionalExpression {
+    return nil
+  }
+  conditional := value.AsConditionalExpression()
+  choice := &reactJSXChoice{unwrapReferenceExpression(conditional.Condition), conditional.WhenTrue, conditional.WhenFalse}
+  for choice.condition.Kind == shimast.KindPrefixUnaryExpression {
+    prefix := choice.condition.AsPrefixUnaryExpression()
+    if prefix.Operator != shimast.KindExclamationToken {
+      break
+    }
+    choice.condition = unwrapReferenceExpression(prefix.Operand)
+    choice.whenTrue, choice.whenFalse = choice.whenFalse, choice.whenTrue
+  }
+  return choice
 }
 
 // reactIsExternalURL reports whether a URL names a scheme or a host, so that it
@@ -854,21 +909,28 @@ func nilSafeSourceFile(node *shimast.Node) *shimast.SourceFile {
 }
 
 func reactJSXNeedsKey(ctx *Context, node *shimast.Node) bool {
-  if reactInsideArrayLiteral(node) {
+  if reactIsArrayElement(node) {
     return true
   }
   return reactIsMapCallbackReturn(ctx, node)
 }
 
-func reactInsideArrayLiteral(node *shimast.Node) bool {
-  for cur := node.Parent; cur != nil; cur = cur.Parent {
-    switch cur.Kind {
+// reactIsArrayElement reports whether node can be an element of an array literal
+// itself. One below a property, a call or a fragment of the array has no siblings
+// there, so React asks for no key.
+func reactIsArrayElement(node *shimast.Node) bool {
+  for _, parent := outsideWrappers(node); parent != nil; _, parent = outsideWrappers(parent) {
+    switch parent.Kind {
     case shimast.KindArrayLiteralExpression:
       return true
-    case shimast.KindJsxElement, shimast.KindJsxSelfClosingElement:
-      return false
-    }
-    if isFunctionLikeKind(cur) {
+    case shimast.KindConditionalExpression:
+    case shimast.KindBinaryExpression:
+      switch parent.AsBinaryExpression().OperatorToken.Kind {
+      case shimast.KindAmpersandAmpersandToken, shimast.KindBarBarToken, shimast.KindQuestionQuestionToken, shimast.KindCommaToken:
+      default:
+        return false
+      }
+    default:
       return false
     }
   }

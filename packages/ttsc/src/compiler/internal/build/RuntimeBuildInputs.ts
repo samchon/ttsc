@@ -63,7 +63,7 @@ export namespace RuntimeBuildInputs {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Native transforms without complete emit observations and arbitrary external-code or profiling modes decline reuse rather than inventing input completeness. Custom compiler overrides need matching installed package identity, including inherited dependency hints; the original build remains the fallback.
    * @evidence contracts/common.md#meaningful-documentation Native prose states current producer support and private-runtime scope, including why fresh transformation remains necessary.
    * @evidence contracts/portability.md#os-neutral-implementation Source and package observations use native paths and bracketed byte reads, and the trace taken before a compile uses the original compiler working directory and argv without shell composition.
-   * @evidence contracts/performance.md#efficient-algorithms An identity costs executable proofs and one observation per declared host input. A replay costs one metadata request per recorded path with one physical resolution per directory; a file whose proof moved adds its own byte hashing. Only a build marked for it traces in a compiler run of its own.
+   * @evidence contracts/performance.md#efficient-algorithms An identity costs executable proofs and one observation per declared host input. A replay costs one metadata request per recorded path with one physical resolution per directory; a file whose proof moved adds its own byte hashing. Only a build marked for it, or one with a language of its own, traces in a compiler run apart from its emit.
    * @evidence contracts/performance.md#reuse-equivalent-work Equal identities retain compiler arguments, versions, resolved native plugins and the environment variables their processes read (runtimeBuildEnvironment), never the whole environment unless a host left its reads undeclared. Descriptor reads are validated currently and recorded with the fresh result for later admission, so discovery-cache temperature changes no execution key; the replay, graph and host witnesses separately gate reuse.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The resolved context and closures belong to one build; each content session closes with its replay or record, with no resident process or historical map retained.
    */
@@ -196,6 +196,7 @@ export namespace RuntimeBuildInputs {
         projectRoot: execution.projectRoot,
         cacheDir: path.dirname(options.runtimeCacheDir),
         env,
+        ordered: true,
       });
     if (identities === undefined)
       return refuse("content-identity-store-unavailable");
@@ -209,6 +210,7 @@ export namespace RuntimeBuildInputs {
     }
     const openContents = (
       stamped?: boolean | ReadonlyMap<bigint, bigint>,
+      inPlace?: ReadonlyMap<string, string>,
     ): RuntimeInputContents.Session =>
       RuntimeInputContents.open(
         execution.tsconfig,
@@ -216,6 +218,7 @@ export namespace RuntimeBuildInputs {
         RuntimeInputProof.textCodec,
         stamped,
         library,
+        inPlace,
       );
     let inspected: ReturnType<typeof CompilerArgumentsInspection.inspect>;
     try {
@@ -234,6 +237,9 @@ export namespace RuntimeBuildInputs {
       )
     )
       return refuse("effectful-compiler-options");
+    // A compiler told a language writes its trace in it too. The emitting run
+    // keeps that language for its diagnostics, so another run traces.
+    const localized = inspected.args.some((arg) => /^--?locale$/i.test(arg));
     // Declared in a config of the chain, these select work a stored result
     // cannot stand for: external code, or reports and traces written beside it.
     // Project `references` alone do not build referenced projects outside
@@ -307,7 +313,8 @@ export namespace RuntimeBuildInputs {
     // those questions itself. Without plugins the user's tsc compiles, and the
     // same questions come from the trace of that emitting run itself
     // (CompilerTraceObservations), not from a second compiler run
-    // (samchon/ttsc#1859); the replay after the build brackets it.
+    // (samchon/ttsc#1859), unless a clock or a language asks for one; the
+    // replay after the build brackets it.
 
     // The declared host inputs the last identity observed. The cache admits a
     // result right after it, so admission compares the result's recorded
@@ -333,6 +340,8 @@ export namespace RuntimeBuildInputs {
     // The emitting run's own resolution trace, hashed when its result is
     // published rather than before the program starts.
     let tracedOutput: string | undefined;
+    // The folders that run read in, as they lay when it ended.
+    let tracedFolders: ReadonlyMap<string, string> | undefined;
     // A build whose inputs cannot all be bracketed by a clock reference traces
     // before its compile instead; this marker, named by its identity, says so.
     const pretraceMarker = (): string | undefined =>
@@ -345,16 +354,18 @@ export namespace RuntimeBuildInputs {
     const observeTrace = (
       output: string,
       stamped: boolean | ReadonlyMap<bigint, bigint>,
+      inPlace?: ReadonlyMap<string, string>,
     ): void => {
-      const steps = observeTraceSteps(output, stamped);
+      const steps = observeTraceSteps(output, stamped, inPlace);
       while (steps.next().done !== true);
     };
     // Bounded steps, so a launcher records a build while its program runs.
     function* observeTraceSteps(
       output: string,
       stamped: boolean | ReadonlyMap<bigint, bigint>,
+      inPlace?: ReadonlyMap<string, string>,
     ): Generator<void, void> {
-      const contents = openContents(stamped);
+      const contents = openContents(stamped, inPlace);
       const manifests: Record<string, string> = {};
       try {
         traced = yield* CompilerTraceObservations.observeSteps({
@@ -463,9 +474,10 @@ export namespace RuntimeBuildInputs {
       | undefined => {
       traced = undefined;
       tracedOutput = undefined;
+      tracedFolders = undefined;
       if (execution.nativePlugins.length !== 0) return undefined;
       const marker = pretraceMarker();
-      if (marker === undefined || !fs.existsSync(marker)) {
+      if (!localized && (marker === undefined || !fs.existsSync(marker))) {
         // The emitting run traces its own resolution. The trace is kept and
         // its files are hashed when the result is published, after the program
         // has started; each must have stopped changing before the store
@@ -474,14 +486,26 @@ export namespace RuntimeBuildInputs {
         // temporary-volume reference now, before the compile runs, so parked
         // and post-compile proofs compare against pre-compile stamps.
         PluginContentIdentities.ensureTemporaryReference(identities);
+        const absent = CompilerTraceObservations.absentManifests(
+          execution.project.configPaths,
+        );
         return (output, status) => {
-          if (status === 0) tracedOutput = output;
+          if (status !== 0) return;
+          tracedOutput = output;
+          // The program starts after this and may write beside its sources.
+          tracedFolders = CompilerTraceObservations.foldersInPlace(
+            output,
+            execution.project.configPaths,
+            identities.references,
+            absent,
+          );
         };
       }
       // An input of this build lives where no clock reference shows its bytes
-      // predate the compile, such as another volume. Its resolution is traced
-      // and hashed before the compile, and the replay after the compile
-      // brackets it.
+      // predate the compile, such as another volume, or the request names a
+      // language for its diagnostics. Its resolution is traced and hashed
+      // before the compile, and the replay after the compile brackets it. The
+      // trace is read in English, and the last `--locale` counts.
       try {
         const result = spawnNative(
           execution.tsgo.binary,
@@ -493,6 +517,8 @@ export namespace RuntimeBuildInputs {
             "false",
             "--traceResolution",
             "true",
+            "--locale",
+            "en",
           ],
           {
             cwd: execution.compilerSelection.compilerArgsCwd,
@@ -521,6 +547,7 @@ export namespace RuntimeBuildInputs {
         String(device),
         String(stamp),
       ]),
+      folders: [...(tracedFolders ?? [])],
       observations: traced,
       manifests: tracedManifests,
     });
@@ -531,9 +558,11 @@ export namespace RuntimeBuildInputs {
       traced = undefined;
       tracedManifests = undefined;
       tracedOutput = undefined;
+      tracedFolders = undefined;
       const parked = state as {
         trace?: unknown;
         references?: unknown;
+        folders?: unknown;
         observations?: unknown;
         manifests?: unknown;
       } | null;
@@ -548,6 +577,9 @@ export namespace RuntimeBuildInputs {
               BigInt(stamp),
             ]),
           ),
+          Array.isArray(parked.folders)
+            ? new Map(parked.folders as [string, string][])
+            : undefined,
         );
       else if (
         parked?.observations !== null &&
@@ -614,8 +646,10 @@ export namespace RuntimeBuildInputs {
       // the clock references minted before its compile.
       if (tracedOutput !== undefined) {
         const output = tracedOutput;
+        const folders = tracedFolders;
         tracedOutput = undefined;
-        yield* observeTraceSteps(output, true);
+        tracedFolders = undefined;
+        yield* observeTraceSteps(output, true, folders);
       }
       const result =
         traced === undefined || fresh.compilerObservations !== undefined

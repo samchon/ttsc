@@ -5,9 +5,6 @@ const LEARNED_FACTS = new Set([
   // A plugin-reported dependency path first named by this compile's envelope,
   // which had no witness read before it (samchon/ttsc#1541).
   "dependency-unwitnessed",
-  // The compiler's case policy, first reported by this compile's envelope,
-  // which the walk before it did not match under (samchon/ttsc#1545).
-  "case-policy-learned",
   // Effective suffix/output settings reported after provisional root discovery.
   "membership-policy-learned",
 ]);
@@ -24,7 +21,7 @@ const LEARNED_FACTS = new Set([
  * enforces the absolute attempt cap and handles refuted adoptions.
  *
  * @param failures The attempt's recorded proof failures.
- * @evidence contracts/common.md#principled-implementation A nonempty lossless aggregate containing only dependency-unwitnessed, case-policy-learned or membership-policy-learned qualifies for the learned-fact exemption. Other recorded failures prevent it; this classification is not independent proof of project stability.
+ * @evidence contracts/common.md#principled-implementation A nonempty lossless aggregate containing only dependency-unwitnessed or membership-policy-learned qualifies for the learned-fact exemption. Other recorded failures prevent it; this classification is not independent proof of project stability.
  * @evidence contracts/common.md#clear-and-simple-design One predicate centralizes which proof classes consume the retry movement budget, leaving actual attempts and the absolute cap to transformProject.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The recognized kinds express real compile facts learned after pre-witnessing, and no omitted or mixed failure is excused by a fixture-specific retry exception.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the missing-knowledge distinction, retry consequence and conservative dropped-witness rule, with params and acknowledgment separation.

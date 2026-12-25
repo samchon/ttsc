@@ -2,6 +2,7 @@ package driver
 
 import (
   "path/filepath"
+  "slices"
 
   "github.com/microsoft/typescript-go/shim/tspath"
 )
@@ -48,10 +49,10 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   // it, advance it once.
   files := make([]tspath.RootedFilePath, 0, len(paths))
   seen := make(map[tspath.RootedFilePath]struct{}, len(paths))
+  if slices.ContainsFunc(paths, func(path string) bool { return !filepath.IsAbs(path) }) || !s.Accepts(paths...) {
+    return nil, 0, 0, 0, false
+  }
   for _, path := range paths {
-    if !filepath.IsAbs(path) || !s.Accepts(path) {
-      return nil, 0, 0, 0, false
-    }
     member := s.sourceFile(path)
     if _, ok := seen[member.FileName()]; ok {
       continue

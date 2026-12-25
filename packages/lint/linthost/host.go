@@ -1,12 +1,10 @@
 // Bootstrap glue for the @ttsc/lint native binary.
 //
-// We don't import `github.com/samchon/ttsc/packages/ttsc/driver` from a
-// source plugin because that would force every consumer of @ttsc/lint to
-// have the in-tree samchon/ttsc/packages/ttsc module on their go.work — a
-// dependency the public proxy cannot satisfy and that conflicts with
-// ttsc's runtime-generated go.work overlay. Instead, this file inlines a
-// minimal Program/Checker bootstrap (the same pattern documented in
-// website/src/content/docs/development/concepts/tsgo.mdx).
+// The lint host loads its Program itself instead of through driver.LoadProgram,
+// because it observes every file the compiler reads and creates its rule checker
+// only when a rule needs one. The pattern is the one of
+// website/src/content/docs/development/concepts/tsgo.mdx. What both hosts do in
+// the same way is imported from `packages/ttsc/driver` and its packages.
 package linthost
 
 import (
@@ -31,17 +29,15 @@ import (
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
 
   publicrule "github.com/samchon/ttsc/packages/lint/rule"
+  "github.com/samchon/ttsc/packages/ttsc/driver"
   "github.com/samchon/ttsc/packages/ttsc/driver/configoverlay"
 )
 
 var programLifecycleSequence atomic.Uint64
 
-var beginBatchOnce = shimcompiler.BeginBatchOnceForProgram
-
-// semanticConfigPathEnv mirrors `driver.SemanticConfigPathEnv`: the internal
-// channel that identifies the user-authored config behind a generated wrapper.
-// This module cannot import the ttsc driver; see the package boundary above.
-const semanticConfigPathEnv = "TTSC_SEMANTIC_CONFIG_PATH"
+// semanticConfigPathEnv is the internal channel that identifies the
+// user-authored config behind a generated wrapper.
+const semanticConfigPathEnv = driver.SemanticConfigPathEnv
 
 // program bundles the tsgo Program with the parsed config and an optional
 // standalone checker for project rules and contributor file rules.
@@ -86,9 +82,10 @@ type program struct {
   // selection cannot change while one program is loaded — a config edit or a
   // new or removed file forces a full reload upstream rather than an
   // applyChange — while every read and every write consults the set at least
-  // once per cycle, and a fix or format cascade repeats that per pass. Filled
-  // lazily under the same single-threaded assumption projectCycle already
-  // makes, and read-only to its callers.
+  // once per cycle, and a fix or format cascade repeats that per pass. A report
+  // that can move a physical path drops it. Filled lazily under the same
+  // single-threaded assumption projectCycle already makes, and read-only to its
+  // callers.
   projectRoots map[string]struct{}
   // physicalPaths resolves the Program's files across resident cycles while
   // the Program stays alive; cleared on close.
@@ -105,6 +102,11 @@ type program struct {
   // lookups is what resolution asked the filesystem for this Program; nil
   // outside resident check-serve, which answers membership questions with it.
   lookups *programLookups
+  // missed are the files of the Program that its resolutions did not find. An
+  // update keeps the resolutions, so such a file needs a new Program.
+  missed shimcompiler.MissedMembers
+  // process is the one the Program was loaded for, whose hosts its updates use.
+  process *lintProcess
   // sourceFS is the filesystem updates read. Nil reads the operating system.
   // A resident editor sets an overlay so unsaved buffers and in-memory fix
   // passes reach the compiler without a project copy (#2177, #2178).
@@ -184,6 +186,8 @@ type loadProgramOptions struct {
   // result knows the selected files and the options, and has nothing to close.
   // Only a caller that parses each file by itself may set it.
   configOnly bool
+  // process is the one the command runs in. Nil is a plain load.
+  process *lintProcess
 }
 
 // loadProgram parses the given tsconfig and builds a Program. When
@@ -213,6 +217,13 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   cwdDir, ok := rootedDirectory(cwd)
   if !ok {
     return nil, nil, fmt.Errorf("loadProgram: cwd is not absolute: %s", cwd)
+  }
+  // A one-shot check never updates its Program.
+  disk := base
+  var recorder *shimcompiler.MissedLookupRecorder
+  if !options.configOnly && !options.batch {
+    recorder = shimcompiler.RecordMissedLookups(disk)
+    base = recorder
   }
   var fs vfs.FS = bundled.WrapFS(cachedvfs.From(base))
   fs, resolved, err := configoverlay.Open(fs, cwd, resolved)
@@ -301,18 +312,22 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
 
   var onProgramBound func()
   if options.batch {
-    onProgramBound = beginBatchOnce()
+    onProgramBound = options.process.beginBatchOnce()
   }
 
   // Semantic diagnostics and built-in file rules use the Program pool.
   // The standalone checker lets project rules query multiple files in one
   // type graph and preserves the checker shared by contributor file rules.
-  tsProgram, constructionErr := shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(parsed, shareParsedFiles(options.parsedFiles, host), true))
+  tsProgram, constructionErr := shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(parsed, options.process.shareParsedFiles(options.parsedFiles, host), true))
   if constructionErr != nil {
     return nil, nil, constructionErr
   }
   if tsProgram == nil {
     return nil, nil, errors.New("compiler.NewProgram returned nil")
+  }
+  var missed shimcompiler.MissedMembers
+  if recorder != nil {
+    missed = recorder.Settle().Members(tsProgram, disk)
   }
   if onProgramBound != nil {
     tsProgram.BindSourceFiles()
@@ -335,19 +350,16 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     argumentsReusable: arguments.reusable,
     parsedFiles:       options.parsedFiles,
     lookups:           lookups,
+    missed:            missed,
+    process:           options.process,
     sourceFS:          options.fs,
   }, nil, nil
 }
 
-// wrapCompilerHost sees the host of every Program below its parse cache. The
-// package's tests replace it, so that hundreds of small projects in one process
-// take the default libraries from one parse.
-var wrapCompilerHost = func(host shimcompiler.CompilerHost) shimcompiler.CompilerHost { return host }
-
-// shareParsedFiles wraps host over cache, or returns host itself when there
-// is no cache.
-func shareParsedFiles(cache *shimcompiler.ParsedFileCache, host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
-  host = wrapCompilerHost(host)
+// shareParsedFiles wraps host over cache, or returns the host of the process
+// itself when there is no cache.
+func (p *lintProcess) shareParsedFiles(cache *shimcompiler.ParsedFileCache, host shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+  host = p.wrapCompilerHost(host)
   if cache == nil {
     return host
   }
@@ -419,7 +431,7 @@ func normalizeProjectIdentity(
     identity.PhysicalProjectRoot = realProjectPath(cwd)
   }
   if identity.PluginConfigOrigin == "" {
-    if origin := os.Getenv("TTSC_PLUGIN_CONFIG_DIR"); origin != "" {
+    if origin := os.Getenv(pluginConfigDirEnv); origin != "" {
       identity.PluginConfigOrigin = absoluteProjectPath(identity.InvocationCwd, origin)
     }
   }
@@ -764,7 +776,8 @@ func (p *program) consumerAffected(engine *Engine) affectedFileSet {
 // packageLint describes engine's file rules over files anchored at
 // currentDirectory with the supplied project results, optional per-file cache,
 // and incremental affected-file set. The consumer and in-process sibling
-// workspace packages use it on the same single Program.
+// workspace packages use it on the same single Program. The cache first drops
+// what it knows of files that a moved physical path can decide differently.
 func (p *program) packageLint(
   engine *Engine,
   files []*shimast.SourceFile,
@@ -790,7 +803,14 @@ func (p *program) packageLint(
     (checkers.borrow == nil && engine.needsTypeChecker && engine.readsProjectState())
   cycle := p.cycleMemo
   if cycle == nil {
-    cycle = &cycleMemo{targets: p.importTargets}
+    cycle = &cycleMemo{targets: p.importTargets, inputs: p.inputReader}
+  }
+  var compiler ruleCompilerOptions
+  if p.tsProgram != nil {
+    compiler.options = p.tsProgram.Options()
+  }
+  if fileCache != nil {
+    fileCache.follow(engine, p.linksFor(engine, files))
   }
   return &packageLint{
     engine:           engine,
@@ -801,6 +821,7 @@ func (p *program) packageLint(
     cache:            fileCache,
     affected:         affected,
     cycle:            cycle,
+    compiler:         compiler,
   }
 }
 
@@ -998,17 +1019,50 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
   if !ok {
     return 0, 0, false
   }
+  named := make([]string, len(paths))
+  for i, path := range paths {
+    named[i] = path
+    // The path index knows a source under the Program's own spelling.
+    if file := p.sourceFileByPath(path); file != nil {
+      named[i] = string(file.FileName())
+    }
+  }
+  p.followPhysicalPaths(true, named)
+  missed := p.misses(changed...)
   for _, path := range changed {
     if p.sourceFileByPath(path) == nil {
       continue
     }
-    if p.applyChange(path) {
+    if p.applySource(path, missed) {
       updates++
     } else {
       loads++
+      // The new Program resolved every import over the disk as it is now.
+      missed = false
     }
   }
   return updates, loads, true
+}
+
+// followPhysicalPaths applies a report of changes to the physical paths the
+// Program keeps. A moved link names no source, and a source can become a link to
+// equal text, so neither waits for an update of the Program.
+func (p *program) followPhysicalPaths(complete bool, changed []string) {
+  if p.physicalPaths != nil && p.physicalPaths.follow(complete, changed) {
+    p.projectRoots = nil
+  }
+}
+
+// misses reports whether a lookup of the resident Program that did not find one
+// of its sources paths finds it by now.
+func (p *program) misses(paths ...string) bool {
+  members := make([]shimtspath.PathKey, 0, len(paths))
+  for _, path := range paths {
+    if file := p.findSourceFile(path); file != nil {
+      members = append(members, file.PathKey())
+    }
+  }
+  return p.missed.Has(p.sourceDisk(), members...)
 }
 
 // rememberGeneration returns a function that puts the current generation back
@@ -1016,13 +1070,13 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
 // Program never changes, so it answers as before for the texts it was built
 // from. The caller has put those texts back first.
 func (p *program) rememberGeneration() (restore func()) {
-  tsProgram, checker, lookups := p.tsProgram, p.checker, p.lookups
+  tsProgram, checker, lookups, missed := p.tsProgram, p.checker, p.lookups, p.missed
   diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
   return func() {
     if p.tsProgram == tsProgram {
       return
     }
-    p.tsProgram, p.checker, p.lookups = tsProgram, checker, lookups
+    p.tsProgram, p.checker, p.lookups, p.missed = tsProgram, checker, lookups, missed
     p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
     p.projectCycle = nil
   }
@@ -1031,21 +1085,22 @@ func (p *program) rememberGeneration() (restore func()) {
 // readSource reads a file through the program's overlay, or the operating
 // system when the program has none.
 func (p *program) readSource(name shimtspath.RootedFilePath) (string, bool) {
+  return p.sourceDisk().ReadFile(name)
+}
+
+// sourceDisk is the filesystem this program updates from, without a cache.
+func (p *program) sourceDisk() vfs.FS {
   if p != nil && p.sourceFS != nil {
-    return p.sourceFS.ReadFile(name)
+    return p.sourceFS
   }
-  return osvfs.FS().ReadFile(name)
+  return osvfs.FS()
 }
 
 // compilerHostFS is a fresh cache over the filesystem this program updates
 // from. A fresh cache keeps an overlay Set visible and does not reuse a disk
 // read from before that Set.
 func (p *program) compilerHostFS() vfs.FS {
-  base := vfs.FS(osvfs.FS())
-  if p != nil && p.sourceFS != nil {
-    base = p.sourceFS
-  }
-  return bundled.WrapFS(cachedvfs.From(base))
+  return bundled.WrapFS(cachedvfs.From(p.sourceDisk()))
 }
 
 // replacedSources counts files whose SourceFile pointer changed. The parse
@@ -1082,8 +1137,27 @@ func replacedSources(before, after []*shimast.SourceFile) int {
 // from full Program reconstruction in product telemetry.
 // It returns false, leaving the Program unchanged, when absPath has no rooted
 // file name. A file whose disk text, read once more, equals the parsed text
-// keeps the generation and returns true.
+// keeps the generation and returns true. One that was gone when the Program's
+// imports were resolved, and is back, gets a new Program whatever its text is,
+// since an update would keep those imports (samchon/ttsc#2884).
 func (p *program) applyChange(absPath string) bool {
+  if p == nil {
+    return false
+  }
+  if p.physicalPaths != nil {
+    names := []string{absoluteProjectPath(p.cwd, absPath)}
+    if file := p.findSourceFile(absPath); file != nil {
+      names = append(names, absoluteProjectPath(p.cwd, string(file.FileName())))
+    }
+    p.physicalPaths.forget(names...)
+  }
+  return p.applySource(absPath, p.misses(absPath))
+}
+
+// applySource is applyChange for a caller that asked misses and told the path
+// index already, for this change or for all it applies. With missed, the Program
+// is built again.
+func (p *program) applySource(absPath string, missed bool) bool {
   if p == nil || p.tsProgram == nil {
     return false
   }
@@ -1093,10 +1167,12 @@ func (p *program) applyChange(absPath string) bool {
   }
   // A save that left the text as parsed changes nothing; a new generation
   // would only re-parse the file and withdraw diagnostic reuse (#2011).
-  if file := p.findSourceFile(absPath); file != nil && p.readsAsParsed(file) {
+  key := shimcompiler.ProgramPathKey(p.tsProgram, name)
+  if file := p.findSourceFile(absPath); file != nil && !missed && p.readsAsParsed(file) {
     return true
   }
-  fs := p.compilerHostFS()
+  recorder := shimcompiler.RecordMissedLookups(p.sourceDisk())
+  var fs vfs.FS = bundled.WrapFS(cachedvfs.From(recorder))
   var lookups *programLookups
   if p.lookups != nil {
     lookups = newProgramLookups(fs)
@@ -1111,7 +1187,14 @@ func (p *program) applyChange(absPath string) bool {
   // project of the process parsed its new text. The second result is the
   // changed file as parsed, returned so a host with a reference-counted parse
   // cache can release it; the weak cache needs no release.
-  newProg, _, reused := shimcompiler.UpdateProgram(p.tsProgram, shimcompiler.ProgramPathKey(p.tsProgram, name), shareParsedFiles(p.parsedFiles, host))
+  var newProg *shimcompiler.Program
+  reused := false
+  if shared := p.process.shareParsedFiles(p.parsedFiles, host); missed {
+    // The context is never cancelled, the only error this call reports.
+    newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(p.parsed, shared, true))
+  } else {
+    newProg, _, reused = shimcompiler.UpdateProgram(p.tsProgram, key, shared)
+  }
   if newProg != nil {
     // An updated generation cannot inherit a one-shot check's observed inputs.
     // Resident commands currently negotiate no check sidecar; keep an explicit
@@ -1127,14 +1210,13 @@ func (p *program) applyChange(absPath string) bool {
     } else {
       p.lookups = lookups
     }
+    if answers := recorder.Settle(); !reused {
+      p.missed = answers.Members(newProg, p.sourceDisk())
+    }
     // The previous generation's answer would keep its Program reachable.
     p.diagnostics, p.diagnosticsOf = nil, nil
-    if p.physicalPaths != nil {
-      if !reused {
-        p.physicalPaths.advance()
-      }
-      p.physicalPaths.forget(absoluteProjectPath(p.cwd, absPath))
-      p.physicalPaths.forget(absoluteProjectPath(p.cwd, string(name)))
+    if p.physicalPaths != nil && !reused {
+      p.physicalPaths.advance()
     }
     p.checker = nil
   }
@@ -1213,7 +1295,7 @@ type workspaceSourcePartition struct {
 // before the partition asks for them one by one.
 func (p *program) prepareWorkspacePaths() {
   index := p.physicalIndex()
-  if index.prepared && index.preparedGeneration == index.generation {
+  if index.ready() {
     return
   }
   var files []string
@@ -1625,6 +1707,10 @@ func (p *program) projectEvaluation(identity publicrule.ProjectIdentity, files [
   if p.tsProgram != nil {
     evaluation.physical = p.physicalSource
     evaluation.modules = p.resolvedModule
+    evaluation.links = func(engine *Engine) *pathLinks {
+      p.prepareWorkspacePaths()
+      return p.linksFor(engine, files)
+    }
   }
   return evaluation
 }

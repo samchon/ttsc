@@ -1,11 +1,13 @@
 import { TestProject } from "@ttsc/testing";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { UnitWorkerPool } from "../../../../utils/src/internal/UnitWorkerPool";
 import { createUnitRefusals } from "../../../../utils/src/internal/createUnitRefusals";
+import { guardUnitListeners } from "../../../../utils/src/internal/guardUnitListeners";
 import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
 
 /**
@@ -19,14 +21,15 @@ import { serveUnitCases } from "../../../../utils/src/internal/serveUnitCases";
  *    accept the reports in parts, and compare every report and receipt.
  * 3. Change the environment, the folder and the exit code in one file, also after
  *    it returned, and read them in the next. Let a case leave a deed for after
- *    its report, while the next file runs and after the last one, and require
- *    its own name, file and stack on the report.
+ *    its report, while the next file runs and after the last one, or for a
+ *    listener that the next file calls, and require its own name, file and
+ *    stack on the report.
  * 4. End the work by command, end the pipe as POSIX and as Windows do, and fail it
  *    in another way.
  *
  * @evidence contracts/testing.md#behavioral-verification The real loop imports authored files and runs their exports; the case supplies the pipe, the process state and the trace, and reads what arrives there. A real record of refusals, of the case's own, tells whose each deed is.
  * @evidence contracts/testing.md#independent-expectations Literal lists fix each file's results and receipts. Node documents a closed pipe as a read of zero bytes, and Windows reports it as EOF or ECONNRESET.
- * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one in the turn after the import or the case that must not reach the next case, one after the case was reported, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
+ * @evidence contracts/testing.md#distinguishing-cases Four files that cannot run, a swallowed refusal, one in the turn after the import or the case that must not reach the next case, one after the case was reported, one in a listener against one of the case that emits, a thrown error with a cause, a left exit code, a skip and a file with a second test each differ from a plain return. An import of 1,500 ms is named and one of 499 ms is not. Values added, removed, changed and set after the return must all be restored.
  * @evidence contracts/testing.md#execution-ownership An in-process unit; TestProject owns the files. Scheduling, limits, the verdict on a refused deed and the ends of a worker belong to test_unit_worker_pool_settles_every_case_once.
  */
 export async function test_unit_worker_isolates_and_reports_each_file(): Promise<void> {
@@ -70,6 +73,17 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
     test_follows: `export const test_follows = async () => {
   await host.left;
   host.ran.push("follows");
+};`,
+    test_listens: `export const test_listens = () => {
+  const swallow = () => host.start("a listener");
+  host.emitter.on("event", swallow);
+  host.emitter.once("event", swallow);
+  host.target.addEventListener("event", swallow);
+};`,
+    test_emits: `export const test_emits = () => {
+  host.emitter.emit("event");
+  host.target.dispatchEvent(new Event("event"));
+  host.start("its own");
 };`,
     test_exit_code:
       "export const test_exit_code = () => { host.state.exitCode = 3; };",
@@ -117,7 +131,13 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
     const printed: string[] = [];
     const receipts: string[] = [];
     const strays: string[] = [];
-    const { enter, refuse } = createUnitRefusals((deed) => strays.push(deed));
+    const { bind, enter, refuse } = createUnitRefusals((deed) =>
+      strays.push(deed),
+    );
+    // Classes of its own, so the guard of this very worker stays as it is.
+    class Emitter extends EventEmitter {}
+    class Target extends EventTarget {}
+    guardUnitListeners({ EventEmitter: Emitter, EventTarget: Target }, bind);
     let directory = "package";
     let clock = 0;
     const state = {
@@ -129,6 +149,8 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
     Object.assign(shared, {
       ran,
       state,
+      emitter: new Emitter(),
+      target: new Target(),
       // A product that swallows what the guard throws.
       start: (command: string) => {
         try {
@@ -212,7 +234,7 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
     };
   };
 
-  const apart = ["test_leaves", "test_follows"];
+  const apart = ["test_leaves", "test_follows", "test_listens", "test_emits"];
   const names = Object.keys(sources).filter((name) => !apart.includes(name));
   const all = await serve(names);
   assert.equal(all.state.exitCode, undefined);
@@ -291,6 +313,19 @@ export const test_swallows_late_then_returns = () => { host.ran.push("after_late
   const last = await serve(["test_leaves"]);
   await shared.left;
   assert.deepEqual(last.reports(), [["test_leaves returned"], leftover]);
+
+  // A listener left on a shared emitter acts for the case that added it, not
+  // for the one that emits (samchon/ttsc#2889).
+  const listener = "test_listens.ts: test_listens tried to start a listener";
+  const listening = await serve(["test_listens", "test_emits"]);
+  assert.deepEqual(listening.reports(), [
+    ["test_listens returned"],
+    listener,
+    listener,
+    listener,
+    "test_emits.ts: test_emits tried to start its own",
+    ["test_emits returned"],
+  ]);
 
   const receipts = await serve(
     ["test_import_throws", "test_healthy", "test_skips", "test_throws"],

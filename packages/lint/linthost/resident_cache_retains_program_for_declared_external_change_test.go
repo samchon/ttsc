@@ -27,6 +27,7 @@ func TestResidentCacheRetainsProgramForDeclaredExternalChange(t *testing.T) {
   opts := &lspCommandOptions{
     cwd:      root,
     tsconfig: filepath.Join(root, "tsconfig.json"),
+    process:  fixtureProcess,
   }
   cache := newResidentProgramCache()
   defer cache.invalidate()

@@ -20,8 +20,9 @@ import { getEnvironmentData } from "node:worker_threads";
  * 2. Pack an authored package, load one module from its file and delete another
  *    one, then load the entry: the first is shared and the second is served.
  * 3. Compare a packed module's names, cycle, companions and thrown position with
- *    the authored text. Require a dynamic import to be refused, since the pack
- *    cannot serve it.
+ *    the authored text. Its separate file lost only the documentation, which
+ *    each process that loads it kept in its heap (samchon/ttsc#2900). Require a
+ *    dynamic import to be refused, since the pack cannot serve it.
  * 4. Remove the packed text and load the pack again, as a thread started later
  *    does: it takes the bytes that were read before. Install another version
  *    under the loaded entry. While its packed text is the old one, cut or not
@@ -104,10 +105,10 @@ export function test_built_entries_start_from_one_packed_file(): void {
       "exports.inner = require('./nested');",
       "exports.companion = require('../companion.cjs').value;",
     ]);
-    const nested = write("lib/nested/index.js", [
+    const documented = [
       '"use strict";',
       "/**",
-      " * Documentation the pack leaves out.",
+      " * Documentation that no process keeps in its heap.",
       " */",
       "const outer = require('../outer'); /* kept: it shares its line */",
       "exports.seen = outer.early;",
@@ -118,12 +119,19 @@ export function test_built_entries_start_from_one_packed_file(): void {
       "`;",
       "  // indented",
       "exports.fail = () => { throw new Error('nested'); };",
-    ]);
+      "//# sourceMappingURL=index.js.map",
+    ];
+    const nested = write("lib/nested/index.js", documented);
     const shared = write("lib/shared.js", [
       '"use strict";',
       "exports.id = {};",
     ]);
-    write("companion.cjs", ['"use strict";', "exports.value = 'companion';"]);
+    const companion = [
+      '"use strict";',
+      "// Read in the repository.",
+      "exports.value = 'companion';",
+    ];
+    write("companion.cjs", companion);
     write("outside.cjs", ['"use strict";', "exports.value = 'outside';"]);
     const authored = fs.readFileSync(entry, "utf8").split("\n");
 
@@ -135,19 +143,28 @@ export function test_built_entries_start_from_one_packed_file(): void {
     );
     assert.equal(written.length, authored.length);
     // Every thread parses `pack.js`, so the text of a module stands beside it.
-    for (const [file, code, documentation] of [
+    for (const [file, code, link] of [
       ["pack.js", false, false],
       ["pack.txt", true, false],
       ["nested/index.js", true, true],
     ] as const) {
       const text = fs.readFileSync(path.join(root, "lib", file), "utf8");
       assert.equal(text.includes("exports.seen = outer.early;"), code, file);
-      assert.equal(
-        text.includes("Documentation the pack leaves out"),
-        documentation,
-        file,
-      );
+      assert.equal(text.includes("sourceMappingURL"), link, file);
+      assert.equal(text.includes("Documentation"), false, file);
     }
+    // The source map of the separate file still fits each line that stays.
+    assert.deepEqual(
+      fs.readFileSync(nested, "utf8").split("\n"),
+      documented.map((line) =>
+        /^(\/\*| \*|\/\/ The| {2}\/\/)/.test(line) ? "" : line,
+      ),
+    );
+    assert.equal(
+      fs.readFileSync(path.join(root, "companion.cjs"), "utf8"),
+      companion.join("\n"),
+      "a file of the repository stays as it is",
+    );
 
     const fromFile = require(shared) as { id: object };
     fs.rmSync(nested);

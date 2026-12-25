@@ -8,8 +8,8 @@ import "testing"
 //
 // Here the string literal is the FIRST operand, so every later `+` in
 // the left-associative chain is string concatenation and flattening
-// each operand into its own slot preserves the value. The gate in
-// `flattenConcatOperands` must keep descending into sub-chains that
+// each operand into its own slot preserves the value. The flattening
+// must keep descending into sub-chains that
 // contain a string-like operand — over-correcting to `${"" + (a + b)}` here
 // would itself change the value ("count: 12" is correct, not
 // "count: 3").

@@ -19,7 +19,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Real adapted contributor reports normalize negative, reversed, beyond-end, EOF, empty and valid spans to authored bounds; each file appears once with its original message, LSP coordinates stay nonnegative and supported diagnostic rendering reports one error.
 // @evidence contracts/testing.md#independent-expectations Literal 0..5, 8..9 and 6..11 bounds plus authored source lengths define canonical expectations independently of normalization. Original raw spans are separately supplied to the supported diagnostic writer for the same expected bounds.
 // @evidence contracts/testing.md#distinguishing-cases Six distinct boundary sources include unchanged valid span and empty source; unique file tracking prevents duplicate findings from replacing missing cases, while rule/severity/failure guards exclude recovered panics.
-// @evidence contracts/testing.md#execution-ownership Actual inspection, Register and Engine dispatch exercise the public adapter, then real LSP conversion and supported in-memory diagnostic rendering run in one Go process with registry cleanup; no native producer or installed host is claimed.
+// @evidence contracts/testing.md#execution-ownership Actual contributor installation into a registry of the test and Engine dispatch exercise the public adapter, then real LSP conversion and supported in-memory diagnostic rendering run in one Go process; no native producer or installed host is claimed.
 func TestContributorDiagnosticRangesAreBounded(t *testing.T) {
   files := []*shimast.SourceFile{
     parseTSFile(t, "/virtual/negative.ts", "const negative = 1;\n"),
@@ -39,15 +39,8 @@ func TestContributorDiagnosticRangesAreBounded(t *testing.T) {
       string(files[5].FileName()): {6, 11},
     },
   }
-  metadata, err := inspectContributor(contributor)
-  if err != nil {
-    t.Fatal(err)
-  }
-  adapter := newContributorAdapter(metadata)
-  Register(adapter)
-  t.Cleanup(func() { delete(registered.rules, contributor.Name()) })
-
-  findings := NewEngine(RuleConfig{contributor.Name(): SeverityError}).
+  findings := contributedRegistry(t, []publicrule.Rule{contributor}).
+    newEngine(RuleConfig{contributor.Name(): SeverityError}, false).
     Run(files, nil)
   if err := validateSemanticRuleFindings(RuleConfig{contributor.Name(): SeverityError}, findings); err != nil {
     t.Fatal(err)
@@ -78,7 +71,7 @@ func TestContributorDiagnosticRangesAreBounded(t *testing.T) {
         finding.File.FileName(), finding.Pos, finding.End, want[0], want[1])
     }
 
-    lspRange := lspRangeForFinding(finding)
+    lspRange := lspPositions{}.diagnostic(finding).Range
     if lspRange.Start.Line < 0 || lspRange.Start.Character < 0 ||
       lspRange.End.Line < 0 || lspRange.End.Character < 0 {
       t.Fatalf("negative LSP range for %s: %+v", finding.File.FileName(), lspRange)

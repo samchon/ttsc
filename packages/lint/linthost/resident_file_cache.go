@@ -72,14 +72,17 @@ type cachedFileLint struct {
 // and parsed inline directives across resident check cycles. Entries are keyed
 // by exact *ast.SourceFile pointer identity (which TypeScript-Go's
 // UpdateProgram reuses only for unchanged sources), invalidated whenever the
-// Engine or cwd changes or the resident session closes, and pruned to the live
-// Program's files after every cycle so retained memory stays bounded by the
-// active Program.
+// Engine or cwd changes or the resident session closes, dropped when a moved
+// physical path can change what the config says about their source, and pruned
+// to the live Program's files after every cycle so retained memory stays bounded
+// by the active Program.
 type residentFileLintCache struct {
-  mu       sync.RWMutex
-  engine   *Engine
-  cwd      string
-  entries  map[*shimast.SourceFile]cachedFileLint
+  mu      sync.RWMutex
+  engine  *Engine
+  cwd     string
+  entries map[*shimast.SourceFile]cachedFileLint
+  // links are the ones every entry was made under, or still stands under.
+  links    *pathLinks
   hits     atomic.Int64
   typeHits atomic.Int64
   // observedRuns counts the files whose observed rules ran.
@@ -98,6 +101,21 @@ func (c *residentFileLintCache) prepare(engine *Engine, cwd string) {
     c.cwd = cwd
     clear(c.entries)
   }
+}
+
+// follow drops the entries that engine's config can decide differently under
+// links, before a cycle over them starts.
+func (c *residentFileLintCache) follow(engine *Engine, links *pathLinks) {
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  if moved := links.movedSince(c.links, engine.config); moved != nil {
+    for file := range c.entries {
+      if moved(string(file.FileName())) {
+        delete(c.entries, file)
+      }
+    }
+  }
+  c.links = links
 }
 
 // invalidateTypeFindings marks cached type-scoped findings invalid across all
@@ -142,6 +160,7 @@ func (c *residentFileLintCache) clear() {
   c.engine = nil
   c.cwd = ""
   c.entries = nil
+  c.links = nil
 }
 
 func (c *residentFileLintCache) lookup(file *shimast.SourceFile) (cachedFileLint, bool) {

@@ -37,10 +37,11 @@ const mismatchedElement = matrix[0][matrix[1].length - 1];
 declare function make(): number[];
 const repeatedCall = make()[make().length - 1];
 
-declare const parent: { children: number[] };
+declare const parent: { rows: number[]; children: number[] };
 // expect: unicorn/prefer-at error
-const optionalMatch = parent?.children[parent?.children.length - 1];
-const optionalMismatch = parent?.children[parent.children.length - 1];
+const optionalMatch = parent?.rows[parent?.rows.length - 1];
+const optionalMismatch = parent?.rows[parent.rows.length - 1];
+const domCollection = parent.children[parent.children.length - 1];
 
 class Holder {
   #items = [1, 2, 3];

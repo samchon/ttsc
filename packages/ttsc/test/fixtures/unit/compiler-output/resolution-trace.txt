@@ -138,3 +138,21 @@ File '/ttsc-trace/node_modules/untyped-package/index.d.ts' does not exist.
 Directory '/ttsc-trace/node_modules/@types' does not exist, skipping all lookups in it.
 Directory '/node_modules' does not exist, skipping all lookups in it.
 ======== Module name 'untyped-package' was successfully resolved to '/ttsc-trace/node_modules/untyped-package/index.js' with Package ID 'untyped-package/index.js@1.0.0'. ========
+======== Resolving module '@absent/scoped' from '/ttsc-trace/project/src/main.ts'. ========
+Explicitly specified module resolution kind: 'Bundler'.
+Resolving in CJS mode with conditions 'import', 'types'.
+File '/ttsc-trace/project/src/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/project/package.json' does not exist according to earlier cached lookups.
+File '/ttsc-trace/package.json' does not exist according to earlier cached lookups.
+File '/package.json' does not exist according to earlier cached lookups.
+Loading module '@absent/scoped' from 'node_modules' folder, target file types: TypeScript, JavaScript, Declaration, JSON.
+Searching all ancestor node_modules directories for preferred extensions: TypeScript, Declaration.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/node_modules/@types' does not exist, skipping all lookups in it.
+Directory '/node_modules' does not exist, skipping all lookups in it.
+Searching all ancestor node_modules directories for fallback extensions: JavaScript, JSON.
+Directory '/ttsc-trace/project/src/node_modules' does not exist, skipping all lookups in it.
+Directory '/ttsc-trace/project/node_modules' does not exist, skipping all lookups in it.
+Directory '/node_modules' does not exist, skipping all lookups in it.
+======== Module name '@absent/scoped' was not resolved. ========

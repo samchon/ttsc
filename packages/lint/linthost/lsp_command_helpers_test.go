@@ -73,34 +73,29 @@ func executeLSPCommandAppliedTextWithManifestForTest(t *testing.T, root string, 
   return applyLSPWorkspaceEditForTest(t, source, edit.Changes[uri])
 }
 
+var lspCommandUnscopedRule = declareFileRule(projectResultFileRuleTestDouble{name: "lsp-command/unscoped"})
+
 // useLSPCommandCopyForTest makes the commands of a test run on the temporary
 // copy of its project and returns the name of the rule that its config must
 // enable for that. The rule declares no cache scope; built-in rules do, so a
 // command with only those runs on an overlay and proves nothing about the copy.
 //
-// A test calls it before its first command, or from a subtest, because the
-// registered rule keeps it from running beside others. A test whose commands
+// The copies of the test and its subtests are counted, and a test whose commands
 // copied no file fails.
 func useLSPCommandCopyForTest(t *testing.T) string {
   t.Helper()
-  runAlone(t)
-  const unscoped = "lsp-command/unscoped"
-  installProjectResultFileRuleTestDouble(t, projectResultFileRuleTestDouble{name: unscoped})
-  work, previous := &lspCommandWork{}, commandWork
-  commandWork = work
+  work := watchLSPCommands(t)
   t.Cleanup(func() {
-    commandWork = previous
     if !t.Failed() && !t.Skipped() && work.Copied == 0 {
       t.Error("no command of this test copied the project")
     }
   })
-  return unscoped
+  return lspCommandUnscopedRule.name
 }
 
 // assertLSPFixAllOnBothPathsForTest requires the same no-var rewrite of a
 // document from the overlay and from the temporary copy of its project. It
-// writes the config of the project itself and must hold the first command of the
-// test.
+// writes the config of the project itself.
 func assertLSPFixAllOnBothPathsForTest(t *testing.T, root string, uri string, source string, want string) {
   t.Helper()
   unscoped := useLSPCommandCopyForTest(t)

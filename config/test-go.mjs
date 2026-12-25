@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import platformPackage from "../packages/ttsc/build/platform-package.cjs";
 import { createGoTestReport } from "./go-test-report.mjs";
+import { prepareGoUnitCheck, prepareGoUnitGuard } from "./go-unit-guard.mjs";
 
 // Keep independent Go populations observable when native tests fail. Go owns
 // package discovery, per-package timeouts and the final test verdicts.
@@ -40,7 +41,10 @@ const programs = [
   "./packages/lint/plugin",
   "./packages/lint/tools/...",
 ];
-// A unit test finds no program by name, so none runs Go, Node or a built host.
+// A unit test finds no program by name, so a product that looks for Go or Node
+// reports it as missing. go-unit-guard.mjs refuses a program named by its path.
+// It also refuses connections to other machines, writes outside the temporary
+// folder of the test binary and waits for real time.
 // Go splits -exec itself, without a shell. Forward slashes and quoted words
 // preserve Windows drive paths and spaces there.
 const inProcess = [
@@ -71,10 +75,13 @@ const mode = process.argv[2] ?? "test";
 if (!["test", "programs", "vet"].includes(mode))
   throw new Error(`Unknown mode: ${mode}`);
 const report = createGoTestReport();
-const populations =
-  mode === "vet"
-    ? []
-    : [refuseOwnPrograms(), refuseRealTime(), refuseUnlistedLintTests()];
+const populations = mode === "vet" ? [] : [refuseUnlistedLintTests()];
+// go-unit-guard/check refuses a test that replaces a package variable, and a
+// function of the system that the guard does not know.
+const [guard, check] = mode === "vet"
+  ? [[]]
+  : await Promise.all([prepareGoUnitGuard(), prepareGoUnitCheck()]);
+const checked = [];
 if (mode === "programs") populations.push(refuseSystemFiles());
 populations.push(await run([
   ...(mode === "programs" ? [] : firstParty),
@@ -98,64 +105,11 @@ if (mode !== "programs") populations.push(...await Promise.all([
   ["packages/ttsc/bridge/compiler", "./..."],
   ["packages/ttsc/bridge/vfs", "./..."],
 ].map(([module, packages]) => run([packages], module))));
+populations.push(...await Promise.all(checked));
 const unplanned = report.finish();
 for (const failure of unplanned) console.error(failure);
 populations.push(unplanned.length ? 1 : 0);
 process.exitCode = populations.find((status) => status !== 0) ?? 0;
-
-// A test can still start a program by its path: its own binary, or the Go SDK it
-// was built with. No test source may name either, or bypass the package os/exec.
-function refuseOwnPrograms() {
-  const { status, stdout, stderr } = spawnSync(
-    "git",
-    [
-      "grep", "-nE",
-      String.raw`os\.(StartProcess|Executable)\(|os\.Args\[0\]|runtime\.GOROOT\(|(syscall|unix|windows)\.(ForkExec|Exec|StartProcess|CreateProcess)\(`,
-      "--", "packages/*_test.go", "packages/*/test/internal/*.go", "website/compiler/*_test.go",
-    ],
-    { cwd: root, encoding: "utf8" },
-  );
-  if (status === 1) return 0;
-  console.error(
-    status === 0
-      ? `A unit test must not start a process:\n${stdout}`
-      : `The search for programs in Go tests failed: ${stderr}`,
-  );
-  return 1;
-}
-
-// A unit test waits for no real time. A deadline that only ends a hung test is
-// the one of `go test`, which prints every goroutine. A test of a period runs in
-// a synctest bubble, whose clock moves when nothing else can: synctest.Wait
-// panics outside of one, so it stands on the line after each time.Sleep.
-function refuseRealTime() {
-  const { status, stdout, stderr } = spawnSync(
-    "git",
-    ["ls-files", "-z", "--", "packages/*_test.go", "website/compiler/*_test.go"],
-    { cwd: root, encoding: "utf8" },
-  );
-  const files = status === 0 ? stdout.split("\0").filter(Boolean) : [];
-  if (files.length === 0) {
-    console.error(`The search for real time in Go tests failed: ${stderr}`);
-    return 1;
-  }
-  const timer =
-    /\btime\.(?:After|AfterFunc|NewTimer|NewTicker|Tick)\b|\bcontext\.With(?:Timeout|Deadline)(?:Cause)?\b|\.Set(?:Read|Write)?Deadline\(/;
-  const waits = files.flatMap((file) => {
-    const lines = fs.readFileSync(path.join(root, file), "utf8").split(/\r?\n/);
-    return lines.flatMap((line, index) =>
-      !/^\s*\/\//.test(line) &&
-      (timer.test(line) ||
-        (/\btime\.Sleep\b/.test(line) &&
-          lines[index + 1]?.trim() !== "synctest.Wait()"))
-        ? [`${file}:${index + 1}:${line}`]
-        : [],
-    );
-  });
-  if (waits.length === 0) return 0;
-  console.error(`A unit test must not wait for real time:\n${waits.join("\n")}`);
-  return 1;
-}
 
 // The lint folders are named one by one, so a test in another folder would run
 // nowhere without a word.
@@ -234,45 +188,54 @@ async function run(packages, module) {
           "-json",
           ...(process.env.TTSC_CI_GO_VETTED ? ["-vet=off"] : []),
           "-count=1",
+          ...guard,
           "-exec",
           inProcess,
         ]),
     ...packages,
   ];
-  const child = spawn("go", args, {
-    cwd: root,
-    env: {
-      ...process.env,
-      ...COMPILE.env,
-      ...(module ? { GOWORK: "off" } : {}),
-    },
-    stdio: ["inherit", tested ? "pipe" : "inherit", "inherit"],
-  });
-  const exited = new Promise((resolve) => {
-    child.once("error", (error) => {
-      console.error(error);
-      resolve(1);
+  const start = (command, words, folder, output) => {
+    const child = spawn(command, words, {
+      cwd: folder,
+      env: {
+        ...process.env,
+        ...COMPILE.env,
+        ...(module ? { GOWORK: "off" } : {}),
+      },
+      stdio: ["inherit", output, "inherit"],
     });
-    child.once("close", (code, signal) => {
-      if (signal) console.error(`Go ${mode} terminated by ${signal}`);
-      resolve(code ?? 1);
+    const exited = new Promise((resolve) => {
+      child.once("error", (error) => {
+        console.error(error);
+        resolve(1);
+      });
+      child.once("close", (code, signal) => {
+        if (signal) console.error(`Go ${mode} terminated by ${signal}`);
+        resolve(code ?? 1);
+      });
     });
-  });
-  if (tested) {
-    const sink = json ? fs.openSync(json, "a") : undefined;
-    const stream = report.open();
-    try {
-      for await (const line of readline.createInterface({
-        input: child.stdout,
-        crlfDelay: Infinity,
-      })) {
-        if (sink !== undefined) fs.writeSync(sink, line + "\n");
-        stream.line(line);
-      }
-      stream.end();
-    } finally {
-      if (sink !== undefined) fs.closeSync(sink);
+    return { child, exited };
+  };
+  const { child, exited } = start("go", args, root, tested ? "pipe" : "inherit");
+  if (!tested) return exited;
+  const sink = json ? fs.openSync(json, "a") : undefined;
+  const stream = report.open();
+  try {
+    for await (const line of readline.createInterface({
+      input: child.stdout,
+      crlfDelay: Infinity,
+    })) {
+      if (sink !== undefined) fs.writeSync(sink, line + "\n");
+      stream.line(line);
     }
+    stream.end();
+  } finally {
+    if (sink !== undefined) fs.closeSync(sink);
   }
-  return exited;
+  const verdict = await exited;
+  // The tests just compiled what the check reads, so it takes that from Go's
+  // cache. The next tests run beside it.
+  const words = [...COMPILE.flags, ...packages];
+  checked.push(start(check, words, path.join(root, module ?? ""), "inherit").exited);
+  return verdict;
 }

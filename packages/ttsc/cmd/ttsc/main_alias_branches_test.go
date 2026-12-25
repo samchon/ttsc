@@ -23,10 +23,10 @@ import (
 // @evidence contracts/testing.md#behavioral-verification Actual prepareCommandInvocation selects commandBuild and preserves literal project.cts argv with status zero and empty streams. The full run from an owned empty cwd returns status two and reports tsconfig not found, not inspection of project.cts.
 // @evidence contracts/testing.md#independent-expectations Literal build-kind, singleton project.cts and empty preparation streams distinguish alias selection from unknown-command status two. The owned empty cwd independently supplies default-config absence; status two and the literal missing-config cause distinguish that failure without certifying a .cts-file inspection.
 // @evidence contracts/testing.md#distinguishing-cases Each verb, each project alias and each accepted extension has a row of its own, beside a missing operand and a JavaScript file that is no command.
-// @evidence contracts/testing.md#execution-ownership This same-process Go unit observes actual private production preparation consumed by run, then invokes run with the original argv. captureCommand restores stream/getwd seams; TempDir owns the empty native fixture and testing.Chdir restores cwd. No product child or native artifact is acquired; the full call attempts actual default-config resolution.
+// @evidence contracts/testing.md#execution-ownership This same-process Go unit observes actual private production preparation consumed by run, then invokes run with the original argv. Each call has a command of its own; TempDir owns the empty native fixture and testing.Chdir restores cwd. No product child or native artifact is acquired; the full call attempts actual default-config resolution.
 func TestMainAliasBranches(t *testing.T) {
-  code, out, errOut := captureCommand(t, func() int {
-    kind, args, status := prepareCommandInvocation([]string{"project.cts"})
+  code, out, errOut := captureCommand(t, func(c command) int {
+    kind, args, status := c.prepareCommandInvocation([]string{"project.cts"})
     if kind != commandBuild || !reflect.DeepEqual(args, []string{"project.cts"}) {
       t.Fatalf("cts build preparation mismatch: kind=%v args=%#v", kind, args)
     }
@@ -58,8 +58,8 @@ func TestMainAliasBranches(t *testing.T) {
     {[]string{"-p"}, commandBuild, nil, "requires a path argument"},
     {[]string{"a.js"}, commandBuild, nil, `unknown command "a.js"`},
   } {
-    status, _, report := captureCommand(t, func() int {
-      kind, args, status := prepareCommandInvocation(c.args)
+    status, _, report := captureCommand(t, func(cmd command) int {
+      kind, args, status := cmd.prepareCommandInvocation(c.args)
       if kind != c.kind || len(args) != len(c.want) || len(args) != 0 && !reflect.DeepEqual(args, c.want) {
         t.Errorf("%q: command %v with %q, want %v with %q", c.args, kind, args, c.kind, c.want)
       }
@@ -71,8 +71,8 @@ func TestMainAliasBranches(t *testing.T) {
   }
 
   t.Chdir(t.TempDir())
-  code, _, errOut = captureCommand(t, func() int {
-    return run([]string{"project.cts"})
+  code, _, errOut = captureCommand(t, func(c command) int {
+    return c.run([]string{"project.cts"})
   })
   if code != 2 {
     t.Fatalf("cts build alias status mismatch: %d", code)

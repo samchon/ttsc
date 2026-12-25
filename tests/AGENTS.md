@@ -20,11 +20,13 @@ pnpm --filter @ttsc/test-unplugin start --include=x,y
 
 A case returns `false`, and a Go test calls `t.Skip`, only on the platforms that `utils/src/internal/unitPopulation.ts` lists for it; any other skip fails the run.
 
-The unit runner fails a case that starts any process, and names the command. There is no exception; the Windows query for a directory's case policy is answered in process. It also fails a case that connects to another machine, writes into the checkout or the user's home outside its temporary folder, or replaces a timer, `Atomics.wait`, `AbortSignal.timeout`, `Date.now`, `process.arch`, `process.execPath`, `process.platform` or the `write` of a standard stream. Go unit tests run without any program on `PATH`.
+The unit runner fails a case that starts any process, and names the command. There is no exception; the Windows query for a directory's case policy is answered in process. It also fails a case that connects or sends to another machine, looks up a name, or writes into the checkout or the user's home outside its temporary folder, also through a link. No case may replace a timer, `Atomics.wait`, `AbortSignal.timeout`, `Date.now`, `process.arch`, `process.execPath`, `process.platform` or the `write` of a standard stream. A listener's deed counts for the case that added it, not for the one that emits.
 
-No timer of more than one millisecond ends by itself in a TypeScript unit case, whether the case or the product started it. A deadline that only ends a hung case therefore needs no attention. A case that tests a period ends it with `expireTimer` from `utils/src/internal/`. A case that needs the clock to pass the stamp of a file calls `passClock`. `config/test-units.mjs` refuses any other loop whose condition asks the clock.
+No timer of more than one millisecond ends by itself in a TypeScript unit case, whether the case or the product started it. A deadline that only ends a hung case therefore needs no attention. A case that tests a period ends it with `expireTimer` from `utils/src/internal/`, and one that tests what a long rest leaves alone ends every timer with `expireAllTimers`. A case that needs the clock to pass the stamp of a file calls `passClock`. `config/test-units.mjs` refuses any other loop that asks the clock.
 
-`config/test-go.mjs` refuses a Go test that starts a timer or sets a deadline. Let a hung test reach the limit of `go test`, and run a test of a period in a `synctest` bubble.
+`config/test-go.mjs` refuses the same deeds in a Go unit test and names the test: a program, another machine, a write outside its temporary folder and a wait of more than one millisecond. A call through `golang.org/x/sys` is no exception. Let a hung test reach the limit of `go test`, and run a test of a period in a `synctest` bubble.
+
+No Go test may change a package variable that a product file declares, nor what the variable leads to. Give the code under test a value of its own instead. `config/go-unit-guard/check` finds such a change by its types. It also refuses every function of the system that the guard does not know, and says where to name a new one.
 
 Run `pnpm build` before an E2E run. An E2E run selects one compatibility cell:
 

@@ -85,10 +85,10 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
       writeFile(t, siblingConfig, `{"files":["src/index.ts"]}`)
       seedLintRules(t, app, map[string]string{"no-var": "error"})
       var stdout, stderr bytes.Buffer
-      status := runCheck([]string{
+      status := fixtureProcess.checkProject([]string{
         "--cwd", app, "--tsconfig", appConfig, "--plugins-json", lintManifest(t),
         "--workspace-projects", "--check-observations-json", report,
-      }, &stdout, &stderr, suppliedPackages())
+      }, &stdout, &stderr, suppliedPackages(), nil)
       result := readWorkspaceDelegationReport(t, status, report, stderr.String())
       // Every case consults the manifest, including the malformed one.
       assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), test.manifest)
@@ -145,10 +145,10 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     })
 
     var stdout, stderr bytes.Buffer
-    status := runCheck([]string{
+    status := fixtureProcess.checkProject([]string{
       "--cwd", app, "--tsconfig", appConfig, "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr, suppliedPackages())
+    }, &stdout, &stderr, suppliedPackages(), nil)
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
     assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
 
@@ -201,11 +201,11 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
       t.Fatal(err)
     }
     var stdout, stderr bytes.Buffer
-    status := runCheck([]string{
+    status := fixtureProcess.checkProject([]string{
       "--cwd", dep, "--tsconfig", filepath.Join(dep, "tsconfig.json"), "--plugins-json", lintManifest(t),
       "--project-context-json", string(identity),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr, suppliedPackages())
+    }, &stdout, &stderr, suppliedPackages(), nil)
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
     if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 0 || result.WorkspaceOwner != "" {
       t.Fatalf("check status %d, workspace configs %v, owner %q, want 0/empty\n%s", status, result.WorkspaceConfigs, result.WorkspaceOwner, stderr.String())
@@ -241,10 +241,10 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     linkWorkspaceDirectory(t, filepath.Join(root, "node_modules", "fixture-types"), typesPkg)
 
     var stdout, stderr bytes.Buffer
-    status := runCheck([]string{
+    status := fixtureProcess.checkProject([]string{
       "--cwd", app, "--tsconfig", appConfig, "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr, packages)
+    }, &stdout, &stderr, packages, nil)
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
 
     if status != 0 || stderr.Len() != 0 || len(result.WorkspaceConfigs) != 0 || result.WorkspaceOwner != "" || len(result.WorkspaceInputs) != 0 || *listings != 0 {
@@ -277,10 +277,10 @@ func TestCheckDelegatesLinkedWorkspaceLint(t *testing.T) {
     linkWorkspaceDirectory(t, filepath.Join(root, "node_modules", "api"), api)
 
     var stdout, stderr bytes.Buffer
-    status := runCheck([]string{
+    status := fixtureProcess.checkProject([]string{
       "--cwd", root, "--tsconfig", checkConfig, "--plugins-json", lintManifest(t),
       "--workspace-projects", "--check-observations-json", report,
-    }, &stdout, &stderr, suppliedPackages())
+    }, &stdout, &stderr, suppliedPackages(), nil)
     result := readWorkspaceDelegationReport(t, status, report, stderr.String())
     assertWorkspaceManifestObservation(t, result.WorkspaceInputs, filepath.Join(root, "pnpm-workspace.yaml"), manifest)
 

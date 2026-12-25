@@ -22,14 +22,14 @@ import (
 // @evidence contracts/testing.md#execution-ownership The driver unit owns one temporary mapper project, native Program and in-process mapper, and closes the Program on every acquired path.
 func TestContentMapperMembershipPreservesSuffixes(t *testing.T) {
   root := writeContentMapperProject(t)
-  serveContentMapper(t)
+  options := driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}, StartContentMapper: serveContentMapper().Start}
   writeProjectFile(t, root, "tsconfig.json", `{
     "compilerOptions": { "lib":["es5"],"skipDefaultLibCheck":true, "module": "commonjs", "target": "es2020", "strict": true },
     "include": ["*"],
     "contentMappers": [{ "package": "sql-mapper", "extensions": [".sql", ".İ"] }]
   }`)
   writeProjectFile(t, root, "extra.İ", "extra\n")
-  program, diags, err := driver.LoadProgram(root, "tsconfig.json", driver.LoadProgramOptions{TsgoArgs: []string{"--runExternalCode"}})
+  program, diags, err := driver.LoadProgram(root, "tsconfig.json", options)
   if err != nil || program == nil || len(diags) != 0 {
     t.Fatalf("mapper load: %v %#v", err, diags)
   }

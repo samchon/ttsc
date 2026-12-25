@@ -15,7 +15,6 @@ import (
   shimast "github.com/microsoft/typescript-go/shim/ast"
 
   "github.com/samchon/ttsc/packages/ttsc/driver"
-  "github.com/samchon/ttsc/packages/ttsc/utility"
 )
 
 // residentHeaderPlugin prepends one comment to every source, as @ttsc/banner
@@ -103,6 +102,7 @@ type residentTransform struct {
   t       *testing.T
   root    string
   plugins string
+  linked  []any
   in      *io.PipeWriter
   out     *bufio.Reader
   errOut  *bytes.Buffer
@@ -135,16 +135,16 @@ type residentTransformReply struct {
   raw        map[string]any
 }
 
-// startResidentTransform starts a host over root in this process. The test's
-// cleanup ends it.
-func startResidentTransform(t *testing.T, root, plugins string) *residentTransform {
+// startResidentTransform starts a host over root in this process, with linked as
+// the implementations of the manifest plugins. The test's cleanup ends it.
+func startResidentTransform(t *testing.T, root, plugins string, linked ...any) *residentTransform {
   t.Helper()
   in, requests := io.Pipe()
   answers, out := io.Pipe()
   errOut := &bytes.Buffer{}
   done := make(chan int, 1)
   go func() {
-    done <- utility.RunTransformServe(in, out, errOut, nil)
+    done <- runTransformServe(in, out, errOut, linked...)
     _ = out.Close()
   }()
   t.Cleanup(func() {
@@ -153,7 +153,7 @@ func startResidentTransform(t *testing.T, root, plugins string) *residentTransfo
       t.Errorf("transform-serve ended with %d: %s", status, errOut)
     }
   })
-  return &residentTransform{t: t, root: root, plugins: plugins, in: requests, out: bufio.NewReader(answers), errOut: errOut}
+  return &residentTransform{t: t, root: root, plugins: plugins, linked: linked, in: requests, out: bufio.NewReader(answers), errOut: errOut}
 }
 
 func (host *residentTransform) args() []string {
@@ -230,15 +230,15 @@ func (host *residentTransform) oneShot(label string, status int, snapshot bool) 
   if snapshot {
     host.t.Setenv("TTSC_COMPILATION_SNAPSHOT", residentSnapshotDocument(host.t, `{}`))
   }
-  var out, errOut bytes.Buffer
-  if code := utility.RunTransformWithIO(host.args(), &out, &errOut); code != status {
-    host.t.Fatalf("%s: resident status %d, one-shot %d: %s", label, status, code, errOut.String())
+  code, out, errOut := runUtility(utilityRunTransform, host.args(), host.linked...)
+  if code != status {
+    host.t.Fatalf("%s: resident status %d, one-shot %d: %s", label, status, code, errOut)
   }
   if err := os.Unsetenv("TTSC_COMPILATION_SNAPSHOT"); err != nil {
     host.t.Fatal(err)
   }
   var envelope map[string]any
-  if err := json.Unmarshal(out.Bytes(), &envelope); err != nil {
+  if err := json.Unmarshal([]byte(out), &envelope); err != nil {
     host.t.Fatal(err)
   }
   normalizeResidentEnvelope(envelope)
@@ -375,15 +375,9 @@ func describeResidentDifference(path string, left, right any) string {
   return text
 }
 
-// residentPluginManifest selects both plugins registerResidentPlugins registers.
+// residentPluginManifest selects a residentHeaderPlugin and then a
+// residentStripPlugin.
 const residentPluginManifest = `[{"name":"header","stage":"transform"},{"name":"strip","stage":"transform"}]`
-
-// registerResidentPlugins registers the preamble plugin and strip, in the
-// manifest's order.
-func registerResidentPlugins(strip residentStripPlugin) {
-  driver.RegisterPlugin(residentHeaderPlugin{})
-  driver.RegisterPlugin(strip)
-}
 
 // residentTransformProject writes four sources: two that import nothing, one
 // importer and one global declaration. Every answer is compared with a one-shot

@@ -1,9 +1,9 @@
 package main
 
 import (
-  "bytes"
   "encoding/json"
   "path/filepath"
+  "strings"
   "testing"
 
   "github.com/samchon/ttsc/packages/ttsc/internal/graph"
@@ -27,7 +27,6 @@ import (
 // @evidence contracts/testing.md#distinguishing-cases Dump a program with one valid and one TS2416-invalid implementation; Locate the container and member nodes in the serialized document; Require the valid member edge and its evidence, reject the invalid edge, and ensure the internal native edge kind never reaches JSON.
 // @evidence contracts/testing.md#execution-ownership TestRunDumpEmitsOnlyCheckerVerifiedMemberRelations is a Go source-unit entry. runSourceDumpCommand exercises the real prepareDumpCommand grammar and encode operation; it supplies the dispatch word and does not execute the top-level dispatcher. The owning operations stay in this test process, without installing a consumer or building or starting a native product binary. The separate worktree E2E owns real Git acquisition.
 func TestRunDumpEmitsOnlyCheckerVerifiedMemberRelations(t *testing.T) {
-  runAlone(t)
   root := t.TempDir()
   writeGraphFile(t, filepath.Join(root, "tsconfig.json"), `{
   "compilerOptions": {
@@ -53,21 +52,17 @@ export class Bad implements Contract {
 }
 `)
 
-  oldStdout, oldStderr := stdout, stderr
-  defer func() { stdout, stderr = oldStdout, oldStderr }()
-  var out, errBuf bytes.Buffer
-  stdout, stderr = &out, &errBuf
-
-  if code := runSourceDumpCommand([]string{"dump", "--cwd", root, "--tsconfig", "tsconfig.json"}); code != 0 {
-    t.Fatalf("run dump exit = %d, want 0; stderr:\n%s", code, errBuf.String())
+  code, output, diagnostics := runSourceDumpCommand([]string{"dump", "--cwd", root, "--tsconfig", "tsconfig.json"})
+  if code != 0 {
+    t.Fatalf("run dump exit = %d, want 0; stderr:\n%s", code, diagnostics)
   }
-  if bytes.Contains(out.Bytes(), []byte("member-relation")) {
-    t.Fatalf("internal edge kind leaked into the public dump:\n%s", out.String())
+  if strings.Contains(output, "member-relation") {
+    t.Fatalf("internal edge kind leaked into the public dump:\n%s", output)
   }
 
   var dump graph.Dump
-  if err := json.Unmarshal(out.Bytes(), &dump); err != nil {
-    t.Fatalf("dump output is not valid JSON: %v\n%s", err, out.String())
+  if err := json.Unmarshal([]byte(output), &dump); err != nil {
+    t.Fatalf("dump output is not valid JSON: %v\n%s", err, output)
   }
   seen2416 := false
   for _, diagnostic := range dump.Diagnostics {

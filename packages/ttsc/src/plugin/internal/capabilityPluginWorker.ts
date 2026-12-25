@@ -52,8 +52,7 @@ async function handle(request: Request): Promise<void> {
   let createdHandle: number | undefined;
   try {
     adoptEnvironment(request.env);
-    const scope = SourceNativeRetirement.createScope(request.taskToken);
-    value = SourceNativeRetirement.run(scope, () =>
+    value = SourceNativeRetirement.run(() =>
       OwnedSynchronousProcess.run(
         {
           cancel: request.cancel,
@@ -127,7 +126,7 @@ function commandRelay(
   const done = new SharedArrayBuffer(4);
   const { port1, port2 } = new MessageChannel();
   const boundary = `${request.id}:${++nextCommand}`;
-  SourceNativeRetirement.begin(boundary);
+  SourceNativeRetirement.begin();
   let certified = false;
   try {
     parentPort!.postMessage(
@@ -166,7 +165,7 @@ function commandRelay(
       throw new Error("ttsc: native relay did not certify retirement", {
         cause: response.thrown,
       });
-    SourceNativeRetirement.settle(boundary, response.retirement);
+    SourceNativeRetirement.settle();
     certified = true;
     if (response.thrown !== undefined) {
       const failure = restoreCompilerError(response.thrown);
@@ -180,22 +179,10 @@ function commandRelay(
       response.result.error = restoreCompilerError(response.result.error);
     return response.result;
   } catch (error) {
-    // This is idempotent after a certified settlement; a broken exchange has
-    // no authority to release registered source and cache inputs.
-    if (!certified) {
-      // Existing discovery intentionally catches incompatible runtime probes.
-      // It cannot downgrade a lost native lifetime proof to a usable answer.
-      OwnedSynchronousProcess.reportFailure(error);
-      try {
-        SourceNativeRetirement.settle(boundary, "unknown", String(error));
-      } catch (failure) {
-        OwnedSynchronousProcess.reportFailure(failure);
-        throw new AggregateError(
-          [error, failure],
-          "ttsc: native retirement protection failed",
-        );
-      }
-    }
+    // Discovery catches the failed probe of an incompatible runtime. It must not
+    // take the lost end of a command for an answer, so the owner of the request
+    // learns of it here. The command stays open.
+    if (!certified) OwnedSynchronousProcess.reportFailure(error);
     throw error;
   } finally {
     port1.close();

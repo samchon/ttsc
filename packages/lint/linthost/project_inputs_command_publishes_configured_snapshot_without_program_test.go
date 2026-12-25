@@ -11,6 +11,8 @@ import (
 
 type commandProjectInputRule struct{}
 
+func init() { publicrule.RegisterProject(commandProjectInputRule{}) }
+
 func (commandProjectInputRule) Name() string                     { return "test/command-project-inputs" }
 func (commandProjectInputRule) Check(*publicrule.ProjectContext) {}
 func (commandProjectInputRule) ProjectInputs(ctx *publicrule.ProjectInputContext) []publicrule.ProjectInput {
@@ -42,23 +44,10 @@ func (commandProjectInputRule) ProjectInputs(ctx *publicrule.ProjectInputContext
 // @evidence contracts/testing.md#behavioral-verification project-inputs publishes config, exact file, glob and root identities from a registered publisher without any project Program.
 // @evidence contracts/testing.md#independent-expectations Authored relative file and glob literals are joined to the independently filesystem-resolved fixture root; expected paths do not call publisher normalizers. No tsconfig is supplied.
 // @evidence contracts/testing.md#distinguishing-cases No tsconfig is supplied and the command must still succeed; the decoded snapshot must list the missing exact file and the config file as watched files, only the config as the reload file, one glob, and the physical root, each compared with an exact literal list. One publishing rule is used, so ordering across several rules is not covered.
-// @evidence contracts/testing.md#execution-ownership Registers a project rule that publishes inputs, then calls run project-inputs in process with captured streams and decodes the snapshot; no Program is loaded and no host process is started.
+// @evidence contracts/testing.md#execution-ownership Enables a project rule that the test binary registers and that publishes inputs, then calls run project-inputs in process with captured streams and decodes the snapshot; no Program is loaded and no host process is started.
 func TestProjectInputsCommandPublishesConfiguredSnapshotWithoutProgram(t *testing.T) {
   root := t.TempDir()
-  name := "test/command-project-inputs"
-  previous, existed := registeredProjectRules[name]
-  registeredProjectRules[name] = projectRuleAdapter{
-    inner:          commandProjectInputRule{},
-    name:           name,
-    acceptsOptions: true,
-  }
-  t.Cleanup(func() {
-    if existed {
-      registeredProjectRules[name] = previous
-    } else {
-      delete(registeredProjectRules, name)
-    }
-  })
+  name := commandProjectInputRule{}.Name()
   seedLintConfig(t, root, map[string]any{
     "rules": map[string]any{
       name: []any{"error", map[string]any{

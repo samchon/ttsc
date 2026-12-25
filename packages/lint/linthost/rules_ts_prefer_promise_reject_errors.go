@@ -14,7 +14,8 @@ import (
 // preferPromiseRejectErrors reports `Promise.reject(arg)`, `p.reject(arg)`
 // on a Promise-typed receiver, and `reject(arg)` calls to the second
 // parameter of a `new Promise((_, reject) => …)` executor when `arg` is no
-// Error. `isNonErrorReason` decides that for `onlyThrowError` too.
+// Error, or is missing. `isNonErrorReason` decides that for `onlyThrowError`
+// too.
 type preferPromiseRejectErrors struct{}
 
 func (preferPromiseRejectErrors) Name() string {
@@ -37,10 +38,9 @@ func (preferPromiseRejectErrors) Check(ctx *Context, node *shimast.Node) {
   if !preferPromiseRejectErrorsIsRejectCall(ctx, call, node) {
     return
   }
-  if call.Arguments == nil || len(call.Arguments.Nodes) == 0 {
-    return
-  }
-  if isNonErrorReason(ctx, call.Arguments.Nodes[0]) {
+  // Without an argument the reason is `undefined`. The type of a spread is that of
+  // its elements, so `reject(...errors)` passes, as upstream.
+  if arguments := node.Arguments(); len(arguments) == 0 || isNonErrorReason(ctx, arguments[0]) {
     ctx.Report(node, "Reject promises with an Error object instead of a non-Error value.")
   }
 }

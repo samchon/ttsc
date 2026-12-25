@@ -64,12 +64,15 @@ func (noUselessEscape) Check(ctx *Context, node *shimast.Node) {
   // single-char escape whitelist matches ESLint per-context.
   switch node.Kind {
   case shimast.KindStringLiteral:
-    reportStringEscapes(ctx, raw, pos, stringValidEscapes, false)
+    // A directive is compared as it is written, so `"use \strict"` without its
+    // backslash would start strict mode.
+    directive := noUnusedExpressionsIsDirective(node.Parent, false)
+    reportStringEscapes(ctx, raw, pos, stringValidEscapes, false, !directive)
   case shimast.KindNoSubstitutionTemplateLiteral,
     shimast.KindTemplateHead,
     shimast.KindTemplateMiddle,
     shimast.KindTemplateTail:
-    reportStringEscapes(ctx, raw, pos, templateValidEscapes, true)
+    reportStringEscapes(ctx, raw, pos, templateValidEscapes, true, true)
   case shimast.KindRegularExpressionLiteral:
     reportRegexEscapes(ctx, raw, pos)
   }
@@ -84,8 +87,9 @@ const templateValidEscapes = stringValidEscapes
 
 // regexNonClassValidEscapes covers characters that are meaningful when
 // preceded by `\` outside a character class — every regex meta-char plus
-// the line terminators. Inside a `[...]` most of these characters lose
-// their special meaning (`.`, `*`, `+`, `?`, `(`, `)`, `{`, `}`, `|`, `$`,
+// the line terminators. A `-` is ordinary there, since it spans a range only
+// in a class. Inside a `[...]` most of these characters lose their
+// special meaning (`.`, `*`, `+`, `?`, `(`, `)`, `{`, `}`, `|`, `$`,
 // `/` are all literal in a class), so the in-class allowlist is narrower:
 // backslash, the class-delimiting `]`, the range operator `-`, and `^`
 // (which would otherwise turn the class into a negation if the escape
@@ -93,7 +97,7 @@ const templateValidEscapes = stringValidEscapes
 // Standard shorthand escapes (`\d`, `\w`, …) and the
 // Unicode/hex/control escapes are handled separately in
 // `isUselessRegexEscape` and apply in both contexts.
-const regexNonClassValidEscapes = "^$\\.*+?()[]{}|/-\n\r"
+const regexNonClassValidEscapes = "^$\\.*+?()[]{}|/\n\r"
 const regexClassValidEscapes = "\\]-^\n\r"
 
 // regexClassSetValidEscapes is the in-class allowlist for a `v`-flag
@@ -121,7 +125,9 @@ const regexClassSetValidEscapes = regexClassValidEscapes + "()[{}|/"
 // `${expr}` — produce TS syntax that no longer parses. The explicit guard
 // here pins that exception so future tightening of `templateValidEscapes`
 // cannot regress the corruption.
-func reportStringEscapes(ctx *Context, raw string, base int, whitelist string, isTemplate bool) {
+//
+// `fixable` is false for a literal whose spelling itself has a meaning.
+func reportStringEscapes(ctx *Context, raw string, base int, whitelist string, isTemplate, fixable bool) {
   if len(raw) < 2 {
     return
   }
@@ -166,7 +172,7 @@ func reportStringEscapes(ctx *Context, raw string, base int, whitelist string, i
       message := uselessEscapeMessage(raw[i+1:])
       // Only emit a fix when both surrounding bytes are plain ASCII so
       // deleting one byte cannot corrupt a multi-byte sequence.
-      if next < 0x80 {
+      if fixable && next < 0x80 {
         ctx.ReportRangeFix(
           base+i,
           base+i+1,
@@ -221,7 +227,7 @@ func reportRegexEscapes(ctx *Context, raw string, base int) {
     }
     next := body[i+1]
     inClass := classDepth > 0
-    if inClass && unicodeSets && regexEscapeSplitsDoublePunctuator(body, i) {
+    if inClass && unicodeSets && regexEscapeSplitsDoublePunctuator(body, i, classStart) {
       i++
       continue
     }
@@ -241,7 +247,7 @@ func reportRegexEscapes(ctx *Context, raw string, base int) {
       // backslash in the source.
       pos := base + 1 + i
       message := uselessEscapeMessage(body[i+1:])
-      if next < 0x80 && (inClass || !regexEscapeSplitsQuantifier(body, i)) {
+      if next < 0x80 && !regexEscapeEndsEscape(body, i) && (inClass || !regexEscapeSplitsQuantifier(body, i)) {
         ctx.ReportRangeFix(
           pos,
           pos+1,
@@ -259,13 +265,52 @@ func reportRegexEscapes(ctx *Context, raw string, base int) {
 // regexEscapeSplitsDoublePunctuator reports whether the backslash at `at` keeps
 // two equal punctuators of a `v`-flag class apart. The pair is reserved syntax
 // (ClassSetReservedDoublePunctuator), so `/[\&&]/v` needs the escape while
-// `/[\&]/v` does not. Mirrors the neighbor check of ESLint's no-useless-escape.
-func regexEscapeSplitsDoublePunctuator(body string, at int) bool {
+// `/[\&]/v` does not. The `^` that negates the class, the first character behind
+// `classStart`, pairs with nothing. Mirrors the neighbor check of ESLint's
+// no-useless-escape.
+func regexEscapeSplitsDoublePunctuator(body string, at, classStart int) bool {
   escaped := body[at+1]
   if strings.IndexByte("&!#$%*+,.:;<=>?@^`~", escaped) < 0 {
     return false
   }
-  return at > 0 && body[at-1] == escaped || at+2 < len(body) && body[at+2] == escaped
+  negation := escaped == '^' && at-1 == classStart
+  return at > 0 && body[at-1] == escaped && !negation || at+2 < len(body) && body[at+2] == escaped
+}
+
+// regexEscapeEndsEscape reports whether the backslash at `at` ends an unfinished
+// `\x`, `\u` or `\c` before it. Without it the freed character can complete that
+// escape: `/\x4\a/` matches `x4a` and `/\x4a/` matches `J`. Such an escape is
+// reported and never deleted, so no other deletion can join the same digits.
+func regexEscapeEndsEscape(body string, at int) bool {
+  freed := rune(body[at+1])
+  for i := at - 1; i > 0 && i >= at-4; i-- {
+    if regexBackslashEscapes(body, i-1) {
+      switch digits := at - 1 - i; body[i] {
+      case 'c':
+        // A class also takes `_` here, as in `/[\c_]/`.
+        return digits == 0 && (isASCIILetter(freed) || freed == '_')
+      case 'x':
+        return digits < 2 && isHexDigit(freed)
+      case 'u':
+        return isHexDigit(freed)
+      }
+      return false
+    }
+    if !isHexDigit(rune(body[i])) {
+      return false
+    }
+  }
+  return false
+}
+
+// regexBackslashEscapes reports whether the character at `at` is a backslash
+// that is not itself escaped.
+func regexBackslashEscapes(body string, at int) bool {
+  start := at
+  for start >= 0 && body[start] == '\\' {
+    start--
+  }
+  return (at-start)%2 == 1
 }
 
 // regexEscapeSplitsQuantifier reports whether the backslash at `at` is the only
@@ -351,7 +396,7 @@ func isUselessRegexEscape(ch byte, inClass, unicodeSets bool) bool {
   // Common regex shorthand: \d \D \w \W \s \S \b \f \n \r \t \v \0 \x \u \c \p \P,
   // plus decimal back-references \1..\9. `\B` (non-word-boundary) and `\k<name>`
   // (named backref) are only meaningful outside a character class; `\q{...}` is
-  // a v-flag string-disjunction escape that is also class-only-meaningful.
+  // a string disjunction in a class of a `v`-flag regex alone.
   switch ch {
   case 'd', 'D', 'w', 'W', 's', 'S', 'b', 'f', 'n', 'r', 't', 'v', '0',
     'x', 'u', 'c', 'p', 'P',
@@ -363,10 +408,8 @@ func isUselessRegexEscape(ch byte, inClass, unicodeSets bool) bool {
     case 'B', 'k':
       return false
     }
-  } else {
-    if ch == 'q' {
-      return false
-    }
+  } else if ch == 'q' {
+    return !unicodeSets
   }
   return true
 }

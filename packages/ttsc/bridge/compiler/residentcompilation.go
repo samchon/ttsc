@@ -183,7 +183,9 @@ type ResidentCompilationResult struct {
 //
 // The incremental state also serves a project that keeps no build information.
 // Only affected files are written then, as with `tsc --watch`: an output that
-// somebody else deleted returns with the next change of its source.
+// somebody else deleted returns with the next change of its source. Where tsc
+// --watch leaves the JavaScript of a file as it was although a declaration it
+// follows moved behind a re-export, it is written here (samchon/ttsc#2912).
 //
 // After an output that could not be written, the compile keeps nothing and
 // leaves empty build information, so the next one checks and writes every file.
@@ -191,12 +193,14 @@ type ResidentCompilationResult struct {
 // Where a declaration follows the refused output of its source, it ends with a
 // stack trace, and the answer here is the report a plain tsc prints.
 //
-// Other build information has the content tsc gives it, with three exceptions:
+// Other build information has the content tsc gives it, with four exceptions:
 //
 //   - A file can lack the declaration signature tsc records. The state withdraws
 //     every signature after a change of options or of the global scope, and
 //     computes one only for a comparison. Writing the declaration records it
-//     again, so only a file that writes none stays without. The next build then
+//     again, so only a file that writes none stays without. Under stripInternal
+//     that signature leaves out what importers see, so a file with an internal
+//     member stays without as well once it is not written. The next build then
 //     compares more, never less.
 //   - In a project that writes no declarations, tsc can list more files for a
 //     check while another file has a syntax error. It has no declaration to
@@ -205,9 +209,11 @@ type ResidentCompilationResult struct {
 //     the declaration marks the importers in both.
 //   - tsc can repeat a diagnostic from build information that the edit outdated,
 //     in its report too. It compares declarations as text, so it keeps the
-//     results of the importers of a barrel whose target was deleted, and a place
-//     in the old text of another file. The answer here is that of a build that
-//     finds no build information.
+//     results of the importers of a barrel whose target was deleted, or of an
+//     internal member that was, and a place in the old text of another file. The
+//     answer here is that of a build that finds no build information.
+//   - While noEmit or noEmitOnError holds the outputs back, a file can wait for
+//     its JavaScript that tsc lists for its declaration alone, or not at all.
 //
 // Commands that print something other than a build, that trace, or that run
 // code of the project's packages are declined, and so is a config that cannot
@@ -216,7 +222,7 @@ type ResidentCompilationResult struct {
 // @evidence contracts/common.md#principled-implementation Parsing, Program construction, incremental state, report and emit are the calls upstream's command and watch make; the host only decides whether the held Program still stands.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the parsed config, the Program and its incremental state, and one method answers a cycle.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing upstream prints or writes is imitated: a command without an equal answer here is declined.
-// @evidence contracts/common.md#meaningful-documentation Native prose states what is held, both kinds of compile, the deleted output and the declined commands.
+// @evidence contracts/common.md#meaningful-documentation Native prose states what is held, both kinds of compile, the deleted output, the outputs tsc --watch leaves outdated and the declined commands.
 // @evidence contracts/portability.md#os-neutral-implementation Every file operation goes through the given filesystem and path identity through its case policy.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Compile owns the processing strategy.
 // @evidence contracts/performance.md#reuse-equivalent-work Program structure, parsed files, diagnostics and emit state move from one compile to the next under upstream's own proofs.
@@ -226,7 +232,9 @@ type ResidentCompilation struct {
   command *innertsoptions.ParsedCommandLine
   config  *innertsoptions.ParsedCommandLine
   program *Program
-  state   ResidentDiagnostics
+  // missed are the files of program that its resolutions did not find.
+  missed MissedMembers
+  state  ResidentDiagnostics
   // broken is true after a config that could not be read. The held Program then
   // belongs to the config before it.
   broken bool
@@ -256,18 +264,19 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // Compile answers the command for the disk as it is now. change names what
 // moved since the previous call; the first call loads whatever it says.
 //
-// @evidence contracts/common.md#principled-implementation The held Program is updated only when every change is known and is the text of one of its sources; the report and the emit then run over upstream's incremental state.
+// @evidence contracts/common.md#principled-implementation The held Program is updated only when every change is known and is the text of one of its sources that its resolutions found; the report and the emit then run over upstream's incremental state.
 // @evidence contracts/common.md#clear-and-simple-design Follow or load, take the generation over, report and emit: four steps in one place.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms An edit of a source costs its parse, one hash and reference pass over the Program, and the check and emit of the files upstream marks; a load adds the config, every resolution and one read per file.
-// @evidence contracts/performance.md#reuse-equivalent-work Files whose text did not change are neither parsed nor checked nor written again.
+// @evidence contracts/performance.md#efficient-algorithms An edit of a source costs its parse, one hash and reference pass over the Program, and the check and emit of the files the edit reaches; a load adds the config, every resolution and one read per file.
+// @evidence contracts/performance.md#reuse-equivalent-work A file that no change reaches is neither parsed nor checked nor written again, and one that only a moved declaration reaches is not parsed.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked, and the cached answers of the disk are dropped on return.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   c.rested = false
-  disk := cachedvfs.From(c.options.FS)
+  recorder := RecordMissedLookups(c.options.FS)
+  disk := cachedvfs.From(recorder)
   defer disk.DisableAndClearCache()
   process := c.options.Start(&c.options, disk)
   host := &parsingHost{CompilerHost: innercompiler.NewCompilerHost(disk, tspath.RootedDirectoryPathFromAbsolute(c.options.LibraryDirectory), process.ExtendedConfigs(), nil, nil)}
@@ -287,9 +296,14 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     program, loaded = loadOver(ctx, c.config, c.program, host), true
   }
   emit.ParseTime = since()
+  // An update keeps every resolution, and so what they missed.
+  if missed := recorder.Settle(); loaded {
+    c.missed = missed.Members(program, c.options.FS)
+  }
 
   started = process.Now()
-  if recorded := c.buildInfo(); recorded != c.recorded {
+  restored := c.buildInfo() != c.recorded
+  if restored {
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
     c.state.plain = true
   }
@@ -297,6 +311,9 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   c.program = program
   started = process.Now()
   c.state.begin(ctx, program)
+  if restored {
+    c.state.forgetStrippedSignatures()
+  }
   if c.config.CompilerOptions().IsIncremental() {
     emit.BuildInfoReadTime, emit.ChangesComputeTime = read, since()
   }
@@ -329,17 +346,21 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
 }
 
-// Holds reports whether path names a file of the held Program, and whether that
-// file was parsed from the text the disk holds now. After a config that could
-// not be read, the held Program belongs to another one, and no path is its
-// member.
+// Holds reports whether the held Program can answer for path, and whether it
+// read that file as the disk has it now: it was parsed from the same text, and
+// no lookup that missed the file finds it by now.
 //
-// @evidence contracts/common.md#principled-implementation The parsed text is compared with a new read of the uncached disk.
-// @evidence contracts/common.md#clear-and-simple-design One lookup, one read and one comparison; nothing held changes.
+// member is false for a path outside the Program, and for a package.json or a
+// config that an import made a member: more than its text depends on it. After a
+// config that could not be read, the held Program belongs to another one and
+// answers for no path.
+//
+// @evidence contracts/common.md#principled-implementation The parsed text is compared with a new read of the uncached disk, and MissedMembers asks the failed lookups again.
+// @evidence contracts/common.md#clear-and-simple-design One lookup, one read and two comparisons; nothing held changes.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No time or size stands for the text, and a file that cannot be read is not the same.
-// @evidence contracts/common.md#meaningful-documentation Native prose states both results and the broken config.
+// @evidence contracts/common.md#meaningful-documentation Native prose states both results, the members it does not answer for and the broken config.
 // @evidence contracts/portability.md#os-neutral-implementation The path is converted by the compiler's own rooted conversion and looked up under its case policy.
-// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and the read of one file.
+// @evidence contracts/performance.md#efficient-algorithms One indexed lookup and the read of one file; only a JSON member is compared with the configs.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is about the disk as it is now, so none is kept.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The question retains nothing.
 func (c *ResidentCompilation) Holds(path string) (member, same bool) {
@@ -347,12 +368,32 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
   if !ok || c.program == nil || c.broken {
     return false, false
   }
-  file := c.program.GetSourceFileByPath(c.program.PathKeyForFileName(name))
-  if file == nil {
+  key := c.program.PathKeyForFileName(name)
+  file := c.program.GetSourceFileByPath(key)
+  if file == nil || c.configures(file) {
     return false, false
   }
   text, ok := c.options.FS.ReadFile(file.FileName())
-  return true, ok && text == file.OriginalText()
+  return true, ok && text == file.OriginalText() && !c.missed.Has(c.options.FS, key)
+}
+
+// UnresolvedLookups says where the compiler looks now for the imports the held
+// Program could not resolve. known is false while no Program is held that
+// belongs to the present config.
+//
+// @evidence contracts/common.md#principled-implementation The held Program is the one the last answer reported, so the lookups are those of its unresolved imports.
+// @evidence contracts/common.md#clear-and-simple-design The method lends the held Program and the disk to UnresolvedLookupsOf.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Without a Program that stands for the config it says so and names nothing.
+// @evidence contracts/common.md#meaningful-documentation The prose states whose imports are meant and when nothing is known.
+// @evidence contracts/portability.md#os-neutral-implementation The compile's own filesystem answers.
+// @evidence contracts/performance.md#efficient-algorithms Each path is asked once for all imports of the call.
+// @evidence contracts/performance.md#reuse-equivalent-work The held Program saves the compiler process that would load it again (samchon/ttsc#2895).
+// @evidence contracts/performance.md#bound-retention-and-release-resources The cache of the disk ends with the call.
+func (c *ResidentCompilation) UnresolvedLookups() (lookups UnresolvedLookups, known bool) {
+  if c.program == nil || c.broken {
+    return UnresolvedLookups{}, false
+  }
+  return UnresolvedLookupsOf(c.program, cachedvfs.From(c.options.FS)), true
 }
 
 // Rest gives up the checkers of the held Program, which hold every type the last
@@ -418,12 +459,14 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     text    string
   }
   var edited []edit
+  var members []tspath.PathKey
   for _, path := range change.Paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
     if !ok {
       return nil, false
     }
-    file := c.program.GetSourceFileByPath(c.program.PathKeyForFileName(name))
+    key := c.program.PathKeyForFileName(name)
+    file := c.program.GetSourceFileByPath(key)
     if file == nil {
       if _, foreign := external[path]; foreign && !tspath.FileExtensionIs(name.AsString(), ".json") {
         continue
@@ -433,6 +476,7 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     if c.configures(file) || c.respelled(file, name) {
       return nil, false
     }
+    members = append(members, key)
     text, ok := host.FS().ReadFile(file.FileName())
     if !ok {
       return nil, false
@@ -440,6 +484,10 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     if text != file.Text() {
       edited = append(edited, edit{file.ParseOptions(), text})
     }
+  }
+  // An update keeps the resolutions that missed a file, whatever its text.
+  if c.missed.Has(c.options.FS, members...) {
+    return nil, false
   }
   next = c.program
   for _, change := range edited {
@@ -620,8 +668,39 @@ func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *inne
 
 func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) (result *innercompiler.EmitResult) {
   p.state.settleChanges(ctx)
+  if len(p.state.reached) != 0 {
+    options.WriteFile = p.writeMoved(options.WriteFile)
+  }
+  signatures := p.state.internalSignatures()
   result, p.refused = emitPastRefusals(ctx, p.incrementalProgram, options)
+  for info, signature := range signatures {
+    *snapshotOf(p.incrementalProgram).signature(info) = signature
+  }
   return result
+}
+
+// writeMoved wraps write, or the write of the Program's host when it is nil, so
+// that an output of a file the state marked beyond upstream's own marks is
+// written only if the disk has another text. Whoever watches the outputs would
+// otherwise see all of them change after an edit that moved one.
+func (p *residentProgram) writeMoved(write innercompiler.WriteFile) innercompiler.WriteFile {
+  disk := p.Program().Host().FS()
+  if write == nil {
+    write = func(name tspath.RootedFilePath, text string, _ *innercompiler.WriteFileData) error {
+      return disk.WriteFile(name, text)
+    }
+  }
+  return func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+    // Build information belongs to no file.
+    if data.SourceFile != nil {
+      if _, reached := p.state.reached[data.SourceFile.PathKey()]; reached {
+        if held, ok := disk.ReadFile(name); ok && held == text {
+          return nil
+        }
+      }
+    }
+    return write(name, text, data)
+  }
 }
 
 // parsingHost counts the files its host parses.

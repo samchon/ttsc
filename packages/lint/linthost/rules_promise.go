@@ -463,34 +463,10 @@ func promiseAggregatorCallParts(call *shimast.CallExpression) (*shimast.Node, st
   if call == nil || call.Expression == nil {
     return nil, "", false
   }
-  callee := stripParens(call.Expression)
-  if callee == nil {
-    return nil, "", false
-  }
-  var object *shimast.Node
-  var method string
-  switch callee.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := callee.AsPropertyAccessExpression()
-    if access == nil {
-      return nil, "", false
-    }
-    object = access.Expression
-    method = identifierText(access.Name())
-  case shimast.KindElementAccessExpression:
-    access := callee.AsElementAccessExpression()
-    if access == nil || access.ArgumentExpression == nil {
-      return nil, "", false
-    }
-    object = access.Expression
-    switch access.ArgumentExpression.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      method = stringLiteralText(access.ArgumentExpression)
-    }
-  }
+  object, method, ok := promisePropertyAccessParts(call.Expression)
   switch method {
   case "all", "allSettled", "any", "race":
-    return object, method, object != nil
+    return object, method, ok
   }
   return nil, "", false
 }
@@ -965,7 +941,7 @@ func floatingPromiseMethodCall(call *shimast.CallExpression) (*shimast.Node, str
   if call == nil || call.Expression == nil {
     return nil, "", false
   }
-  receiver, method, ok := floatingPromisePropertyAccessParts(call.Expression)
+  receiver, method, ok := promisePropertyAccessParts(call.Expression)
   if !ok {
     return nil, "", false
   }
@@ -2260,33 +2236,6 @@ func floatingPromiseTypeParameterAccepts(
   return constraint == nil || constraint == typeParameter || checker.IsTypeAssignableTo(inferred, constraint)
 }
 
-func floatingPromisePropertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
-  node = stripParens(node)
-  if node == nil {
-    return nil, "", false
-  }
-  switch node.Kind {
-  case shimast.KindPropertyAccessExpression:
-    access := node.AsPropertyAccessExpression()
-    if access == nil {
-      return nil, "", false
-    }
-    method := identifierText(access.Name())
-    return access.Expression, method, method != ""
-  case shimast.KindElementAccessExpression:
-    access := node.AsElementAccessExpression()
-    if access == nil || access.ArgumentExpression == nil {
-      return nil, "", false
-    }
-    switch access.ArgumentExpression.Kind {
-    case shimast.KindStringLiteral, shimast.KindNoSubstitutionTemplateLiteral:
-      method := stringLiteralText(access.ArgumentExpression)
-      return access.Expression, method, method != ""
-    }
-  }
-  return nil, "", false
-}
-
 func isFloatingPromiseType(
   ctx *Context,
   location *shimast.Node,
@@ -2765,7 +2714,9 @@ func isPromiseTypedExpression(checker *shimchecker.Checker, t *shimchecker.Type)
 // Returning a Promise from outside any handler is fine: the caller observes
 // the rejection through its own await. The rule is type-aware: it consults
 // `ctx.Checker.GetTypeAtLocation` and `GetPromisedTypeOfPromise` to skip
-// non-Promise returns.
+// non-Promise returns. A function that is not async cannot await, so its returns
+// pass. Each value that a conditional, `&&`, `||`, `??` or comma expression can
+// give is judged by its own type, because the type of the whole is a union.
 type returnAwait struct{}
 
 func (returnAwait) Name() string { return "typescript/return-await" }
@@ -2783,25 +2734,42 @@ func (returnAwait) Check(ctx *Context, node *shimast.Node) {
   if ret == nil || ret.Expression == nil {
     return
   }
-  expr := stripParens(ret.Expression)
-  if expr == nil {
-    return
-  }
-  // Already `return await promise;` — author opted in.
-  if expr.Kind == shimast.KindAwaitExpression {
-    return
-  }
   if !returnAwaitInsideHandler(node) {
     return
   }
-  t := ctx.Checker.GetTypeAtLocation(expr)
-  if t == nil {
+  if fn := nearestFunctionLike(node); fn == nil || !hasAsyncModifier(fn) {
     return
   }
-  if ctx.Checker.GetPromisedTypeOfPromise(t) == nil {
-    return
+  if givesUnawaitedPromise(ctx, ret.Expression) {
+    ctx.Report(node, "Returning a Promise from a try/catch/finally block requires `await` so the surrounding handler observes the rejection.")
   }
-  ctx.Report(node, "Returning a Promise from a try/catch/finally block requires `await` so the surrounding handler observes the rejection.")
+}
+
+// givesUnawaitedPromise reports whether the value of node can be a promise that
+// node does not await.
+func givesUnawaitedPromise(ctx *Context, node *shimast.Node) bool {
+  value := stripParens(node)
+  if value == nil {
+    return false
+  }
+  switch value.Kind {
+  case shimast.KindAwaitExpression:
+    return false
+  case shimast.KindConditionalExpression:
+    conditional := value.AsConditionalExpression()
+    return givesUnawaitedPromise(ctx, conditional.WhenTrue) || givesUnawaitedPromise(ctx, conditional.WhenFalse)
+  case shimast.KindBinaryExpression:
+    binary := value.AsBinaryExpression()
+    switch binary.OperatorToken.Kind {
+    case shimast.KindBarBarToken, shimast.KindQuestionQuestionToken:
+      return givesUnawaitedPromise(ctx, binary.Left) || givesUnawaitedPromise(ctx, binary.Right)
+    case shimast.KindAmpersandAmpersandToken, shimast.KindCommaToken:
+      // A promise is truthy, so `&&` never gives the one on its left.
+      return givesUnawaitedPromise(ctx, binary.Right)
+    }
+  }
+  t := ctx.Checker.GetTypeAtLocation(value)
+  return t != nil && ctx.Checker.GetPromisedTypeOfPromise(t) != nil
 }
 
 // returnAwaitInsideHandler walks the parent chain from `node` upward, stops at
@@ -2972,7 +2940,7 @@ type promiseSpecOnly struct{}
 
 func (promiseSpecOnly) Name() string { return promiseRulePrefix + "spec-only" }
 func (promiseSpecOnly) Visits() []shimast.Kind {
-  return []shimast.Kind{shimast.KindPropertyAccessExpression}
+  return []shimast.Kind{shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression}
 }
 func (promiseSpecOnly) Check(ctx *Context, node *shimast.Node) {
   obj, prop, ok := promisePropertyAccessParts(node)
@@ -3175,8 +3143,8 @@ func endsPromiseChain(node *shimast.Node) bool {
         return true
       }
       node = parent
-    case shimast.KindPropertyAccessExpression:
-      name := identifierText(parent.AsPropertyAccessExpression().Name())
+    case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+      _, name, _ := promisePropertyAccessParts(parent)
       if name != "catch" && name != "finally" || !isCalleeOfCall(parent) {
         return false
       }
@@ -3608,17 +3576,19 @@ func parameterIdentifierName(node *shimast.Node) string {
   return identifierText(param.Name())
 }
 
+// promisePropertyAccessParts returns the object and the name of a member access.
+// `p["catch"]` names the member of `p.catch` (#2971), so a caller that rewrites
+// the source must not expect a dot.
 func promisePropertyAccessParts(node *shimast.Node) (*shimast.Node, string, bool) {
   node = stripParens(node)
-  if node == nil || node.Kind != shimast.KindPropertyAccessExpression {
+  if node == nil {
     return nil, "", false
   }
-  access := node.AsPropertyAccessExpression()
-  if access == nil {
+  member, ok := referenceMemberParts(node)
+  if !ok || member.private || member.staticKey == nil || *member.staticKey == "" {
     return nil, "", false
   }
-  prop := identifierText(access.Name())
-  return access.Expression, prop, prop != ""
+  return member.object, *member.staticKey, true
 }
 
 func promiseCallMethod(call *shimast.CallExpression) (*shimast.Node, string, bool) {
@@ -3678,7 +3648,7 @@ func isPromiseExpression(node *shimast.Node) bool {
 }
 
 func promiseResolveRejectCall(node *shimast.Node) (string, bool) {
-  node = stripParens(node)
+  node = unwrapReferenceExpression(node)
   if node == nil || node.Kind != shimast.KindCallExpression {
     return "", false
   }
@@ -3738,8 +3708,8 @@ func callTaking(fn *shimast.Node) *shimast.CallExpression {
         return nil
       }
       return call
-    case shimast.KindPropertyAccessExpression:
-      if identifierText(parent.AsPropertyAccessExpression().Name()) != "bind" || !isCalleeOfCall(parent) {
+    case shimast.KindPropertyAccessExpression, shimast.KindElementAccessExpression:
+      if _, name, _ := promisePropertyAccessParts(parent); name != "bind" || !isCalleeOfCall(parent) {
         return nil
       }
       _, fn = outsideWrappers(parent)

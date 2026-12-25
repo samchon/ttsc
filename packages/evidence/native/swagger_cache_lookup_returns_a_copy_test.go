@@ -22,7 +22,7 @@ import (
  * @evidence contracts/testing.md#execution-ownership TestSwaggerCacheLookupReturnsACopy is a selectable native Go unit entry. It stores one outcome in an isolated swaggerCache, mutates a looked-up slice, and looks it up again in-process; no consumer, Node process, native build or product host is started.
  */
 func TestSwaggerCacheLookupReturnsACopy(t *testing.T) {
-  cache := isolateSwaggerCache(t)
+  cache := newSwaggerCache()
   cache.store("digest", swaggerDocumentOutcome{
     Operations: []swaggerOperation{{Method: "post", Path: "/members"}},
   })

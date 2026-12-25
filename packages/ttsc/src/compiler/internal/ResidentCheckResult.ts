@@ -1,4 +1,5 @@
 import type { TtscBuildResult } from "../../structures/internal/TtscBuildResult";
+import type { ResidentCheckLookups } from "./ResidentCheckLookups";
 import type { ResidentCheckRequest } from "./ResidentCheckRequest";
 import type { ResidentCheckTelemetry } from "./ResidentCheckTelemetry";
 
@@ -25,11 +26,15 @@ export type ResidentCheckResult = TtscBuildResult & {
    * Program has, without declaring `residentCheckCandidates`.
    */
   answersCandidates?: true;
+  /** The host answers {@link ResidentCheckRequest.lookups}. */
+  answersLookups?: true;
   /**
    * The host did nothing, because it cannot answer the command as its process
    * would. The caller starts that process.
    */
   declined?: true;
+  /** The host's answer to {@link ResidentCheckRequest.lookups}. */
+  lookups?: ResidentCheckLookups;
   /** The host's answer to {@link ResidentCheckRequest.candidates}. */
   membership?: "moved" | "same" | "unknown";
   /** How the sidecar served this cycle. */

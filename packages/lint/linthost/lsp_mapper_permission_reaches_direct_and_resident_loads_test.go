@@ -37,7 +37,7 @@ func TestLSPMapperPermissionReachesDirectAndResidentLoads(t *testing.T) {
   }
   t.Setenv(tsgoArgsEnv, `["--runExternalCode","true"]`)
   t.Setenv(tsgoArgsCwdEnv, root)
-  granted, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{})
+  granted, diagnostics, err := loadProgram(root, "tsconfig.json", loadProgramOptions{process: fixtureProcess})
   if err != nil || len(diagnostics) != 0 || granted == nil {
     t.Fatalf("inherited grant: %v / %v", err, diagnostics)
   }
@@ -66,7 +66,7 @@ func TestLSPMapperPermissionReachesDirectAndResidentLoads(t *testing.T) {
   t.Setenv(tsgoArgsEnv, `["--runExternalCode","true","@args.rsp"]`)
   cache := newResidentProgramCache()
   defer cache.invalidate()
-  opts := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json"}
+  opts := &lspCommandOptions{cwd: root, tsconfig: "tsconfig.json", process: fixtureProcess}
   first, diagnostics, _, err := cache.acquire(opts)
   if err != nil || len(diagnostics) != 0 || first == nil {
     t.Fatalf("resident grant: %v / %v", err, diagnostics)

@@ -64,25 +64,19 @@ func TestUtilityCommandFailuresCoverHostEdges(t *testing.T) {
   "files": ["index.ts"]
 }
 `)
-  resetLinkedPluginRegistry()
-  t.Cleanup(resetLinkedPluginRegistry)
-  driver.RegisterPlugin(utilityApplyErrorPlugin{})
   const plugins = `[{"name":"error","stage":"transform","config":{}}]`
-  t.Setenv(driver.LinkedPluginsEnv, plugins)
-  code, _, errOut = runRegistered(utility.RunCheckWithIO, "--cwd", root, "--plugins-json", plugins)
+  code, _, errOut = runUtility(utilityRunCheck, []string{"--cwd", root, "--plugins-json", plugins}, utilityApplyErrorPlugin{})
   if code != 2 || !strings.Contains(errOut, "utility apply boom") {
     t.Fatalf("apply error mismatch: code=%d stderr=%q", code, errOut)
   }
-  code, _, errOut = runRegistered(utility.RunTransformWithIO, "--cwd", root, "--plugins-json", plugins)
+  code, _, errOut = runUtility(utilityRunTransform, []string{"--cwd", root, "--plugins-json", plugins}, utilityApplyErrorPlugin{})
   if code != 2 || !strings.Contains(errOut, "utility apply boom") {
     t.Fatalf("transform apply error mismatch: code=%d stderr=%q", code, errOut)
   }
-  code, _, errOut = runRegistered(utility.RunBuildWithIO, "--cwd", root, "--emit", "--plugins-json", plugins)
+  code, _, errOut = runUtility(utilityRunBuild, []string{"--cwd", root, "--emit", "--plugins-json", plugins}, utilityApplyErrorPlugin{})
   if code != 3 || !strings.Contains(errOut, "emit failed") || !strings.Contains(errOut, "utility apply boom") {
     t.Fatalf("apply emit error mismatch: code=%d stderr=%q", code, errOut)
   }
-  resetLinkedPluginRegistry()
-  t.Setenv(driver.LinkedPluginsEnv, "")
 
   writeProjectFile(t, root, "blocked", "not a directory")
   code, _, errOut = runRegistered(utility.RunBuildWithIO, "--cwd", root, "--emit", "--outDir", "blocked")

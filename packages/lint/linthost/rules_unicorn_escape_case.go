@@ -11,7 +11,8 @@
 // `.Text` value), and fire when an active escape's hex digits contain an a-f
 // letter. The scan is hex-only — `\n` and other identifier escapes are
 // untouched — and tagged templates are skipped because their tag observes
-// the raw text, where the two spellings differ. See
+// the raw text, where the two spellings differ. The text of a JSX attribute has
+// no escapes, so its `\xa9` is four characters. See
 // `literal_escape_scan.go` for the parity and digit-width rules the scan
 // enforces.
 //
@@ -37,7 +38,7 @@ func (unicornEscapeCase) Visits() []shimast.Kind {
   }
 }
 func (unicornEscapeCase) Check(ctx *Context, node *shimast.Node) {
-  if isTaggedTemplateElement(node) {
+  if isTaggedTemplateElement(node) || node.Parent.Kind == shimast.KindJsxAttribute {
     return
   }
   source := nodeText(ctx.File, node)
