@@ -1,5 +1,3 @@
-import fs from "node:fs";
-
 import { RuntimeFilesystem } from "../launcher/internal/runtime/RuntimeFilesystem";
 
 /**
@@ -30,6 +28,7 @@ export class ParsedTexts {
    * @param file The spelling to read.
    * @param noFollow Whether a final link is refused
    *   (`RuntimeFilesystem.readObservedRegularFile`).
+   * @param reportDirectoryError Request the native directory read error.
    * @evidence contracts/common.md#principled-implementation The first successful read answers every later request for the spelling.
    * @evidence contracts/common.md#clear-and-simple-design One lookup, else one guarded read.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither a failure nor a nonregular file is remembered as content.
@@ -39,10 +38,18 @@ export class ParsedTexts {
    * @evidence contracts/performance.md#reuse-equivalent-work Later requests receive the same buffer, which they must not modify.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The buffer lives with the instance; the read closes its descriptor.
    */
-  public bytes(file: string, noFollow: boolean = false): Buffer | undefined {
+  public bytes(
+    file: string,
+    noFollow: boolean = false,
+    reportDirectoryError: boolean = false,
+  ): Buffer | undefined {
     const known = this.contents.get(file);
     if (known !== undefined) return known;
-    const read = RuntimeFilesystem.readObservedRegularFile(file, noFollow);
+    const read = RuntimeFilesystem.readObservedRegularFile(
+      file,
+      noFollow,
+      reportDirectoryError,
+    );
     if (read !== undefined) this.contents.set(file, read);
     return read;
   }
@@ -55,7 +62,7 @@ export class ParsedTexts {
    *   must be one function for all requests, since it selects the value.
    * @evidence contracts/common.md#principled-implementation A value is a function of the bytes and the grammar, and both select it.
    * @evidence contracts/common.md#clear-and-simple-design One lookup, else one parse of the shared bytes.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts A throwing grammar propagates before anything is recorded, and a nonregular path keeps the native answer.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A rejected input never reaches the grammar or a second open. A throwing grammar leaves no cached value.
    * @evidence contracts/common.md#meaningful-documentation The parameters state what the grammar receives and why it is one function.
    * @evidence contracts/portability.md#os-neutral-implementation Node decodes UTF-8 alike on every host.
    * @evidence contracts/performance.md#efficient-algorithms One decoding and one parse for each file and grammar.
@@ -66,7 +73,9 @@ export class ParsedTexts {
     let values = this.values.get(grammar);
     if (values === undefined) this.values.set(grammar, (values = new Map()));
     if (values.has(file)) return values.get(file) as T;
-    const bytes = this.bytes(file) ?? fs.readFileSync(file);
+    const bytes = this.bytes(file, false, true);
+    if (bytes === undefined)
+      throw new Error(`ttsc: expected a regular file at ${file}`);
     const value = grammar(file, bytes.toString("utf8"));
     values.set(file, value);
     return value;

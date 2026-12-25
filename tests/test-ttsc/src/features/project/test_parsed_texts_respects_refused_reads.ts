@@ -35,7 +35,7 @@ export function test_parsed_texts_respects_refused_reads(): void {
   };
   assert.throws(
     () => reader.of(file, grammar),
-    (error) => error instanceof Error && error.message.includes(file),
+    (error: unknown) => error instanceof Error && error.message.includes(file),
     "reopened a refused input",
   );
   assert.deepEqual(parsed, []);

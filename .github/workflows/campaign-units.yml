@@ -909,6 +909,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=plugin_source_declarations_share_one_host_snapshot 2>&1 | tee "$RUNNER_TEMP/declarations_after.log"
+      - name: Reproduce reopening an input after a refused observation
+        id: refused_text_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/internal/ParsedTexts.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=9029e8824970f8169800abf232a5451e02cce9c1 --worktree -- "$file"
+          log="$RUNNER_TEMP/refused_text_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=parsed_texts_respects_refused_reads >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'reopened a refused input' "$log"
+      - name: Verify refused configuration reads and successful retries
+        id: refused_text_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=parsed_texts_respects_refused_reads,readprojectconfig_names_the_config_it_refuses,readprojectconfig_reuses_completed_diamond_ancestors 2>&1 | tee "$RUNNER_TEMP/refused_text_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2548,6 +2568,8 @@ jobs:
           report wide_after '${{ steps.wide_after.outcome }}' wide_after.log
           report declarations_before '${{ steps.declarations_before.outcome }}' declarations_before.log
           report declarations_after '${{ steps.declarations_after.outcome }}' declarations_after.log
+          report refused_text_before '${{ steps.refused_text_before.outcome }}' refused_text_before.log
+          report refused_text_after '${{ steps.refused_text_after.outcome }}' refused_text_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
