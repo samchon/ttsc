@@ -74,7 +74,7 @@ jobs:
         run: |
           files=(packages/ttsc/cmd/ttsc-cache/{store,prepare,store_identity_test}.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
-          git restore --source=77dacfce661897dbce5e48f0f0ab8ddbc90dff10 --worktree -- "${files[@]}"
+          git restore --source=8e1becdab14c1b12ab19fb04863db5c911212698 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/repair-before.log"
           if go test -count=1 -v -run '^TestRepairChangedContents$' ./packages/ttsc/cmd/ttsc-cache >"$log" 2>&1; then
             cat "$log"
@@ -164,5 +164,5 @@ jobs:
       - name: Verify formatting
         if: always()
         run: |
-          pnpm format
+          pnpm format >"$RUNNER_TEMP/format.log" || { tail -n 30 "$RUNNER_TEMP/format.log"; exit 1; }
           git diff --exit-code

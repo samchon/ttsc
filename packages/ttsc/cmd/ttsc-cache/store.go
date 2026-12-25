@@ -275,10 +275,8 @@ func (store *artifactStore) publishMapping(actionID string, value mapping) error
   }
   defer store.root.Remove(indexStage)
   _, writeErr := indexFile.Write(data)
-  syncErr = indexFile.Sync()
-  closeErr = indexFile.Close()
-  if writeErr != nil || syncErr != nil || closeErr != nil {
-    return errors.Join(writeErr, syncErr, closeErr)
+  if err := errors.Join(writeErr, indexFile.Sync(), indexFile.Close()); err != nil {
+    return err
   }
   index := filepath.ToSlash(filepath.Join("overlay", "actions", actionID))
   return store.root.Rename(indexStage, index)
