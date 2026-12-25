@@ -1191,8 +1191,15 @@ func heldDiagnostics(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFi
 // unchanged, so an edit that keeps a declaration signature leaves its
 // importers' diagnostics at positions in the old text.
 func (s incrementalSnapshot) dropStale(program *Program) {
+  current := func(file *innerast.SourceFile, _ bool) bool {
+    if file == nil || program.GetSourceFileByPath(file.PathKey()) == file {
+      return true
+    }
+    config := program.CommandLine().ConfigFile
+    return config != nil && config.SourceFile == file
+  }
   stale := func(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
-    return !namesCurrentFiles(program, heldDiagnostics(stored))
+    return !locationsMatch(heldDiagnostics(stored), false, current)
   }
   s.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     if stale(stored) {
@@ -1217,16 +1224,38 @@ func (s incrementalSnapshot) dropStale(program *Program) {
 // declaration reports one thing for a missing module and another for an untyped
 // one, and nothing recorded says which of them the result saw.
 func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *Program, old incrementalSnapshot) {
+  // A message can explain a diagnostic without a location. After decoding,
+  // a missing target also has a nil file. Check for lost paths only if a
+  // message needs that distinction, once for the entire snapshot.
+  allPresent := sync.OnceValue(func() bool {
+    present := true
+    old.fileInfos.Range(func(path tspath.PathKey, _ *incremental.FileInfo) bool {
+      present = program.GetSourceFileByPath(path) != nil
+      return present
+    })
+    return present
+  })
+  unchanged := func(file *innerast.SourceFile, message bool) bool {
+    if file == nil {
+      return message && allPresent()
+    }
+    before, existed := old.fileInfos.Load(file.PathKey())
+    current, exists := s.fileInfos.Load(file.PathKey())
+    return existed && exists && before.Version() == current.Version()
+  }
+  proven := func(file *innerast.SourceFile, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
+    return file != nil && locationsMatch(incrementalGetDiagnostics(stored, program, file), false, unchanged)
+  }
   s.semanticDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     file := program.GetSourceFileByPath(path)
-    if file == nil || !s.keepsLocations(old, incrementalGetDiagnostics(stored, program, file)) || reachesNoDeclaration(ctx, program, file) {
+    if !proven(file, stored) || reachesNoDeclaration(ctx, program, file) {
       s.semanticDiagnostics.Delete(path)
     }
     return true
   })
   s.emitDiagnostics.Range(func(path tspath.PathKey, stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
     file := program.GetSourceFileByPath(path)
-    if file == nil || !s.keepsLocations(old, incrementalGetDiagnostics(stored, program, file)) {
+    if !proven(file, stored) {
       incrementalAddPendingEmit(s.pointer, path, incremental.GetFileEmitKind(program.Options()))
     }
     return true
@@ -1261,18 +1290,13 @@ func spellsFilesAnew(prior, program *Program) bool {
   return false
 }
 
-// keepsLocations reports whether every file the diagnostics and their related
-// locations name, at any depth, has the text it had in old. Upstream gives a
-// location in a file the Program lost no file at all.
-func (s incrementalSnapshot) keepsLocations(old incrementalSnapshot, diagnostics []*innerast.Diagnostic) bool {
+// locationsMatch checks both branches of every diagnostic. A message can
+// carry a file of its own or related locations below it (samchon/ttsc#3088).
+func locationsMatch(diagnostics []*innerast.Diagnostic, message bool, valid func(*innerast.SourceFile, bool) bool) bool {
   for _, diagnostic := range diagnostics {
-    file := diagnostic.File()
-    if file == nil {
-      return false
-    }
-    before, existed := old.fileInfos.Load(file.PathKey())
-    current, exists := s.fileInfos.Load(file.PathKey())
-    if !existed || !exists || before.Version() != current.Version() || !s.keepsLocations(old, diagnostic.RelatedInformation()) {
+    if !valid(diagnostic.File(), message) ||
+      !locationsMatch(diagnostic.MessageChain(), true, valid) ||
+      !locationsMatch(diagnostic.RelatedInformation(), false, valid) {
       return false
     }
   }
@@ -1324,25 +1348,6 @@ func (s incrementalSnapshot) dependentsOf(files iter.Seq[tspath.PathKey]) map[ts
     }
   }
   return reached
-}
-
-// namesCurrentFiles reports whether every SourceFile the diagnostics and their
-// related locations name, at any depth, is program's own file at that path or
-// the config file program was built from.
-func namesCurrentFiles(program *Program, diagnostics []*innerast.Diagnostic) bool {
-  for _, diagnostic := range diagnostics {
-    file := diagnostic.File()
-    if file != nil && program.GetSourceFileByPath(file.PathKey()) != file {
-      config := program.CommandLine().ConfigFile
-      if config == nil || config.SourceFile != file {
-        return false
-      }
-    }
-    if !namesCurrentFiles(program, diagnostic.RelatedInformation()) {
-      return false
-    }
-  }
-  return true
 }
 
 type bytesBuildInfoReader struct {
