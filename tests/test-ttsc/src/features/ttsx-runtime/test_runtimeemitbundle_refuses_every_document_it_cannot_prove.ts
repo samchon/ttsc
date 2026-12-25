@@ -127,7 +127,10 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
       /checksum/,
       "changed source map ownership",
     );
-    assert.throws(() => RuntimeEmitBundle.extract(document, run, []), /checksum/);
+    assert.throws(
+      () => RuntimeEmitBundle.extract(document, run, []),
+      /checksum/,
+    );
     assert.deepEqual(fs.readdirSync(run), []);
 
     const changed = path.join(root, "changed");

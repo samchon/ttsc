@@ -81,7 +81,7 @@ export class RuntimeEmitBundle {
     for (const { name } of outputs) upper += 128 + 7 * name.length;
     if (upper <= available) return true;
 
-    let used = 12 + this.metadata("[]", annex, true).length;
+    let used = 12 + this.metadata([], annex, true).length;
     const digest = "0".repeat(64);
     let offset = 0;
     for (const [index, { name, size }] of outputs.entries()) {
@@ -95,17 +95,19 @@ export class RuntimeEmitBundle {
   }
 
   private static metadata(
-    payload: string,
+    rows: OutputRange[],
     annex: string,
-    bundleable: boolean,
+    selfMapped: boolean,
   ): Buffer {
+    // Delivery depends on map ownership as well as the file ranges. One
+    // checksum must cover both before either can guide a restore (#3047).
+    const payload = JSON.stringify({ rows, selfMapped });
     return Buffer.from(
       JSON.stringify({
         payload,
         hash: this.digest(payload),
         annex,
         annexHash: this.digest(annex),
-        selfMapped: bundleable,
       }),
     );
   }
@@ -146,14 +148,12 @@ export class RuntimeEmitBundle {
     limit = this.maxBytes,
   ): boolean {
     let end = 0;
-    const payload = JSON.stringify(
-      outputs.map(([name, bytes]): OutputRange => {
-        const offset = end;
-        end += bytes.length;
-        return [name, offset, bytes.length, this.digest(bytes)];
-      }),
-    );
-    const metadata = this.metadata(payload, annex, this.ownsItsMaps(outputs));
+    const rows = outputs.map(([name, bytes]): OutputRange => {
+      const offset = end;
+      end += bytes.length;
+      return [name, offset, bytes.length, this.digest(bytes)];
+    });
+    const metadata = this.metadata(rows, annex, this.ownsItsMaps(outputs));
     if (12 + metadata.length + end > Math.min(limit, this.maxBytes))
       return false;
     const prefix = Buffer.alloc(12);
@@ -423,8 +423,13 @@ export class RuntimeEmitBundle {
     // record on the descriptor supplying the actual run bytes.
     if (expectedAnnex !== undefined && document.annex !== expectedAnnex)
       throw new Error("runtime cache outputs belong to another record");
-    const rows: unknown = JSON.parse(document.payload);
-    if (!Array.isArray(rows))
+    const index = JSON.parse(document.payload);
+    const legacy = Array.isArray(index);
+    const rows: unknown = legacy ? index : index?.rows;
+    if (
+      !Array.isArray(rows) ||
+      (!legacy && typeof index.selfMapped !== "boolean")
+    )
       throw new Error("invalid runtime output bundle population");
     const names = new Set<string>();
     let end = 0;
@@ -454,9 +459,8 @@ export class RuntimeEmitBundle {
       start,
       hash: document.hash,
       annex: document.annex,
-      // The former bundleable flag examined only a suffix. Its outputs
-      // can still be extracted, but it cannot certify source map ownership.
-      bundleable: document.selfMapped === true,
+      // Row-only indexes carry no verified map decision. Extract them.
+      bundleable: !legacy && index.selfMapped,
     };
   }
 
