@@ -1866,6 +1866,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'first comparison allocations grew from' "$log"
+      - name: Reproduce repeated registration of pending outputs
+        id: pending_outputs_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentdiagnostics.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=3de1737738b0aae1da06b8374b505ca7c8fdb091 --worktree -- "$file"
+          log="$RUNNER_TEMP/pending_outputs_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationReusesPendingOutputs$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'repeated output marks allocated' "$log"
       - name: Measure repeated allocations for full diagnostic path lists
         id: checked_paths_before
         if: always()
@@ -2407,6 +2422,7 @@ jobs:
           report missed_before '${{ steps.missed_before.outcome }}' missed_before.log
           report backups_before '${{ steps.backups_before.outcome }}' backups_before.log
           report initial_before '${{ steps.initial_before.outcome }}' initial_before.log
+          report pending_outputs_before '${{ steps.pending_outputs_before.outcome }}' pending_outputs_before.log
           report checked_paths_before '${{ steps.checked_paths_before.outcome }}' checked_paths_before.log
           report locations_before '${{ steps.locations_before.outcome }}' locations_before.log
           report json_versions_before '${{ steps.json_versions_before.outcome }}' json_versions_before.log

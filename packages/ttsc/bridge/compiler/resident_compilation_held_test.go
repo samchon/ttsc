@@ -2,9 +2,56 @@ package compiler
 
 import (
   "context"
+  "testing"
 
   "github.com/microsoft/TypeScript/tsc/internal/execute/incremental"
+  "github.com/microsoft/TypeScript/tsc/internal/tspath"
 )
+
+// CheckPendingOutputs exercises the queue on a private incremental snapshot.
+//
+// @evidence contracts/testing.md#behavioral-verification The real marker updates upstream pending output and diagnostic maps.
+// @evidence contracts/testing.md#independent-expectations Adding declaration work preserves script work. Repeating both requests has no effect once their obligations are satisfied.
+// @evidence contracts/testing.md#distinguishing-cases An already queued kind can still owe a build information update or a declaration diagnostic withdrawal.
+// @evidence contracts/testing.md#execution-ownership Only this in-memory snapshot has its initial queue and diagnostic entries arranged by the test.
+func CheckPendingOutputs(t *testing.T, program *Program) {
+  t.Helper()
+  var state ResidentDiagnostics
+  state.begin(context.Background(), program)
+  snapshot := snapshotOf(state.wrapper)
+  path := program.GetSourceFiles()[0].PathKey()
+  const script = incremental.FileEmitKindJs
+  const declaration = incremental.FileEmitKindDts
+  const both = script | declaration
+  marked := make(map[tspath.PathKey]struct{})
+  snapshot.pendingEmit.Store(path, script)
+  snapshot.buildInfoEmitPending.Store(false)
+  snapshot.emitDiagnostics.Store(path, &incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName{})
+  snapshot.markOutputs(path, script, marked)
+  if _, kept := snapshot.emitDiagnostics.Load(path); !kept || len(marked) != 0 || !snapshot.buildInfoEmitPending.Load() {
+    t.Fatal("repeated script must schedule build information and preserve declaration diagnostics")
+  }
+  snapshot.markOutputs(path, declaration, marked)
+  if pending, ok := snapshot.pendingEmit.Load(path); !ok || pending != both || len(marked) != 1 {
+    t.Fatalf("additional declaration work: pending=%v marked=%v", pending, marked)
+  }
+  clear(marked)
+  snapshot.emitDiagnostics.Store(path, &incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName{})
+  snapshot.markOutputs(path, both, marked)
+  if _, kept := snapshot.emitDiagnostics.Load(path); kept || len(marked) != 0 {
+    t.Fatal("queued declarations kept an obsolete diagnostic or marked a new output")
+  }
+  allocations := testing.AllocsPerRun(100, func() {
+    snapshot.markOutputs(path, script, marked)
+    snapshot.markOutputs(path, both, marked)
+  })
+  if allocations != 0 {
+    t.Errorf("repeated output marks allocated %g times", allocations)
+  }
+  if pending, ok := snapshot.pendingEmit.Load(path); !ok || pending != both || len(marked) != 0 {
+    t.Fatalf("repeated requests changed the queue: pending=%v marked=%v", pending, marked)
+  }
+}
 
 // FirstComparison prepares the initial snapshot outside the allocation
 // measurement. Each invocation settles the same inputs, optionally collecting
