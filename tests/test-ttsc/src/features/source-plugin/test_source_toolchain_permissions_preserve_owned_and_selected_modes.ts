@@ -14,7 +14,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    0666 and require only owner execution for a selected tool.
  * 2. Keep an already executable selected mode unchanged on the warm call.
  * 3. Repair ordinary SDK tools. Leave linked helper files and directories
- *    alone while still repairing the selected launcher.
+ *    alone while still repairing the selected launcher. Check byte names on
+ *    volumes that accept them.
  * 4. Reject directory inputs without changing their modes or sentinel bytes,
  *    including a gofmt directory beside a recognized SDK's ordinary go file.
  *
@@ -123,6 +124,32 @@ export function test_source_toolchain_permissions_preserve_owned_and_selected_mo
         }
       });
   }
+  links.row("a byte name beside a link with its decoded spelling", () => {
+    const sdk = path.join(root, "byte-sdk");
+    TestProject.writeFiles(sdk, {
+      "bin/go": "inert\n",
+      "src/runtime/runtime.go": "package runtime\n",
+      "pkg/tool/host/ordinary": "inert\n",
+      "outside/compile": "inert\n",
+    });
+    const tools = path.join(sdk, "pkg/tool");
+    const raw = Buffer.concat([Buffer.from(tools + "/"), Buffer.from([0xff])]);
+    try {
+      fs.mkdirSync(raw);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EILSEQ") return;
+      throw error;
+    }
+    const actual = Buffer.concat([raw, Buffer.from("/compile")]);
+    const other = path.join(sdk, "outside/compile");
+    fs.writeFileSync(actual, "inert\n");
+    fs.chmodSync(actual, 0o644);
+    fs.chmodSync(other, 0o644);
+    fs.symlinkSync(path.dirname(other), path.join(tools, "\ufffd"));
+    ensureExecutableGoToolchain(path.join(sdk, "bin/go"), true);
+    assert.equal(fs.statSync(other).mode & 0o7777, 0o644);
+    assert.equal(fs.statSync(actual).mode & 0o7777, 0o755);
+  });
   links.throwIfFailed("secondary SDK links changed permissions");
 
   const failures: Error[] = [];
