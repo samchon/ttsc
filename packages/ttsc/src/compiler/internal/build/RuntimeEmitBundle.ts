@@ -51,6 +51,66 @@ export class RuntimeEmitBundle {
   }
 
   /**
+   * Can the walked outputs fit before their bytes are read (#3032)? A name
+   * is escaped once for its row and again for the metadata. Each UTF-16 unit
+   * costs at most seven bytes after both escapes. The fixed parts leave room
+   * for two nine-digit coordinates and a digest per row, plus the envelope.
+   * Only a close decision needs the exact spelling of the rows.
+   *
+   * @param outputs Native names and lengths in archive order.
+   * @param bodyBytes Total length of the walked files.
+   * @param annex Owner text that the archive will carry.
+   * @param limit Maximum archive size in bytes.
+   * @evidence contracts/common.md#principled-implementation The budget covers prefix, encoded metadata and bodies. The shorter flag is the minimum until source maps are read. The writer checks the final length.
+   * @evidence contracts/common.md#clear-and-simple-design The writer and the size check use one envelope. Digest text has fixed width.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A conservative upper bound can accept a fit. Only encoded lengths can refuse one.
+   * @evidence contracts/common.md#meaningful-documentation The comment explains the escapes and when the exact check runs.
+   * @evidence contracts/portability.md#os-neutral-implementation JSON encoding accounts for native separators and Unicode in file names.
+   * @evidence contracts/performance.md#efficient-algorithms One pass over lengths normally suffices. Near the limit, count each encoded row once without reading output files.
+   * @evidence contracts/performance.md#reuse-equivalent-work The publication walk already supplied names, lengths and body total.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The exact check retains at most one encoded row alongside the fixed envelope.
+   */
+  public static fits(
+    outputs: readonly { name: string; size: number }[],
+    bodyBytes: number,
+    annex: string,
+    limit: number,
+  ): boolean {
+    const available = Math.min(limit, this.maxBytes) - bodyBytes;
+    let upper = 512 + 7 * annex.length;
+    for (const { name } of outputs) upper += 128 + 7 * name.length;
+    if (upper <= available) return true;
+
+    let used = 12 + this.metadata("[]", annex, true).length;
+    const digest = "0".repeat(64);
+    let offset = 0;
+    for (const [index, { name, size }] of outputs.entries()) {
+      const row = JSON.stringify([name, offset, size, digest]);
+      // The empty payload already includes brackets and string quotes.
+      used += Buffer.byteLength(JSON.stringify(row)) - 2 + (index ? 1 : 0);
+      if (used > available) return false;
+      offset += size;
+    }
+    return used <= available;
+  }
+
+  private static metadata(
+    payload: string,
+    annex: string,
+    bundleable: boolean,
+  ): Buffer {
+    return Buffer.from(
+      JSON.stringify({
+        payload,
+        hash: this.digest(payload),
+        annex,
+        annexHash: this.digest(annex),
+        bundleable,
+      }),
+    );
+  }
+
+  /**
    * Write a completed emit's outputs and its owner's annex as one persistent
    * document in this artifact's format, at `file`, which must not exist. A
    * write that fails can leave an incomplete file, which the caller removes.
@@ -68,6 +128,8 @@ export class RuntimeEmitBundle {
    *   exact bytes.
    * @param annex Owner text stored beside the index under its own checksum,
    *   such as the checksum of the record these outputs belong to.
+   * @param limit Maximum total bytes. Return false before creating a file if
+   *   the actual index exceeds it. The JSON flag false costs one more byte.
    * @evidence contracts/common.md#principled-implementation The document is the artifact itself: a checksummed range index, a checksummed annex and contiguous raw bodies whose hashes the index carries, so restoring it changes no byte.
    * @evidence contracts/common.md#clear-and-simple-design One layout serves persistent and run-owned storage; the cache owner keeps keying, admission, publication and the removal of its own temporary file.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing path is never replaced, and every reader refuses a document that is incomplete or names an output outside its root.
@@ -75,13 +137,14 @@ export class RuntimeEmitBundle {
    * @evidence contracts/portability.md#os-neutral-implementation One exclusive create and sequential writes use Node file semantics only.
    * @evidence contracts/performance.md#efficient-algorithms One hash pass over B body bytes and one sequential write; the index and annex are serialized once.
    * @evidence contracts/performance.md#reuse-equivalent-work A published document supplies every later run's artifact by copy, without re-encoding.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; the caller bounds total bytes before calling.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The encoded length is checked before opening the file. The descriptor closes in finally.
    */
   public static archive(
     file: string,
     outputs: readonly [string, Buffer][],
     annex: string,
-  ): void {
+    limit = this.maxBytes,
+  ): boolean {
     let end = 0;
     const payload = JSON.stringify(
       outputs.map(([name, bytes]): OutputRange => {
@@ -90,15 +153,9 @@ export class RuntimeEmitBundle {
         return [name, offset, bytes.length, this.digest(bytes)];
       }),
     );
-    const metadata = Buffer.from(
-      JSON.stringify({
-        payload,
-        hash: this.digest(payload),
-        annex,
-        annexHash: this.digest(annex),
-        bundleable: this.ownsItsMaps(outputs),
-      }),
-    );
+    const metadata = this.metadata(payload, annex, this.ownsItsMaps(outputs));
+    if (12 + metadata.length + end > Math.min(limit, this.maxBytes))
+      return false;
     const prefix = Buffer.alloc(12);
     this.magic.copy(prefix);
     prefix.writeUInt32LE(metadata.length, 8);
@@ -107,6 +164,7 @@ export class RuntimeEmitBundle {
       this.writeAll(fd, prefix);
       this.writeAll(fd, metadata);
       for (const [, bytes] of outputs) this.writeAll(fd, bytes);
+      return true;
     } finally {
       fs.closeSync(fd);
     }

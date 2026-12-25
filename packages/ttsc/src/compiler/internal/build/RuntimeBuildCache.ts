@@ -634,7 +634,7 @@ export namespace RuntimeBuildCache {
         return false;
       }
       yield;
-      const names: string[] = [];
+      const names: { file: string; name: string; size: number }[] = [];
       let outputBytes = 0;
       const pending = result.checkFailed ? [] : [outputs];
       while (pending.length !== 0) {
@@ -656,8 +656,13 @@ export namespace RuntimeBuildCache {
           if (child.isSymbolicLink()) throw new Error("aliased runtime output");
           if (child.isDirectory()) pending.push(target);
           else if (child.isFile()) {
-            names.push(target);
-            outputBytes += fs.lstatSync(target).size;
+            const size = fs.lstatSync(target).size;
+            names.push({
+              file: target,
+              name: path.relative(outputs, target),
+              size,
+            });
+            outputBytes += size;
           } else throw new Error("nonordinary runtime output");
         }
       }
@@ -694,11 +699,7 @@ export namespace RuntimeBuildCache {
       }
       if (
         Buffer.byteLength(text) > maxBytes ||
-        names.reduce(
-          (sum, name) =>
-            sum + Buffer.byteLength(path.relative(outputs, name)) + 128,
-          outputBytes,
-        ) > maxBytes
+        !RuntimeEmitBundle.fits(names, outputBytes, hash, maxBytes)
       ) {
         report("not-recorded", "document-byte-limit", key);
         return "oversized";
@@ -719,10 +720,8 @@ export namespace RuntimeBuildCache {
               while (next < end && failure === undefined) {
                 const index = next++;
                 try {
-                  files[index] = [
-                    path.relative(outputs, names[index]!),
-                    await fs.promises.readFile(names[index]!),
-                  ];
+                  const { name, file } = names[index]!;
+                  files[index] = [name, await fs.promises.readFile(file)];
                   outputReads++;
                 } catch (error) {
                   failure ??= error;
@@ -734,17 +733,13 @@ export namespace RuntimeBuildCache {
         }
       else
         for (let index = 0; index < names.length; ++index) {
-          files[index] = [
-            path.relative(outputs, names[index]!),
-            fs.readFileSync(names[index]!),
-          ];
+          const { name, file } = names[index]!;
+          files[index] = [name, fs.readFileSync(file)];
           outputReads++;
           if ((index + 1) % 256 === 0) yield;
         }
       // A body that changed since the walk is not published under its size.
-      if (
-        files.reduce((sum, [, bytes]) => sum + bytes.length, 0) !== outputBytes
-      )
+      if (files.some(([, bytes], i) => bytes.length !== names[i]!.size))
         throw new Error("runtime output changed during publication");
       yield;
       if (props.canChange !== undefined)
@@ -775,14 +770,18 @@ export namespace RuntimeBuildCache {
       // record, so a record is never visible before the bundle it names; a
       // reader that meets a newer bundle under an older record sees the
       // checksum differ and builds.
-      register(reads);
       const staging = crypto.randomUUID();
       let temporary: string | undefined = path.join(
         directory,
         `${key}.${staging}.bundle.tmp`,
       );
       try {
-        RuntimeEmitBundle.archive(temporary, files, hash);
+        if (!RuntimeEmitBundle.archive(temporary, files, hash, maxBytes)) {
+          temporary = undefined;
+          report("not-recorded", "document-byte-limit", key);
+          return "oversized";
+        }
+        register(reads);
         fs.renameSync(temporary, targetBodies);
         temporary = path.join(directory, `${key}.${staging}.tmp`);
         fs.writeFileSync(temporary, text, { flag: "wx" });
