@@ -25,11 +25,10 @@ jobs:
       - name: Reproduce inconsistent overlay readers before the repair
         shell: bash
         run: |
-          files=(packages/ttsc/cmd/ttsc-cache/{main,store,seal,prepare}.go)
+          files=(packages/ttsc/cmd/ttsc-cache)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=a5eb89116f9ddc76e7e7a5653c0bb8b854e0095f --worktree -- "${files[@]}"
-          files+=(packages/ttsc/cmd/ttsc-cache/store_identity_test.go)
-          git restore --source=20c551bbcbda268db9e134f0006edd6c3ab910ac --worktree -- packages/ttsc/cmd/ttsc-cache/store_identity_test.go
+          git restore --source=20c551bbcbda268db9e134f0006edd6c3ab910ac --worktree -- packages/ttsc/cmd/ttsc-cache/{store_identity,seal_policy}_test.go
           log="$RUNNER_TEMP/overlay-before.log"
           if go test -count=1 -v -run '^(TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache >"$log" 2>&1; then
             cat "$log"
@@ -43,7 +42,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare,store_identity_test}.go)
+          files=(packages/ttsc/cmd/ttsc-cache)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=65f3de1f1d3a11223d68c659e4c1af4f3b93d2f2 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/put-before.log"
@@ -57,7 +56,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare,store_identity_test}.go)
+          files=(packages/ttsc/cmd/ttsc-cache)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=5d5c6a3d2fc795a4d5483e6b056b67c108627cee --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/pins-before.log"
@@ -72,9 +71,10 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/cmd/ttsc-cache/{store,prepare,store_identity_test}.go)
+          files=(packages/ttsc/cmd/ttsc-cache)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=8e1becdab14c1b12ab19fb04863db5c911212698 --worktree -- "${files[@]}"
+          git restore --source=HEAD --worktree -- packages/ttsc/cmd/ttsc-cache/repair_identity_test.go
           log="$RUNNER_TEMP/repair-before.log"
           if go test -count=1 -v -run '^TestRepairChangedContents$' ./packages/ttsc/cmd/ttsc-cache >"$log" 2>&1; then
             cat "$log"
