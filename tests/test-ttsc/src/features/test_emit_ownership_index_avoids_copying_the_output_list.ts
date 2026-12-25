@@ -19,11 +19,11 @@ import { TestProject } from "../../../utils/src/TestProject";
  */
 export function test_emit_ownership_index_avoids_copying_the_output_list(): void {
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-owners-"));
-  let copies = 0;
+  let arrays = 0;
   class Outputs extends Array<string> {
-    static override get [Symbol.species]() {
-      ++copies;
-      return Array;
+    constructor(length: number = 0) {
+      super(length);
+      ++arrays;
     }
   }
   const outputs = new Outputs();
@@ -43,7 +43,7 @@ export function test_emit_ownership_index_avoids_copying_the_output_list(): void
       emittedSources,
     });
   const first = create();
-  assert.equal(copies, 0, "copied the entire output list");
+  assert.equal(arrays, 1, "copied the entire output list");
   assert.equal(first.findPhysical(source(0)), output(0));
   assert.equal(first.findPhysical(source(511)), output(511));
   for (const name of ["extra.js", "another.js"]) {
@@ -51,6 +51,7 @@ export function test_emit_ownership_index_avoids_copying_the_output_list(): void
     emittedSources[path.join(root, name)] = [source(0)];
   }
   const next = create();
+  assert.equal(arrays, 1);
   assert.throws(() => next.findPhysical(source(0)), /ownership is ambiguous/);
   assert.equal(next.findPhysical(source(511)), output(511));
   assert.equal(first.findPhysical(source(0)), output(0));
