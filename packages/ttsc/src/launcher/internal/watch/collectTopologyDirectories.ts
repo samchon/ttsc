@@ -1,6 +1,7 @@
 import path from "node:path";
 
 import type { ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
+import { isFilesystemPathIdentityWithin } from "../../../internal/pathIdentity/isFilesystemPathIdentityWithin";
 import { WatchPaths } from "./WatchPaths";
 
 /**
@@ -16,7 +17,7 @@ import { WatchPaths } from "./WatchPaths";
  * @evidence contracts/portability.md#os-neutral-implementation Native directory traversal uses parent-sensitive lexical identities.
  * @evidence contracts/performance.md#efficient-algorithms Each holder searches the roots. Shared walks stop at the first previously walked key.
  * @evidence contracts/performance.md#reuse-equivalent-work A known spelling avoids a new path key query under an unchanged case policy.
- * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the directory maps and replaces them on a new walk.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Only reached spellings enter the new maps. Departed directories leave no reference to a previous case policy.
  */
 export function collectTopologyDirectories(
   holders: Iterable<string>,
@@ -24,20 +25,20 @@ export function collectTopologyDirectories(
   identities: ProjectInputPathIdentityContext,
   previous?: ReadonlyMap<string, string>,
 ): { directories: Map<string, string>; keys: Map<string, string> } {
-  const keys = new Map(previous);
+  const keys = new Map<string, string>();
   const directories = new Map<string, string>();
   const keyOf = (directory: string): string => {
     let key = keys.get(directory);
     if (key === undefined) {
-      key = WatchPaths.pathKey(directory, identities);
+      key = previous?.get(directory) ?? WatchPaths.pathKey(directory, identities);
       keys.set(directory, key);
     }
     return key;
   };
-  const rootEntries = roots.map((root) => {
+  const rootKeys = roots.map((root) => {
     const key = keyOf(root);
     directories.set(key, root);
-    return { key, root };
+    return key;
   });
   // A directory a walk reached already holds its whole walk to its root, so a
   // sibling's walk stops there instead of repeating it (#2013). Deduplicating
@@ -46,11 +47,12 @@ export function collectTopologyDirectories(
   // a nested root does not hold the directories above it.
   const walked = new Set<string>();
   for (const directory of holders) {
-    const matchedRoot = rootEntries.find((candidate) =>
-      WatchPaths.isPathWithin(candidate.root, directory, identities),
+    const holder = keyOf(directory);
+    const matchedRoot = rootKeys.find((root) =>
+      isFilesystemPathIdentityWithin(root, holder, identities.platform),
     );
     if (matchedRoot === undefined) {
-      directories.set(keyOf(directory), directory);
+      directories.set(holder, directory);
       continue;
     }
     let current = directory;
@@ -59,7 +61,7 @@ export function collectTopologyDirectories(
       if (walked.has(key)) break;
       walked.add(key);
       directories.set(key, current);
-      if (key === matchedRoot.key) break;
+      if (key === matchedRoot) break;
       const parent = path.dirname(current);
       if (parent === current) break;
       current = parent;

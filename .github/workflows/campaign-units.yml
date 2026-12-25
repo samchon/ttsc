@@ -1184,6 +1184,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=project_input_compiler_output_overlap_is_reused 2>&1 | tee "$RUNNER_TEMP/registered_output_after.log"
+      - name: Reproduce retained directory keys through changing membership
+        id: departed_keys_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/collectTopologyDirectories.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=39d78288be28108b211792296f6541a0e33fd4f7 --worktree -- "$file"
+          log="$RUNNER_TEMP/departed_keys_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_releases_keys_of_departed_directories >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'retained departed directory keys' "$log"
+      - name: Verify current directory keys and membership changes
+        id: departed_keys_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_releases_keys_of_departed_directories,watch_topology_updates_only_what_a_membership_change_names,watch_topology_keeps_an_unmoved_membership_after_a_build,watch_topology_keeps_what_remains_of_a_moved_membership 2>&1 | tee "$RUNNER_TEMP/departed_keys_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2894,6 +2914,8 @@ jobs:
           report cache_alias_after '${{ steps.cache_alias_after.outcome }}' cache_alias_after.log
           report registered_output_before '${{ steps.registered_output_before.outcome }}' registered_output_before.log
           report registered_output_after '${{ steps.registered_output_after.outcome }}' registered_output_after.log
+          report departed_keys_before '${{ steps.departed_keys_before.outcome }}' departed_keys_before.log
+          report departed_keys_after '${{ steps.departed_keys_after.outcome }}' departed_keys_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
