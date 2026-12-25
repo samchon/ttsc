@@ -1287,7 +1287,12 @@ jobs:
           grep -hF 'processors=' "$RUNNER_TEMP"/{signatures_before,copies_after}.log || true
       - name: Generate public facades for the final tree comparison
         if: always()
-        run: pnpm --filter ttsc shim:facade
+        shell: bash
+        run: |
+          pnpm --filter ttsc shim:facade
+          GOWORK=off go -C packages/ttsc/shim/core mod tidy
+          git hash-object packages/ttsc/shim/core/go.mod
+          pnpm --filter @ttsc/test-ttsc start --include=shipped_go_mod_manifests_need_no_go_tool
       - name: Verify formatting
         if: always()
         shell: bash
