@@ -74,14 +74,19 @@ func openSettledFormats(location string) *settledFormats {
   s := newSettledFormats()
   s.path = filepath.Join(directory, settledFormatsDirectory, hex.EncodeToString(project[:16]))
   s.host = sha256.Sum256(fmt.Appendf(nil, "%s\x00%d\x00%d", executable, build.Size(), build.ModTime().UnixNano()))
+  s.load()
+  return s
+}
+
+// load reads this project's settled texts from the current formatter build.
+func (s *settledFormats) load() {
   body, err := os.ReadFile(s.path)
   if err != nil || len(body)%sha256.Size != 0 || !bytes.HasPrefix(body, s.host[:]) {
-    return s
+    return
   }
   for text := range slices.Chunk(body[sha256.Size:], sha256.Size) {
     s.stored[settledFormat(text)] = struct{}{}
   }
-  return s
 }
 
 // holds reports whether text is known to be settled.
