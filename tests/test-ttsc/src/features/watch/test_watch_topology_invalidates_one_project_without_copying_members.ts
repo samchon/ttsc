@@ -14,11 +14,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
 /**
  * Verifies a sole project needs no ownership search on its first edit (#3113).
  *
- * 1. Report two members of one project. Let registration settle before
- *    counting traversals of the report and its slices.
+ * 1. Report two members of one project. Let registration settle before counting
+ *    traversals of the report and its slices.
  * 2. Change each member. Require its notification without another traversal.
- * 3. Replace a member with an empty directory. Its absence alone requires a
- *    fresh program, even when the host reports no new members (#3112).
+ * 3. Replace a member with an empty directory. Its absence alone requires a fresh
+ *    program, even when the host reports no new members (#3112).
  *
  * @evidence contracts/testing.md#behavioral-verification Real topology decisions consume recorded directory events and an observable report.
  * @evidence contracts/testing.md#independent-expectations Each edit has one possible owner. Both changed files must reach the subscriber and neither requires a walk of the member list.

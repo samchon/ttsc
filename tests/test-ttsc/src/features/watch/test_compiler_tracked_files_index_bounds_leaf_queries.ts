@@ -6,10 +6,10 @@ import { CompilerTrackedFilesIndex } from "../../../../../packages/ttsc/src/laun
 /**
  * Verifies a removed leaf costs one candidate check (#3116).
  *
- * 1. Query 128 leaves of a 512-member program. Count both full enumerations
- *    and containment comparisons.
- * 2. Add descendants, case collisions and Unicode names. Compare each answer
- *    with an independent walk under unknown case authority.
+ * 1. Query 128 leaves of a 512-member program. Count both full enumerations and
+ *    containment comparisons.
+ * 2. Add descendants, case collisions and Unicode names. Compare each answer with
+ *    an independent walk under unknown case authority.
  * 3. Retire those entries and check the leaf cost again.
  *
  * @evidence contracts/testing.md#behavioral-verification The real index is built, revised and queried with measured input operations.

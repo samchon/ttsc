@@ -387,8 +387,8 @@ export class AsyncWatchTopology {
    * Wait for delivered topology work and its preceding callback messages, and
    * for the questions about rewrites those messages raised. A build requested
    * for later, because nobody could answer such a question, is not waited for.
-   * Close and failure also settle callers already past the worker reply. A
-   * host answer arriving after shutdown cannot affect the watch (#3115).
+   * Close and failure also settle callers already past the worker reply. A host
+   * answer arriving after shutdown cannot affect the watch (#3115).
    *
    * @evidence contracts/common.md#principled-implementation The worker's core barrier observes its scheduled owners, and callbacks sent before the completion reply arrive first on the same FIFO channel.
    * @evidence contracts/common.md#clear-and-simple-design One request exposes the core's complete queue ownership instead of duplicating queue flags here.

@@ -5,11 +5,11 @@ import { WatchIdle } from "../../../../../packages/ttsc/src/launcher/internal/wa
 /**
  * Verifies idle callers share only work still in progress (#3117).
  *
- * 1. Join one operation from 128 barriers. Count subscriptions and leave a
- *    second operation pending for one caller.
+ * 1. Join one operation from 128 barriers. Count subscriptions and leave a second
+ *    operation pending for one caller.
  * 2. Reject the second operation and preserve the exact failure.
- * 3. Close during another wait. Release every caller without an answer and
- *    make no new subscription after close.
+ * 3. Close during another wait. Release every caller without an answer and make no
+ *    new subscription after close.
  *
  * @evidence contracts/testing.md#behavioral-verification Controlled promises drive the real idle coordinator and expose each subscription to outstanding work.
  * @evidence contracts/testing.md#independent-expectations One shared operation needs one observer. A second operation holds only the caller that named it.

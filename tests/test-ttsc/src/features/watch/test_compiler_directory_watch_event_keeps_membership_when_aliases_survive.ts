@@ -9,8 +9,8 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  *
  * 1. Add a name beside a possible alias. Keep the surviving candidate and check
  *    which backend events can also carry a new file.
- * 2. Delete an exact member or replace it with a directory. Require a listing
- *    even though the possible alias survives.
+ * 2. Delete an exact member or replace it with a directory. Require a listing even
+ *    though the possible alias survives.
  * 3. Edit the exact member in place. Only that file needs a content check.
  * 4. Name a known output beside the alias. No listing is needed.
  *

@@ -1,9 +1,9 @@
 /**
  * Join current watch operations without retaining past idle callers (#3117).
  *
- * Racing every turn against a single shutdown promise keeps a reaction for
- * each completed turn until close. Instead, each pending operation owns one
- * answer that shutdown can release.
+ * Racing every turn against a single shutdown promise keeps a reaction for each
+ * completed turn until close. Instead, each pending operation owns one answer
+ * that shutdown can release.
  *
  * @evidence contracts/common.md#principled-implementation Each turn waits for its own operations until completion, failure or shutdown.
  * @evidence contracts/common.md#clear-and-simple-design One map records the answer and release function for each pending operation.
