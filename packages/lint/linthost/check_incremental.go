@@ -11,6 +11,7 @@ import (
   "path/filepath"
   "slices"
   "sort"
+  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
@@ -184,6 +185,15 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
   prog.fileCache.links = persisted.Links
   changedOrNew := map[*shimast.SourceFile]struct{}{}
   edited := map[*shimast.SourceFile]string{}
+  // A source whose name changed in letter case is the same file to its importers,
+  // so its old details are found by the path key.
+  detailsByKey := sync.OnceValue(func() map[shimtspath.PathKey]string {
+    details := make(map[shimtspath.PathKey]string, len(persisted.Files))
+    for name, saved := range persisted.Files {
+      details[shimcompiler.ProgramPathKey(prog.tsProgram, shimtspath.RootedFilePath(name))] = saved.Details
+    }
+    return details
+  })
   for _, sf := range prog.tsProgram.SourceFiles() {
     if sf == nil || isBundledSourceFile(sf) {
       continue
@@ -194,6 +204,8 @@ func prepareIncrementalCheck(opts *subcommandOpts, prog *program, rules RuleReso
       changedOrNew[sf] = struct{}{}
       if ok {
         edited[sf] = saved.Details
+      } else if details, renamed := detailsByKey()[key]; renamed {
+        edited[sf] = details
       }
       continue
     }
