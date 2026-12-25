@@ -548,13 +548,7 @@ export namespace RuntimeBuildCache {
         // proof could only move that instant: the run would be as old as its
         // sources either way, at twice the proof's cost (samchon/ttsc#1852).
         // Publication still brackets the build.
-        report(
-          "reused",
-          undefined,
-          key,
-          names.size,
-          bundled ? 1 : names.size,
-        );
+        report("reused", undefined, key, names.size, bundled ? 1 : names.size);
         return {
           ...relocate(entry.result, entry.emitDir, props.emitDir),
           ...(bundled ? { bundledOutputs: true as const } : {}),

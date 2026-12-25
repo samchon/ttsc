@@ -179,7 +179,7 @@ export class RuntimeEmitBundle {
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links and the shared coordinate grammar refuses escapes.
    * @evidence contracts/performance.md#efficient-algorithms Reads the fixed prefix and the metadata section only, independent of body size.
    * @evidence contracts/performance.md#reuse-equivalent-work One inspection serves the lookup's validation and the chosen restore's eligibility.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; the returned strings belong to the caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in finally. The inspection keeps the original header bytes through delivery. A running bundle retains only the parsed ranges.
    */
   public static inspect(file: string): InspectedDocument {
     const stat = fs.lstatSync(file, { bigint: true });
@@ -192,7 +192,7 @@ export class RuntimeEmitBundle {
       throw new Error("invalid runtime output bundle file");
     const fd = fs.openSync(file, "r");
     try {
-      const { annex, bundleable, rows, start, hash } = this.readIndex(
+      const { annex, bundleable, rows, start, hash, header } = this.readIndex(
         fd,
         Number(stat.size),
       );
@@ -203,7 +203,7 @@ export class RuntimeEmitBundle {
         get names() {
           return [...rows.keys()];
         },
-        index: { dev, ino, rows, size, mtimeNs, start, hash },
+        index: { dev, ino, rows, size, mtimeNs, start, hash, header },
       };
     } finally {
       fs.closeSync(fd);
@@ -218,9 +218,9 @@ export class RuntimeEmitBundle {
    * directory is created, since module coordinates resolve through it.
    *
    * Every body of the artifact is then verified, and a damaged one, or a
-   * document published for another record meanwhile, throws. The index needs no
-   * second reading while the artifact is the inspected file with the same
-   * modification time (samchon/ttsc#2837, samchon/ttsc#3033).
+   * document published for another record meanwhile, throws. Comparing the
+   * encoded header preserves the parsed index across cache age updates and
+   * catches an in-place rewrite even with an unchanged timestamp (#3104).
    *
    * Only a name starting with a dot can fold to the artifact's own, whose first
    * character has no other case or normalization form, and only a name with a
@@ -235,7 +235,7 @@ export class RuntimeEmitBundle {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing artifact is never replaced, and refusal removes the link or copy.
    * @evidence contracts/common.md#meaningful-documentation The prose states the link, the refusal, the caller's fallback and which names are asked.
    * @evidence contracts/portability.md#os-neutral-implementation Exclusive native link or copy and lstat identity carry the host's alias rules; no case policy is assumed.
-   * @evidence contracts/performance.md#efficient-algorithms One native link, or a copy of B bytes where links are refused, one directory creation per distinct output parent and one hash of each body; no body is decoded.
+   * @evidence contracts/performance.md#efficient-algorithms One link or copy, one directory creation per distinct parent, a byte comparison of the linked header and one hash of each body. Header comparison shares the body verification buffer.
    * @evidence contracts/performance.md#reuse-equivalent-work The run owns its name for the bytes, so collection of the document cannot remove an executing emit. The inspected index serves the same native file, and the opened artifact stays known to this process.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The verifying descriptor closes before the return; a refused or failed placement is unlinked.
    */
@@ -413,6 +413,7 @@ export class RuntimeEmitBundle {
     rows: OutputIndex;
     start: number;
     hash: string;
+    header: Buffer;
     annex: string;
     bundleable: boolean;
   } {
@@ -422,9 +423,10 @@ export class RuntimeEmitBundle {
     const start = 12 + count;
     if (!prefix.subarray(0, 8).equals(this.magic) || start > size)
       throw new Error("invalid runtime output bundle header");
-    const metadata = Buffer.alloc(count);
-    this.readAll(fd, metadata, 12);
-    const document = JSON.parse(metadata.toString("utf8"));
+    const header = Buffer.alloc(start);
+    prefix.copy(header);
+    this.readAll(fd, header.subarray(12), 12);
+    const document = JSON.parse(header.toString("utf8", 12));
     if (
       typeof document.payload !== "string" ||
       document.hash !== this.digest(document.payload) ||
@@ -484,6 +486,7 @@ export class RuntimeEmitBundle {
     return {
       rows: ranges,
       start,
+      header,
       hash: document.hash,
       annex: document.annex,
       // Row-only indexes carry no verified map decision. Extract them.
@@ -496,11 +499,17 @@ export class RuntimeEmitBundle {
     fd: number,
     stat: fs.BigIntStats,
     expected?: string | InspectedDocument,
+    buffer?: Buffer,
   ): { rows: OutputIndex; start: number } {
     if (typeof expected !== "object")
       return this.readIndex(fd, Number(stat.size), expected);
     this.checkedFile(fd, stat);
-    if (this.sameFile(expected.index, stat)) return expected.index;
+    const { index } = expected;
+    if (
+      this.sameFile(index, stat) &&
+      this.matchesHeader(fd, index.header, buffer)
+    )
+      return index;
     const current = this.readIndex(fd, Number(stat.size), expected.annex);
     if (
       current.hash !== expected.index.hash ||
@@ -508,6 +517,20 @@ export class RuntimeEmitBundle {
     )
       throw new Error("runtime cache outputs belong to another output index");
     return current;
+  }
+
+  /** Compare the prefix and both metadata fields on the delivery descriptor. */
+  private static matchesHeader(
+    fd: number,
+    header: Buffer,
+    buffer: Buffer = Buffer.alloc(Math.min(header.length, 64 * 1024)),
+  ): boolean {
+    for (let at = 0; at < header.length; at += buffer.length) {
+      const part = buffer.subarray(0, header.length - at);
+      this.readAll(fd, part, at);
+      if (!part.equals(header.subarray(at, at + part.length))) return false;
+    }
+    return true;
   }
 
   /**
@@ -533,8 +556,8 @@ export class RuntimeEmitBundle {
    *
    * With `inspected`, the artifact must match its owner and outputs. The index
    * already read from the document serves while the artifact is the same native
-   * file with an unchanged modification stamp. Linking can change ctime. A
-   * copy, rewrite or cache age update requires reading the index again.
+   * file with the same encoded header. A copy or a changed header requires
+   * independent validation.
    */
   private static opened(
     root: string,
@@ -569,9 +592,9 @@ export class RuntimeEmitBundle {
     }
     const fd = fs.openSync(file, "r");
     try {
-      const { rows, start } = this.deliveryIndex(fd, stat, inspected);
-      if (whole && rows.size !== 0) {
-        const buffer = Buffer.alloc(64 * 1024);
+      const buffer = whole ? Buffer.alloc(64 * 1024) : undefined;
+      const { rows, start } = this.deliveryIndex(fd, stat, inspected, buffer);
+      if (buffer !== undefined) {
         for (const [, offset, size, expected] of rows.values()) {
           const hash = crypto.createHash("sha256");
           for (let read = 0; read < size; ) {
@@ -648,16 +671,15 @@ export class RuntimeEmitBundle {
     { signature: string; bundle: RuntimeEmitBundle; whole: boolean }
   >();
 
-  /** A hard link can change the change stamp without changing the document. */
+  /** A cache age update can touch both timestamps without changing the file. */
   private static sameFile(
-    entry: Pick<fs.BigIntStats, "dev" | "ino" | "size" | "mtimeNs">,
+    entry: Pick<fs.BigIntStats, "dev" | "ino" | "size">,
     file: fs.BigIntStats,
   ): boolean {
     return (
       entry.dev === file.dev &&
       entry.ino === file.ino &&
-      entry.size === file.size &&
-      entry.mtimeNs === file.mtimeNs
+      entry.size === file.size
     );
   }
 
@@ -667,7 +689,7 @@ export class RuntimeEmitBundle {
     entry: fs.BigIntStats,
   ): fs.BigIntStats {
     const file = fs.fstatSync(fd, { bigint: true });
-    if (!this.sameFile(entry, file))
+    if (!this.sameFile(entry, file) || entry.mtimeNs !== file.mtimeNs)
       throw new Error("runtime output bundle changed");
     return file;
   }
@@ -864,6 +886,7 @@ interface InspectedDocument {
   index: {
     dev: bigint;
     ino: bigint;
+    header: Buffer;
     rows: OutputIndex;
     size: bigint;
     mtimeNs: bigint;
