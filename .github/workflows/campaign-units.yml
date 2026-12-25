@@ -178,6 +178,23 @@ jobs:
       - name: Verify bundle admission, delivery and rollback
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_
+      - name: Reproduce incorrect archive budget decisions
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/compiler/internal/build/{RuntimeBuildCache,RuntimeEmitBundle}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=1af1d71725e4510f4deb36129e81d8562cb8c553 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/budget-before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimebuildcache_counts_the_encoded_bundle >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'encoded bundle size' "$log"
+      - name: Verify publication size and oversized parking
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimebuildcache_counts_the_encoded_bundle,runtimebuildcache_parks_a_build_over_the_document_limit
       - name: Verify formatting
         if: always()
         run: |
