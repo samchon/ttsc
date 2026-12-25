@@ -13,8 +13,14 @@ export class TtscBenchmarkWatchReports {
   /** First report time per numbered edit in the current wave, in ms. */
   public readonly seen = new Map<string, number>();
 
+  /** Incomplete stdout line, initially empty. */
   private partial = "";
+  /** Complete lines of the current report, excluding earlier builds. */
   private lines: string[] = [];
+  /** A rebuild started after the latest marker. Initially false. */
+  private started = false;
+  /** Outcome of the last complete marker. Unset before the first build. */
+  private failed: boolean | undefined;
 
   /** Consume one chunk. A marker can straddle chunks or follow another one. */
   public receive(chunk: string, at: number): void {
@@ -23,7 +29,11 @@ export class TtscBenchmarkWatchReports {
     for (const raw of lines) {
       const line = stripVTControlCharacters(raw);
       this.lines.push(line);
-      if (!/\[ttsc\] watch build (complete|failed)\r?$/.test(line)) continue;
+      if (line.startsWith("[ttsc] rebuilding at ")) this.started = true;
+      const marker = /^\[ttsc\] watch build (complete|failed)\r?$/.exec(line);
+      if (marker === null) continue;
+      this.started = false;
+      this.failed = marker[1] === "failed";
       this.output = this.lines.join("\n");
       this.lines = [];
       if (++this.count === 1) this.first = at;
@@ -33,17 +43,35 @@ export class TtscBenchmarkWatchReports {
     }
   }
 
-  /** The IPC receipt may precede the stdout it counts. */
-  public drained(builds: number | undefined): boolean {
-    return builds !== undefined && this.count >= builds;
+  /**
+   * An IPC receipt can precede its stdout or be overtaken by another build.
+   * The minimum is the marker count when this request was sent.
+   */
+  public settlement(
+    builds: unknown,
+    minimum: number,
+  ): "pending" | "idle" | "renew" {
+    if (
+      typeof builds !== "number" ||
+      !Number.isSafeInteger(builds) ||
+      builds < minimum
+    )
+      throw new Error("Invalid settled watch build count.");
+    if (this.count < builds) return "pending";
+    const start = "[ttsc] rebuilding at ";
+    const opening =
+      this.partial.length !== 0 &&
+      (start.startsWith(this.partial) || this.partial.startsWith(start));
+    if (this.count !== builds || this.started || opening) return "renew";
+    return "idle";
   }
 
   /** Require the final revision of each file in the same completed build. */
   public verify(expected: readonly string[]): void {
     const actual = this.probes();
-    const failed = this.output.includes("[ttsc] watch build failed");
+    const expectFailure = expected.length > 0;
     if (
-      failed !== expected.length > 0 ||
+      this.failed !== expectFailure ||
       actual.size !== expected.length ||
       expected.some((key) => !actual.has(key)) ||
       (this.output.match(/\berror TS\d+\b/g) ?? []).length !== expected.length

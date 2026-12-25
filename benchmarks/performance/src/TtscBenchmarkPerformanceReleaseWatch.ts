@@ -18,7 +18,8 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   private readonly child: ChildProcess;
   private readonly exit: Promise<void>;
   private readonly reports = new TtscBenchmarkWatchReports();
-  private readonly settled = new Map<string, number>();
+  /** Outstanding settlement requests, empty between calls. */
+  private readonly settled = new Map<string, { builds?: unknown }>();
   private readonly directory: string;
   private readonly originals: Map<string, string> = new Map();
   private stderr = "";
@@ -54,13 +55,10 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     });
     this.child.on(
       "message",
-      (message: { id?: string; type?: string; builds?: number }) => {
-        if (
-          message.type === "ttsc.watch.settled" &&
-          message.id !== undefined &&
-          message.builds !== undefined
-        )
-          this.settled.set(message.id, message.builds);
+      (message: { id?: string; type?: string; builds?: unknown }) => {
+        if (message.type !== "ttsc.watch.settled" || !message.id) return;
+        const receipt = this.settled.get(message.id);
+        if (receipt !== undefined) receipt.builds = message.builds;
       },
     );
     this.exit = new Promise((resolve) => {
@@ -204,13 +202,27 @@ export class TtscBenchmarkPerformanceReleaseWatch {
 
   /** Waits until the session has nothing left to do, then `pause` milliseconds. */
   public async settle(pause: number): Promise<void> {
-    const id: string = `settle-${++this.settles}`;
-    this.child.send({ id, type: "ttsc.watch.settle" });
-    await this.until("settlement", () =>
-      this.reports.drained(this.settled.get(id)),
-    );
-    this.settled.delete(id);
-    await sleep(pause);
+    const deadline = performance.now() + 600_000;
+    for (;;) {
+      const id = `settle-${++this.settles}`;
+      const minimum = this.reports.count;
+      const receipt: { builds?: unknown } = {};
+      const status = () => this.reports.settlement(receipt.builds, minimum);
+      this.settled.set(id, receipt);
+      try {
+        this.child.send({ id, type: "ttsc.watch.settle" });
+        await this.until(
+          "settlement",
+          () => "builds" in receipt && status() !== "pending",
+          deadline,
+        );
+        if (status() === "renew") continue;
+        await sleep(pause);
+        if (status() === "idle") return;
+      } finally {
+        this.settled.delete(id);
+      }
+    }
   }
 
   /** Ends the session and restores the edited sources. */
@@ -223,8 +235,11 @@ export class TtscBenchmarkPerformanceReleaseWatch {
       fs.writeFileSync(target, original);
   }
 
-  private async until(what: string, holds: () => boolean): Promise<void> {
-    const deadline: number = performance.now() + 600_000;
+  private async until(
+    what: string,
+    holds: () => boolean,
+    deadline: number = performance.now() + 600_000,
+  ): Promise<void> {
     while (!holds()) {
       if (this.ended || performance.now() > deadline)
         throw new Error(
