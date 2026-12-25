@@ -21,58 +21,60 @@ import (
 // @evidence contracts/testing.md#execution-ownership The fixture supplies heap samples, a virtual clock and a release callback. It never collects the process heap.
 func TestReleaserCountsAnswersDuringRelease(t *testing.T) {
   for _, trigger := range []string{"idle", "busy"} {
-    for _, overlap := range []int{6, 7} {
-      for _, growth := range []bool{false, true} {
-        synctest.Test(t, func(t *testing.T) {
-          const baseline = 1 << 30
-          var heap atomic.Uint64
-          heap.Store(3 * baseline)
-          var calls atomic.Int32
-          finish := make(chan struct{})
-          r := New(func() {
-            if calls.Add(1) == 1 {
-              <-finish
+    t.Run(trigger, func(t *testing.T) {
+      for _, overlap := range []int{6, 7} {
+        for _, growth := range []bool{false, true} {
+          synctest.Test(t, func(t *testing.T) {
+            const baseline = 1 << 30
+            var heap atomic.Uint64
+            heap.Store(3 * baseline)
+            var calls atomic.Int32
+            finish := make(chan struct{})
+            r := New(func() {
+              if calls.Add(1) == 1 {
+                <-finish
+              }
+              heap.Store(baseline)
+            }, time.Hour)
+            r.held = heap.Load
+            answer := func() {
+              r.BeforeRequest()
+              r.AfterAnswer()
+              synctest.Wait()
             }
-            heap.Store(baseline)
-          }, time.Hour)
-          r.held = heap.Load
-          answer := func() {
-            r.BeforeRequest()
-            r.AfterAnswer()
-            synctest.Wait()
-          }
-          if trigger == "idle" {
-            answer()
-            time.Sleep(time.Hour)
-            synctest.Wait()
-          } else {
-            for range 8 {
+            if trigger == "idle" {
+              answer()
+              time.Sleep(time.Hour)
+              synctest.Wait()
+            } else {
+              for range 8 {
+                answer()
+              }
+            }
+            for range overlap {
               answer()
             }
-          }
-          for range overlap {
-            answer()
-          }
-          if got := calls.Load(); got != 1 {
-            t.Errorf("%s: %d releases before unblocking", trigger, got)
-          }
-          close(finish)
-          synctest.Wait()
-          want := int32(1)
-          if growth {
-            heap.Store(3 * baseline)
-            if overlap == 7 {
-              want++
+            if got := calls.Load(); got != 1 {
+              t.Errorf("%s: %d releases before unblocking", trigger, got)
             }
-          }
-          answer()
-          r.BeforeRequest()
-          r.Wait()
-          if got := calls.Load(); got != want {
-            t.Errorf("%s: releases after %d overlapping answers and one more with growth=%v: got %d, want %d", trigger, overlap, growth, got, want)
-          }
-        })
+            close(finish)
+            synctest.Wait()
+            want := int32(1)
+            if growth {
+              heap.Store(3 * baseline)
+              if overlap == 7 {
+                want++
+              }
+            }
+            answer()
+            r.BeforeRequest()
+            r.Wait()
+            if got := calls.Load(); got != want {
+              t.Errorf("%s: releases after %d overlapping answers and one more with growth=%v: got %d, want %d", trigger, overlap, growth, got, want)
+            }
+          })
+        }
       }
-    }
+    })
   }
 }
