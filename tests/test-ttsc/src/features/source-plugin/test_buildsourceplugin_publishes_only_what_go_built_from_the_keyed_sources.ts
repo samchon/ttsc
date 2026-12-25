@@ -429,6 +429,28 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
     assert.deepEqual(commands, []);
   }
   fs.rmSync(nested, { recursive: true });
+  // The ordinary module walk omits node_modules. A named local module
+  // there therefore needs its own digest, watch root and copy.
+  const modules = path.join(source, "node_modules");
+  const local = path.join(modules, "local");
+  TestProject.writeFiles(local, {
+    "go.mod": "module example.com/parent\n",
+    "message.go": "package installed\n",
+  });
+  fs.writeFileSync(mod, manifest.replace("=> ..", "=> ./node_modules/local"));
+  assert.deepEqual(
+    replacements().map((row) => row.directory),
+    [local],
+  );
+  const installed = build("installed");
+  assert.ok(installed.digests.has(local));
+  assert.equal(
+    JSON.parse(fs.readFileSync(installed.binary, "utf8")).parent,
+    "package installed\n",
+  );
+  append(path.join(local, "message.go"));
+  assert.notEqual(build("installed").binary, installed.binary);
+  fs.rmSync(modules, { recursive: true });
   fs.writeFileSync(mod, manifest);
 
   // The key reads the original once. The next selection must come from
