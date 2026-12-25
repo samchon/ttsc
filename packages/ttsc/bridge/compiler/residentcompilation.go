@@ -318,7 +318,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
 
   started = process.Now()
-  restored := c.restoreRequired(program, change, loaded)
+  restored := c.restoreRequired(program, change, loaded, disk)
   if restored {
     replaced = nil
     c.state.restore(incremental.ReadBuildInfoProgram(c.config, buildInfoPastRefusals{incremental.NewBuildInfoReader(host)}, host))
@@ -776,7 +776,7 @@ type fileStamp struct {
 // restoreRequired honors change reports even when a writer preserved both
 // the size and timestamp (samchon/ttsc#3081). A project without a document
 // keeps its in-memory state unless a previously recorded document disappeared.
-func (c *ResidentCompilation) restoreRequired(program *Program, change ResidentChange, loaded bool) bool {
+func (c *ResidentCompilation) restoreRequired(program *Program, change ResidentChange, loaded bool, disk innervfs.FS) bool {
   current := c.buildInfo()
   if current != c.recorded {
     return true
@@ -796,9 +796,28 @@ func (c *ResidentCompilation) restoreRequired(program *Program, change ResidentC
   if !loaded && len(change.External) == 0 && program.GetSourceFileByPath(key) == nil {
     return false
   }
+  // A watcher can report the target of a linked directory or a second
+  // spelling of it. Resolve only paths outside the source graph, using the
+  // current compile's realpath cache for both sides of the comparison.
+  var document tspath.PathKey
+  resolved := false
   for _, path := range change.Paths {
     name, ok := tspath.TryRootedFilePathFromAbsolute(path)
-    if !ok || program.PathKeyForFileName(name) == key {
+    if !ok {
+      return true
+    }
+    reported := program.PathKeyForFileName(name)
+    if reported == key {
+      return true
+    }
+    if program.GetSourceFileByPath(reported) != nil {
+      continue
+    }
+    if !resolved {
+      document = disk.CaseSensitivity().PathKey(disk.Realpath(current.name.AsPath()))
+      resolved = true
+    }
+    if disk.CaseSensitivity().PathKey(disk.Realpath(name.AsPath())) == document {
       return true
     }
   }
