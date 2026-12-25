@@ -9,6 +9,7 @@ import type { ITtscBenchmarkPerformanceRelease as Comparison } from "../../../..
  * 1. Reverse the timing and memory rows in the PR report.
  * 2. Omit a peak and change each identity or unit separately.
  * 3. Pair different processors and write spans with the original timings.
+ * 4. Reject invalid samples before and after the JSON round trip.
  *
  * @evidence contracts/testing.md#behavioral-verification The production join feeds the same verdict and table used by the workflow.
  * @evidence contracts/testing.md#independent-expectations Disjoint values place the PR above the baseline for time and below it for memory.
@@ -120,4 +121,26 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
   );
   slower.writeSpans = { candidate: [5, 6] };
   assert.throws(pair, /Inconsistent write spans/);
+
+  const collector = new Report();
+  for (const invalid of [-1, NaN, Infinity]) {
+    slower.writeSpans = { candidate: [5, invalid, 7] };
+    assert.throws(pair, /Inconsistent write spans/, "invalid burst duration");
+    assert.throws(() => collector.record("peak", "MiB", "release", invalid));
+    assert.throws(() =>
+      collector.record("burst", "ms", "candidate", 10, invalid),
+    );
+    slower.writeSpans = { candidate: [5, 6, 7] };
+    slower.samples.candidate[1] = JSON.parse(JSON.stringify(invalid));
+    assert.throws(pair, /Inconsistent samples/);
+    slower.samples.candidate[1] = 160;
+  }
+  slower.writeSpans = { candidate: [151, 6, 7] };
+  assert.throws(pair, /Inconsistent write spans/);
+  assert.throws(() => collector.record("burst", "ms", "candidate", 10, 11));
+  assert.throws(() => collector.record("peak", "MiB", "release", 10, 1));
+  collector.record("burst", "ms", "candidate", 0, 0);
+  collector.record("burst", "ms", "candidate", 10, 10);
+  slower.writeSpans = { candidate: [0, 160, 7] };
+  assert.doesNotThrow(pair);
 }

@@ -1428,6 +1428,21 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=compiler_root_names,compilertraceobservations_move 2>&1 | tee "$RUNNER_TEMP/ancestor_after.log"
+      - name: Reproduce the acceptance of invalid benchmark durations
+        id: benchmark_values_before
+        if: always()
+        shell: bash
+        run: |
+          file=benchmarks/performance/src/TtscBenchmarkPerformanceReleaseReport.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "$file"
+          log="$RUNNER_TEMP/benchmark_values_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=benchmark_pairs_only >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'invalid burst duration' "$log"
       - name: Verify benchmark pairing, write timing and watch report boundaries
         id: benchmark_units
         if: always()
@@ -2295,6 +2310,7 @@ jobs:
           report includes_after '${{ steps.includes_after.outcome }}' includes_after.log
           report ancestor_before '${{ steps.ancestor_before.outcome }}' ancestor_before.log
           report ancestor_after '${{ steps.ancestor_after.outcome }}' ancestor_after.log
+          report benchmark_values_before '${{ steps.benchmark_values_before.outcome }}' benchmark_values_before.log
           report benchmark_units '${{ steps.benchmark_units.outcome }}' benchmark_units.log
           report mixed_before '${{ steps.mixed_before.outcome }}' mixed_before.log
           report mixed_after '${{ steps.mixed_after.outcome }}' mixed_after.log
