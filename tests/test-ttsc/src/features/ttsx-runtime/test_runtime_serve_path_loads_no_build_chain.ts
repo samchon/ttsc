@@ -24,14 +24,14 @@ import { assert, path, workspaceRoot } from "../../internal/script-unit";
  *    modules.
  * 2. Follow the build barrel the same way and find the same build modules there,
  *    so the walk can see them.
- * 3. Follow each entry that can compile: it reaches the build and no module of a
- *    native host, which the walk finds behind their own barrel.
+ * 3. Follow each compiler entry to the build without loading a native host.
+ *    Check that the ttsc launcher also defers watch, prepare and cleanup.
  * 4. Follow the preload of every process: it reaches the hooks, but no compiler
  *    module, neither barrel and nothing a barrel hands out.
  *
  * @evidence contracts/testing.md#behavioral-verification The walk reads the maintained sources, whose static imports are what Node loads first.
  * @evidence contracts/testing.md#independent-expectations The build chain, the serving modules and the modules of a native host are named literally from the source tree. The preload is judged by a folder and by what the deferred barrels hand out, not by a list of its own modules.
- * @evidence contracts/testing.md#distinguishing-cases The serving barrel must exclude exactly the build modules the build barrel is seen to reach, so a walk that never sees them cannot pass. The compiler module both barrels hand out is seen in each and refused in the preload.
+ * @evidence contracts/testing.md#distinguishing-cases The serving barrel excludes build modules seen in the build barrel. The compiler and watch entries independently reach the plugin loader, cleanup and topology that a plain launch avoids. The preload excludes both barrels.
  * @evidence contracts/testing.md#execution-ownership The case only reads repository sources.
  */
 export function test_runtime_serve_path_loads_no_build_chain(): void {
@@ -106,6 +106,24 @@ export function test_runtime_serve_path_loads_no_build_chain(): void {
 
   const host = loaded("compiler/internal/build/NativeHostPath.ts");
   for (const module of nativeHost) assert.ok(host.has(module), module);
+  const prepare = "TtscCompiler.ts";
+  const clean = "internal/cleanCompilerCaches.ts";
+  const watch = "launcher/internal/watch/runWatch.ts";
+  const topology = "launcher/internal/watch/AsyncWatchTopology.ts";
+  const compiler = loaded(prepare);
+  assert.ok(compiler.has("plugin/internal/load/loadProjectPlugins.ts"));
+  assert.ok(compiler.has(clean));
+  assert.ok(loaded(watch).has(topology));
+  const plain = loaded("launcher/ttsc.ts");
+  assert.ok(plain.has("compiler/internal/build/runBuild.ts"));
+  assert.deepEqual(
+    [prepare, clean, watch, topology, ...nativeHost].filter((module) =>
+      plain.has(module),
+    ),
+    [],
+    "plain compiler loaded optional command modules",
+  );
+
   for (const entry of ["launcher/ttsx.ts", "register.ts", buildPath]) {
     const started = loaded(entry);
     assert.ok(started.has("compiler/internal/build/runBuild.ts"), entry);

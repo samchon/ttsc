@@ -245,6 +245,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce eager loading of optional commands
+        id: dispatch_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/runTtsc.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=e68980b8cac4234a3b6216fb4c6a2726f035f6ad --worktree -- "$file"
+          log="$RUNNER_TEMP/dispatch_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtime_serve_path_loads_no_build_chain >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'plain compiler loaded optional command modules' "$log"
+      - name: Verify entry imports and compiler dispatch
+        id: dispatch_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtime_serve_path_loads_no_build_chain,terminal_dispatch_preserves_public_help_and_missing_project_errors,cache_paths_dispatch_preserves_schema_and_reported_roots 2>&1 | tee "$RUNNER_TEMP/dispatch_after.log"
       - name: Reproduce incorrect archive budget decisions
         id: budget_before
         if: always()
@@ -1371,6 +1391,8 @@ jobs:
           report ranges_before '${{ steps.ranges_before.outcome }}' ranges-before.log
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report dispatch_before '${{ steps.dispatch_before.outcome }}' dispatch_before.log
+          report dispatch_after '${{ steps.dispatch_after.outcome }}' dispatch_after.log
           report budget_before '${{ steps.budget_before.outcome }}' budget-before.log
           report budget_after '${{ steps.budget_after.outcome }}' budget_after.log
           report variables_before '${{ steps.variables_before.outcome }}' go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log
