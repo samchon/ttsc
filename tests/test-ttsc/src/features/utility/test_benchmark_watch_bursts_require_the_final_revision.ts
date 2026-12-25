@@ -9,6 +9,7 @@ import { TtscBenchmarkWatchReports as Reports } from "../../../../../benchmarks/
  * 1. Schedule ten files on a clock that advances during each write.
  * 2. Rewrite the whole population three times with no intervening pause.
  * 3. Deliver partial, stale and complete reports around a settlement receipt.
+ *    Reject marker text in diagnostics and renew after a newer build (#3173).
  * 4. Repair every file and reject an unrelated compiler error.
  *
  * @evidence contracts/testing.md#behavioral-verification The benchmark scheduler calls a supplied writer. Its stdout reader consumes split markers and checks the last build against the revisions requested.
@@ -58,10 +59,13 @@ export async function test_benchmark_watch_bursts_require_the_final_revision(): 
   const one = 'a.ts(1,1): error TS2322: expected "ttsc-burst-2-0"\n';
   const two = 'b.ts(2,1): error TS2322: expected "ttsc-burst-2-1"\n';
   const wanted = ["ttsc-burst-2-0", "ttsc-burst-2-1"];
+  assert.throws(() => reports.verify([]), "accepted an empty transcript");
+  reports.receive("a diagnostic ending in " + failed, 12);
+  assert.equal(reports.count, 0);
   reports.receive(clean + one + failed.slice(0, 10), 40);
-  assert.equal(reports.drained(2), false);
+  assert.equal(reports.settlement(2, 1), "pending");
   reports.receive(failed.slice(10), 80);
-  assert.equal(reports.drained(2), true);
+  assert.equal(reports.settlement(2, 1), "idle");
   assert.throws(() => reports.verify(wanted));
   reports.receive(one + two.replace("2-1", "1-1") + failed, 120);
   assert.throws(() => reports.verify(wanted));
@@ -76,4 +80,15 @@ export async function test_benchmark_watch_bursts_require_the_final_revision(): 
   assert.throws(() => reports.verify(wanted));
   reports.receive(one + two + "error TS2304: missing\n" + failed, 240);
   assert.throws(() => reports.verify(wanted));
+  const latest = new Reports();
+  latest.receive(clean + "[ttsc] rebuild", 320);
+  assert.equal(latest.settlement(1, 0), "renew");
+  latest.receive("ing at 12:34:56\r\n", 340);
+  assert.equal(latest.settlement(1, 0), "renew");
+  latest.receive(clean + clean, 360);
+  assert.equal(latest.settlement(2, 1), "renew");
+  assert.equal(latest.settlement(3, 3), "idle");
+  for (const bad of [2, 3.5, NaN, Infinity, "3", undefined])
+    assert.throws(() => latest.settlement(bad, 3), /build count/);
+  latest.verify([]);
 }

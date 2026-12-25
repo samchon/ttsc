@@ -1508,6 +1508,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'invalid burst duration' "$log"
+      - name: Reproduce a benchmark accepting an empty watch transcript
+        id: empty_watch_before
+        if: always()
+        shell: bash
+        run: |
+          file=benchmarks/performance/src/TtscBenchmarkWatchReports.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=3de1737738b0aae1da06b8374b505ca7c8fdb091 --worktree -- "$file"
+          log="$RUNNER_TEMP/empty_watch_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=benchmark_watch_bursts >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'accepted an empty transcript' "$log"
       - name: Verify benchmark pairing, write timing and watch report boundaries
         id: benchmark_units
         if: always()
@@ -2428,6 +2443,7 @@ jobs:
           report ancestor_before '${{ steps.ancestor_before.outcome }}' ancestor_before.log
           report ancestor_after '${{ steps.ancestor_after.outcome }}' ancestor_after.log
           report benchmark_values_before '${{ steps.benchmark_values_before.outcome }}' benchmark_values_before.log
+          report empty_watch_before '${{ steps.empty_watch_before.outcome }}' empty_watch_before.log
           report benchmark_units '${{ steps.benchmark_units.outcome }}' benchmark_units.log
           report mixed_before '${{ steps.mixed_before.outcome }}' mixed_before.log
           report mixed_after '${{ steps.mixed_after.outcome }}' mixed_after.log
