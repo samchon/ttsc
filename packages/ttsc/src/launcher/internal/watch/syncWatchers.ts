@@ -13,7 +13,9 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * the session. This ordering alone does not prove native coverage during
  * backend failure. Only the current registration can report through `onError`.
  * An old handle can still report an error during close or after another handle
- * has taken its place (#3130).
+ * has taken its place (#3130). A failure delivered during subscription belongs
+ * to setup. If setup stops the owner, its shutdown has already drained the
+ * live map, so the opener must release the unpublished handle (#3202).
  *
  * Where the system grants no more watches, every obsolete watcher is closed at
  * once and the refused creation is tried again: they hold what it needs. A
@@ -44,22 +46,38 @@ export function syncWatchers<T extends SynchronizedWatcher>(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const failed: string[] = [];
-  const open = (key: string, location: string): void => {
+  const open = (key: string, location: string): boolean => {
     const watcher = create(location, key);
+    let subscribing = true;
+    let failure: Error | undefined;
     try {
-      watcher.on("error", (error) => {
-        if (watchers.get(key) !== watcher) return;
-        watchers.delete(key);
-        visitWatchGroup(
-          [onError],
-          (report) => report(location, error),
-          () => watcher.close(),
-        );
-      });
-      watchers.set(key, watcher);
+      if (shouldContinue()) {
+        watcher.on("error", (error) => {
+          if (subscribing) {
+            failure ??= error;
+            return;
+          }
+          if (watchers.get(key) !== watcher) return;
+          watchers.delete(key);
+          visitWatchGroup(
+            [onError],
+            (report) => report(location, error),
+            () => watcher.close(),
+          );
+        });
+        subscribing = false;
+        if (failure !== undefined) throw failure;
+        if (shouldContinue()) {
+          watchers.set(key, watcher);
+          return true;
+        }
+      }
     } catch (error) {
+      subscribing = false;
       abortWatch(error, () => watcher.close());
     }
+    watcher.close();
+    return false;
   };
   const retire = (kept: (key: string) => boolean): boolean => {
     let closed = false;
@@ -76,9 +94,9 @@ export function syncWatchers<T extends SynchronizedWatcher>(
     if (watchers.has(key)) continue;
     try {
       try {
-        open(key, location);
+        if (!open(key, location)) return false;
       } catch (error) {
-        if (!isWatchLimit(error)) throw error;
+        if (!isWatchLimit(error) || !shouldContinue()) throw error;
         let released: boolean;
         try {
           released = retire(() => false);
@@ -86,7 +104,7 @@ export function syncWatchers<T extends SynchronizedWatcher>(
           throw new AggregateError([error, failure], "ttsc: watch limit");
         }
         if (!released) throw error;
-        open(key, location);
+        if (!shouldContinue() || !open(key, location)) return false;
       }
     } catch (error) {
       failed.push(key);
@@ -99,7 +117,7 @@ export function syncWatchers<T extends SynchronizedWatcher>(
   }
   if (!shouldContinue()) return false;
   retire((key) => failed.some((place) => covers(key, place)));
-  return failed.length === 0;
+  return failed.length === 0 && shouldContinue();
 }
 
 type SynchronizedWatcher = {
