@@ -210,6 +210,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'rewritten owner' "$log"
+      - name: Reproduce same-time owner replacement
+        id: equal_time_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=127d112982e6c0baefa480ded3989eb59122916f --worktree -- "$file"
+          log="$RUNNER_TEMP/equal_time_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_documents_restore_by_copy_or_extraction >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'rewritten owner with identical timestamp' "$log"
       - name: Reproduce a bundle file serving as a parent directory
         id: parents_before
         if: always()
@@ -1422,6 +1437,7 @@ jobs:
           report parents_before '${{ steps.parents_before.outcome }}' parents_before.log
           report ranges_before '${{ steps.ranges_before.outcome }}' ranges-before.log
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
+          report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
           report dispatch_before '${{ steps.dispatch_before.outcome }}' dispatch_before.log
           report dispatch_after '${{ steps.dispatch_after.outcome }}' dispatch_after.log

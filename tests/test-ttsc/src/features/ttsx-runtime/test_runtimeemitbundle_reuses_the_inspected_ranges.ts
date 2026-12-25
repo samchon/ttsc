@@ -9,7 +9,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies delivery consults the range index that inspection validated (#3100).
  *
  * 1. Archive many outputs and count queries on the supplied index.
- * 2. Restore a hard link, then request two outputs and one absent name.
+ * 2. Touch the cache age and restore a link. Read two outputs and a miss.
  * 3. Extract from the same inspection and check the required-name lookup.
  *
  * @evidence contracts/testing.md#behavioral-verification A forwarding view of the unit's inspected rows counts real lookup operations during delivery and extraction.
@@ -28,6 +28,7 @@ export function test_runtimeemitbundle_reuses_the_inspected_ranges(): void {
   );
   assert.ok(RuntimeEmitBundle.archive(file, outputs, "owner"));
   const inspected = RuntimeEmitBundle.inspect(file);
+  fs.utimesSync(file, new Date(1000), new Date(1000));
   const asked: string[] = [];
   const rows = new Proxy(inspected.index.rows, {
     get(target, key) {
