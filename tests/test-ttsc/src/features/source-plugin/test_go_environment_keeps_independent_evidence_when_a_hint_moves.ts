@@ -40,10 +40,9 @@ export function test_go_environment_keeps_independent_evidence_when_a_hint_moves
       GOENV: go.binary,
     }),
   });
-  go.run(() =>
-    GoEnvironmentReading.read(go.binary, root, env, [], undefined),
-  );
+  go.run(() => GoEnvironmentReading.read(go.binary, root, env, [], undefined));
   go.reply = () => undefined;
+  const settings = AuthoredGoTool.settings({ cwd: root, env }).file;
   const read = () => {
     const witness: PluginBuildEnvironmentWitness.Record = new Map();
     const { commands, value } = go.record(() =>
@@ -56,12 +55,12 @@ export function test_go_environment_keeps_independent_evidence_when_a_hint_moves
         store,
       ),
     );
-    assert.equal(value?.GOENV, AuthoredGoTool.settings({ cwd: root, env }).file);
+    assert.equal(value?.GOENV, settings);
     return { commands, witness };
   };
   const first = read();
   assert.deepEqual(first.commands, ["env", "env"]);
-  assert.ok(first.witness.has(AuthoredGoTool.settings({ cwd: root, env }).file));
+  assert.ok(first.witness.has(settings));
   assert.ok(first.witness.has(go.binary), "hint erased launcher evidence");
   assert.deepEqual(read().commands, []);
   AuthoredGoTool.install(go.sdk, "replacement executable");

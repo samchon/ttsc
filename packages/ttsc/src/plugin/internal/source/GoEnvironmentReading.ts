@@ -329,11 +329,16 @@ export namespace GoEnvironmentReading {
     ];
     let delegated: readonly [root: string, version: string] | undefined;
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      if (named !== undefined && named !== null)
-        PluginBuildEnvironmentWitness.add(
-          witness,
-          GoToolResolution.workingPath(cwd, named),
-        );
+      // A hint can name a launcher or a workspace input already witnessed.
+      // Only a path added by this attempt belongs to the provisional hint.
+      let provisional: string | undefined;
+      if (witness !== undefined && named !== undefined && named !== null) {
+        const file = GoToolResolution.workingPath(cwd, named);
+        if (!witness.has(file)) {
+          PluginBuildEnvironmentWitness.add(witness, file);
+          provisional = file;
+        }
+      }
       const result = spawnGoTool(goBinary, args, {
         additionalProjectRoots,
         cwd,
@@ -371,6 +376,14 @@ export namespace GoEnvironmentReading {
       } catch {
         return undefined;
       }
+      const reported =
+        typeof parsed.GOENV === "string" &&
+        parsed.GOENV !== "" &&
+        parsed.GOENV !== "off"
+          ? parsed.GOENV
+          : null;
+      const changed = reported !== named;
+      if (changed && provisional !== undefined) witness?.delete(provisional);
       const activeRoot = parsed.GOROOT;
       const activeVersion = parsed.GOVERSION;
       if (
@@ -442,18 +455,9 @@ export namespace GoEnvironmentReading {
       } else if (!local) {
         PluginBuildEnvironmentWitness.requireToolchainProbe(witness);
       }
-      const reported =
-        typeof parsed.GOENV === "string" &&
-        parsed.GOENV !== "" &&
-        parsed.GOENV !== "off"
-          ? parsed.GOENV
-          : null;
       if (reported !== null)
         parsed.GOENV = GoToolResolution.workingPath(cwd, reported);
       else if (configured === "off") parsed.GOENV = "off";
-      const changed = reported !== named;
-      if (changed && named !== undefined && named !== null)
-        witness?.delete(GoToolResolution.workingPath(cwd, named));
       named = reported;
       if (hint !== undefined) goEnvironmentFiles.set(hint, named);
       if (
