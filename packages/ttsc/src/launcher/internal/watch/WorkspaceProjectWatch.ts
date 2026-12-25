@@ -1,4 +1,5 @@
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import type { ResidentCheckProcessPool } from "../../../compiler/internal/ResidentCheckProcessPool";
 import type { ResidentCheckWatchChange } from "../../../compiler/internal/build/ResidentCheckWatchChange";
@@ -524,16 +525,16 @@ export class WorkspaceProjectWatch {
       result.status !== unit.result.status ||
       result.stdout !== unit.result.stdout ||
       result.stderr !== unit.result.stderr ||
-      record.delegated.join("\n") !== unit.delegated.join("\n");
-    if (resultChanged) {
-      Object.assign(unit, record, {
-        captured: undefined,
-        programFiles: result.programFiles,
-        result,
-      });
-    } else if (programFilesChanged) {
+      !sameStringList(record.delegated, unit.delegated) ||
+      result.diagnostics.length !== unit.result.diagnostics.length ||
+      (result.diagnostics.length !== 0 &&
+        !isDeepStrictEqual(result.diagnostics, unit.result.diagnostics));
+    // Replay and import tracking both consume the verified report, even
+    // when its rendered text matches the first check (#3120).
+    unit.result = result;
+    unit.delegated = record.delegated;
+    if (resultChanged || programFilesChanged)
       unit.programFiles = result.programFiles;
-    }
     if (
       programFilesChanged &&
       unit.topology !== undefined &&
