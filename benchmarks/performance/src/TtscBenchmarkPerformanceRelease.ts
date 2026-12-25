@@ -16,9 +16,9 @@ import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchma
 /**
  * Compares the published ttsc with the checkout across the product.
  *
- * A paired run alternates versions on one machine. The two CI jobs each run
- * one version. Reading memory takes processor time, so timing and memory
- * samples always come from separate runs.
+ * A paired run alternates versions on one machine. The two CI jobs each run one
+ * version. Reading memory takes processor time, so timing and memory samples
+ * always come from separate runs.
  */
 export class TtscBenchmarkPerformanceRelease {
   /** Measured turns of each variant, unless `TTSC_BENCH_RUNS` says otherwise. */
