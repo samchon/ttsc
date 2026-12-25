@@ -122,12 +122,12 @@ const inlineCache = new Map<
 
 /**
  * Trailing `//# sourceMappingURL=<url>` (or legacy `//@`) magic comment.
- * Anchored at end of text through any trailing whitespace, so it matches the
- * last comment whether tsgo emitted it with a newline, none, or a CRLF line
- * ending.
+ * Without the s flag, a dot stops at every JavaScript line terminator.
+ * Require the whole line before scanning trailing blanks so the two scans
+ * cannot divide a long run of spaces at every possible position (#3049).
  */
 const SOURCE_MAPPING_URL =
-  /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/;
+  /\/\/[#@] sourceMappingURL=(.*)(?!.)[ \t\r\n\u2028\u2029]*$/;
 
 /**
  * The same comment with nothing but white space and other comments behind it,
@@ -141,7 +141,7 @@ function lastSourceMapComment(source: string): RegExpExecArray | null {
       source.lastIndexOf("//@ sourceMappingURL=", before),
     );
     if (start < 0) return null;
-    const directive = /\/\/[#@] sourceMappingURL=([^\r\n]*)/y;
+    const directive = /\/\/[#@] sourceMappingURL=(.*)/y;
     directive.lastIndex = start;
     const match = directive.exec(source)!;
     // Inside a block comment it is no directive, and one before it can be.

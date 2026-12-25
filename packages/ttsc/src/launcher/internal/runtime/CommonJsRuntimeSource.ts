@@ -368,7 +368,7 @@ function promptFacts(source: string): IModuleFacts | undefined {
     return undefined;
   }
   const directive =
-    /\/\/([#@][ \t]*sourceMappingURL[ \t]*=[^\r\n]*)(?![^\r\n])[ \t\r\n]*$/.exec(
+    /\/\/([#@][ \t]*sourceMappingURL[ \t]*=.*)(?!.)[ \t\r\n\u2028\u2029]*$/.exec(
       source,
     );
   if (

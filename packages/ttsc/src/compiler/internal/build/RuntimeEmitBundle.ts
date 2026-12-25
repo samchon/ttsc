@@ -362,12 +362,27 @@ export class RuntimeEmitBundle {
       let end = bytes.length;
       while (end > 0) {
         const byte = bytes[end - 1];
-        if (byte !== 32 && byte !== 9 && byte !== 10 && byte !== 13) break;
-        --end;
+        if (byte === 32 || byte === 9 || byte === 10 || byte === 13) --end;
+        else if (
+          (byte === 0xa8 || byte === 0xa9) &&
+          bytes[end - 2] === 0x80 &&
+          bytes[end - 3] === 0xe2
+        )
+          end -= 3;
+        else break;
       }
       if (end === 0) return true;
       const tail = bytes.subarray(bytes.lastIndexOf(10, end - 1) + 1, end);
-      const line = tail.subarray(tail.lastIndexOf(13) + 1);
+      let line = tail.subarray(tail.lastIndexOf(13) + 1);
+      // U+2028 and U+2029 also end a line comment. Their UTF-8 encodings
+      // start with E2 and occupy three bytes. Keep large inline maps in bytes.
+      if (line.includes(0xe2)) {
+        const at = Math.max(
+          line.lastIndexOf("\u2028"),
+          line.lastIndexOf("\u2029"),
+        );
+        if (at !== -1) line = line.subarray(at + 3);
+      }
       const marker = " sourceMappingURL=";
       let at = line.indexOf(marker);
       while (at !== -1) {
