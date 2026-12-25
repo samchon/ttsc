@@ -1055,6 +1055,7 @@ jobs:
           for package in ast core diagnosticwriter; do
             GOWORK=off go -C "packages/ttsc/bridge/$package" test -count=1 -v -run '^Test(IsBinaryExpression|EnsureScriptKindFromFileName|FormatDiagnosticsWithColorAndContext)$' . 2>&1 | tee -a "$RUNNER_TEMP/bridge_operations.log"
           done
+          go test -count=1 -v -run '^(TestNewNodeBuilderKeepsItsEmitContext|TestTypeAliasReferenceNodeUsesBorrowedBuilderContext)$' ./packages/lint/linthost 2>&1 | tee -a "$RUNNER_TEMP/bridge_operations.log"
       - name: Check resident compilation through bursts and repairs
         id: copies_after
         if: always()
