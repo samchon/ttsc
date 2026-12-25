@@ -1424,12 +1424,27 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=source_imports_are_read,source_imports_follow_comments,comments_are_skipped_in_one_step,names_read_from_a_text_do_not_keep_the_text 2>&1 | tee "$RUNNER_TEMP/trivia_after.log"
+      - name: Reproduce retained cleanup records for one session member
+        id: overlay_keys_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/driver/{session,session_content,overlay}.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=0800a63c5cabb65682add736138030695c1663c9 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/overlay_keys_before.log"
+          if go test -count=1 -v -run '^TestSessionKeepsOneRecordPerOverlayKey$' ./packages/ttsc/driver >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'one member retained 128 cleanup records and 1 buffers' "$log"
       - name: Reproduce unbounded Program replacements in both resident hosts
         id: batch_copies_before
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/driver/session.go packages/lint/linthost/host.go packages/lint/linthost/program_membership.go)
+          files=(packages/ttsc/driver/session.go packages/ttsc/driver/session_content.go packages/lint/linthost/host.go packages/lint/linthost/program_membership.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=563cddb5c9d82dfca82dec5c43f914a1a6d5f73a --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/batch_copies_before.log"
@@ -1447,7 +1462,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          go test -count=1 -v -run '^Test((Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|SessionFollowsOnlyTheEditsItCanApply|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles|CheckServeAnswersMembershipCandidates)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
+          go test -count=1 -v -run '^Test((Session|CheckServe)(BoundsBatchReplacements|DistinguishesRedirectedPackages)|SessionKeepsOneRecordPerOverlayKey|SessionAdvanceKeepsTheProofOfARebuiltProgram|SessionBodyEditsKeepInternalDeclarationSignatures|SessionApplyAllBuildsEachGenerationOnce|SessionFollowsOnlyTheEditsItCanApply|CheckServeUpdatesEachChangedSourceOnce|CheckServeReloadKeepsUnchangedFiles|CheckServeAnswersMembershipCandidates)$' ./packages/ttsc/driver ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/batch_copies_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -1579,6 +1594,7 @@ jobs:
           report trivia_before '${{ steps.trivia_before.outcome }}' trivia_before.log
           report trivia_after '${{ steps.trivia_after.outcome }}' trivia_after.log
           report batch_copies_before '${{ steps.batch_copies_before.outcome }}' batch_copies_before.log
+          report overlay_keys_before '${{ steps.overlay_keys_before.outcome }}' overlay_keys_before.log
           report batch_copies_after '${{ steps.batch_copies_after.outcome }}' batch_copies_after.log
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
