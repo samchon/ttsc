@@ -91,7 +91,8 @@ jobs:
       - name: Exercise the store and request loop with temporary files and memory streams
         id: store_after
         if: always()
-        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestUnpublishedPins|TestRepairChangedContents|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache
+        shell: bash
+        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestUnpublishedPins|TestRepairChangedContents|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache 2>&1 | tee "$RUNNER_TEMP/store_after.log"
       - name: Reproduce both formatter defects before the repair
         id: format_before
         if: always()
@@ -112,7 +113,8 @@ jobs:
       - name: Verify settled format keys and ownership on this revision
         id: format_after
         if: always()
-        run: go test -count=1 -v -run '^(TestSettledFormatKeyReuse|TestSettledFormatStoreOwnership|TestSettledFormatsHoldOnlyWhatStillCounts)$' ./packages/lint/linthost
+        shell: bash
+        run: go test -count=1 -v -run '^(TestSettledFormatKeyReuse|TestSettledFormatStoreOwnership|TestSettledFormatsHoldOnlyWhatStillCounts)$' ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/format_after.log"
       - name: Prepare Metro unit dependencies
         id: deps
         if: always()
@@ -155,7 +157,8 @@ jobs:
       - name: Verify Metro cache units
         id: metro_after
         if: always()
-        run: pnpm --filter @ttsc/test-metro start --include=fact_pack,evidence_cache
+        shell: bash
+        run: pnpm --filter @ttsc/test-metro start --include=fact_pack,evidence_cache 2>&1 | tee "$RUNNER_TEMP/metro_after.log"
       - name: Reproduce duplicate library hashing before the repair
         id: library_before
         if: always()
@@ -174,7 +177,8 @@ jobs:
       - name: Verify library proofs and compiler input observations
         id: library_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_,runtimeinputproof_replays_every_compiler_observation
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_,runtimeinputproof_replays_every_compiler_observation 2>&1 | tee "$RUNNER_TEMP/library_after.log"
       - name: Reproduce invalid bundle ranges with intact index checksums
         id: ranges_before
         if: always()
@@ -208,7 +212,8 @@ jobs:
       - name: Verify bundle admission, delivery and rollback
         id: bundle_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_ 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
       - name: Reproduce incorrect archive budget decisions
         id: budget_before
         if: always()
@@ -227,7 +232,8 @@ jobs:
       - name: Verify publication size and oversized parking
         id: budget_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=runtimebuildcache_counts_the_encoded_bundle,runtimebuildcache_parks_a_build_over_the_document_limit
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimebuildcache_counts_the_encoded_bundle,runtimebuildcache_parks_a_build_over_the_document_limit 2>&1 | tee "$RUNNER_TEMP/budget_after.log"
       - name: Reproduce discarded Go scratch inputs in both records
         id: variables_before
         if: always()
@@ -248,7 +254,8 @@ jobs:
       - name: Verify command records and toolchain lookup
         id: variables_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_reuses_a_recorded_parse,native_source_selection_reuses_recorded_answers,go_toolchain_variables_key_only
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_reuses_a_recorded_parse,native_source_selection_reuses_recorded_answers,go_toolchain_variables_key_only 2>&1 | tee "$RUNNER_TEMP/variables_after.log"
       - name: Reproduce extra Go settings and version probes
         id: discovery_before
         if: always()
@@ -267,7 +274,8 @@ jobs:
       - name: Verify go_environment_readings_ask_only_for_what_moved
         id: discovery_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_readings_ask_only_for_what_moved,go_environment_reading_proves_the_toolchain
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_readings_ask_only_for_what_moved,go_environment_reading_proves_the_toolchain 2>&1 | tee "$RUNNER_TEMP/discovery_after.log"
       - name: Reproduce erasure of an independent launcher observation
         id: hint_before
         if: always()
@@ -286,7 +294,8 @@ jobs:
       - name: Verify go_environment_keeps_independent_evidence
         id: hint_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_keeps_independent_evidence
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_keeps_independent_evidence 2>&1 | tee "$RUNNER_TEMP/hint_after.log"
       - name: Reproduce reuse of misplaced plugin answers
         id: displaced_before
         if: always()
@@ -305,7 +314,8 @@ jobs:
       - name: Verify plugin_load_answers_reject_displaced_records
         id: displaced_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=plugin_load_answers_,witnessed_load_answers_
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=plugin_load_answers_,witnessed_load_answers_ 2>&1 | tee "$RUNNER_TEMP/displaced_after.log"
       - name: Reproduce collapse of conflicting Go witness rows
         id: rows_before
         if: always()
@@ -324,7 +334,8 @@ jobs:
       - name: Verify witnessed_load_answers_shares_observations
         id: rows_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=witnessed_load_answers_shares_observations
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=witnessed_load_answers_shares_observations 2>&1 | tee "$RUNNER_TEMP/rows_after.log"
       - name: Reproduce duplicate SDK checks at workspace publication
         id: publish_before
         if: always()
@@ -343,7 +354,8 @@ jobs:
       - name: Verify go_workspace_environment_validates_once
         id: publish_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=go_workspace_environment_validates_once
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_workspace_environment_validates_once 2>&1 | tee "$RUNNER_TEMP/publish_after.log"
       - name: Reproduce repeated Go launcher qualification
         id: launcher_before
         if: always()
@@ -362,7 +374,8 @@ jobs:
       - name: Verify go_mod_reader_qualifies_each_executable_once
         id: launcher_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_qualifies_each_executable_once
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_qualifies_each_executable_once 2>&1 | tee "$RUNNER_TEMP/launcher_after.log"
       - name: Reproduce same-owner bundle replacements
         id: replacement_before
         if: always()
@@ -381,7 +394,8 @@ jobs:
       - name: Verify runtimeemitbundle_rechecks_the_inspected_index
         id: replacement_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_rechecks_the_inspected_index
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_rechecks_the_inspected_index 2>&1 | tee "$RUNNER_TEMP/replacement_after.log"
       - name: Reproduce repeated inline decoding
         id: decode_before
         if: always()
@@ -407,7 +421,8 @@ jobs:
       - name: Verify ttsx_inline_source_map_keeps_its_latest_rewrites
         id: decode_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map_
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map_ 2>&1 | tee "$RUNNER_TEMP/decode_after.log"
       - name: Reproduce a truncated external map directive
         id: map_before
         if: always()
@@ -426,7 +441,8 @@ jobs:
       - name: Verify runtimeemitbundle_refuses_every_document_it_cannot_prove
         id: map_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_refuses_every_document_it_cannot_prove
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_refuses_every_document_it_cannot_prove 2>&1 | tee "$RUNNER_TEMP/map_after.log"
       - name: Reproduce malformed output tuples admitted to the runtime index
         id: tuple_before
         if: always()
@@ -445,7 +461,8 @@ jobs:
       - name: Verify runtimeemitbundle_requires_exact_output_ranges
         id: tuple_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_requires_exact_output_ranges
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_requires_exact_output_ranges 2>&1 | tee "$RUNNER_TEMP/tuple_after.log"
       - name: Reproduce a pre-build creation echo after a membership report
         id: creation_before
         if: always()
@@ -464,7 +481,8 @@ jobs:
       - name: Verify watch_topology_distinguishes_creation_from_a_later_edit
         id: creation_after
         if: always()
-        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_distinguishes_creation_from_a_later_edit,watch_topology_lists_no_program_for_content_events_outside_it,watch_topology_asks_the_resident_host_before_listing_the_program,watch_topology_reports_a_same_size_rewrite_within_the_timestamp_granularity
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_distinguishes_creation_from_a_later_edit,watch_topology_lists_no_program_for_content_events_outside_it,watch_topology_asks_the_resident_host_before_listing_the_program,watch_topology_reports_a_same_size_rewrite_within_the_timestamp_granularity 2>&1 | tee "$RUNNER_TEMP/creation_after.log"
       - name: Verify formatting
         id: formatting
         if: always()
@@ -509,46 +527,56 @@ jobs:
       - name: Report individual campaign results
         if: always()
         run: |
-          echo 'overlay_before = ${{ steps.overlay_before.outcome }}'
-          echo 'put_before = ${{ steps.put_before.outcome }}'
-          echo 'pins_before = ${{ steps.pins_before.outcome }}'
-          echo 'recovery_before = ${{ steps.recovery_before.outcome }}'
-          echo 'store_after = ${{ steps.store_after.outcome }}'
-          echo 'format_before = ${{ steps.format_before.outcome }}'
-          echo 'format_after = ${{ steps.format_after.outcome }}'
-          echo 'deps = ${{ steps.deps.outcome }}'
-          echo 'pack_before = ${{ steps.pack_before.outcome }}'
-          echo 'clear_before = ${{ steps.clear_before.outcome }}'
-          echo 'metro_after = ${{ steps.metro_after.outcome }}'
-          echo 'library_before = ${{ steps.library_before.outcome }}'
-          echo 'library_after = ${{ steps.library_after.outcome }}'
-          echo 'ranges_before = ${{ steps.ranges_before.outcome }}'
-          echo 'owner_before = ${{ steps.owner_before.outcome }}'
-          echo 'bundle_after = ${{ steps.bundle_after.outcome }}'
-          echo 'budget_before = ${{ steps.budget_before.outcome }}'
-          echo 'budget_after = ${{ steps.budget_after.outcome }}'
-          echo 'variables_before = ${{ steps.variables_before.outcome }}'
-          echo 'variables_after = ${{ steps.variables_after.outcome }}'
-          echo 'discovery_before = ${{ steps.discovery_before.outcome }}'
-          echo 'discovery_after = ${{ steps.discovery_after.outcome }}'
-          echo 'hint_before = ${{ steps.hint_before.outcome }}'
-          echo 'hint_after = ${{ steps.hint_after.outcome }}'
-          echo 'displaced_before = ${{ steps.displaced_before.outcome }}'
-          echo 'displaced_after = ${{ steps.displaced_after.outcome }}'
-          echo 'rows_before = ${{ steps.rows_before.outcome }}'
-          echo 'rows_after = ${{ steps.rows_after.outcome }}'
-          echo 'publish_before = ${{ steps.publish_before.outcome }}'
-          echo 'publish_after = ${{ steps.publish_after.outcome }}'
-          echo 'launcher_before = ${{ steps.launcher_before.outcome }}'
-          echo 'launcher_after = ${{ steps.launcher_after.outcome }}'
-          echo 'replacement_before = ${{ steps.replacement_before.outcome }}'
-          echo 'replacement_after = ${{ steps.replacement_after.outcome }}'
-          echo 'decode_before = ${{ steps.decode_before.outcome }}'
-          echo 'decode_after = ${{ steps.decode_after.outcome }}'
-          echo 'map_before = ${{ steps.map_before.outcome }}'
-          echo 'map_after = ${{ steps.map_after.outcome }}'
-          echo 'tuple_before = ${{ steps.tuple_before.outcome }}'
-          echo 'tuple_after = ${{ steps.tuple_after.outcome }}'
-          echo 'creation_before = ${{ steps.creation_before.outcome }}'
-          echo 'creation_after = ${{ steps.creation_after.outcome }}'
-          echo 'formatting = ${{ steps.formatting.outcome }}'
+          report() {
+            echo "$1 = $2"
+            if [[ "$2" != failure ]]; then return; fi
+            shift 2
+            for file in "$@"; do
+              if [[ -f "$RUNNER_TEMP/$file" ]]; then
+                grep -E 'FAIL|Error|error|expected|actual|\.go:[0-9]+|^  [+-]' "$RUNNER_TEMP/$file" | head -n 15 | cut -c1-220 || true
+              fi
+            done
+          }
+          report overlay_before '${{ steps.overlay_before.outcome }}' overlay-before.log
+          report put_before '${{ steps.put_before.outcome }}' put-before.log
+          report pins_before '${{ steps.pins_before.outcome }}' pins-before.log
+          report recovery_before '${{ steps.recovery_before.outcome }}' repair-before.log
+          report store_after '${{ steps.store_after.outcome }}' store_after.log
+          report format_before '${{ steps.format_before.outcome }}' format-before.log
+          report format_after '${{ steps.format_after.outcome }}' format_after.log
+          report deps '${{ steps.deps.outcome }}'
+          report pack_before '${{ steps.pack_before.outcome }}' metro-before.log
+          report clear_before '${{ steps.clear_before.outcome }}' clear-before.log
+          report metro_after '${{ steps.metro_after.outcome }}' metro_after.log
+          report library_before '${{ steps.library_before.outcome }}' library-before.log
+          report library_after '${{ steps.library_after.outcome }}' library_after.log
+          report ranges_before '${{ steps.ranges_before.outcome }}' ranges-before.log
+          report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
+          report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report budget_before '${{ steps.budget_before.outcome }}' budget-before.log
+          report budget_after '${{ steps.budget_after.outcome }}' budget_after.log
+          report variables_before '${{ steps.variables_before.outcome }}' go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log
+          report variables_after '${{ steps.variables_after.outcome }}' variables_after.log
+          report discovery_before '${{ steps.discovery_before.outcome }}' go_environment_readings_ask_only_for_what_moved.log
+          report discovery_after '${{ steps.discovery_after.outcome }}' discovery_after.log
+          report hint_before '${{ steps.hint_before.outcome }}' go_environment_keeps_independent_evidence.log
+          report hint_after '${{ steps.hint_after.outcome }}' hint_after.log
+          report displaced_before '${{ steps.displaced_before.outcome }}' plugin_load_answers_reject_displaced_records.log
+          report displaced_after '${{ steps.displaced_after.outcome }}' displaced_after.log
+          report rows_before '${{ steps.rows_before.outcome }}' witnessed_load_answers_shares_observations.log
+          report rows_after '${{ steps.rows_after.outcome }}' rows_after.log
+          report publish_before '${{ steps.publish_before.outcome }}' go_workspace_environment_validates_once.log
+          report publish_after '${{ steps.publish_after.outcome }}' publish_after.log
+          report launcher_before '${{ steps.launcher_before.outcome }}' go_mod_reader_qualifies_each_executable_once.log
+          report launcher_after '${{ steps.launcher_after.outcome }}' launcher_after.log
+          report replacement_before '${{ steps.replacement_before.outcome }}' runtimeemitbundle_rechecks_the_inspected_index.log
+          report replacement_after '${{ steps.replacement_after.outcome }}' replacement_after.log
+          report decode_before '${{ steps.decode_before.outcome }}' ttsx_inline_source_map_keeps_its_latest_rewrites.log mode-before.log
+          report decode_after '${{ steps.decode_after.outcome }}' decode_after.log
+          report map_before '${{ steps.map_before.outcome }}' runtimeemitbundle_refuses_every_document_it_cannot_prove.log
+          report map_after '${{ steps.map_after.outcome }}' map_after.log
+          report tuple_before '${{ steps.tuple_before.outcome }}' runtimeemitbundle_requires_exact_output_ranges.log
+          report tuple_after '${{ steps.tuple_after.outcome }}' tuple_after.log
+          report creation_before '${{ steps.creation_before.outcome }}' watch_topology_distinguishes_creation_from_a_later_edit.log
+          report creation_after '${{ steps.creation_after.outcome }}' creation_after.log
+          report formatting '${{ steps.formatting.outcome }}'
