@@ -11,6 +11,7 @@ import { projectInputCompilerOutputContains } from "../../../../../packages/ttsc
  * 2. Start a new identity transaction with the compiler file outside that output.
  * 3. Check the contained-project and adjacent-path controls without a scan.
  * 4. Replace compiler membership, output files and alias targets independently.
+ * 5. Change a shared product's spelling under both directory case policies.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production output-directory classifier and counts its containment questions to the supplied identity operation by observed path.
  * @evidence contracts/testing.md#independent-expectations Literal sibling paths and the explicit last-member position establish which directory contains a compiler file. One scan of 1,000 inputs is enough for each of the separately observed membership populations.
@@ -33,7 +34,7 @@ export function test_project_input_compiler_output_overlap_is_reused(): void {
   const cache: Parameters<
     typeof projectInputCompilerOutputContains
   >[0]["cache"] = new WeakMap();
-  function observe() {
+  function observe(fold = false) {
     const inspected: string[] = [];
     const resolved: string[] = [];
     const aliases = new Map<string, string>();
@@ -42,6 +43,9 @@ export function test_project_input_compiler_output_overlap_is_reused(): void {
       resolved,
       aliases,
       identities: {
+        lexicalKey(file: string) {
+          return fold ? file.toLowerCase() : file;
+        },
         resolve(file: string) {
           resolved.push(file);
           const key = aliases.get(file) ?? file;
@@ -122,4 +126,18 @@ export function test_project_input_compiler_output_overlap_is_reused(): void {
       observation.resolved.filter((file) => file === exact).length,
       1,
     );
+
+  const upper = path.join(projectRoot, "Generated.js");
+  const folded = observe(true);
+  for (const name of [exact, upper]) {
+    const products = new Map([[exact.toLowerCase(), name]]);
+    for (const spelling of [upper, exact])
+      assert.equal(
+        contains(folded, spelling, { outputFiles: products }),
+        true,
+        "registered output key lost its surviving spelling",
+      );
+  }
+  assert.deepEqual(folded.resolved, []);
+  assert.equal(contains(observe(), upper, { outputFiles }), false);
 }
