@@ -7,6 +7,7 @@ package core
 
 import (
   tsccore "github.com/microsoft/TypeScript/tsc/shim/core"
+  tsctspath "github.com/microsoft/TypeScript/tsc/shim/tspath"
 )
 
 func ApplyDebugStackLimit() {
@@ -20,6 +21,10 @@ func ComputeECMALineStarts(p0 string) tsccore.ECMALineStarts {
 }
 
 type ECMALineStarts = tsccore.ECMALineStarts
+
+func EnsureScriptKindFromFileName(p0 tsctspath.RootedFilePath) tsccore.ScriptKind {
+  return tsccore.EnsureScriptKindFromFileName(p0)
+}
 
 type JsxEmit = tsccore.JsxEmit
 

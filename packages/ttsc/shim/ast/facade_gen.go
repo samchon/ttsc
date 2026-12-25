@@ -510,6 +510,10 @@ func IsAmbientModuleSymbolName(p0 string) bool {
   return tscast.IsAmbientModuleSymbolName(p0)
 }
 
+func IsBinaryExpression(p0 *tscast.Node) bool {
+  return tscast.IsBinaryExpression(p0)
+}
+
 func IsBindingElement(p0 *tscast.Node) bool {
   return tscast.IsBindingElement(p0)
 }

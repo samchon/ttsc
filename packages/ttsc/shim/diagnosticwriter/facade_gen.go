@@ -11,12 +11,24 @@ import (
   io "io"
 )
 
+type Diagnostic = tscdiagnosticwriter.Diagnostic
+
 func FormatASTDiagnosticsWithColorAndContext(p0 io.Writer, p1 []*tscast.Diagnostic, p2 string) {
   tscdiagnosticwriter.FormatASTDiagnosticsWithColorAndContext(p0, p1, p2)
 }
 
+func FormatDiagnosticsWithColorAndContext(p0 io.Writer, p1 []tscdiagnosticwriter.Diagnostic, p2 *tscdiagnosticwriter.FormattingOptions) {
+  tscdiagnosticwriter.FormatDiagnosticsWithColorAndContext(p0, p1, p2)
+}
+
 func FormatMixedDiagnostics(p0 io.Writer, p1 []*tscast.Diagnostic, p2 []*tscdiagnosticwriter.LintDiagnostic, p3 string) int {
   return tscdiagnosticwriter.FormatMixedDiagnostics(p0, p1, p2, p3)
+}
+
+type FormattingOptions = tscdiagnosticwriter.FormattingOptions
+
+func FromASTDiagnostics(p0 []*tscast.Diagnostic) []tscdiagnosticwriter.Diagnostic {
+  return tscdiagnosticwriter.FromASTDiagnostics(p0)
 }
 
 type LintCategory = tscdiagnosticwriter.LintCategory
@@ -27,10 +39,18 @@ const LintCategoryWarning = tscdiagnosticwriter.LintCategoryWarning
 
 type LintDiagnostic = tscdiagnosticwriter.LintDiagnostic
 
+func NewFormattingOptions(p0 string) *tscdiagnosticwriter.FormattingOptions {
+  return tscdiagnosticwriter.NewFormattingOptions(p0)
+}
+
 func NewLintDiagnostic(p0 *tscast.SourceFile, p1 int, p2 int, p3 int32, p4 tscdiagnosticwriter.LintCategory, p5 string) *tscdiagnosticwriter.LintDiagnostic {
   return tscdiagnosticwriter.NewLintDiagnostic(p0, p1, p2, p3, p4, p5)
 }
 
 func NormalizeLintRange(p0 *tscast.SourceFile, p1 int, p2 int) (int, int) {
   return tscdiagnosticwriter.NormalizeLintRange(p0, p1, p2)
+}
+
+func WriteErrorSummaryText(p0 io.Writer, p1 []tscdiagnosticwriter.Diagnostic, p2 *tscdiagnosticwriter.FormattingOptions) {
+  tscdiagnosticwriter.WriteErrorSummaryText(p0, p1, p2)
 }

@@ -137,7 +137,7 @@ const SHIMS: Record<string, [name: string, ...replaced: string[]]> = {
     "vfs",
     "tsoptions",
   ],
-  "98ce8e8888016d32f5b7616f73cf4bda456c4901": ["core", "core"],
+  a5eea55bc70d836419ac31e3fcb06b4f034632b0: ["core", "core", "tspath"],
   "448e299b6a6bb72369950dc4c545952b2ba66de3": [
     "diagnosticwriter",
     "ast",
