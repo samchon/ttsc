@@ -66,6 +66,7 @@ import { projectInputActiveWatchDirectories } from "./projectInputActiveWatchDir
 import { projectInputAvailableWatchDirectory } from "./projectInputAvailableWatchDirectory";
 import { projectInputCompilerOutputContains } from "./projectInputCompilerOutputContains";
 import { projectInputEventShouldNotify } from "./projectInputEventShouldNotify";
+import { projectInputMatchHolders } from "./projectInputMatchHolders";
 import { projectInputMembershipInvalidatesProgram } from "./projectInputMembershipInvalidatesProgram";
 import { projectInputReloadEventShouldNotify } from "./projectInputReloadEventShouldNotify";
 import { projectInputReplacementStrandsWatchers } from "./projectInputReplacementStrandsWatchers";
@@ -5427,18 +5428,11 @@ export class WatchTopology {
       keys.set(id, matched ? identity.key : undefined);
       if (matched) next.set(identity.key, identity.path);
     }
-    // The declarations standing for each match now. Those not selected kept
-    // the match they had.
-    const holders = (key: string): string[] => [
-      ...[...(this.projectInputMatchHolders.get(key) ?? [])].filter(
-        (id) => !keys.has(id),
-      ),
-      ...[...keys].flatMap(([id, held]) => (held === key ? [id] : [])),
-    ];
+    const holders = projectInputMatchHolders(this.projectInputMatchHolders, keys);
     for (const [key, location] of related.before)
       if (
         !next.has(key) &&
-        (this.projectInputGlobKeys.has(key) || holders(key).length !== 0)
+        (this.projectInputGlobKeys.has(key) || holders.retained(key))
       )
         next.set(key, location);
     const scanned = fingerprintProjectInputMatches(
@@ -5448,7 +5442,7 @@ export class WatchTopology {
       { named: changedKey, snapshots: this.projectInputFileSnapshots },
       (key) =>
         this.reloadDirectoryMatchEntries(
-          holders(key),
+          holders.of(key),
           this.projectInputGlobKeys.has(key),
         ),
     );
