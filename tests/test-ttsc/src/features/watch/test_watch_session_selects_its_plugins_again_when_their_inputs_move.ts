@@ -12,8 +12,7 @@ import { authorWatchHosts } from "../../internal/authorWatchHosts";
  * A host that started for other inputs reports what they decided then, and one
  * that is started again without need loads the whole Program again.
  *
- * 1. Publish the first population before the host starts, and edit a source: it is
- *    not asked for again.
+ * 1. Compare complete and partial reports of the same source edit.
  * 2. Move an input: the population is asked for and published. An equal one keeps
  *    the host; one with another file loads the plugins and starts it again.
  * 3. Move each part of the population while its size stays, and let each gain only
@@ -45,7 +44,7 @@ export async function test_watch_session_selects_its_plugins_again_when_their_in
         published.push(files.map((file) => path.basename(file)));
       },
     };
-    watch.answer("lint", ...Array.from({ length: 4 }, () => reported));
+    watch.answer("lint", ...Array.from({ length: 5 }, () => reported));
 
     // 1. The population stands while only sources change.
     watch.snapshots.push(population(at("rules.json")));
@@ -57,8 +56,17 @@ export async function test_watch_session_selects_its_plugins_again_when_their_in
       "lint starts check-serve",
       "lint {}",
     ]);
-    await watch.cycle({ changed: [sources[0]] }, options);
-    assert.deepEqual(log, ['lint {"changed":["a.ts"]}']);
+    const edit = { changed: [sources[0]] };
+    await watch.cycle({ ...edit, complete: true }, options);
+    assert.deepEqual(log, ['lint {"changed":["a.ts"],"complete":true}']);
+
+    // The same path can accompany an unnamed project input (#3061).
+    await watch.cycle(edit, options);
+    assert.deepEqual(log, [
+      "lint runs project-inputs",
+      "published",
+      'lint {"changed":["a.ts"]}',
+    ]);
 
     // 2. An equal population keeps the host, and another one does not.
     await watch.cycle({ external: [at("rules.json")] }, options);

@@ -778,6 +778,31 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=resident_check_planning_preserves_duplicate_entry_buffers 2>&1 | tee "$RUNNER_TEMP/buffers_after.log"
+      - name: Reproduce missed publications and reordered watch requests
+        id: sessions_before
+        if: always()
+        shell: bash
+        run: |
+          dir=packages/ttsc/src/compiler/internal/build
+          files=("$dir/shouldRefreshProjectInputTopology.ts" "$dir/bufferResidentCheckEntryRequests.ts")
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=61b573160781a6146895cdff9e9d2848d51bfb99 --worktree -- "${files[0]}"
+          git restore --source=bc4d753b902fcf1db70df6d5a80653c66c001896 --worktree -- "${files[1]}"
+          cases=(watch_session_selects_its_plugins_again_when_their_inputs_move watch_session_has_what_decided_the_workspace_owners_watched watch_session_keeps_its_hosts_through_every_answer watch_asks_a_resident_compiler_instead_of_starting_one)
+          log="$RUNNER_TEMP/sessions_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include="$(IFS=,; echo "${cases[*]}")" >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          for unit in "${cases[@]}"; do
+            grep -F "test_$unit: FAILED" "$log"
+          done
+      - name: Verify watch sessions with supplied hosts
+        id: sessions_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_session_,watch_asks_a_resident_compiler 2>&1 | tee "$RUNNER_TEMP/sessions_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -862,6 +887,8 @@ jobs:
           report mixed_after '${{ steps.mixed_after.outcome }}' mixed_after.log
           report buffers_before '${{ steps.buffers_before.outcome }}' buffers_before.log
           report buffers_after '${{ steps.buffers_after.outcome }}' buffers_after.log
+          report sessions_before '${{ steps.sessions_before.outcome }}' sessions_before.log
+          report sessions_after '${{ steps.sessions_after.outcome }}' sessions_after.log
       - name: Verify formatting
         if: always()
         shell: bash
