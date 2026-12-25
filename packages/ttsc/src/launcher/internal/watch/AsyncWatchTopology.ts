@@ -558,11 +558,7 @@ export class AsyncWatchTopology {
     } catch {
       // The worker lists the Program itself.
     }
-    // A closing or failed worker waits for no answer.
-    if (this.failed || this.closing !== undefined) return;
-    await this.request({ method: "answerCandidates", question, answer }).catch(
-      () => {},
-    );
+    return this.deliver({ method: "answerCandidates", question, answer });
   }
 
   /**
@@ -576,10 +572,25 @@ export class AsyncWatchTopology {
     } catch {
       // The compiler tells the places instead.
     }
+    return this.deliver({ method: "answerLookups", question, answer });
+  }
+
+  /**
+   * Even a fallback must reach the worker to release its idle barrier.
+   * Closing the topology releases that barrier independently (#3129).
+   */
+  private async deliver(
+    operation: Extract<
+      WatchTopologyWorkerProtocol.Operation,
+      { method: "answerCandidates" | "answerLookups" }
+    >,
+  ): Promise<void> {
     if (this.failed || this.closing !== undefined) return;
-    await this.request({ method: "answerLookups", question, answer }).catch(
-      () => {},
-    );
+    try {
+      await this.request(operation);
+    } catch (error) {
+      if (this.closing === undefined) this.fail(error);
+    }
   }
 
   private async finishClose(): Promise<void> {
