@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
-  compilerInputTextHash,
+  compilerInputHashes,
   listCompilerEntries,
   nativeInputPredicateState,
 } from "ttsc/internal/compiler-input";
@@ -140,16 +140,19 @@ function capture(
     readError = error;
     // Failed reads keep their explicit codec fallbacks.
   }
-  const graphReadHash =
-    stat === "directory" || bytes === undefined
-      ? null
-      : compilerInputTextHash(bytes);
-  const hostHash =
-    bytes === undefined
-      ? compilerStatKind(file, filesystem) === "directory"
+  let graphReadHash: string | null = null;
+  let hostHash: string;
+  if (bytes === undefined) {
+    hostHash =
+      compilerStatKind(file, filesystem) === "directory"
         ? directoryHash
-        : MISSING_INPUT_STATE
-      : hashText(bytes);
+        : MISSING_INPUT_STATE;
+  } else if (stat === "directory") hostHash = hashText(bytes);
+  else {
+    const hashes = compilerInputHashes(bytes);
+    hostHash = hashes.raw;
+    graphReadHash = hashes.text;
+  }
   const nativePredicates: NonNullable<
     TtscWatchInputBaseline["nativePredicates"]
   > = {};

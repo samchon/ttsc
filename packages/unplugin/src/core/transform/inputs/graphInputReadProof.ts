@@ -1,7 +1,9 @@
-import { compilerInputTextHash } from "ttsc/internal/compiler-input";
+import {
+  compilerInputHashes,
+  compilerInputTextHash,
+} from "ttsc/internal/compiler-input";
 
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
-import { hashText } from "../utils/hashText";
 import type { TtscProvenReadHash } from "./TtscProvenReadHash";
 import { compilerStatKind } from "./compilerStatKind";
 
@@ -44,15 +46,10 @@ export function graphInputReadProof(
   } catch {
     return { contradicted: proven !== undefined, hash: null };
   }
+  if (proven?.codec === "bytes") {
+    const { raw, text } = compilerInputHashes(bytes);
+    return { contradicted: raw !== proven.hash, hash: text };
+  }
   const hash = compilerInputTextHash(bytes);
-  const witnessed =
-    proven === undefined
-      ? undefined
-      : proven.codec === "text"
-        ? hash
-        : hashText(bytes);
-  return {
-    contradicted: witnessed !== undefined && witnessed !== proven!.hash,
-    hash,
-  };
+  return { contradicted: proven !== undefined && hash !== proven.hash, hash };
 }
