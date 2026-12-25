@@ -974,12 +974,12 @@ func (b *sourceBatch) ReadFile(name shimtspath.RootedFilePath) (string, bool) {
   return b.FS.ReadFile(name)
 }
 
-func (b *sourceBatch) capture(file *shimast.SourceFile) bool {
+func (b *sourceBatch) capture(file *shimast.SourceFile) batchReading {
   name := file.FileName()
   text, ok := b.FS.ReadFile(name)
-  changed := !ok || text != shimast.SourceFileInputText(file)
-  b.readings[name] = batchReading{text: text, ok: ok, changed: changed}
-  return changed
+  reading := batchReading{text: text, ok: ok, changed: !ok || text != shimast.SourceFileInputText(file)}
+  b.readings[name] = reading
+  return reading
 }
 
 // decidesResolution reports whether the Program resolved modules or took its
@@ -999,8 +999,9 @@ func (p *program) decidesResolution(path string) bool {
 }
 
 // applyChangedSources resolves all notifications against the held Program.
-// A redirect, an undeclared input or a change to resolution needs a reload
-// by the caller. No Program or physical index has changed on that return.
+// A redirect, a lost source, an undeclared input or a change to resolution
+// needs a reload by the caller. No Program or physical index has changed on
+// that return.
 //
 // Count real changes before making any copies (samchon/ttsc#3146). When the
 // batch exceeds the budget, build directly from the same readings. A build
@@ -1030,7 +1031,13 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
     if _, repeated := batch.readings[name]; repeated {
       continue
     }
-    if batch.capture(file) {
+    reading := batch.capture(file)
+    if !reading.ok {
+      // Even a full UpdateProgram fallback keeps the old root list. Only
+      // parsing the config again can drop a deleted wildcard root (#3161).
+      return 0, 0, false
+    }
+    if reading.changed {
       if p.decidesResolution(string(name)) {
         return 0, 0, false
       }
@@ -1167,7 +1174,7 @@ func (p *program) applyChange(absPath string) bool {
     return p.applySource(file.FileName(), disk, true)
   }
   batch := &sourceBatch{FS: disk, readings: make(map[shimtspath.RootedFilePath]batchReading, 1)}
-  if !batch.capture(file) {
+  if !batch.capture(file).changed {
     return true
   }
   defer func() { batch.readings = nil }()
