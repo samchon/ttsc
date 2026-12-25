@@ -3,6 +3,7 @@ on:
   push:
     branches: [fix/metro-fact-packs]
 permissions:
+  actions: read
   contents: read
 jobs:
   units:
@@ -413,6 +414,41 @@ jobs:
         run: |
           pnpm format >"$RUNNER_TEMP/format.log" || { tail -n 30 "$RUNNER_TEMP/format.log"; exit 1; }
           git diff --exit-code
+      - name: Read existing Windows unit receipts from 1c6f7de0f
+        id: receipts
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51736325031
+          name: unit-observations-win32-x64-1
+          path: ${{ runner.temp }}/previous-units
+      - name: Summarize failures already recorded by the Windows runner
+        if: always() && steps.receipts.outcome == 'success'
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          import path from "node:path";
+          import readline from "node:readline";
+          const dir = path.join(process.env.RUNNER_TEMP, "previous-units");
+          for (const name of fs.readdirSync(dir, { recursive: true })) {
+            if (!name.endsWith(".jsonl")) continue;
+            const input = fs.createReadStream(path.join(dir, name));
+            const recent = new Map();
+            for await (const line of readline.createInterface({ input })) {
+              if (!line.startsWith("{")) continue;
+              const row = JSON.parse(line);
+              if (row.Action === "output" && row.Test) {
+                recent.set(row.Test, ((recent.get(row.Test) ?? "") + row.Output).slice(-800));
+              } else if (row.Action === "pass") recent.delete(row.Test);
+              else if (row.Action === "fail")
+                console.log("Go failure", JSON.stringify([row.Package, row.Test, recent.get(row.Test)]));
+              else if (row.event === "test-result" && !["returned", "skipped"].includes(row.data.outcome))
+                console.log("Unit failure", JSON.stringify([row.data.name, row.data.outcome]));
+            }
+          }
+          NODE
       - name: Report individual campaign results
         if: always()
         run: |
