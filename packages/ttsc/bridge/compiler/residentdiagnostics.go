@@ -1184,11 +1184,9 @@ func (s incrementalSnapshot) markReachedScripts(program *Program, moved map[tspa
     }
   }
   marked := make(map[tspath.PathKey]struct{})
-  for _, file := range program.GetSourceFiles() {
-    if _, follows := reached[file.PathKey()]; (follows || everywhere) && !file.IsDeclarationFile {
-      s.markOutputs(file.PathKey(), scripts, marked)
-    }
-  }
+  forEachReachedScript(program, reached, everywhere, func(path tspath.PathKey) {
+    s.markOutputs(path, scripts, marked)
+  })
   return marked
 }
 
