@@ -123,6 +123,26 @@ jobs:
           pnpm --filter @ttsc/unplugin exec tsc
           pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
           pnpm --filter @ttsc/metro exec tsc
+      - name: Reproduce batch failure on the second required native read
+        id: batch_read_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/unplugin/src/core/transform/watch/captureWatchInputBaselines.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=3de1737738b0aae1da06b8374b505ca7c8fdb091 --worktree -- "$file"
+          log="$RUNNER_TEMP/batch_read_before.log"
+          if pnpm --filter @ttsc/test-unplugin start --include=watch_input_batch_preserves_fresh_observations >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'The value has no JSON serialization.' "$log"
+      - name: Verify failed captures stay local to one input
+        id: batch_read_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-unplugin start --include=watch_input_batch_preserves_fresh_observations 2>&1 | tee "$RUNNER_TEMP/batch_read_after.log"
       - name: Reproduce mutable pack contents before the repair
         id: pack_before
         if: always()
@@ -2243,6 +2263,8 @@ jobs:
           report format_before '${{ steps.format_before.outcome }}' format-before.log
           report format_after '${{ steps.format_after.outcome }}' format_after.log
           report deps '${{ steps.deps.outcome }}'
+          report batch_read_before '${{ steps.batch_read_before.outcome }}' batch_read_before.log
+          report batch_read_after '${{ steps.batch_read_after.outcome }}' batch_read_after.log
           report pack_before '${{ steps.pack_before.outcome }}' metro-before.log
           report clear_before '${{ steps.clear_before.outcome }}' clear-before.log
           report metro_after '${{ steps.metro_after.outcome }}' metro_after.log
