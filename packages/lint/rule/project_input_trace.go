@@ -86,7 +86,7 @@ func NewProjectInputTrace(inner ProjectInputReader) *ProjectInputTrace {
 // @evidence contracts/common.md#meaningful-documentation The comment states what the repeated reads mean for a recording host.
 // @evidence contracts/portability.md#os-neutral-implementation The same native operations run with the same spelling.
 // @evidence contracts/performance.md#efficient-algorithms One read per distinct record, whose file bytes are hashed once.
-// @evidence contracts/performance.md#reuse-equivalent-work A standing trace saves the caller the work that consumed the reads.
+// @evidence contracts/performance.md#reuse-equivalent-work A standing trace saves the work that consumed the reads. Its physical names must be resolved again because equality of answers does not imply equality of link targets.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Returned contents are dropped after hashing.
 func (t *ProjectInputTrace) Stands(inner ProjectInputReader) bool {
   if inner == nil {
@@ -123,6 +123,9 @@ func (t *ProjectInputTrace) Stands(inner ProjectInputReader) bool {
       return false
     }
   }
+  // Equal answers can come from a new target. The next edit must be
+  // compared with the spellings of this observation (#3206).
+  t.touched = nil
   t.inner = inner
   return true
 }
@@ -131,35 +134,53 @@ func (t *ProjectInputTrace) Stands(inner ProjectInputReader) bool {
 // path: the file itself, or the listing of its directory.
 //
 // @evidence contracts/common.md#principled-implementation A file decides its own reads and its directory's listing; both spellings of every read count, the one the rule used and the physical one.
-// @evidence contracts/common.md#clear-and-simple-design One set lookup answers for the file and for its directory.
+// @evidence contracts/common.md#clear-and-simple-design The same set answers for the reported file, its parent and their physical spellings.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The method answers for files alone; a moved directory or link needs Stands.
 // @evidence contracts/common.md#meaningful-documentation The comment names the two ways a file can matter.
 // @evidence contracts/portability.md#os-neutral-implementation Names are absolute native paths; physical spellings follow Windows junctions as well as symbolic links.
-// @evidence contracts/performance.md#efficient-algorithms The first call resolves each recorded name once; every call takes four lookups.
-// @evidence contracts/performance.md#reuse-equivalent-work The name set is kept until another read is recorded.
+// @evidence contracts/performance.md#efficient-algorithms Index each unique read spelling once per observation. Empty traces need no lookup. After lexical misses resolve the file and, for aliases or missing files, its parent.
+// @evidence contracts/performance.md#reuse-equivalent-work The name set is kept until another read is recorded or a replay accepts a new observation.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The set holds at most two names per record.
 func (t *ProjectInputTrace) Touches(path string) bool {
   t.mu.Lock()
   defer t.mu.Unlock()
+  if len(t.order) == 0 {
+    return false
+  }
   if t.touched == nil {
     t.touched = make(map[string]struct{}, 2*len(t.order))
     for _, read := range t.order {
       name := absoluteInput(read.name)
+      if _, known := t.touched[name]; known {
+        continue
+      }
       t.touched[name] = struct{}{}
       if physical := configevaluations.PhysicalPath(name); physical != nil {
         t.touched[*physical] = struct{}{}
       }
     }
   }
-  path = absoluteInput(path)
-  spellings := []string{path, filepath.Dir(path)}
-  if directory := configevaluations.PhysicalPath(spellings[1]); directory != nil && *directory != spellings[1] {
-    spellings = append(spellings, filepath.Join(*directory, filepath.Base(path)), *directory)
+  recorded := func(name string) bool {
+    _, ok := t.touched[name]
+    return ok
   }
-  for _, spelling := range spellings {
-    if _, ok := t.touched[spelling]; ok {
+  path = absoluteInput(path)
+  parent := filepath.Dir(path)
+  if recorded(path) || recorded(parent) {
+    return true
+  }
+  // A file link can point outside the directory that holds the link.
+  if file := configevaluations.PhysicalPath(path); file != nil {
+    if *file == path {
+      return false
+    }
+    if recorded(*file) || recorded(filepath.Dir(*file)) {
       return true
     }
+  }
+  // A missing child can still change a listing through a directory link.
+  if directory := configevaluations.PhysicalPath(parent); directory != nil && *directory != parent {
+    return recorded(*directory) || recorded(filepath.Join(*directory, filepath.Base(path)))
   }
   return false
 }
