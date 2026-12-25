@@ -306,7 +306,7 @@ export namespace SourcePackageArtifacts {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A manifest supplied by an untrusted path cannot self-authenticate, and a failed preflight never starts Go under an unprepared helper.
    * @evidence contracts/common.md#meaningful-documentation The return contract identifies the ordinary path and the success path without implying package hits.
    * @evidence contracts/portability.md#os-neutral-implementation Node path resolution and environment-name identity work across platforms; Go's own quoted command arguments carry spaces without a shell.
-   * @evidence contracts/performance.md#efficient-algorithms Only an opted-in cold build reads bounded manifest bytes and runs one tuple plus one preparation process; Go performs any later per-action lookup locally.
+   * @evidence contracts/performance.md#efficient-algorithms Validate at most 64 pack names and the action references before asking for a tuple or package graph. Two linear action passes reuse the parsed array. No helper runs for an unusable manifest.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work No positive tuple or preparation result is memoized across source-build invocations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The build's Go cache lease keeps the shared artifact root from collection while the helper runs; the child owner settles each synchronous process and the Go helper owns its staging cleanup.
    */
@@ -373,19 +373,31 @@ export namespace SourcePackageArtifacts {
       return ordinary("manifest-invalid");
     if (manifest.release !== opts.ttscVersion || !Array.isArray(manifest.packs))
       return ordinary("release-mismatch");
-    const names = manifest.packs.map((pack: unknown) =>
-      pack !== null && typeof pack === "object" && "name" in pack
-        ? (pack as { name: unknown }).name
-        : undefined,
-    );
-    if (
-      names.length === 0 ||
-      names.length > 64 ||
-      names.some(
-        (name) => typeof name !== "string" || !/^[a-z0-9-]{1,80}$/.test(name),
-      )
-    )
+    if (manifest.packs.length === 0 || manifest.packs.length > 64)
       return ordinary("pack-selection-unsupported");
+    const names = new Set<string>();
+    for (const pack of manifest.packs) {
+      const name: unknown = pack?.name;
+      if (
+        typeof name !== "string" ||
+        !/^[a-z0-9-]{1,80}$/.test(name) ||
+        names.has(name)
+      )
+        return ordinary("pack-selection-unsupported");
+      names.add(name);
+    }
+    if (!Array.isArray(manifest.actions)) return ordinary("manifest-invalid");
+    if (manifest.actions.length === 0) return ordinary("no-matching-packs");
+    for (const action of manifest.actions)
+      if (
+        typeof action?.pack !== "string" ||
+        !names.has(action.pack) ||
+        typeof action.packagePath !== "string" ||
+        typeof action.modulePath !== "string" ||
+        typeof action.moduleVersion !== "string" ||
+        typeof action.moduleRole !== "string"
+      )
+        return ordinary("manifest-invalid");
     const tuple = runHelper(helper, ["-tuple", "-go", opts.goBinary], opts.env);
     if (tuple.status !== 0) return ordinary("go-tuple-unsupported");
     let reported: unknown;
@@ -437,34 +449,8 @@ export namespace SourcePackageArtifacts {
       const version = role === "standard" ? goVersion : fields[2]!;
       packages.add([fields[0], fields[1], version, role].join("\0"));
     }
-    if (!Array.isArray(manifest.actions)) return ordinary("manifest-invalid");
     const selected = new Set<string>();
-    for (const action of manifest.actions) {
-      if (
-        action === null ||
-        typeof action !== "object" ||
-        !("pack" in action) ||
-        !("packagePath" in action) ||
-        !("modulePath" in action) ||
-        !("moduleVersion" in action) ||
-        !("moduleRole" in action)
-      )
-        return ordinary("manifest-invalid");
-      const record = action as {
-        pack: unknown;
-        packagePath: unknown;
-        modulePath: unknown;
-        moduleVersion: unknown;
-        moduleRole: unknown;
-      };
-      if (
-        typeof record.pack !== "string" ||
-        typeof record.packagePath !== "string" ||
-        typeof record.modulePath !== "string" ||
-        typeof record.moduleVersion !== "string" ||
-        typeof record.moduleRole !== "string"
-      )
-        return ordinary("manifest-invalid");
+    for (const record of manifest.actions) {
       if (
         packages.has(
           [
@@ -477,9 +463,7 @@ export namespace SourcePackageArtifacts {
       )
         selected.add(record.pack);
     }
-    const matching: string[] = names.filter(
-      (name): name is string => typeof name === "string" && selected.has(name),
-    );
+    const matching = [...names].filter((name) => selected.has(name));
     if (matching.length === 0) return ordinary("no-matching-packs");
     if (matching.length > 8) return ordinary("pack-selection-unsupported");
     OwnedSynchronousProcess.checkpoint();
@@ -509,11 +493,13 @@ export namespace SourcePackageArtifacts {
         !Array.isArray(receipt.selectedPacks) ||
         receipt.selectedPacks.length !== matching.length ||
         receipt.selectedPacks.some((name, index) => name !== matching[index]) ||
-        !Number.isSafeInteger(receipt.downloadedPacks) ||
-        !Number.isSafeInteger(receipt.requests) ||
-        !Number.isSafeInteger(receipt.compressedBytes) ||
-        !Number.isSafeInteger(receipt.decodedBytes) ||
+        receipt.downloadedPacks > matching.length ||
+        receipt.requests < receipt.downloadedPacks ||
         [
+          receipt.downloadedPacks,
+          receipt.requests,
+          receipt.compressedBytes,
+          receipt.decodedBytes,
           receipt.downloadMillis,
           receipt.extractMillis,
           receipt.admissionMillis,

@@ -209,6 +209,14 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
   const received = (change: object): IScene => ({
     prepare: { stdout: JSON.stringify({ ...receipt, ...change }) },
   });
+  for (const counts of [
+    { downloadedPacks: 0, requests: 0, compressedBytes: 0, decodedBytes: 0 },
+    { downloadedPacks: 1, requests: 2 },
+  ]) {
+    const { selection } = prepare(received(counts));
+    assert.equal(selection.reason, "selected");
+    assert.deepEqual(selection.receipt, { ...receipt, ...counts });
+  }
   const rows: [name: string, scene: IScene, reason: string, sent: number][] = [
     [
       "not asked for",
@@ -295,6 +303,12 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     ["no pack list", changed({ packs: "deps" }), "release-mismatch", 0],
     ["no packs", changed({ packs: [] }), "pack-selection-unsupported", 0],
     [
+      "a repeated pack name",
+      changed({ packs: [...manifest.packs, { name: "deps" }] }),
+      "pack-selection-unsupported",
+      0,
+    ],
+    [
       "too many packs",
       changed({ packs: packs(65) }),
       "pack-selection-unsupported",
@@ -375,8 +389,8 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
       "package-graph-invalid",
       2,
     ],
-    ["no action list", changed({ actions: {} }), "manifest-invalid", 2],
-    ["a null action", changed({ actions: [null] }), "manifest-invalid", 2],
+    ["no action list", changed({ actions: {} }), "manifest-invalid", 0],
+    ["a null action", changed({ actions: [null] }), "manifest-invalid", 0],
     ...[
       "pack",
       "packagePath",
@@ -388,15 +402,16 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
         `an action without ${member}`,
         changed({ actions: [action("deps", { [member]: undefined })] }),
         "manifest-invalid",
-        2,
+        0,
       ],
       [
         `an action with a numeric ${member}`,
         changed({ actions: [action("deps", { [member]: 1 })] }),
         "manifest-invalid",
-        2,
+        0,
       ],
     ]),
+    ["no actions", changed({ actions: [] }), "no-matching-packs", 0],
     ...Object.entries({
       packagePath: "example.com/dep/other",
       modulePath: "example.com/other",
@@ -411,8 +426,14 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
     [
       "an action of an unnamed pack",
       changed({ actions: [action("unnamed")] }),
-      "no-matching-packs",
-      2,
+      "manifest-invalid",
+      0,
+    ],
+    [
+      "a missing pack mixed with usable packs",
+      changed({ actions: [...manifest.actions, action("missing")] }),
+      "manifest-invalid",
+      0,
     ],
     [
       "nine matching packs",
@@ -473,7 +494,23 @@ export function test_source_package_artifacts_fall_back_to_ordinary_go_unless_ev
         "preparation-receipt-invalid",
         3,
       ]),
+    [
+      "more downloads than selected packs",
+      received({ downloadedPacks: 3, requests: 3 }),
+      "preparation-receipt-invalid",
+      3,
+    ],
+    [
+      "a download without a request",
+      received({ requests: 0 }),
+      "preparation-receipt-invalid",
+      3,
+    ],
     ...[
+      "downloadedPacks",
+      "requests",
+      "compressedBytes",
+      "decodedBytes",
       "downloadMillis",
       "extractMillis",
       "admissionMillis",
