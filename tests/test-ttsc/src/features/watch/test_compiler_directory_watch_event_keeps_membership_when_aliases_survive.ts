@@ -37,12 +37,23 @@ export function test_compiler_directory_watch_event_keeps_membership_when_aliase
           const trackedFiles = new Map([[sibling, sibling]]);
           if (state !== "new" && state !== "output")
             trackedFiles.set(changed, changed);
-          return planCompilerDirectoryWatchEvent({
+          const probed = new Set<string>();
+          const result = planCompilerDirectoryWatchEvent({
             changed,
             event,
-            exists: (file) => file === sibling || state !== "missing",
+            exists: (file) => {
+              assert.equal(indexed, false, "repeated the file kind probe");
+              return file === sibling || state !== "missing";
+            },
             identities,
             isDirectory: (file) => file === changed && state === "directory",
+            isFile: indexed
+              ? (file) => {
+                  assert.ok(!probed.has(file), "probed a candidate twice");
+                  probed.add(file);
+                  return file === sibling || state === "file";
+                }
+              : undefined,
             location,
             outputFiles:
               state === "output" ? new Map([[changed, changed]]) : undefined,
@@ -52,6 +63,9 @@ export function test_compiler_directory_watch_event_keeps_membership_when_aliase
               ? CompilerTrackedFilesIndex.create(trackedFiles, "linux")
               : undefined,
           });
+          if (indexed && state === "file")
+            assert.deepEqual([...probed], [changed]);
+          return result;
         };
         assert.deepEqual(
           plan("new", "rename"),

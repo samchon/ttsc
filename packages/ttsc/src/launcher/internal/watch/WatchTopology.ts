@@ -3523,7 +3523,7 @@ export class WatchTopology {
       contentChangedAt: compilerContentChangedAt,
       event: notification.rename ? "rename" : "change",
       exists: fs.existsSync,
-      isFile: (file) => WatchFileSnapshot.stat(file)?.isFile() === true,
+      isFile: (file) => this.snapshots.stat(file)?.isFile() === true,
       inspectDirectory: inspectCreatedDirectory,
       mapped: this.resolved?.mapped ?? [],
       isDirectory: WatchPaths.isDirectory,
