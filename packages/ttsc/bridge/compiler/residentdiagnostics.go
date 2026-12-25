@@ -657,9 +657,15 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program) {
   s.trackGlobals(old, next)
 }
 
+// usesDeclarationSignature follows upstream's updateShapeSignature. JSON and
+// declaration files always use the source version, even when forcing a
+// declaration emit would produce text (samchon/ttsc#3082).
+func usesDeclarationSignature(file *innerast.SourceFile) bool {
+  return file != nil && !file.IsDeclarationFile && file.ScriptKind != innercore.ScriptKindJSON
+}
+
 // recordDeclarationSignatures computes, on previous, the declaration signature
-// of every file program replaced whose recorded signature is still its text
-// hash. A declaration file's signature is its text hash, so it needs none.
+// of each replaced implementation whose recorded signature is its text hash.
 //
 // The recorded signature must describe the text the importers' stored results
 // were checked against. While changes are pending, a file that depends on one
@@ -673,7 +679,7 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
   var pending []pendingSignature
   for _, file := range program.GetSourceFiles() {
     replaced := prior.GetSourceFileByPath(file.PathKey())
-    if replaced == nil || replaced == file || replaced.IsDeclarationFile || replaced.Text() == file.Text() {
+    if replaced == file || !usesDeclarationSignature(replaced) || replaced.Text() == file.Text() {
       continue
     }
     info, ok := old.fileInfos.Load(replaced.PathKey())
@@ -777,8 +783,8 @@ func declarationSignature(ctx context.Context, program *Program, snapshot increm
 // the current generation with their declaration signatures before that state
 // crosses a process boundary. Unlike a resident host, the next process no
 // longer owns this generation's old text, so it cannot complete the comparison
-// lazily when a later edit arrives. Declaration files intentionally keep their
-// text hash, which is the signature upstream uses for them.
+// lazily when a later edit arrives. JSON and declaration files keep the text
+// hash that upstream uses for them.
 func completeSerializedDeclarationSignatures(ctx context.Context, program *Program, wrapper *incremental.Program) {
   if program == nil || wrapper == nil {
     return
@@ -786,7 +792,7 @@ func completeSerializedDeclarationSignatures(ctx context.Context, program *Progr
   snapshot := snapshotOf(wrapper)
   var pending []pendingSignature
   for _, file := range program.GetSourceFiles() {
-    if file == nil || file.IsDeclarationFile {
+    if !usesDeclarationSignature(file) {
       continue
     }
     info, ok := snapshot.fileInfos.Load(file.PathKey())
