@@ -6,7 +6,6 @@ import (
 
   "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
-  shimtsoptions "github.com/microsoft/typescript-go/shim/tsoptions"
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/samchon/ttsc/packages/ttsc/internal/e2etrace"
 )
@@ -539,25 +538,7 @@ func (s *Session) configures(file *ast.SourceFile) bool {
   if strings.EqualFold(shimtspath.GetBaseFileName(name), "package.json") {
     return true
   }
-  program := s.prog.TSProgram
-  identity := func(path shimtspath.RootedFilePath) shimtspath.PathKey {
-    return shimcompiler.ProgramPathKey(program, shimtspath.RootedFilePath(s.overlay.Realpath(shimtspath.RootedPath(path))))
-  }
-  member, configures := identity(file.FileName()), false
-  visit := func(config *shimtsoptions.ParsedCommandLine) {
-    if config == nil || config.ConfigFile == nil {
-      return
-    }
-    for _, path := range append([]shimtspath.RootedFilePath{config.ConfigName()}, config.ExtendedSourceFiles()...) {
-      configures = configures || identity(path) == member
-    }
-  }
-  visit(s.prog.ParsedConfig)
-  program.RangeResolvedProjectReference(func(_ shimtspath.PathKey, config *shimtsoptions.ParsedCommandLine, _ *shimtsoptions.ParsedCommandLine, _ int) bool {
-    visit(config)
-    return true
-  })
-  return configures
+  return IsProjectConfig(s.prog.TSProgram, s.prog.ParsedConfig, s.overlay, file.FileName())
 }
 
 // sourceFile looks absPath up in the current generation without hooks.

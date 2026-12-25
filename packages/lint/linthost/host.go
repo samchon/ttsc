@@ -983,8 +983,8 @@ func (b *sourceBatch) capture(file *shimast.SourceFile) bool {
 }
 
 // decidesResolution reports whether the Program resolved modules or took its
-// options from the content of the file at path: a package.json, the project's
-// config or one it extends. UpdateProgram replaces the one changed file and
+// options from the content of the file at path, including package manifests,
+// referenced configs and their bases. UpdateProgram replaces one file and
 // keeps both, so an import that reads such a file as a JSON module would
 // otherwise hide a changed `type`, `exports` or option from every other file.
 func (p *program) decidesResolution(path string) bool {
@@ -994,20 +994,8 @@ func (p *program) decidesResolution(path string) bool {
   if strings.EqualFold(filepath.Base(path), "package.json") {
     return true
   }
-  if p.tsProgram == nil || p.parsed == nil || p.parsed.ConfigFile == nil {
-    return false
-  }
   name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
-  if !ok {
-    return false
-  }
-  key := shimcompiler.ProgramPathKey(p.tsProgram, name)
-  if config := p.parsed.ConfigFile.SourceFile; config != nil && shimcompiler.ProgramPathKey(p.tsProgram, config.FileName()) == key {
-    return true
-  }
-  return slices.ContainsFunc(p.parsed.ExtendedSourceFiles(), func(extended shimtspath.RootedFilePath) bool {
-    return shimcompiler.ProgramPathKey(p.tsProgram, extended) == key
-  })
+  return ok && driver.IsProjectConfig(p.tsProgram, p.parsed, p.sourceDisk(), name)
 }
 
 // applyChangedSources resolves all notifications against the held Program.
