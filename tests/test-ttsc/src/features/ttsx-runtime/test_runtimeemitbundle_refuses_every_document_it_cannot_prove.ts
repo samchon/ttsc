@@ -14,7 +14,7 @@ import { placeRunBundle } from "../../internal/placeRunBundle";
  *
  * 1. Name one output outside the root, or by a second spelling of its name.
  * 2. Change the owner text, drop it, and add or cut one byte of the file.
- * 3. Name a source map inline, beside its output, absent, and of another file.
+ * 3. Name inline, sibling and external maps with short and long directives.
  * 4. Change an opened artifact, and release one that was read.
  *
  * @evidence contracts/testing.md#behavioral-verification The maintained archive, inspection, extraction, openers and release run over real files, and each refusal is read from their answer.
@@ -91,6 +91,10 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
     const map = "{}";
     for (const [label, url, extra, bundleable] of [
       ["inline", "data:application/json;base64,e30=", [], true],
+      ["large inline", "data:application/json," + "a".repeat(9000), [], true],
+      ["long external map", "../".repeat(3000) + "other.map", [], false],
+      ["trailing space", "missing.map" + " ".repeat(9000), [], false],
+      ["trailing lines", "missing.map" + "\r\n".repeat(5000), [], false],
       ["its own", "main.js.map", [["main.js.map", map]], true],
       ["its own, not emitted", "main.js.map", [], false],
       [
@@ -110,6 +114,11 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
         label,
       );
     }
+
+    store(["main.js", "body;\r//@ sourceMappingURL=other.map\rbody;"]);
+    assert.equal(RuntimeEmitBundle.inspect(document).bundleable, true);
+    store(["main.js", "body;\r//@ sourceMappingURL=other.map\r"]);
+    assert.equal(RuntimeEmitBundle.inspect(document).bundleable, false);
 
     const changed = path.join(root, "changed");
     fs.mkdirSync(changed);
