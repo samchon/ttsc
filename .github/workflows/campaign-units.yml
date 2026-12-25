@@ -1424,6 +1424,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=source_imports_are_read,source_imports_follow_comments,comments_are_skipped_in_one_step,names_read_from_a_text_do_not_keep_the_text 2>&1 | tee "$RUNNER_TEMP/trivia_after.log"
+      - name: Count duplicate path resolution during edit admission
+        id: admission_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/driver/{session,session_content}.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=cec851325e800d72b0a2a2fa40df7405a9170580 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/admission_before.log"
+          if go test -count=1 -v -run '^TestSessionResolvesEachAdmissionOnce$' ./packages/ttsc/driver >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'repeated normalization' "$log"
+      - name: Check admission and restored missing members
+        id: admission_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^TestSession(ResolvesEachAdmissionOnce|LoadsAgainForAMemberItsImportsMissed|KeepsItsGenerationForAnUnchangedSave)$' ./packages/ttsc/driver 2>&1 | tee "$RUNNER_TEMP/admission_after.log"
       - name: Reproduce retained cleanup records for one session member
         id: overlay_keys_before
         if: always()
@@ -1595,6 +1615,8 @@ jobs:
           report trivia_after '${{ steps.trivia_after.outcome }}' trivia_after.log
           report batch_copies_before '${{ steps.batch_copies_before.outcome }}' batch_copies_before.log
           report overlay_keys_before '${{ steps.overlay_keys_before.outcome }}' overlay_keys_before.log
+          report admission_before '${{ steps.admission_before.outcome }}' admission_before.log
+          report admission_after '${{ steps.admission_after.outcome }}' admission_after.log
           report batch_copies_after '${{ steps.batch_copies_after.outcome }}' batch_copies_after.log
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
