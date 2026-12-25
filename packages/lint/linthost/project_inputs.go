@@ -88,15 +88,21 @@ func runProjectInputsWithIO(args []string, stdout, stderr io.Writer) int {
 func computeProjectInputs(opts *lspCommandOptions) (ProjectInputSnapshot, int) {
   stderr := opts.stderrWriter()
   resolver, err := acquireRules(opts.resident.rules, opts.pluginsJSON, opts.cwd, opts.tsconfig)
-  if err != nil {
-    fmt.Fprintln(stderr, err)
-    return ProjectInputSnapshot{}, 2
-  }
   identity := normalizeProjectIdentity(
     opts.projectIdentity,
     opts.cwd,
     opts.tsconfig,
   )
+  if err != nil {
+    fmt.Fprintln(stderr, err)
+    var failed *configLoadError
+    if errors.As(err, &failed) {
+      if root := projectInputRoot(identity); root != "" {
+        return configInputs(failed.inputs, root).recovery(), 2
+      }
+    }
+    return ProjectInputSnapshot{}, 2
+  }
   snapshot, err := collectProjectInputs(resolver, identity)
   if err != nil {
     fmt.Fprintln(stderr, err)
@@ -135,14 +141,9 @@ func projectInputRoot(identity publicrule.ProjectIdentity) string {
   return ""
 }
 
-func collectProjectInputs(
-  resolver RuleResolver,
-  identity publicrule.ProjectIdentity,
-) (ProjectInputSnapshot, error) {
-  root := projectInputRoot(identity)
-  if root == "" {
-    return ProjectInputSnapshot{}, errors.New("@ttsc/lint: project inputs require a project root")
-  }
+// configInputs reads only path declarations, even when resolution stopped
+// before a usable set of rules existed.
+func configInputs(resolver RuleResolver, root string) ProjectInputSnapshot {
   snapshot := ProjectInputSnapshot{Root: filepath.ToSlash(root)}
   if source, ok := resolver.(interface{ ConfigPaths() []string }); ok {
     for _, location := range source.ConfigPaths() {
@@ -186,14 +187,30 @@ func collectProjectInputs(
     snapshot.ReloadDirectories,
     directoryEntries,
   )
-  // Rule options can fail validation after the resolver read the config.
-  // Keep those reads observable without calling publishers with bad options.
+  return snapshot
+}
+
+// Only configuration files and discovery directories are known to be
+// complete enough for repair. Discard every partial publisher declaration.
+func (snapshot ProjectInputSnapshot) recovery() ProjectInputSnapshot {
+  snapshot.ReloadFiles = uniqueProjectInputPatterns(snapshot.ReloadFiles)
+  snapshot.Files = slices.Clone(snapshot.ReloadFiles)
+  snapshot.Globs = []string{}
+  return snapshot
+}
+
+func collectProjectInputs(
+  resolver RuleResolver,
+  identity publicrule.ProjectIdentity,
+) (ProjectInputSnapshot, error) {
+  root := projectInputRoot(identity)
+  if root == "" {
+    return ProjectInputSnapshot{}, errors.New("@ttsc/lint: project inputs require a project root")
+  }
+  snapshot := configInputs(resolver, root)
   engine := NewEngineWithResolver(resolver)
   if err := engine.ConfigError(); err != nil {
-    snapshot.ReloadFiles = uniqueProjectInputPatterns(snapshot.ReloadFiles)
-    snapshot.Files = slices.Clone(snapshot.ReloadFiles)
-    snapshot.Globs = []string{}
-    return snapshot, err
+    return snapshot.recovery(), err
   }
   var joined error
   for _, name := range engine.registry.projectNames() {
@@ -232,12 +249,12 @@ func collectProjectInputs(
       }
     }
   }
+  if joined != nil {
+    return snapshot.recovery(), joined
+  }
   snapshot.Files = uniqueProjectInputPatterns(snapshot.Files)
   snapshot.Globs = uniqueProjectInputPatterns(snapshot.Globs)
   snapshot.ReloadFiles = uniqueProjectInputPatterns(snapshot.ReloadFiles)
-  if joined != nil {
-    return ProjectInputSnapshot{}, joined
-  }
   return snapshot, nil
 }
 
