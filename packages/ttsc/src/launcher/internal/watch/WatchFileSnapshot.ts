@@ -182,12 +182,18 @@ export namespace WatchFileSnapshot {
    * @evidence contracts/performance.md#reuse-equivalent-work Callers read only files whose metadata moved.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The handle closes in finally; one file's bytes are held while they are hashed.
    */
-  export async function readAsync(location: string): Promise<{
+  export async function readAsync(
+    location: string,
+    open: (
+      file: string,
+      flags: number,
+    ) => Promise<fs.promises.FileHandle> = fs.promises.open,
+  ): Promise<{
     fingerprint: string;
     stats: fs.BigIntStats | undefined;
   }> {
     try {
-      const handle = await fs.promises.open(location, "r");
+      const handle = await open(location, fs.constants.O_RDONLY);
       try {
         const stats = await handle.stat({ bigint: true });
         if (!stats.isFile()) return { fingerprint: "", stats };
@@ -250,12 +256,15 @@ export namespace WatchFileSnapshot {
    * @evidence contracts/performance.md#reuse-equivalent-work Each isolate reuses one synchronous buffer and hashes before the next read.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Finally closes the descriptor even after a failed read. Each isolate holds 64 KiB of scratch space.
    */
-  export function read(location: string): {
+  export function read(
+    location: string,
+    open: (file: string, flags: number) => number = fs.openSync,
+  ): {
     fingerprint: string;
     stats: fs.BigIntStats | undefined;
   } {
     try {
-      const descriptor = fs.openSync(location, "r");
+      const descriptor = open(location, fs.constants.O_RDONLY);
       try {
         const stats = fs.fstatSync(descriptor, { bigint: true });
         if (!stats.isFile()) return { fingerprint: "", stats };
