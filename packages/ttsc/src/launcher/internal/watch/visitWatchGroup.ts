@@ -1,6 +1,6 @@
 /**
- * Finish a group of independent watch operations before throwing (#3141).
- * A single failure keeps its identity. Several keep their order.
+ * Finish a group of independent watch operations before throwing (#3141). A
+ * single failure keeps its identity. Several keep their order.
  *
  * @param group The subscriptions or listeners to visit.
  * @param visit The operation on each member.
