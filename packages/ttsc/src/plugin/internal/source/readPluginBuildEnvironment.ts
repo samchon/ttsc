@@ -51,8 +51,8 @@ export function readPluginBuildEnvironment(
   projectRoot?: string,
 ): string {
   const identity = [
-    // Older answers could witness a relative GOENV from the caller's cwd.
-    8,
+    // Earlier answers could omit the parent PATH or a higher-priority tool.
+    9,
     goBinary ?? null,
     directory,
     path.isAbsolute(directory) ? null : process.cwd(),

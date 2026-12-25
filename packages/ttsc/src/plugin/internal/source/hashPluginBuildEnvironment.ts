@@ -290,31 +290,24 @@ function findExecutablePath(
   cwd: string,
   witness?: PluginBuildEnvironmentWitness.Record,
 ): string | null {
+  // An earlier miss can become the selected executable while the old target
+  // stays unchanged. Keep the probes in order through the first match, before
+  // resolving a link to its physical target (samchon/ttsc#3086).
+  let extensions: readonly string[] | undefined;
   for (const candidate of GoToolResolution.executableSearchBases(
     binary,
     env,
     cwd,
     witness,
   )) {
-    const resolved = findExecutableCandidate(candidate, env);
-    if (resolved !== null) return resolved;
-  }
-  return null;
-}
-
-function findExecutableCandidate(
-  candidate: string,
-  env: NodeJS.ProcessEnv,
-): string | null {
-  if (GoToolResolution.isExecutableFile(candidate)) return candidate;
-  if (process.platform !== "win32") return null;
-  // Probe every PATHEXT extension, not just `.exe`, so a compiler backed by a
-  // `.cmd`/`.bat` wrapper is both launched correctly and hashed into the cache
-  // key. Otherwise the wrapper reads as missing and changes do not invalidate
-  // the cached plugin binary.
-  for (const ext of GoToolResolution.windowsExecutableExtensions(env)) {
-    const executable = `${candidate}${ext}`;
-    if (GoToolResolution.isExecutableFile(executable)) return executable;
+    if (GoToolResolution.isExecutableFile(candidate, witness)) return candidate;
+    if (process.platform !== "win32") continue;
+    extensions ??= GoToolResolution.windowsExecutableExtensions(env);
+    for (const ext of extensions) {
+      const executable = candidate + ext;
+      if (GoToolResolution.isExecutableFile(executable, witness))
+        return executable;
+    }
   }
   return null;
 }
