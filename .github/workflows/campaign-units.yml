@@ -967,6 +967,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=source_imports_respect_package_ancestry,source_imports_distinguish_root_exports,watch_import_answers_follow_manifest_changes,silent_import_scan_names_only 2>&1 | tee "$RUNNER_TEMP/ancestry_after.log"
+      - name: Reproduce a silent import lost after a line comment
+        id: trivia_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/input/SourceImports.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=57c19c2112a3dc8663a8943ed2d87aae8dba12fc --worktree -- "$file"
+          log="$RUNNER_TEMP/trivia_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=source_imports_follow_comments >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'lost side effect' "$log"
+      - name: Verify imports across comments and bounded comment scans
+        id: trivia_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=source_imports_are_read,source_imports_follow_comments,comments_are_skipped_in_one_step,names_read_from_a_text_do_not_keep_the_text 2>&1 | tee "$RUNNER_TEMP/trivia_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -1067,6 +1087,8 @@ jobs:
           report importers_before '${{ steps.importers_before.outcome }}' importers_before.log
           report ancestry_before '${{ steps.ancestry_before.outcome }}' ancestry_before.log
           report ancestry_after '${{ steps.ancestry_after.outcome }}' ancestry_after.log
+          report trivia_before '${{ steps.trivia_before.outcome }}' trivia_before.log
+          report trivia_after '${{ steps.trivia_after.outcome }}' trivia_after.log
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
       - name: Verify formatting
