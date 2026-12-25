@@ -373,11 +373,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'failed close stranded another subscription' "$log"
+      - name: Reproduce stale errors from retired subscriptions
+        id: retired_owner_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/launcher/internal/watch/{syncWatchers,closeWatchers}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/retired_owner_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_reconciles_project_input_watchers_transactionally >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'retired owner reported a watch loss' "$log"
       - name: Verify complete watcher shutdown
         id: shutdown_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=watch_shutdown_visits_every_subscription,place_watch_asks_its_places 2>&1 | tee "$RUNNER_TEMP/shutdown_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_shutdown_visits_every_subscription,place_watch_asks_its_places,watch_topology_reconciles_project_input_watchers_transactionally 2>&1 | tee "$RUNNER_TEMP/shutdown_after.log"
       - name: Reproduce a leaked connection after a failed transfer
         id: transfer_before
         if: always()
@@ -1901,6 +1916,7 @@ jobs:
           report literal_before '${{ steps.literal_before.outcome }}' literal_before.log
           report probes_after '${{ steps.probes_after.outcome }}' probes_after.log
           report shutdown_before '${{ steps.shutdown_before.outcome }}' shutdown_before.log
+          report retired_owner_before '${{ steps.retired_owner_before.outcome }}' retired_owner_before.log
           report shutdown_after '${{ steps.shutdown_after.outcome }}' shutdown_after.log
           report transfer_before '${{ steps.transfer_before.outcome }}' transfer_before.log
           report transfer_after '${{ steps.transfer_after.outcome }}' transfer_after.log
