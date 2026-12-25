@@ -70,8 +70,14 @@ export namespace CompilerRootNames {
     )
       return undefined;
     const declared = declaredOptions(configPaths, read);
-    if (declared === undefined) return undefined;
-    const { options, include } = declared;
+    return declared && selectedExtensions(declared.options, declared.include);
+  }
+
+  /** Both the listing and the root walk use the merged project options. */
+  function selectedExtensions(
+    options: Record<string, unknown>,
+    include: unknown,
+  ): string[] {
     const names = [...TYPESCRIPT];
     if ((options.allowJs ?? options.checkJs) === true)
       names.push(".js", ".jsx", ".mjs", ".cjs");
@@ -140,10 +146,13 @@ export namespace CompilerRootNames {
     extensions: readonly string[] | undefined,
   ): string[] {
     if (extensions === undefined) return [...files];
+    return files.filter(matches(extensions));
+  }
+
+  /** Prepare the extension set once for all names in a listing or walk. */
+  function matches(extensions: readonly string[]): (name: string) => boolean {
     const allowed = new Set(extensions);
-    return files.filter((name) =>
-      allowed.has(path.extname(name).toLowerCase()),
-    );
+    return (name) => allowed.has(path.extname(name).toLowerCase());
   }
 
   /**
@@ -153,17 +162,15 @@ export namespace CompilerRootNames {
    *
    * @param configPaths The referenced project's config chain, base configs
    *   first.
-   * @param read Gives the parsed config of a path. The chain is read three
-   *   times, so the caller answers from what it has parsed
-   *   (samchon/ttsc#2456).
+   * @param read Supplies parsed configs to the option and include readers.
    * @evidence contracts/common.md#principled-implementation The root is the common directory of the files the config's own include patterns and extensions select.
-   * @evidence contracts/common.md#clear-and-simple-design One walk of the include directories, then one common-ancestor pass.
+   * @evidence contracts/common.md#clear-and-simple-design Each directory with a matching name contributes to the common ancestor during the walk.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A fixed `rootDir` or `composite`, or an unreadable config or include set, answers undefined instead of a guess.
    * @evidence contracts/common.md#meaningful-documentation The summary states when a root is answered.
-   * @evidence contracts/portability.md#os-neutral-implementation Paths are joined and compared with the host's path API.
-   * @evidence contracts/performance.md#efficient-algorithms Each include pattern lists each directory it reaches once.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each recording and replay derives the current root.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The walk's lists are released when it returns.
+   * @evidence contracts/portability.md#os-neutral-implementation Native dirname and isPathWithin compare the walked directories and stop at the volume root.
+   * @evidence contracts/performance.md#efficient-algorithms After listing, each directory stops at its first eligible file. The common path only moves up, at most the depth of the first matching directory.
+   * @evidence contracts/performance.md#reuse-equivalent-work The fixed-root decision and extension filter share the merged options. One predicate serves every directory.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The reduction keeps one current root alongside the walk and its extension set. No per-file path population survives a directory.
    */
   export function sourceRoot(
     configPaths: readonly string[],
@@ -180,24 +187,27 @@ export namespace CompilerRootNames {
       return undefined;
     const groups = compilerIncludeDirectories(configPaths, [], read);
     if (groups === undefined) return undefined;
-    const allowed = extensions(configPaths, [], read);
-    const files: string[] = [];
+    // Files in one directory all contribute the same ancestor (#3059).
+    const eligible = matches(
+      selectedExtensions(declared.options, declared.include),
+    );
+    let root: string | undefined;
     for (const { base, recursive } of groups.includes)
       for (const { directory, entries } of walkCompilerDirectories(
         base,
         recursive ? groups.descends : undefined,
-      ))
-        for (const name of select(entries?.files ?? [], allowed))
-          files.push(path.join(directory, name));
-    if (files.length === 0) return path.dirname(path.resolve(config));
-    let root = path.dirname(files[0]!);
-    for (const file of files) {
-      while (
-        root !== path.dirname(root) &&
-        !isPathWithin(path.dirname(file), root)
-      )
-        root = path.dirname(root);
-    }
-    return root;
+      )) {
+        if (!entries?.files.some(eligible)) continue;
+        if (root === undefined) {
+          root = directory;
+          continue;
+        }
+        while (!isPathWithin(directory, root)) {
+          const parent = path.dirname(root);
+          if (parent === root) return root;
+          root = parent;
+        }
+      }
+    return root ?? path.dirname(path.resolve(config));
   }
 }
