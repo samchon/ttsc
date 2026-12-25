@@ -228,6 +228,9 @@ func (s *compilationSnapshotFS) renew(files []shimtspath.RootedFilePath) {
 // agrees reports whether every answer next holds about something this view
 // answered is the same answer, except the text of the moved files.
 func (s *compilationSnapshotFS) agrees(next *compilationSnapshotFS, moved map[string]struct{}) bool {
+  if s.caseSensitivity != next.caseSensitivity {
+    return false
+  }
   for key, value := range next.data.Reads {
     if _, changed := moved[s.physicalKey(key)]; changed {
       continue
@@ -239,9 +242,23 @@ func (s *compilationSnapshotFS) agrees(next *compilationSnapshotFS, moved map[st
   return sharedEntriesEqual(s.data.Files, next.data.Files, equalValue[bool]) &&
     sharedEntriesEqual(s.data.Directories, next.data.Directories, equalValue[bool]) &&
     sharedEntriesEqual(s.data.Realpaths, next.data.Realpaths, equalValue[string]) &&
-    sharedEntriesEqual(s.data.Entries, next.data.Entries, func(left, right vfs.Entries) bool {
-      return slices.Equal(left.Files, right.Files) && slices.Equal(left.Directories, right.Directories)
-    })
+    sharedEntriesEqual(s.data.Stats, next.data.Stats, sameSnapshotInfo) &&
+    sharedEntriesEqual(s.data.Entries, next.data.Entries, sameSnapshotEntries)
+}
+
+func sameSnapshotInfo(left, right *compilationSnapshotInfo) bool {
+  if left == nil || right == nil {
+    return left == right
+  }
+  return left.Filename == right.Filename && left.Length == right.Length &&
+    left.Bits == right.Bits && left.Modified.Equal(right.Modified)
+}
+
+func sameSnapshotEntries(left, right vfs.Entries) bool {
+  // A nil map means link information was unavailable. An empty map proves
+  // that no listed name was a link (samchon/ttsc#3150).
+  return slices.Equal(left.Files, right.Files) && slices.Equal(left.Directories, right.Directories) &&
+    (left.Symlinks == nil) == (right.Symlinks == nil) && maps.Equal(left.Symlinks, right.Symlinks)
 }
 
 func equalValue[T comparable](left, right T) bool { return left == right }
@@ -383,8 +400,15 @@ func (s *compilationSnapshotFS) DirectoryExists(path shimtspath.RootedDirectoryP
 }
 
 func (s *compilationSnapshotFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
+  if info := s.stat(path); info != nil {
+    return info
+  }
+  return nil
+}
+
+func (s *compilationSnapshotFS) stat(path shimtspath.RootedPath) *compilationSnapshotInfo {
   stats := func(data *compilationSnapshotData) map[string]*compilationSnapshotInfo { return data.Stats }
-  value := snapshotAnswer(s, string(path), stats, func() *compilationSnapshotInfo {
+  return snapshotAnswer(s, string(path), stats, func() *compilationSnapshotInfo {
     info := s.FS.Stat(path)
     if info == nil {
       return nil
@@ -392,10 +416,6 @@ func (s *compilationSnapshotFS) Stat(path shimtspath.RootedPath) vfs.FileInfo {
     s.Realpath(path)
     return &compilationSnapshotInfo{Filename: info.Name(), Length: info.Size(), Bits: info.Mode(), Modified: info.ModTime()}
   })
-  if value == nil {
-    return nil
-  }
-  return value
 }
 
 func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirectoryPath) vfs.Entries {
@@ -404,18 +424,13 @@ func (s *compilationSnapshotFS) GetAccessibleEntries(path shimtspath.RootedDirec
     entries := s.FS.GetAccessibleEntries(path)
     entries.Files = append([]string{}, entries.Files...)
     entries.Directories = append([]string{}, entries.Directories...)
+    entries.Symlinks = maps.Clone(entries.Symlinks)
     return entries
   })
   // The compiler owns its returned slices and may sort them in place.
   value.Files = append([]string{}, value.Files...)
   value.Directories = append([]string{}, value.Directories...)
-  if value.Symlinks != nil {
-    copied := make(map[string]struct{}, len(value.Symlinks))
-    for key := range value.Symlinks {
-      copied[key] = struct{}{}
-    }
-    value.Symlinks = copied
-  }
+  value.Symlinks = maps.Clone(value.Symlinks)
   return value
 }
 

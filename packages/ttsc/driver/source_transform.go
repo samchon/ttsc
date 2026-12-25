@@ -242,13 +242,23 @@ func (inputs *inputObservationFS) matchesSnapshot(current *compilationSnapshotFS
     }
     if proof.DirectoryExists != nil || proof.AccessibleEntries != nil {
       directory := tspath.RootedDirectoryPathFromPath(path)
-      if proof.DirectoryExists != nil && current.DirectoryExists(directory) != *proof.DirectoryExists ||
-        proof.AccessibleEntries != nil && !reflect.DeepEqual(current.GetAccessibleEntries(directory), prior.data.Entries[key]) {
+      if proof.DirectoryExists != nil && current.DirectoryExists(directory) != *proof.DirectoryExists {
+        return false
+      }
+      if proof.AccessibleEntries != nil {
+        previous, found := prior.data.Entries[key]
+        if !found || !sameSnapshotEntries(current.GetAccessibleEntries(directory), previous) {
+          return false
+        }
+      }
+    }
+    if proof.Stat != nil {
+      previous, found := prior.data.Stats[key]
+      if !found || !sameSnapshotInfo(current.stat(path), previous) {
         return false
       }
     }
-    if proof.Realpath != nil && string(current.Realpath(path)) != prior.data.Realpaths[key] ||
-      proof.Stat != nil && !reflect.DeepEqual(current.Stat(path), prior.Stat(path)) {
+    if proof.Realpath != nil && string(current.Realpath(path)) != prior.data.Realpaths[key] {
       return false
     }
   }

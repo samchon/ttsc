@@ -64,6 +64,8 @@ func TestCompilationSnapshotComparesMetadata(t *testing.T) {
   original := compilationSnapshotInfo{Filename: "a.ts", Length: 1, Bits: 0o644, Modified: time.Unix(100, 5).UTC()}
   disk.times[string(path)] = &original
   held.Stat(path)
+  inputs := newInputObservationFS(held)
+  inputs.Stat(path)
   if !held.agrees(emptySnapshot(disk, "silent"), nil) {
     t.Error("unasked stat rejected")
   }
@@ -72,7 +74,7 @@ func TestCompilationSnapshotComparesMetadata(t *testing.T) {
     disk.times[string(path)] = value
     next := emptySnapshot(disk, "stat")
     next.Stat(path)
-    if held.agrees(next, nil) != same || next.agrees(held, nil) != same {
+    if held.agrees(next, nil) != same || next.agrees(held, nil) != same || inputs.matchesSnapshot(next) != same {
       t.Errorf("%s: stat agreement should be %v", label, same)
     }
   }
@@ -91,5 +93,10 @@ func TestCompilationSnapshotComparesMetadata(t *testing.T) {
     value := original
     change.edit(&value)
     check(change.label, &value, change.same)
+  }
+  disk.times[string(path)] = &original
+  clear(held.data.Stats)
+  if inputs.matchesSnapshot(emptySnapshot(disk, "fresh")) || len(held.data.Stats) != 0 {
+    t.Error("a forgotten stat was reconstructed from the current disk")
   }
 }

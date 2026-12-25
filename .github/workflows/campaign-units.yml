@@ -2139,9 +2139,9 @@ jobs:
         if: always()
         shell: bash
         run: |
-          file=packages/ttsc/driver/compilation_snapshot.go
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
-          git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "$file"
+          files=(packages/ttsc/driver/compilation_snapshot.go packages/ttsc/driver/source_transform.go)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/snapshot_metadata_before.log"
           if go test -count=1 -v -run '^TestCompilationSnapshotComparesMetadata$' ./packages/ttsc/driver >"$log" 2>&1; then
             cat "$log"
