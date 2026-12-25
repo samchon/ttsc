@@ -719,11 +719,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'opened a known directory' "$log"
+      - name: Reproduce continued gap recovery on shutdown
+        id: gap_close_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=3de1737738b0aae1da06b8374b505ca7c8fdb091 --worktree -- "$file"
+          log="$RUNNER_TEMP/gap_close_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_stops_gap_recovery_on_close >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'late probes' "$log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_one_project_without_copying_members,watch_topology_keeps_an_unmoved_membership_after_a_build,watch_topology_recovers_a_member_replaced_after_losing_names,watch_topology_reads_only_what_moved_after_a_directory_gap 2>&1 | tee "$RUNNER_TEMP/sole_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_one_project_without_copying_members,watch_topology_keeps_an_unmoved_membership_after_a_build,watch_topology_recovers_a_member_replaced_after_losing_names,watch_topology_reads_only_what_moved_after_a_directory_gap,watch_topology_stops_gap_recovery_on_close 2>&1 | tee "$RUNNER_TEMP/sole_after.log"
       - name: Reproduce missing membership refresh beside a possible alias
         id: alias_member_before
         if: always()
@@ -2326,6 +2341,7 @@ jobs:
           report sole_before '${{ steps.sole_before.outcome }}' sole_before.log
           report directory_member_before '${{ steps.directory_member_before.outcome }}' directory_member_before.log
           report gap_kind_before '${{ steps.gap_kind_before.outcome }}' gap_kind_before.log
+          report gap_close_before '${{ steps.gap_close_before.outcome }}' gap_close_before.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
