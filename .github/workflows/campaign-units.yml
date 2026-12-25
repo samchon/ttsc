@@ -3,7 +3,6 @@ on:
   push:
     branches: [fix/metro-fact-packs]
 permissions:
-  actions: read
   contents: read
 jobs:
   units:
@@ -523,78 +522,6 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle,runtimebuildcache_counts_the_encoded_bundle 2>&1 | tee "$RUNNER_TEMP/ownership_after.log"
-      - name: Verify formatting
-        id: formatting
-        if: always()
-        run: |
-          pnpm format >"$RUNNER_TEMP/format.log" || { tail -n 30 "$RUNNER_TEMP/format.log"; exit 1; }
-          git diff --exit-code
-      - name: Read existing Windows unit receipts from 1c6f7de0f
-        id: receipts
-        if: always()
-        continue-on-error: true
-        uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          run-id: 51736325031
-          name: unit-observations-win32-x64-1
-          path: ${{ runner.temp }}/previous-units
-      - name: Summarize failures already recorded by the Windows runner
-        if: always() && steps.receipts.outcome == 'success'
-        run: |
-          node --input-type=module <<'NODE'
-          import fs from "node:fs";
-          import path from "node:path";
-          import readline from "node:readline";
-          const dir = path.join(process.env.RUNNER_TEMP, "previous-units");
-          for (const name of fs.readdirSync(dir, { recursive: true })) {
-            if (!name.endsWith(".jsonl")) continue;
-            const input = fs.createReadStream(path.join(dir, name));
-            const recent = new Map();
-            for await (const line of readline.createInterface({ input })) {
-              if (!line.startsWith("{")) continue;
-              const row = JSON.parse(line);
-              if (row.Action === "output" && row.Test) {
-                recent.set(row.Test, ((recent.get(row.Test) ?? "") + row.Output).slice(-800));
-              } else if (row.Action === "pass") recent.delete(row.Test);
-              else if (row.Action === "fail")
-                console.log("Go failure", JSON.stringify([row.Package, row.Test, recent.get(row.Test)]));
-              else if (row.event === "test-result" && !["returned", "skipped"].includes(row.data.outcome))
-                console.log("Unit failure", JSON.stringify([row.data.name, row.data.outcome]));
-            }
-          }
-          NODE
-      - name: Read the failed steps of the existing Windows job
-        id: windows_log
-        if: always()
-        continue-on-error: true
-        env:
-          ACTIONS_READ_TOKEN: ${{ github.token }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { stripVTControlCharacters } from "node:util";
-          const job = "https://api.github.com/repos/samchon/ttsc/actions/jobs/159938754438";
-          const read = async (path) => {
-            const result = await fetch(job + path, {
-              headers: { Authorization: "Bearer " + process.env.ACTIONS_READ_TOKEN },
-              signal: AbortSignal.timeout(30000),
-            });
-            if (!result.ok) throw new Error("Windows job lookup returned " + result.status);
-            return result;
-          };
-          const { steps } = await (await read("")).json();
-          for (const step of steps.filter((step) => step.conclusion === "failure")) {
-            console.log("Previous Windows failure", step.number, step.name);
-            const response = await read("/steps/" + step.number + "/logs");
-            const lines = stripVTControlCharacters(await response.text()).split(/\r?\n/);
-            const first = lines.findIndex((line) =>
-              /--- FAIL:|Test (?:import )?failed:|AssertionError|panic:|\.go:\d+:\d+:/.test(line),
-            );
-            const start = first < 0 ? Math.max(0, lines.length - 16) : Math.max(0, first - 2);
-            for (const line of lines.slice(start, start + 32))
-              console.log("Windows evidence", JSON.stringify(line.slice(0, 320)).replaceAll("##[", "# ["));
-          }
-          NODE
       - name: Report individual campaign results
         if: always()
         run: |
@@ -654,6 +581,9 @@ jobs:
           report sibling_after '${{ steps.sibling_after.outcome }}' sibling_after.log
           report ownership_before '${{ steps.ownership_before.outcome }}' ownership_before.log
           report ownership_after '${{ steps.ownership_after.outcome }}' ownership_after.log
-          report formatting '${{ steps.formatting.outcome }}'
-          report windows_receipts '${{ steps.receipts.outcome }}'
-          report windows_log '${{ steps.windows_log.outcome }}'
+      - name: Verify formatting
+        if: always()
+        shell: bash
+        run: |
+          pnpm format >"$RUNNER_TEMP/format.log" || { tail -n 30 "$RUNNER_TEMP/format.log"; exit 1; }
+          git diff --unified=1 --exit-code
