@@ -1613,7 +1613,7 @@ jobs:
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/lint_membership_before.log"
-          if go test -count=1 -v -run '^Test(MembershipSharesPackageProbes|UnrelatedProgramLookupsShareComparisons|ProgramLookupsKeepLinkMetadata)$' ./packages/lint/linthost >"$log" 2>&1; then
+          if go test -count=1 -v -run '^Test(MembershipSharesPackageProbes|UnrelatedProgramLookupsShareComparisons|ProgramLookupsKeepLinkMetadata|JSONDocumentChecksOnlyTheSuffix)$' ./packages/lint/linthost >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
@@ -1622,11 +1622,12 @@ jobs:
           grep -F 'unrelated lookup allocations grew' "$log"
           grep -F 'removed link moved=false want=true' "$log"
           grep -F 'unknown links moved=false want=true' "$log"
+          grep -F 'JSON classification allocated' "$log"
       - name: Verify lint membership work and lookup decisions
         id: lint_membership_after
         if: always()
         shell: bash
-        run: go test -count=1 -v -run '^Test(MembershipSharesPackageProbes|UnrelatedProgramLookupsShareComparisons|ProgramLookupsKeepLinkMetadata|CheckServeAnswersMembershipCandidates|CheckServeDistinguishesRedirectedPackages|ResidentProgramResolvesAgainForAMemberItMissed)$' ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/lint_membership_after.log"
+        run: go test -count=1 -v -run '^Test(MembershipSharesPackageProbes|UnrelatedProgramLookupsShareComparisons|ProgramLookupsKeepLinkMetadata|JSONDocumentChecksOnlyTheSuffix|CheckServeAnswersMembershipCandidates|CheckServeDistinguishesRedirectedPackages|ResidentProgramResolvesAgainForAMemberItMissed)$' ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/lint_membership_after.log"
       - name: Reproduce package probes repeated for each candidate
         id: membership_batch_before
         if: always()
