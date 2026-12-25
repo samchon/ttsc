@@ -18,5 +18,7 @@ export function appendItems<T>(
   target: T[],
   items: readonly T[] | ReadonlySet<T>,
 ): void {
-  target.push(...items);
+  // A live array iterator would keep visiting its own additions.
+  const source = items === target ? target.slice() : items;
+  for (const item of source) target.push(item);
 }

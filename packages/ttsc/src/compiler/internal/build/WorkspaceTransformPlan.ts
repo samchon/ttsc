@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { appendItems } from "../../../internal/appendItems";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { RuntimeProjectOwnership } from "../../../launcher/internal/runtime/RuntimeProjectOwnership";
@@ -419,7 +420,7 @@ export namespace WorkspaceTransformPlan {
       for (const [index, tsconfig] of admission.configs.entries()) {
         const cwd = admission.roots[index];
         const sources = owners.get(tsconfig)!;
-        if (cwd === undefined) unowned.push(...sources);
+        if (cwd === undefined) appendItems(unowned, sources);
         else projects.push({ cwd, tsconfig, sources });
       }
       if ((projects.length === 1 && !alone) || transforms.length === 0) {
