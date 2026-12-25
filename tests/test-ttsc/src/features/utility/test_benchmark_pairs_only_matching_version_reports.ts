@@ -51,6 +51,10 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
         total: 4,
         launcher: 1,
         descendants: 3,
+        processes: [
+          { command: "host", resident: 2, before: 0 },
+          { command: "helper", resident: 1 },
+        ],
       },
     ],
     measures: [
@@ -63,10 +67,13 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
     ...before.editPeaks!,
     ...after.editPeaks!,
   ]);
-  assert.match(Report.render(paired), /candidate.*repair.*4\.0.*1\.0.*3\.0/);
+  const rendered = Report.render(paired);
+  assert.match(rendered, /candidate.*repair.*4\.0.*1\.0.*3\.0/);
+  assert.ok(rendered.includes("host 2.0 MiB (before edits 0.0 MiB)"));
+  assert.ok(rendered.includes("helper 1.0 MiB (absent before edits)"));
   assert.equal(Report.verdict(paired.measures[0]!), "worse");
   assert.equal(Report.verdict(paired.measures[1]!), "better");
-  assert.ok(Report.render(paired).includes("ttsc 0.41.2"));
+  assert.ok(rendered.includes("ttsc 0.41.2"));
   assert.deepEqual(before.measures[0]!.samples.candidate, []);
   for (const change of [
     { candidate: "another" },

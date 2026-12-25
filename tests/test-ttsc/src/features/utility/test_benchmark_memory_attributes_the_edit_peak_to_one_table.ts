@@ -8,6 +8,7 @@ import { TtscBenchmarkPerformanceReleaseMemory as Memory } from "../../../../../
  * 1. Start with no reading, then sample the launcher's own maximum.
  * 2. Let two descendants raise the total while the launcher shrinks.
  * 3. Tie the total in a later phase, then start a new measurement.
+ * 4. Match a surviving process, a reused identifier and a new child.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the peak selector with synthetic process tables.
  * @evidence contracts/testing.md#independent-expectations The largest total is 90 MiB, including 10 MiB from the launcher.
@@ -43,4 +44,16 @@ export function test_benchmark_memory_attributes_the_edit_peak_to_one_table(): v
     launcher: 0,
     descendants: 4,
   });
+
+  // Linux stat fields 3 through 24, including a closing parenthesis in comm.
+  const stat = "2 (a) b|c) S 1 " + "0 ".repeat(17) + "2 0 12800";
+  const child = Memory.linuxRow(2, stat);
+  assert.deepEqual(child, { ...row(2, 50), command: "a) b|c" });
+  const before = [row(1, 10), row(2, 0), { ...row(3, 40), started: 1 }];
+  const peak = [row(1, 10), child, row(3, 20), row(4, 10)];
+  assert.deepEqual(Memory.descendants(1, before, peak), [
+    { command: "a__b_c", resident: 50, before: 0 },
+    { command: "unknown", resident: 20 },
+    { command: "unknown", resident: 10 },
+  ]);
 }
