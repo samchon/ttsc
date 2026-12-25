@@ -63,6 +63,8 @@ export class WorkspaceProjectWatch {
   private readonly units = new Map<string, Unit>();
   private reached = new Set<string>();
   private closed = false;
+  private closing: Promise<void> | undefined;
+  private readonly evictions = new Set<Promise<void>>();
 
   /**
    * Create an owner with no watched project; the first cycle's hook adds them.
@@ -171,12 +173,15 @@ export class WorkspaceProjectWatch {
       if (this.closed) return;
       if (complete && !reached.has(config)) {
         this.units.delete(config);
-        await unit.topology
-          ?.close()
-          .catch((error: unknown) => this.callbacks.onError(config, error));
-        await unit.session
-          ?.close()
-          .catch((error: unknown) => this.callbacks.onError(config, error));
+        // The pool must still wait for this lease if shutdown arrives
+        // between the topology close and the session close (#3126).
+        const eviction = Promise.resolve().then(() => this.evict(config, unit));
+        this.evictions.add(eviction);
+        try {
+          await eviction;
+        } finally {
+          this.evictions.delete(eviction);
+        }
       }
     }
     for (const config of reached) {
@@ -277,8 +282,8 @@ export class WorkspaceProjectWatch {
   }
 
   /**
-   * Close every project topology and resident session, rejecting with any
-   * closing failure.
+   * Join evictions and close every remaining topology and session. Repeated
+   * callers share the same completion and failures.
    *
    * @evidence contracts/common.md#principled-implementation Every topology and resident session closes even when another fails, and each failure is reported.
    * @evidence contracts/common.md#clear-and-simple-design One settled join closes all projects and aggregates the failures.
@@ -289,14 +294,32 @@ export class WorkspaceProjectWatch {
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Closing happens once per watch.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Every unit is released and every topology's worker and resident session is closed.
    */
-  public async close(): Promise<void> {
+  public close(): Promise<void> {
     this.closed = true;
+    return (this.closing ??= Promise.resolve().then(() => this.finishClose()));
+  }
+
+  /** Report each eviction failure to the project owner in release order. */
+  private async evict(config: string, unit: Unit): Promise<void> {
+    const report = (error: unknown) => this.callbacks.onError(config, error);
+    try {
+      await closeOwner(unit.topology).catch(report);
+    } finally {
+      await closeOwner(unit.session).catch(report);
+    }
+  }
+
+  private async finishClose(): Promise<void> {
     const units = [...this.units.values()];
     this.units.clear();
     this.reached.clear();
-    const results = await Promise.allSettled(
-      units.flatMap((unit) => [unit.topology?.close(), unit.session?.close()]),
-    );
+    const results = await Promise.allSettled([
+      ...this.evictions,
+      ...units.flatMap((unit) => [
+        closeOwner(unit.topology),
+        closeOwner(unit.session),
+      ]),
+    ]);
     const errors = results.flatMap((result) =>
       result.status === "rejected" ? [result.reason] : [],
     );
@@ -887,6 +910,11 @@ export namespace WorkspaceProjectWatch {
       | "whenIdle"
     >;
   }
+}
+
+/** A synchronous refusal must not prevent a sibling from closing. */
+async function closeOwner(owner?: { close(): Promise<void> }): Promise<void> {
+  await owner?.close();
 }
 
 /**
