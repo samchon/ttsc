@@ -142,7 +142,7 @@ jobs:
         id: batch_read_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-unplugin start --include=watch_input_batch_preserves_fresh_observations 2>&1 | tee "$RUNNER_TEMP/batch_read_after.log"
+        run: pnpm --filter @ttsc/test-unplugin start --include=watch_input_batch_preserves_fresh_observations,compiler_input_hashes_share_only_unchanged_bytes 2>&1 | tee "$RUNNER_TEMP/batch_read_after.log"
       - name: Reproduce mutable pack contents before the repair
         id: pack_before
         if: always()
