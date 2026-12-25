@@ -4,6 +4,7 @@ import (
   "path/filepath"
   "testing"
 
+  shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -15,6 +16,7 @@ import (
 //  2. Borrow the Program for a pass under the compiler's path.
 //  3. Check the live buffer registry during the pass, restore the Program
 //     and discard the only editor buffer.
+//  4. Interrupt the initial update before it can return its cleanup function.
 //
 // @evidence contracts/testing.md#behavioral-verification A real resident generation reads the command's text while the editor answers heldText separately.
 // @evidence contracts/testing.md#independent-expectations The editor opened only one named buffer. Its text differs from both the disk and the command pass.
@@ -61,5 +63,22 @@ func TestBorrowOverlayProgramPreservesBufferOwners(t *testing.T) {
   editor.syncOverlays(cache, nil)
   if _, ok := editor.overlay.Get(target); ok || resident.sourceFileByPath(target).Text() != saved {
     t.Error("discarding the only buffer did not reveal the saved source")
+  }
+  before = resident.tsProgram
+  func() {
+    original := resident.process
+    defer func() {
+      resident.process = original
+      if fault := recover(); fault != "interrupted update" {
+        t.Errorf("unexpected update failure %v", fault)
+      }
+    }()
+    resident.process = &lintProcess{wrapHost: func(shimcompiler.CompilerHost) shimcompiler.CompilerHost {
+      panic("interrupted update")
+    }}
+    borrowOverlayProgram(opts, target, pass, &Engine{})
+  }()
+  if _, ok := editor.overlay.Get(target); ok || resident.tsProgram != before || len(editor.overlaid) != 0 {
+    t.Error("interrupted update left command state behind")
   }
 }

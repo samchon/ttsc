@@ -515,7 +515,7 @@ func lspOverlayCommand(
       converged = true
       break
     }
-    if err := opts.resident.editor.setOverlayText(prog, target, next); err != nil {
+    if err := setCommandText(prog, target, next); err != nil {
       fmt.Fprintf(stderr, "@ttsc/lint: %v\n", err)
       return nil, 2
     }
@@ -548,23 +548,43 @@ func borrowOverlayProgram(
   release = func() {}
   if editor := opts.resident.editor; opts.resident.programs != nil && editor != nil && editor.overlay != nil {
     acquired, diags, _, err := acquireProgram(opts, engine.needsStandalone)
-    if err == nil && len(diags) == 0 && acquired != nil && acquired.sourceFS != nil {
-      prev, had := editor.overlay.Get(target)
+    if err == nil && len(diags) == 0 && acquired != nil && acquired.sourceFS == editor.overlay {
       putBack := acquired.rememberGeneration()
-      if err := editor.setOverlayText(acquired, target, start); err != nil {
-        return nil, restore, release, 2
+      paths := overlayPathsForProgram(acquired, target)
+      type override struct {
+        text string
+        set  bool
       }
-      acquired.applyChange(target)
+      previous := make([]override, len(paths))
+      for i, path := range paths {
+        previous[i].text, previous[i].set = editor.overlay.Get(path)
+      }
+      // The caller cannot defer restoration until this first update returns.
+      ready := false
+      defer func() {
+        if !ready {
+          restore()
+        }
+      }()
       restore = func() {
-        if had {
-          _ = editor.setOverlayText(acquired, target, prev)
-        } else {
-          editor.unsetOverlayText(acquired, target)
+        for i, path := range paths {
+          if previous[i].set {
+            editor.overlay.Set(path, previous[i].text)
+          } else {
+            editor.overlay.Unset(path)
+          }
         }
         putBack()
-        // The saved text can have moved while the command ran.
-        acquired.applyChange(target)
+        if ready {
+          // The saved text can have moved while the command ran.
+          acquired.applyChange(target)
+        }
       }
+      for _, path := range paths {
+        editor.overlay.Set(path, start)
+      }
+      acquired.applyChange(target)
+      ready = true
       return acquired, restore, release, 0
     }
   }
@@ -638,42 +658,17 @@ func overlayPathsForProgram(prog *program, path string) []string {
   return paths
 }
 
-// setOverlayText stores text for the path the compiler reads. The resident
-// overlay and a private program's source filesystem are the same OverlayFS
-// the host was loaded over. The state keeps the buffer when the overlay is its
-// own.
-func (s *editorLintState) setOverlayText(prog *program, path string, text string) error {
+// setCommandText writes only the temporary compiler view. A spelling with
+// an override may belong to another dirty buffer (#3163).
+func setCommandText(prog *program, path string, text string) error {
   overlay, ok := prog.sourceFS.(*driver.OverlayFS)
   if !ok || overlay == nil {
     return errOverlayMissing
   }
-  paths := overlayPathsForProgram(prog, path)
-  if s != nil && s.overlay == overlay {
-    s.hold(path, text, paths)
-    return nil
-  }
-  for _, entry := range paths {
+  for _, entry := range overlayPathsForProgram(prog, path) {
     overlay.Set(entry, text)
   }
   return nil
-}
-
-// unsetOverlayText removes every spelling setOverlayText wrote for path.
-func (s *editorLintState) unsetOverlayText(prog *program, path string) {
-  if prog == nil {
-    return
-  }
-  overlay, ok := prog.sourceFS.(*driver.OverlayFS)
-  if !ok || overlay == nil {
-    return
-  }
-  if s != nil && s.overlay == overlay {
-    s.discard(path)
-    return
-  }
-  for _, entry := range overlayPathsForProgram(prog, path) {
-    overlay.Unset(entry)
-  }
 }
 
 var errOverlayMissing = fmt.Errorf("@ttsc/lint: command program has no overlay filesystem")
