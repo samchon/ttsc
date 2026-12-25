@@ -17,6 +17,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Report two members of one project. Let registration settle before
  *    counting traversals of the report and its slices.
  * 2. Change each member. Require its notification without another traversal.
+ * 3. Replace a member with an empty directory. Its absence alone requires a
+ *    fresh program, even when the host reports no new members (#3112).
  *
  * @evidence contracts/testing.md#behavioral-verification Real topology decisions consume recorded directory events and an observable report.
  * @evidence contracts/testing.md#independent-expectations Each edit has one possible owner. Both changed files must reach the subscriber and neither requires a walk of the member list.
@@ -48,6 +50,7 @@ export async function test_watch_topology_invalidates_one_project_without_copyin
         throw error;
       },
       onInputChange: (change) => changes.push(change),
+      onMembershipCandidates: async () => "same",
       onTopologyChange: () => undefined,
     },
     recorder.openDirectoryWatch,
@@ -71,6 +74,17 @@ export async function test_watch_topology_invalidates_one_project_without_copyin
       assert.deepEqual(changes, [{ kind: "compiler", path: file }]);
       assert.equal(walks, 0, "searched the sole project for an owner");
     }
+    changes.length = 0;
+    const former = files[0]!;
+    fs.unlinkSync(former);
+    fs.mkdirSync(former);
+    deliverWatchEvent(recorder.watchers, former, "rename");
+    await topology.whenIdle();
+    assert.deepEqual(
+      changes,
+      [{ invalidate: true, kind: "compiler" }],
+      "a directory counted as a surviving file",
+    );
   } finally {
     topology.close();
   }

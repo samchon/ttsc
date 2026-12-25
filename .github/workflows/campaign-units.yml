@@ -318,6 +318,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'searched the sole project for an owner' "$log"
+      - name: Reproduce a directory counted as a member after event planning
+        id: directory_member_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=9f4a8d9cb087daf897c4bb343e53802496247e4c --worktree -- "$file"
+          log="$RUNNER_TEMP/directory_member_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_one_project_without_copying_members >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'a directory counted as a surviving file' "$log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -1640,6 +1655,7 @@ jobs:
           report debug_before '${{ steps.debug_before.outcome }}' debug_before.log
           report debug_after '${{ steps.debug_after.outcome }}' debug_after.log
           report sole_before '${{ steps.sole_before.outcome }}' sole_before.log
+          report directory_member_before '${{ steps.directory_member_before.outcome }}' directory_member_before.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
