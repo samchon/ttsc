@@ -583,12 +583,17 @@ func (c *ResidentCompilation) follow(ctx context.Context, change ResidentChange,
     if !ok {
       return nil, false, nil
     }
-    readings[key] = sourceReading{file, text}
-    // Once the batch needs a load, only the readings matter (#3106).
-    if len(replaced) <= maxFileReplacements && text != file.Text() {
-      replaced = append(replaced, file)
-      mapped = mapped || file.ContentMapper() != ""
+    // Keep just one copy of equal text until a possible reload (#3197).
+    // Once a load is certain, leave the remaining comparisons to it (#3106).
+    if len(replaced) <= maxFileReplacements {
+      if held := file.Text(); text == held {
+        text = held
+      } else {
+        replaced = append(replaced, file)
+        mapped = mapped || file.ContentMapper() != ""
+      }
     }
+    readings[key] = sourceReading{file, text}
   }
   // An update keeps the resolutions that missed a file, whatever its text.
   if c.missed.Has(c.options.FS, members...) {
