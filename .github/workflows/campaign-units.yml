@@ -23,6 +23,7 @@ jobs:
           cache-dependency-path: go.work.sum
       - run: pnpm install --frozen-lockfile
       - name: Reproduce inconsistent overlay readers before the repair
+        id: overlay_before
         shell: bash
         run: |
           files=(packages/ttsc/cmd/ttsc-cache)
@@ -39,6 +40,7 @@ jobs:
           grep -F 'linked action: hit=true' "$log"
           grep -F 'FAIL: TestSealPolicies/linked_body' "$log"
       - name: Count duplicate reads before carrying the put proof
+        id: put_before
         if: always()
         shell: bash
         run: |
@@ -53,6 +55,7 @@ jobs:
           cat "$log"
           grep -F 'body checks after put and lookup = 1, want 0' "$log"
       - name: Reproduce the linked directory and leaked pins before the repairs
+        id: pins_before
         if: always()
         shell: bash
         run: |
@@ -68,6 +71,7 @@ jobs:
           grep -F 'linked directory: admitted=true hit=true' "$log"
           grep -F 'pinned bytes after refusing new = 7, want 4' "$log"
       - name: Reproduce an equal-length rewrite surviving repair
+        id: recovery_before
         if: always()
         shell: bash
         run: |
@@ -84,9 +88,11 @@ jobs:
           grep -F 'damaged bytes still admitted after failed lookup' "$log"
           grep -F 'repaired body 0: hit=false' "$log"
       - name: Exercise the store and request loop with temporary files and memory streams
+        id: store_after
         if: always()
         run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestUnpublishedPins|TestRepairChangedContents|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache
       - name: Reproduce both formatter defects before the repair
+        id: format_before
         if: always()
         shell: bash
         run: |
@@ -103,9 +109,11 @@ jobs:
           grep -F 'FAIL: TestSettledFormatStoreOwnership/file' "$log"
           grep -F 'FAIL: TestSettledFormatStoreOwnership/directory' "$log"
       - name: Verify settled format keys and ownership on this revision
+        id: format_after
         if: always()
         run: go test -count=1 -v -run '^(TestSettledFormatKeyReuse|TestSettledFormatStoreOwnership|TestSettledFormatsHoldOnlyWhatStillCounts)$' ./packages/lint/linthost
       - name: Prepare Metro unit dependencies
+        id: deps
         if: always()
         run: |
           pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
@@ -114,6 +122,7 @@ jobs:
           pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
           pnpm --filter @ttsc/metro exec tsc
       - name: Reproduce mutable pack contents before the repair
+        id: pack_before
         if: always()
         shell: bash
         run: |
@@ -128,6 +137,7 @@ jobs:
           cat "$log"
           grep -F 'producer mutation' "$log"
       - name: Reproduce stale writes between independent wrappers
+        id: clear_before
         if: always()
         shell: bash
         run: |
@@ -142,9 +152,11 @@ jobs:
           cat "$log"
           grep -F 'independent clear' "$log"
       - name: Verify Metro cache units
+        id: metro_after
         if: always()
         run: pnpm --filter @ttsc/test-metro start --include=fact_pack,evidence_cache
       - name: Reproduce duplicate library hashing before the repair
+        id: library_before
         if: always()
         shell: bash
         run: |
@@ -159,9 +171,11 @@ jobs:
           cat "$log"
           grep -F 'one: lib/one.d.ts linked/one.d.ts' "$log"
       - name: Verify library proofs and compiler input observations
+        id: library_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_,runtimeinputproof_replays_every_compiler_observation
       - name: Reproduce invalid bundle ranges with intact index checksums
+        id: ranges_before
         if: always()
         shell: bash
         run: |
@@ -176,6 +190,7 @@ jobs:
           cat "$log"
           grep -F 'invalid output layout survived its index checksum' "$log"
       - name: Reproduce index reuse after an owner rewrite
+        id: owner_before
         if: always()
         shell: bash
         run: |
@@ -190,9 +205,11 @@ jobs:
           cat "$log"
           grep -F 'rewritten owner' "$log"
       - name: Verify bundle admission, delivery and rollback
+        id: bundle_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_
       - name: Reproduce incorrect archive budget decisions
+        id: budget_before
         if: always()
         shell: bash
         run: |
@@ -207,9 +224,11 @@ jobs:
           cat "$log"
           grep -F 'encoded bundle size' "$log"
       - name: Verify publication size and oversized parking
+        id: budget_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimebuildcache_counts_the_encoded_bundle,runtimebuildcache_parks_a_build_over_the_document_limit
       - name: Reproduce discarded Go scratch inputs in both records
+        id: variables_before
         if: always()
         shell: bash
         run: |
@@ -226,10 +245,57 @@ jobs:
             grep -F 'discarded variables triggered another' "$log"
           done
       - name: Verify command records and toolchain lookup
+        id: variables_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_reuses_a_recorded_parse,native_source_selection_reuses_recorded_answers,go_toolchain_variables_key_only
+      - name: Reproduce extra Go settings and version probes
+        id: discovery_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/GoEnvironmentReading.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=42bf52b9cd29168887810f7d063ed27e6b3264cf --worktree -- "$file"
+          log="$RUNNER_TEMP/go_environment_readings_ask_only_for_what_moved.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=go_environment_readings_ask_only_for_what_moved >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'unneeded Go location or version queries' "$log"
+      - name: Verify go_environment_readings_ask_only_for_what_moved
+        id: discovery_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_environment_readings_ask_only_for_what_moved,go_environment_reading_proves_the_toolchain
       - name: Verify formatting
+        id: formatting
         if: always()
         run: |
           pnpm format >"$RUNNER_TEMP/format.log" || { tail -n 30 "$RUNNER_TEMP/format.log"; exit 1; }
           git diff --exit-code
+      - name: Report individual campaign results
+        if: always()
+        run: |
+          echo 'overlay_before = ${{ steps.overlay_before.outcome }}'
+          echo 'put_before = ${{ steps.put_before.outcome }}'
+          echo 'pins_before = ${{ steps.pins_before.outcome }}'
+          echo 'recovery_before = ${{ steps.recovery_before.outcome }}'
+          echo 'store_after = ${{ steps.store_after.outcome }}'
+          echo 'format_before = ${{ steps.format_before.outcome }}'
+          echo 'format_after = ${{ steps.format_after.outcome }}'
+          echo 'deps = ${{ steps.deps.outcome }}'
+          echo 'pack_before = ${{ steps.pack_before.outcome }}'
+          echo 'clear_before = ${{ steps.clear_before.outcome }}'
+          echo 'metro_after = ${{ steps.metro_after.outcome }}'
+          echo 'library_before = ${{ steps.library_before.outcome }}'
+          echo 'library_after = ${{ steps.library_after.outcome }}'
+          echo 'ranges_before = ${{ steps.ranges_before.outcome }}'
+          echo 'owner_before = ${{ steps.owner_before.outcome }}'
+          echo 'bundle_after = ${{ steps.bundle_after.outcome }}'
+          echo 'budget_before = ${{ steps.budget_before.outcome }}'
+          echo 'budget_after = ${{ steps.budget_after.outcome }}'
+          echo 'variables_before = ${{ steps.variables_before.outcome }}'
+          echo 'variables_after = ${{ steps.variables_after.outcome }}'
+          echo 'discovery_before = ${{ steps.discovery_before.outcome }}'
+          echo 'discovery_after = ${{ steps.discovery_after.outcome }}'
+          echo 'formatting = ${{ steps.formatting.outcome }}'
