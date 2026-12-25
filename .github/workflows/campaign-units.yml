@@ -483,6 +483,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_distinguishes_creation_from_a_later_edit,watch_topology_lists_no_program_for_content_events_outside_it,watch_topology_asks_the_resident_host_before_listing_the_program,watch_topology_reports_a_same_size_rewrite_within_the_timestamp_granularity 2>&1 | tee "$RUNNER_TEMP/creation_after.log"
+      - name: Reproduce duplicate missing source map reads
+        id: sibling_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/inlineServedSourceMap.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=09049d0915d0bc437c7a7ef851832542634a9db1 --worktree -- "$file"
+          log="$RUNNER_TEMP/ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'one read per missing map path' "$log"
+      - name: Verify ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps
+        id: sibling_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map 2>&1 | tee "$RUNNER_TEMP/sibling_after.log"
       - name: Verify formatting
         id: formatting
         if: always()
@@ -579,4 +599,6 @@ jobs:
           report tuple_after '${{ steps.tuple_after.outcome }}' tuple_after.log
           report creation_before '${{ steps.creation_before.outcome }}' watch_topology_distinguishes_creation_from_a_later_edit.log
           report creation_after '${{ steps.creation_after.outcome }}' creation_after.log
+          report sibling_before '${{ steps.sibling_before.outcome }}' ttsx_inline_source_map_handles_absent_inline_and_multi_source_maps.log
+          report sibling_after '${{ steps.sibling_after.outcome }}' sibling_after.log
           report formatting '${{ steps.formatting.outcome }}'
