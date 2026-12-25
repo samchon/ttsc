@@ -404,8 +404,10 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch.ts
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          unit=tests/test-ttsc/src/features/watch/test_workspace_project_watch_answers_for_every_part_it_joins.ts
+          trap 'git restore --source=HEAD --worktree -- "$file" "$unit"' EXIT
           git restore --source=73a38f32c8782e7aa3aa648063ad099440891afe --worktree -- "$file"
+          git restore --source=96a810c327d53f72908093487537b82b8b6a64b9 --worktree -- "$unit"
           log="$RUNNER_TEMP/verified_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=workspace_project_watch_answers_for_every_part_it_joins >"$log" 2>&1; then
             cat "$log"
@@ -420,8 +422,10 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/src/launcher/internal/watch/WorkspaceProjectWatch.ts
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          unit=tests/test-ttsc/src/features/watch/test_workspace_project_watch_answers_for_every_part_it_joins.ts
+          trap 'git restore --source=HEAD --worktree -- "$file" "$unit"' EXIT
           git restore --source=204a59d5b74e7a76232836c0ab99ec2e8228ab3e --worktree -- "$file"
+          git restore --source=c250144e64f08bf269d88eb00f519262eb872637 --worktree -- "$unit"
           log="$RUNNER_TEMP/plugin_workspace_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=workspace_project_watch_answers_for_every_part_it_joins >"$log" 2>&1; then
             cat "$log"
