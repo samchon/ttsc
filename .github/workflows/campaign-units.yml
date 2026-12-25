@@ -2910,6 +2910,27 @@ jobs:
         if: always()
         shell: bash
         run: go test -count=1 -v -run '^TestChangedSourcesShare(EqualText|BatchReads)$' ./packages/lint/linthost 2>&1 | tee "$RUNNER_TEMP/lint_equal_after.log"
+      - name: Reproduce missed file links and stale trace aliases
+        id: trace_links_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/lint/rule/project_input_trace.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=fd2ddfd94a6f306155462972d77ba1b5845fc31c --worktree -- "$file"
+          log="$RUNNER_TEMP/trace_links_before.log"
+          if go test -count=1 -v -run '^TestProjectInputTraceFollowsFileLinks$' ./packages/lint/rule >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'missed an edit through a file link' "$log"
+          grep -F 'kept the previous link target' "$log"
+      - name: Verify project input trace reads across link changes
+        id: trace_links_after
+        if: always()
+        shell: bash
+        run: go test -count=1 -v -run '^TestProjectInputTrace(FollowsFileLinks|StandsWhileItsReadsAnswerTheSame)$' ./packages/lint/rule 2>&1 | tee "$RUNNER_TEMP/trace_links_after.log"
       - name: Reproduce conflicting snapshot metadata and borrowed listings
         id: snapshot_metadata_before
         if: always()
