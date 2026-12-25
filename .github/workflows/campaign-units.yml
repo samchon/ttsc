@@ -758,6 +758,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=should_refresh_project_input_topology,resident_check_watch_change_forwards_program_invalidation 2>&1 | tee "$RUNNER_TEMP/mixed_after.log"
+      - name: Reproduce repeated path scans for ready watch consumers
+        id: buffers_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/bufferResidentCheckEntryRequests.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=61b573160781a6146895cdff9e9d2848d51bfb99 --worktree -- "$file"
+          log="$RUNNER_TEMP/buffers_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=resident_check_planning_preserves_duplicate_entry_buffers >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'fresh entries rescanned normalized watch paths' "$log"
+      - name: Verify fresh and deferred watch deliveries
+        id: buffers_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=resident_check_planning_preserves_duplicate_entry_buffers 2>&1 | tee "$RUNNER_TEMP/buffers_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -840,6 +860,8 @@ jobs:
           report benchmark_units '${{ steps.benchmark_units.outcome }}' benchmark_units.log
           report mixed_before '${{ steps.mixed_before.outcome }}' mixed_before.log
           report mixed_after '${{ steps.mixed_after.outcome }}' mixed_after.log
+          report buffers_before '${{ steps.buffers_before.outcome }}' buffers_before.log
+          report buffers_after '${{ steps.buffers_after.outcome }}' buffers_after.log
       - name: Verify formatting
         if: always()
         shell: bash

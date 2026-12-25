@@ -12,10 +12,8 @@ import { takeResidentCheckEntryRequest } from "../../../../../packages/ttsc/src/
  * each entry still needs its own complete filesystem-change stream.
  *
  * 1. Plan two identical synthetic check entries and require one shared key.
- * 2. Buffer one cycle and consume only the first entry (as if it failed before the
- *    second entry ran). Buffer the next cycle and require the deferred entry to
- *    retain both transitions while the first entry receives only the new
- *    transition.
+ * 2. Count path reads when buffering an already normalized request. Consume
+ *    one entry and require only the deferred entry to retain both cycles.
  * 3. Gather names up to the limit and past it, and require an invalidation only
  *    for the latter (samchon/ttsc#2877).
  * 4. Contrast nonresident and transform entries with empty/singleton plans.
@@ -57,12 +55,26 @@ export const test_resident_check_planning_preserves_duplicate_entry_buffers =
 
     const pending: Parameters<typeof bufferResidentCheckEntryRequests>[0] =
       new Map();
+    let reads = 0;
+    const paths = (file: string) =>
+      new Proxy([file], {
+        get(target, key, receiver) {
+          if (key === "0") ++reads;
+          return Reflect.get(target, key, receiver);
+        },
+      });
     const initial = {
-      changed: ["/virtual/src/initial.ts"],
-      external: ["/virtual/spec/initial.md"],
+      changed: paths("/virtual/src/initial.ts"),
+      external: paths("/virtual/spec/initial.md"),
     };
     bufferResidentCheckEntryRequests(pending, checks, initial);
-    assert.deepEqual(takeResidentCheckEntryRequest(pending, 0), initial);
+    assert.equal(reads, 0, "fresh entries rescanned normalized watch paths");
+    const first = takeResidentCheckEntryRequest(pending, 0);
+    assert.deepEqual(first, {
+      changed: ["/virtual/src/initial.ts"],
+      external: ["/virtual/spec/initial.md"],
+    });
+    assert.notEqual(first, pending.get(1));
     assert.equal(
       pending.has(1),
       true,
