@@ -161,6 +161,23 @@ jobs:
       - name: Verify library proofs and compiler input observations
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_,runtimeinputproof_replays_every_compiler_observation
+      - name: Reproduce invalid bundle ranges with intact index checksums
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=514470f8e5f2971dae58173dd5429bca27992180 --worktree -- "$file"
+          log="$RUNNER_TEMP/ranges-before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_requires_exact_output_ranges >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'invalid output layout survived its index checksum' "$log"
+      - name: Verify bundle admission, delivery and rollback
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_
       - name: Verify formatting
         if: always()
         run: |
