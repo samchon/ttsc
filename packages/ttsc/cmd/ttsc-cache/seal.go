@@ -186,6 +186,12 @@ func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Wri
   for _, outputID := range ids {
     value := outputs[outputID]
     location := filepath.ToSlash(filepath.Join("overlay", "bodies", outputID))
+    before, err := store.bodyInfo(location, value)
+    if err != nil {
+      writer.Close()
+      stage.Close()
+      return fmt.Errorf("recorded body %s changed: %w", outputID, err)
+    }
     body, err := store.root.Open(location)
     if err != nil {
       writer.Close()
@@ -193,7 +199,7 @@ func sealActionsOf(tuple packageartifacts.Tuple, opts sealOptions, output io.Wri
       return err
     }
     info, err := body.Stat()
-    if err != nil || !info.Mode().IsRegular() || info.Size() != value.Size {
+    if err != nil || !os.SameFile(before, info) || info.Size() != value.Size {
       body.Close()
       writer.Close()
       stage.Close()
@@ -285,11 +291,12 @@ func readRecordedMappings(store *artifactStore) (map[string]mapping, error) {
     return nil, err
   }
   defer directory.Close()
-  entries, err := directory.ReadDir(-1)
-  if err != nil {
+  const limit = 100000
+  entries, err := directory.ReadDir(limit + 1)
+  if err != nil && !errors.Is(err, io.EOF) {
     return nil, err
   }
-  if len(entries) > 100000 {
+  if len(entries) > limit {
     return nil, errors.New("too many publisher actions")
   }
   result := make(map[string]mapping, len(entries))
@@ -297,18 +304,9 @@ func readRecordedMappings(store *artifactStore) (map[string]mapping, error) {
     if !validID(entry.Name()) || !entry.Type().IsRegular() {
       return nil, errors.New("publisher action index contains an unsafe entry")
     }
-    index, err := store.root.Open(filepath.ToSlash(filepath.Join("overlay", "actions", entry.Name())))
+    value, err := store.readMapping(entry.Name())
     if err != nil {
       return nil, err
-    }
-    raw, readErr := io.ReadAll(io.LimitReader(index, 257))
-    closeErr := index.Close()
-    if readErr != nil || closeErr != nil || len(raw) > 256 {
-      return nil, errors.New("publisher action index is unreadable or too large")
-    }
-    var value mapping
-    if err := json.Unmarshal(raw, &value); err != nil || !validID(value.OutputID) || value.Size < 0 || value.Size > 512<<20 {
-      return nil, errors.New("publisher action index is invalid")
     }
     result[entry.Name()] = value
   }

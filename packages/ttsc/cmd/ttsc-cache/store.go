@@ -16,6 +16,8 @@ import (
   "github.com/samchon/ttsc/packages/ttsc/internal/packageartifacts"
 )
 
+const maxOverlayBodyBytes = 512 << 20
+
 type mapping struct {
   OutputID string `json:"outputID"`
   Size     int64  `json:"size"`
@@ -133,19 +135,37 @@ func (store *artifactStore) checkMarker(owner string, pack packageartifacts.Pack
   return nil
 }
 
+// readMapping is the shared on-disk format for a recorded action. The writer
+// always includes size, even for empty outputs. Missing and null leave the
+// invalid initial length in place.
+func (store *artifactStore) readMapping(actionID string) (mapping, error) {
+  index := "overlay/actions/" + actionID
+  info, err := store.root.Lstat(index)
+  if err != nil {
+    return mapping{}, err
+  }
+  const limit = 256
+  if !info.Mode().IsRegular() || info.Size() > limit {
+    return mapping{}, fmt.Errorf("invalid overlay mapping for action %s", actionID)
+  }
+  file, err := store.root.Open(index)
+  if err != nil {
+    return mapping{}, err
+  }
+  raw, readErr := io.ReadAll(io.LimitReader(file, limit+1))
+  if err := errors.Join(readErr, file.Close()); err != nil {
+    return mapping{}, err
+  }
+  value := mapping{Size: -1}
+  if len(raw) > limit || json.Unmarshal(raw, &value) != nil || !validID(value.OutputID) || value.Size < 0 || value.Size > maxOverlayBodyBytes {
+    return mapping{}, fmt.Errorf("invalid overlay mapping for action %s", actionID)
+  }
+  return value, nil
+}
+
 func (store *artifactStore) get(actionID string) (mapping, string, bool, error) {
-  index := filepath.ToSlash(filepath.Join("overlay", "actions", actionID))
-  indexFile, err := store.root.Open(index)
+  value, err := store.readMapping(actionID)
   if err == nil {
-    raw, readErr := io.ReadAll(io.LimitReader(indexFile, 257))
-    closeErr := indexFile.Close()
-    if readErr != nil || closeErr != nil {
-      return mapping{}, "", false, errors.Join(readErr, closeErr)
-    }
-    var value mapping
-    if len(raw) > 256 || json.Unmarshal(raw, &value) != nil || !validID(value.OutputID) || value.Size < 0 {
-      return mapping{}, "", false, fmt.Errorf("invalid overlay mapping for action %s", actionID)
-    }
     location, err := store.pinBody("overlay", value)
     if errors.Is(err, os.ErrNotExist) {
       return mapping{}, "", false, nil
@@ -159,7 +179,7 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   if !exists {
     return mapping{}, "", false, nil
   }
-  value := mapping{OutputID: base.OutputID, Size: base.BodyLength}
+  value = mapping{OutputID: base.OutputID, Size: base.BodyLength}
   pack := store.packs[base.Pack]
   owner := filepath.ToSlash(filepath.Join("base", "packs", pack.Name+"-"+pack.SHA256))
   info, err := store.root.Lstat(owner)
@@ -184,7 +204,7 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
 }
 
 func (store *artifactStore) put(actionID, outputID string, size int64, body io.Reader) (string, error) {
-  if !validID(actionID) || !validID(outputID) || size < 0 || size > 512<<20 {
+  if !validID(actionID) || !validID(outputID) || size < 0 || size > maxOverlayBodyBytes {
     return "", errors.New("invalid Go cache put identity or body size")
   }
   staging := filepath.ToSlash(filepath.Join("overlay", "staging", randomName()))
@@ -245,17 +265,28 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
   return location, nil
 }
 
+// bodyInfo checks the directory entry before either reader opens a body.
+// Both a cache hit and a publisher archive require a regular file of the
+// recorded length. Each reader checks the bytes as it consumes them.
+func (store *artifactStore) bodyInfo(relative string, value mapping) (os.FileInfo, error) {
+  info, err := store.root.Lstat(relative)
+  if err != nil {
+    return nil, err
+  }
+  if !info.Mode().IsRegular() || info.Size() != value.Size {
+    return nil, fmt.Errorf("invalid artifact body %s", relative)
+  }
+  return info, nil
+}
+
 // pinBody reuses a verified immutable body while the path still names the
 // pinned file with the same size and modification time. This cannot detect
 // an in-place edit that also preserves both metadata values.
 func (store *artifactStore) pinBody(owner string, value mapping) (string, error) {
   relative := filepath.ToSlash(filepath.Join(owner, "bodies", value.OutputID))
-  info, err := store.root.Lstat(relative)
+  info, err := store.bodyInfo(relative, value)
   if err != nil {
     return "", err
-  }
-  if !info.Mode().IsRegular() || info.Size() != value.Size {
-    return "", fmt.Errorf("invalid artifact body %s", relative)
   }
   location := filepath.Join(store.path, filepath.FromSlash(relative))
   if pin, exists := store.pins[relative]; exists {

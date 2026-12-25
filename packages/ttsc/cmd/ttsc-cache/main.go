@@ -194,7 +194,7 @@ func serve(source io.Reader, destination io.Writer, store *artifactStore) error 
         answer.DiskPath = location
       }
     case "put":
-      if len(current.ActionID) != 32 || len(current.OutputID) != 32 || current.BodySize < 0 || current.BodySize > 512<<20 {
+      if len(current.ActionID) != 32 || len(current.OutputID) != 32 || current.BodySize < 0 || current.BodySize > maxOverlayBodyBytes {
         return errors.New("invalid full Go cache put identity or body size")
       }
       // Go 1.26 and 1.27 write an extra newline after the encoded request.
