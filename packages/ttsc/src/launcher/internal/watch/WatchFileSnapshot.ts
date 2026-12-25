@@ -170,6 +170,10 @@ export namespace WatchFileSnapshot {
     }
   }
 
+  // A path can become a FIFO between an event (or a stat) and the open.
+  // Check the descriptor kind without first waiting for a writer (#3188).
+  const readFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0);
+
   /**
    * {@link read} without holding the thread while the disk answers.
    *
@@ -193,7 +197,7 @@ export namespace WatchFileSnapshot {
     stats: fs.BigIntStats | undefined;
   }> {
     try {
-      const handle = await open(location, fs.constants.O_RDONLY);
+      const handle = await open(location, readFlags);
       try {
         const stats = await handle.stat({ bigint: true });
         if (!stats.isFile()) return { fingerprint: "", stats };
@@ -264,7 +268,7 @@ export namespace WatchFileSnapshot {
     stats: fs.BigIntStats | undefined;
   } {
     try {
-      const descriptor = open(location, fs.constants.O_RDONLY);
+      const descriptor = open(location, readFlags);
       try {
         const stats = fs.fstatSync(descriptor, { bigint: true });
         if (!stats.isFile()) return { fingerprint: "", stats };
