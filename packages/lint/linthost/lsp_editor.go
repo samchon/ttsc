@@ -282,9 +282,19 @@ func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays 
       changed = append(changed, s.discard(path)...)
     }
   }
+  discarded := len(changed) != 0
   for path, text := range want {
     held, known := s.overlaid[path]
     if known && held.text == text {
+      if discarded {
+        // A removed direct buffer may have shadowed this spelling. The
+        // discard already queued it for the Program update below.
+        for _, spelling := range held.paths {
+          if _, present := s.overlay.Get(spelling); !present {
+            s.overlay.Set(spelling, text)
+          }
+        }
+      }
       continue
     }
     var spellings []string
@@ -323,6 +333,9 @@ func (s *editorLintState) hold(path, text string, spellings []string) []string {
     }
   }
   for _, spelling := range paths {
+    if _, direct := s.overlaid[spelling]; direct && spelling != path {
+      continue
+    }
     s.overlay.Set(spelling, text)
   }
   s.overlaid[path] = overlaidBuffer{text: text, paths: paths}
@@ -332,11 +345,49 @@ func (s *editorLintState) hold(path, text string, spellings []string) []string {
 // discard removes the buffer of path under every spelling, and returns them.
 func (s *editorLintState) discard(path string) []string {
   held := s.overlaid[path]
-  for _, spelling := range held.paths {
-    s.overlay.Unset(spelling)
-  }
   delete(s.overlaid, path)
+  for _, spelling := range held.paths {
+    if direct, keep := s.overlaid[spelling]; keep {
+      s.overlay.Set(spelling, direct.text)
+    } else {
+      s.overlay.Unset(spelling)
+    }
+  }
   return held.paths
+}
+
+// Before a new load, remove spellings learned from retired Programs. A link
+// can now lead elsewhere, so waiting until after the load would already have
+// supplied another source's buffer (#3162). Keep all direct editor names.
+func (s *editorLintState) resetProgramSpellings(live map[string]*program) {
+  if s == nil {
+    return
+  }
+  reset := false
+  for path, held := range s.overlaid {
+    if len(held.paths) <= 1 {
+      continue
+    }
+    for _, alias := range held.paths[1:] {
+      s.overlay.Unset(alias)
+    }
+    held.paths = []string{path}
+    s.overlaid[path] = held
+    reset = true
+  }
+  if !reset {
+    return
+  }
+  // A retired spelling can also be a direct name under the disk's case
+  // policy. Restore those names after all removals.
+  for path, held := range s.overlaid {
+    s.overlay.Set(path, held.text)
+    for _, prog := range live {
+      if names := overlayPathsForProgram(prog, path); len(names) > 1 {
+        s.hold(path, held.text, names[1:])
+      }
+    }
+  }
 }
 
 // alignOverlays puts the held buffers over the spellings of a Program that was

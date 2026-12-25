@@ -14,7 +14,7 @@ import (
 //  1. Associate a dirty buffer with a spelling of the first generation.
 //  2. Invalidate the Program and load a project where both paths now name
 //     separate sources. Read each tree and inspect the retained spellings.
-//  3. Discard one buffer while the editor still holds the other directly.
+//  3. Discard each buffer in turn while the editor holds the other one.
 //
 // @evidence contracts/testing.md#behavioral-verification Program reacquisition reads through the real editor overlay and synchronization updates the cached sources.
 // @evidence contracts/testing.md#independent-expectations The lower overlay supplies the saved bytes. The surviving editor path alone owns the new text.
@@ -64,5 +64,15 @@ func TestEditorReleasesRetiredSpellings(t *testing.T) {
   }
   if file := current.sourceFileByPath(old); file == nil || file.Text() != own {
     t.Error("the surviving direct buffer did not reach the compiler")
+  }
+  editor.hold(opened, dirty, []string{old})
+  if text, ok := editor.overlay.Get(old); !ok || text != own {
+    t.Error("an inferred spelling shadowed a direct buffer")
+  }
+  if !editor.syncOverlays(cache, nil, lintTestFileURI(t, opened)) {
+    t.Fatal("linked buffer was forgotten")
+  }
+  if file := current.sourceFileByPath(old); file == nil || file.Text() != dirty {
+    t.Error("discarding a direct buffer cleared a surviving alias")
   }
 }
