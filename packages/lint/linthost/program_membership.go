@@ -174,26 +174,34 @@ func (s *residentCheckState) membershipAnswer(candidates []string) string {
   canonical := func(path string) string {
     return shimtspath.Canonicalize(sensitivity, shimtspath.NormalizePath(path))
   }
-  asked := make(map[string]struct{}, len(candidates))
+  asked := make(map[string]string, len(candidates))
   above := make(map[string]struct{})
+  var members []shimtspath.PathKey
+  unknown := false
   reselect := false
   for _, candidate := range candidates {
     if !filepath.IsAbs(candidate) {
-      return membershipUnknown
+      unknown = true
+      break
+    }
+    key := canonical(candidate)
+    if asked[key] == candidate {
+      continue
     }
     file, redirected := p.indexedSource(candidate)
     if redirected {
       // The other installation's text says nothing about this candidate.
-      return membershipUnknown
+      unknown = true
+      break
     }
     if file != nil {
       text, ok := p.readSource(file.FileName())
-      if !ok || text != shimast.SourceFileInputText(file) || p.misses(string(file.FileName())) {
+      if !ok || text != shimast.SourceFileInputText(file) {
         return membershipMoved
       }
+      members = append(members, file.PathKey())
     }
-    key := canonical(candidate)
-    asked[key] = struct{}{}
+    asked[key] = candidate
     for parent := parentPath(key); parent != ""; parent = parentPath(parent) {
       if _, seen := above[parent]; seen {
         break
@@ -201,6 +209,14 @@ func (s *residentCheckState) membershipAnswer(candidates []string) string {
       above[parent] = struct{}{}
     }
     reselect = reselect || p.mayBeSelected(candidate)
+  }
+  // One recovered package link can lead to any of the members seen before
+  // the first inconclusive name. Probe each package just once for that set.
+  if p.missed.Has(p.sourceDisk(), members...) {
+    return membershipMoved
+  }
+  if unknown {
+    return membershipUnknown
   }
   // A candidate can be a directory or a link, so what resolution asked below it
   // counts as much as what it asked above it.
