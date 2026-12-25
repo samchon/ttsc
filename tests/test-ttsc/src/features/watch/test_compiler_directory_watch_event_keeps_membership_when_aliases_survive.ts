@@ -12,6 +12,7 @@ import { planCompilerDirectoryWatchEvent } from "../../../../../packages/ttsc/sr
  * 2. Delete an exact member or replace it with a directory. Require a listing
  *    even though the possible alias survives.
  * 3. Edit the exact member in place. Only that file needs a content check.
+ * 4. Name a known output beside the alias. No listing is needed.
  *
  * @evidence contracts/testing.md#behavioral-verification The planner returns content candidates and the membership decision for each authored event.
  * @evidence contracts/testing.md#independent-expectations The fixture supplies the old population and current file kinds. Renames can add files on every backend and a macOS change can also announce a copy.
@@ -30,11 +31,12 @@ export function test_compiler_directory_watch_event_keeps_membership_when_aliase
     for (const platform of ["linux", "win32", "darwin"] as const) {
       for (const indexed of [false, true]) {
         const plan = (
-          state: "new" | "missing" | "directory" | "file",
+          state: "new" | "missing" | "directory" | "file" | "output",
           event: string,
         ) => {
           const trackedFiles = new Map([[sibling, sibling]]);
-          if (state !== "new") trackedFiles.set(changed, changed);
+          if (state !== "new" && state !== "output")
+            trackedFiles.set(changed, changed);
           return planCompilerDirectoryWatchEvent({
             changed,
             event,
@@ -42,6 +44,8 @@ export function test_compiler_directory_watch_event_keeps_membership_when_aliase
             identities,
             isDirectory: (file) => file === changed && state === "directory",
             location,
+            outputFiles:
+              state === "output" ? new Map([[changed, changed]]) : undefined,
             platform,
             trackedFiles,
             trackedIndex: indexed
@@ -65,6 +69,10 @@ export function test_compiler_directory_watch_event_keeps_membership_when_aliase
           });
         assert.deepEqual(plan("file", "rename"), {
           changes: [changed],
+          refresh: false,
+        });
+        assert.deepEqual(plan("output", "rename"), {
+          changes: [sibling],
           refresh: false,
         });
       }

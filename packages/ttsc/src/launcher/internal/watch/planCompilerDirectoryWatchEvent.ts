@@ -44,8 +44,9 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * Native case observations belong to `identities`, shared with the caller's
  * reconciliation or created fresh here. An exact indexed member is preferred; a
  * missing key conservatively routes eligible lexical aliases without merging
- * stored members. `platform` names the event backend, not a filesystem case
- * policy.
+ * stored members. A possible alias can survive while a different file appears
+ * or disappears. On a structural event only a surviving member or a known
+ * output settles the exact name without a listing (#3112).
  *
  * @evidence contracts/common.md#principled-implementation A named tracked survivor is a content candidate; absent localization requires conservative coverage and membership refresh. A named untracked path refreshes membership when it holds members, is a directory a backend may not descend into, or carries a name the compiler or a member-proven mapper can read; an output the current program emits is not one, as in tsc's watch. On Windows and Linux, whose backends report structure as rename, a content event of an untracked file refreshes only when its modification or change time is at or after, or within the file time's granularity slack before (`changedBeforeRead`), the start of the listing behind the current membership, since a read moves neither time and every write moves the change time; a Windows directory's content event lists nothing because its recursive backend reports the entries; macOS can report a copy as change, so other platforms keep the name rules.
  * @evidence contracts/common.md#clear-and-simple-design Candidate selection precedes the independent refresh decision with no backend-timing simulation.
@@ -66,6 +67,8 @@ export function planCompilerDirectoryWatchEvent(input: {
   contentChangedAt?(location: string): number | undefined;
   event: string;
   exists(location: string): boolean;
+  /** Check a tracked candidate's existence and kind in one observation. */
+  isFile?(location: string): boolean;
   /**
    * Whether an existing path is a directory; absent, every existing untracked
    * path refreshes membership, the conservative answer.
@@ -110,43 +113,44 @@ export function planCompilerDirectoryWatchEvent(input: {
     createProjectInputPathIdentityContext({ throwOnRealpathError: false });
   if (input.trackedIndex && input.trackedIndex.platform !== identities.platform)
     input = { ...input, trackedIndex: undefined };
-  const tracked =
-    input.changed === undefined
-      ? undefined
-      : input.trackedFiles.get(WatchPaths.pathKey(input.changed, identities));
-  const candidates =
-    input.changed === undefined
-      ? [...input.trackedFiles.values()].filter(
-          (file) =>
-            input.exists(file) &&
-            identities.lexicalIsWithin(input.location, file),
-        )
-      : tracked !== undefined && input.exists(tracked)
-        ? [tracked]
-        : matchingTrackedCandidates(input, identities);
+  const survives =
+    input.isFile ??
+    ((file: string) => input.exists(file) && !input.isDirectory?.(file));
   if (input.changed === undefined) {
-    return { changes: candidates, refresh: true };
-  }
-  if (candidates.length === 0) {
-    const changed = resolveFilesystemPath(input.changed, identities.platform);
-    const pathApi = identities.platform === "win32" ? path.win32 : path.posix;
-    const mayMove = namedEventMayMoveMembership(
-      input,
-      identities,
-      changed,
-      pathApi,
+    const changes = [...input.trackedFiles.values()].filter(
+      (file) =>
+        identities.lexicalIsWithin(input.location, file) && survives(file),
     );
-    if (!mayMove) return { changes: [], refresh: false };
-    const directory = createdDirectory(input, identities, changed, pathApi);
-    if (directory !== undefined)
-      return {
-        changes: [],
-        ...(directory.holds ? {} : { observe: directory.directories }),
-        refresh: directory.holds,
-      };
-    return { changes: [], refresh: true };
+    return { changes, refresh: true };
   }
-  return { changes: candidates, refresh: false };
+  const key = WatchPaths.pathKey(input.changed, identities);
+  const tracked = input.trackedFiles.get(key);
+  if (tracked !== undefined && survives(tracked))
+    return { changes: [tracked], refresh: false };
+  const changes = matchingTrackedCandidates(
+    input,
+    identities,
+    (file) => file !== tracked && survives(file),
+  );
+  if (tracked !== undefined) return { changes, refresh: true };
+  if (changes.length !== 0) {
+    const structural =
+      input.event !== "change" ||
+      (input.platform !== "win32" && input.platform !== "linux");
+    return { changes, refresh: structural && !input.outputFiles?.has(key) };
+  }
+  const changed = resolveFilesystemPath(input.changed, identities.platform);
+  const pathApi = identities.platform === "win32" ? path.win32 : path.posix;
+  if (!namedEventMayMoveMembership(input, identities, changed, pathApi))
+    return { changes, refresh: false };
+  const directory = createdDirectory(input, identities, changed, pathApi);
+  if (directory !== undefined)
+    return {
+      changes,
+      ...(directory.holds ? {} : { observe: directory.directories }),
+      refresh: directory.holds,
+    };
+  return { changes, refresh: true };
 }
 
 /**
@@ -156,6 +160,7 @@ export function planCompilerDirectoryWatchEvent(input: {
 function matchingTrackedCandidates(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
   identities: ProjectInputPathIdentityContext,
+  survives: (file: string) => boolean,
 ): string[] {
   const changed = input.changed!;
   const index = input.trackedIndex;
@@ -166,19 +171,19 @@ function matchingTrackedCandidates(
       const exact = index.byLower.get(normalized.toLowerCase());
       if (exact !== undefined) {
         for (const file of exact) {
-          if (identities.lexicalMatches(file, changed) && input.exists(file))
+          if (identities.lexicalMatches(file, changed) && survives(file))
             candidates.push(file);
         }
       }
       for (const file of index.nonAscii) {
-        if (identities.lexicalMatches(file, changed) && input.exists(file))
+        if (identities.lexicalMatches(file, changed) && survives(file))
           candidates.push(file);
       }
       return candidates;
     }
   }
   return [...input.trackedFiles.values()].filter(
-    (file) => identities.lexicalMatches(file, changed) && input.exists(file),
+    (file) => identities.lexicalMatches(file, changed) && survives(file),
   );
 }
 
