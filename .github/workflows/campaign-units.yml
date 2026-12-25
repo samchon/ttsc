@@ -323,6 +323,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_bounds_leaf_queries 2>&1 | tee "$RUNNER_TEMP/leaf_after.log"
+      - name: Reproduce interrupted watcher cleanup
+        id: shutdown_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/launcher/internal/watch/{PlaceWatch,WatchTopology}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=73a38f32c8782e7aa3aa648063ad099440891afe --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/shutdown_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_shutdown_visits_every_subscription >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'failed close stranded another subscription' "$log"
+      - name: Verify complete watcher shutdown
+        id: shutdown_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_shutdown_visits_every_subscription,place_watch_asks_its_places 2>&1 | tee "$RUNNER_TEMP/shutdown_after.log"
       - name: Reproduce a leaked connection after a failed transfer
         id: transfer_before
         if: always()
@@ -1792,6 +1812,8 @@ jobs:
           report idle_after '${{ steps.idle_after.outcome }}' idle_after.log
           report leaf_before '${{ steps.leaf_before.outcome }}' leaf_before.log
           report leaf_after '${{ steps.leaf_after.outcome }}' leaf_after.log
+          report shutdown_before '${{ steps.shutdown_before.outcome }}' shutdown_before.log
+          report shutdown_after '${{ steps.shutdown_after.outcome }}' shutdown_after.log
           report transfer_before '${{ steps.transfer_before.outcome }}' transfer_before.log
           report transfer_after '${{ steps.transfer_after.outcome }}' transfer_after.log
           report verified_before '${{ steps.verified_before.outcome }}' verified_before.log
