@@ -188,6 +188,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'eager observation reads' "$log"
+      - name: Reproduce runtime reuse without a current device reference
+        id: input_reference_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeInputContents.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=cc9bd3141ff94a044711942097397acd9e1ac229 --worktree -- "$file"
+          log="$RUNNER_TEMP/input_reference_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeinputcontents_checks_the_current >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'current reference must prove reuse' "$log"
       - name: Verify library proofs and compiler input observations
         id: library_after
         if: always()
@@ -2104,6 +2119,7 @@ jobs:
           report library_before '${{ steps.library_before.outcome }}' library-before.log
           report library_after '${{ steps.library_after.outcome }}' library_after.log
           report input_priority_before '${{ steps.input_priority_before.outcome }}' input_priority_before.log
+          report input_reference_before '${{ steps.input_reference_before.outcome }}' input_reference_before.log
           report index_reuse_before '${{ steps.index_reuse_before.outcome }}' index_reuse_before.log
           report parents_before '${{ steps.parents_before.outcome }}' parents_before.log
           report ranges_before '${{ steps.ranges_before.outcome }}' ranges-before.log
