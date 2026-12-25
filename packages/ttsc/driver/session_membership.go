@@ -68,6 +68,8 @@ func (s *Session) Membership(paths []string) (known, same bool) {
 }
 
 func (s *Session) matchesContent(file *ast.SourceFile, content string) bool {
-  text := ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble)
-  return parsedFrom(file, text)
+  if preamble := s.prog.SourcePreamble; preamble != "" {
+    content = ApplySourcePreambleToFile(string(file.FileName()), content, preamble)
+  }
+  return parsedFrom(file, content)
 }

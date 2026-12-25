@@ -230,27 +230,30 @@ const MaxBatchReplacements = 64
 // @evidence contracts/performance.md#reuse-equivalent-work Native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse; a member a reconstruction already read at its new text is not updated again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member, and generations a later edit of the batch replaces become collectable at once.
 func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
-  return s.applyAll(edits, nil)
-}
-
-// A certified advance refreshes its input observations after installing the
-// entire overlay and before the first compiler read of that generation.
-func (s *Session) applyAll(edits []SessionEdit, beforeUpdate func()) (updates, loads int) {
   members := make([]*ast.SourceFile, len(edits))
-  if s.overridden == nil {
-    s.overridden = map[string]struct{}{}
-  }
   for index, edit := range edits {
-    key := s.overlay.set(edit.Path, edit.Content)
-    s.overridden[key] = struct{}{}
     // SourceFile would dispatch a pending ProgramPlugin and mutate the
     // generation being updated. Use the raw index throughout the batch.
     members[index] = s.sourceFile(edit.Path)
   }
-  if beforeUpdate != nil {
-    beforeUpdate()
+  s.install(edits)
+  return s.applyInstalled(edits, members)
+}
+
+// install publishes the entire batch before any observation or compiler read.
+func (s *Session) install(edits []SessionEdit) {
+  if s.overridden == nil {
+    s.overridden = map[string]struct{}{}
   }
-  changes, rebuild := s.planReplacements(members)
+  for _, edit := range edits {
+    key := s.overlay.set(edit.Path, edit.Content)
+    s.overridden[key] = struct{}{}
+  }
+}
+
+// applyInstalled receives the original member for each installed edit.
+func (s *Session) applyInstalled(edits []SessionEdit, members []*ast.SourceFile) (updates, loads int) {
+  changes, rebuild := s.planReplacements(edits, members)
   replaced := false
   for index, edit := range edits {
     file := members[index]
@@ -268,10 +271,10 @@ func (s *Session) applyAll(edits []SessionEdit, beforeUpdate func()) (updates, l
         continue
       }
     } else {
-      if replaced {
+      if replaced && !s.advancing {
         file = s.sourceFile(edit.Path)
       }
-      if file != nil && s.parsedCurrentText(file) {
+      if file != nil && s.parsedCurrentText(file, edit) {
         updates++
         continue
       }
@@ -301,22 +304,27 @@ func (s *Session) applyAll(edits []SessionEdit, beforeUpdate func()) (updates, l
 // planReplacements compares the final overlay once per distinct member when
 // the batch could exceed the copy budget. Only the first occurrence of a
 // changed file calls update. Smaller batches compare as they go (#3147).
-func (s *Session) planReplacements(members []*ast.SourceFile) (changes []bool, rebuild bool) {
+func (s *Session) planReplacements(edits []SessionEdit, members []*ast.SourceFile) (changes []bool, rebuild bool) {
   if len(members) <= MaxBatchReplacements {
     return nil, false
   }
-  seen := make(map[*ast.SourceFile]struct{}, MaxBatchReplacements+1)
+  var seen map[*ast.SourceFile]struct{}
+  if !s.advancing {
+    seen = make(map[*ast.SourceFile]struct{}, MaxBatchReplacements+1)
+  }
   changes = make([]bool, len(members))
   count := 0
   for i, file := range members {
     if file == nil {
       continue
     }
-    if _, repeated := seen[file]; repeated {
-      continue
+    if seen != nil {
+      if _, repeated := seen[file]; repeated {
+        continue
+      }
+      seen[file] = struct{}{}
     }
-    seen[file] = struct{}{}
-    if !s.parsedCurrentText(file) {
+    if !s.parsedCurrentText(file, edits[i]) {
       changes[i] = true
       count++
       if count > MaxBatchReplacements {
@@ -332,7 +340,13 @@ func (s *Session) planReplacements(members []*ast.SourceFile) (changes []bool, r
 // a new generation would only re-parse the file and withdraw diagnostic reuse
 // (#2011). The disk read that parsed it dropped a UTF-8 byte order mark the
 // buffer may keep.
-func (s *Session) parsedCurrentText(file *ast.SourceFile) bool {
+func (s *Session) parsedCurrentText(file *ast.SourceFile, edit SessionEdit) bool {
+  // AdvanceContent supplies one unmapped text per admitted member. Its
+  // observers already refreshed their proofs from that text (#3155).
+  // ApplyAll can overwrite an earlier edit, so it needs the final view.
+  if s.advancing {
+    return s.matchesContent(file, edit.Content)
+  }
   text, ok := s.prog.compilerFS().ReadFile(file.FileName())
   return ok && parsedFrom(file, text)
 }
@@ -498,9 +512,9 @@ func (s *Session) Accepts(absPaths ...string) bool {
   return s.accepts(absPaths, nil)
 }
 
-// collect gathers the Program's spellings during admission (#3108). Only a
-// successful batch authorizes its caller to use the collected names.
-func (s *Session) accepts(absPaths []string, collect func(shimtspath.RootedFilePath)) bool {
+// collect gathers the Program's members during admission (#3108, #3155).
+// Only a successful batch authorizes its caller to use them.
+func (s *Session) accepts(absPaths []string, collect func(*ast.SourceFile)) bool {
   members := make([]shimtspath.PathKey, 0, len(absPaths))
   for _, path := range absPaths {
     file, redirected := s.indexedSource(path)
@@ -509,7 +523,7 @@ func (s *Session) accepts(absPaths []string, collect func(shimtspath.RootedFileP
     }
     members = append(members, file.PathKey())
     if collect != nil {
-      collect(file.FileName())
+      collect(file)
     }
   }
   return !s.missed.Has(s.overlay.disk(), members...)

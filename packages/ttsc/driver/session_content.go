@@ -4,6 +4,7 @@ import (
   "path/filepath"
   "slices"
 
+  "github.com/microsoft/typescript-go/shim/ast"
   "github.com/microsoft/typescript-go/shim/tspath"
 )
 
@@ -51,11 +52,14 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
     return nil, 0, 0, 0, false
   }
   files := make([]tspath.RootedFilePath, 0, len(paths))
+  members := make([]*ast.SourceFile, 0, len(paths))
   seen := make(map[tspath.RootedFilePath]struct{}, len(paths))
-  if !s.accepts(paths, func(name tspath.RootedFilePath) {
+  if !s.accepts(paths, func(file *ast.SourceFile) {
+    name := file.FileName()
     if _, ok := seen[name]; !ok {
       seen[name] = struct{}{}
       files = append(files, name)
+      members = append(members, file)
     }
   }) {
     return nil, 0, 0, 0, false
@@ -83,16 +87,16 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   }
   s.advancing = true
   defer func() { s.advancing = false }()
-  updates, loads = s.applyAll(edits, func() {
-    if p.inputObserver != nil {
-      p.inputObserver.reread(files)
-    }
-    if p.sourceInputs != nil {
-      p.sourceInputs.reread(files)
-    }
-    p.ResetSourceProjection()
-    p.replacedInputs = nil
-  })
+  s.install(edits)
+  if p.inputObserver != nil {
+    p.inputObserver.reread(files)
+  }
+  if p.sourceInputs != nil {
+    p.sourceInputs.reread(files)
+  }
+  p.ResetSourceProjection()
+  p.replacedInputs = nil
+  updates, loads = s.applyInstalled(edits, members)
   if snapshot != nil {
     snapshot.invocation = compilationSnapshotData{}
   }
