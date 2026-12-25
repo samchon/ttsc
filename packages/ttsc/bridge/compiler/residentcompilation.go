@@ -182,8 +182,9 @@ type ResidentCompilationResult struct {
 // An incomplete change reads the config again. Each build takes every file
 // that still reads the same from the previous Program.
 //
-// An invalidation, an incomplete list or a report naming the project's build
-// information reads that document again even if its metadata did not move.
+// An invalidation, an incomplete list, recovery from a missing or unreadable
+// config or a report naming the project's build information reads that
+// document again even if its metadata did not move.
 // A complete source-only change needs just the metadata checks.
 //
 // The incremental state also serves a project that keeps no build information.
@@ -296,7 +297,13 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   var loaded bool
   var replaced []*innerast.SourceFile
   var readings map[tspath.PathKey]sourceReading
-  if c.program != nil && !c.broken && change.Complete && !change.Invalidate {
+  // A complete report covers only the interval since the previous call.
+  // After a declined config load both the Program and its build information
+  // predate that interval. configure clears broken on recovery (#3156).
+  if c.broken {
+    change.Complete = false
+  }
+  if c.program != nil && change.Complete && !change.Invalidate {
     if len(change.Paths) != 0 {
       readings = make(map[tspath.PathKey]sourceReading)
     }
