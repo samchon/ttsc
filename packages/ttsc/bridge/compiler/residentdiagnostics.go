@@ -138,7 +138,8 @@ type ResidentDiagnostics struct {
   // upstream did not. Most of them come out as they were.
   reached map[tspath.PathKey]struct{}
   // checkedPaths holds the path keys of files that had no stored semantic
-  // diagnostics when the latest comparison finished.
+  // diagnostics when the latest comparison finished. A full check records
+  // only the count until a caller asks for the paths.
   checkedPaths []tspath.PathKey
   // fromBuildInfo is true while wrapper was loaded from disk build info and
   // holds no *compiler.Program yet (calling wrapper.GetProgram would panic).
@@ -156,7 +157,7 @@ type ResidentDiagnostics struct {
 //
 // @evidence contracts/common.md#principled-implementation The number is the count of files without a stored result when the semantic query started, which is the set upstream checks.
 // @evidence contracts/common.md#clear-and-simple-design One accessor over the value Diagnostics recorded.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The count comes from upstream's result map, not from an estimate over changed paths.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A full check starts with no stored results. Partial checks count misses in the upstream result map.
 // @evidence contracts/common.md#meaningful-documentation Native prose defines the count and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Reading a field performs no native operation.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Constant field read.
@@ -180,17 +181,27 @@ func (s *ResidentDiagnostics) CheckedWholeProgram() bool { return s.whole }
 
 // CheckedPaths returns the canonical path keys of the files the latest
 // Diagnostics call type-checked. A call that stopped before the semantic stage
-// returns nil. The caller must not modify the returned slice.
+// returns nil. The first request after a full check collects the paths in
+// source order. The caller must not modify the returned slice.
 //
-// @evidence contracts/common.md#principled-implementation Each entry comes directly from upstream's semantic diagnostics map before the semantic query runs, matching the exact set Checked counts.
-// @evidence contracts/common.md#clear-and-simple-design One accessor exposes the recorded slice alongside Checked without recomputing affected files.
+// @evidence contracts/common.md#principled-implementation A full check covers every source. A partial check records each missing result before checking begins.
+// @evidence contracts/common.md#clear-and-simple-design The accessor expands a full check on demand and returns a partial list directly.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts The slice is never inferred from external file-change lists or heuristics.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the exact meaning, stopped-query nil result and read-only contract.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys are compiler-owned values; no native operation runs here.
-// @evidenceExclude contracts/performance.md#efficient-algorithms Constant slice header return.
-// @evidenceExclude contracts/performance.md#reuse-equivalent-work The accessor makes no reuse decision.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The slice is replaced on the next Diagnostics call and borrows no Program.
-func (s *ResidentDiagnostics) CheckedPaths() []tspath.PathKey { return s.checkedPaths }
+// @evidence contracts/performance.md#efficient-algorithms One source traversal fills a single allocation when a consumer asks for all paths.
+// @evidence contracts/performance.md#reuse-equivalent-work Later requests return the same read-only slice.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The next query releases the slice. Only path keys escape to the caller.
+func (s *ResidentDiagnostics) CheckedPaths() []tspath.PathKey {
+  if s.whole && s.checked != 0 && s.checkedPaths == nil {
+    files := s.wrapper.GetProgram().GetSourceFiles()
+    s.checkedPaths = make([]tspath.PathKey, len(files))
+    for index, file := range files {
+      s.checkedPaths[index] = file.PathKey()
+    }
+  }
+  return s.checkedPaths
+}
 
 // ReferencedFilePaths returns GetReferencedFilePaths's answer from the
 // reference sets upstream computed for the latest queried generation, and
@@ -587,7 +598,7 @@ func (s *ResidentDiagnostics) recordUnlocated(program *Program, previous increme
 func (s *ResidentDiagnostics) settleUnlocated(program *Program) bool {
   unlocated := s.unlocated
   s.unlocated = nil
-  if len(unlocated) == 0 || s.wrapper.Options().NoCheck.IsTrue() {
+  if len(unlocated) == 0 || s.whole || s.wrapper.Options().NoCheck.IsTrue() {
     return false
   }
   snapshot := snapshotOf(s.wrapper)
@@ -978,9 +989,12 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
     s.suggestions = false
   }
   files := s.wrapper.GetProgram().GetSourceFiles()
-  // Only a full comparison knows the path count in advance (#3166).
-  if s.whole && s.checkedPaths == nil && len(files) != 0 {
-    s.checkedPaths = make([]tspath.PathKey, 0, len(files))
+  // A first snapshot has no stored results and restart clears them all.
+  // The compiler needs only the count. Lint also handles this case as a
+  // whole program without enumerating its paths (#3166, #3172).
+  if s.whole {
+    s.checked = len(files)
+    return
   }
   for _, file := range files {
     path := file.PathKey()
