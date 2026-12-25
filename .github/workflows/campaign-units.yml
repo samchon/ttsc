@@ -1013,14 +1013,20 @@ jobs:
           grep -F 'undefined: core.NewWorkGroup' "$log"
           git restore --source=HEAD --worktree -- "$file"
           GOWORK=off go -C packages/ttsc/bridge/core test -count=1 -v -run '^TestWorkGroupJoinsQueuedFunctions$' . 2>&1 | tee "$RUNNER_TEMP/work_group_after.log"
+      - name: Check public syntax, script kind and diagnostic operations
+        id: bridge_operations
+        if: always()
+        shell: bash
+        run: |
+          for package in ast core diagnosticwriter; do
+            GOWORK=off go -C "packages/ttsc/bridge/$package" test -count=1 -v -run '^Test(IsBinaryExpression|EnsureScriptKindFromFileName|FormatDiagnosticsWithColorAndContext)$' . 2>&1 | tee -a "$RUNNER_TEMP/bridge_operations.log"
+          done
       - name: Check resident compilation through bursts and repairs
         id: copies_after
         if: always()
         shell: bash
         run: |
           GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation' . 2>&1 | tee "$RUNNER_TEMP/copies_after.log"
-          pnpm --filter ttsc shim:facade
-          git diff --exit-code -- packages/ttsc/shim
       - name: Reproduce stale import names and retained checked bindings
         id: imports_before
         if: always()
@@ -1261,6 +1267,7 @@ jobs:
           report information_before '${{ steps.information_before.outcome }}' information_before.log
           report work_group '${{ steps.work_group.outcome }}' work_group_before.log work_group_after.log
           report function_exports '${{ steps.function_exports.outcome }}' function_exports_before.log function_exports_after.log
+          report bridge_operations '${{ steps.bridge_operations.outcome }}' bridge_operations.log
           report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
           report imports_before '${{ steps.imports_before.outcome }}' imports_before.log
           report imports_after '${{ steps.imports_after.outcome }}' imports_after.log
@@ -1278,6 +1285,9 @@ jobs:
           grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
           grep -hF 'processors=' "$RUNNER_TEMP"/{signatures_before,copies_after}.log || true
+      - name: Generate public facades for the final tree comparison
+        if: always()
+        run: pnpm --filter ttsc shim:facade
       - name: Verify formatting
         if: always()
         shell: bash
