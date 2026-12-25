@@ -33,6 +33,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 5. Two distinct sources emit one case-equivalent output. Remove either
  *    source, add it back, then remove both. Only the final departure releases
  *    the output to project inputs (#3187).
+ * 6. Two projects map different source roots to the same JavaScript,
+ *    declaration and map files. Keep them until the reference leaves too.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology applies reports and decides recorded notifications over real files.
  * @evidence contracts/testing.md#independent-expectations Which source the authored project emits to which file fixes what is an output after each report.
@@ -180,9 +182,54 @@ export async function test_watch_topology_keeps_what_remains_of_a_moved_membersh
       folded.topology.close();
     }
   }
+
+  // 6.
+  const options = {
+    declaration: true,
+    declarationMap: true,
+    rootDir: "src",
+    sourceMap: true,
+  };
+  const projects = open({
+    compilerOptions: { ...options, outDir: "dist" },
+    references: [{ path: "../lib" }],
+  });
+  try {
+    const { at, edited, referenced, report, topology, write } = projects;
+    fs.writeFileSync(
+      write("lib/tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { ...options, composite: true, outDir: "../app/dist" },
+      }),
+    );
+    const app = write("src/main.ts");
+    const lib = write("lib/src/main.ts");
+    referenced.push(lib);
+    // The directory itself remains an input throughout.
+    const keep = write("dist/keep.ts");
+    const outputs = ["js", "js.map", "d.ts", "d.ts.map"].map((suffix) =>
+      write("dist/main." + suffix),
+    );
+    await report([app, app, keep]);
+    topology.setProjectInputs({ files: outputs, globs: [], root: at("") });
+    await topology.whenIdle();
+    await report([keep]);
+    for (const output of outputs)
+      assert.deepEqual(await edited(output), [], path.basename(output));
+    assert.ok((await edited(lib)).includes("compiler"));
+    referenced.length = 0;
+    await report([keep]);
+    for (const output of outputs)
+      assert.ok(
+        (await edited(output)).includes("project"),
+        path.basename(output),
+      );
+  } finally {
+    projects.topology.close();
+  }
 }
 
-/** Watch one authored project whose members the test reports. */
+/** Watch the reported root and an optional reference with its own listing. */
 function open(
   config: object,
   observeCaseSensitivity?: ConstructorParameters<typeof WatchTopology>[6],
@@ -203,6 +250,7 @@ function open(
   const tsconfig = write("tsconfig.json");
   fs.writeFileSync(tsconfig, JSON.stringify(config));
   let members: string[] = [];
+  const referenced: string[] = [];
   const changes: WatchInputChange[] = [];
   const recorder = recordWatchers(watchDirectoryThroughFsWatch);
   const topology = new WatchTopology(
@@ -217,11 +265,12 @@ function open(
     recorder.openDirectoryWatch,
     recorder.openFileWatch,
     fs.readdirSync,
-    () => members,
+    (project) => (project.path === tsconfig ? members : referenced),
     observeCaseSensitivity,
   );
   return {
     at,
+    referenced,
     /** The kinds of change one edit is reported as. */
     edited: async (file: string, text = "// edited\n"): Promise<string[]> => {
       changes.length = 0;
