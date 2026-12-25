@@ -210,8 +210,8 @@ const MaxBatchReplacements = 64
 // nothing else meanwhile therefore reconstructs the Program at most once. The
 // checker is acquired once, over the last generation, and only when one was
 // built. Each edit whose path is no longer a member, because an earlier update
-// in the batch dropped it, is skipped. After MaxBatchReplacements in-place
-// replacements, the next changed text reconstructs the Program.
+// in the batch dropped it, is skipped. More than MaxBatchReplacements
+// distinct changed members go directly to one reconstruction.
 //
 // A reconstruction asks the disk again for every file, directory and link, so
 // it meets what was created, deleted or relinked meanwhile. The text of a file
@@ -236,39 +236,53 @@ func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
 // A certified advance refreshes its input observations after installing the
 // entire overlay and before the first compiler read of that generation.
 func (s *Session) applyAll(edits []SessionEdit, beforeUpdate func()) (updates, loads int) {
-  members := make([]bool, len(edits))
+  members := make([]*ast.SourceFile, len(edits))
   if s.overridden == nil {
     s.overridden = map[string]struct{}{}
   }
   for index, edit := range edits {
     key := s.overlay.set(edit.Path, edit.Content)
     s.overridden[key] = struct{}{}
-    members[index] = s.Contains(edit.Path)
+    // SourceFile would dispatch a pending ProgramPlugin and mutate the
+    // generation being updated. Use the raw index throughout the batch.
+    members[index] = s.sourceFile(edit.Path)
   }
   if beforeUpdate != nil {
     beforeUpdate()
   }
+  changes, rebuild := s.planReplacements(members)
   replaced := false
-  copies := 0
   for index, edit := range edits {
-    // The raw lookup runs no linked hook: Program.SourceFile would dispatch a
-    // pending ProgramPlugin and mutate the very generation being updated.
-    file := s.sourceFile(edit.Path)
-    if file == nil && members[index] {
+    file := members[index]
+    if loads != 0 && file != nil {
+      // The construction saw the final overlay. A dropped member no longer
+      // contributes an update.
+      if s.Contains(edit.Path) {
+        updates++
+      }
       continue
     }
-    if file != nil && s.parsedCurrentText(file) {
-      updates++
-      continue
+    if changes != nil && file != nil {
+      if !changes[index] {
+        updates++
+        continue
+      }
+    } else {
+      if replaced {
+        file = s.sourceFile(edit.Path)
+      }
+      if file != nil && s.parsedCurrentText(file) {
+        updates++
+        continue
+      }
     }
     name := edit.Path
     if file != nil {
       name = string(file.FileName())
     }
-    built, reused := s.update(name, copies >= MaxBatchReplacements)
+    built, reused := s.update(name, rebuild)
     replaced = replaced || built
     if reused {
-      copies++
       updates++
     } else {
       loads++
@@ -282,6 +296,35 @@ func (s *Session) applyAll(edits []SessionEdit, beforeUpdate func()) (updates, l
     s.dropDepartedOverrides()
   }
   return updates, loads
+}
+
+// planReplacements compares the final overlay once per distinct member when
+// the batch could exceed the copy budget. Only the first occurrence of a
+// changed file calls update. Smaller batches compare as they go (#3147).
+func (s *Session) planReplacements(members []*ast.SourceFile) (changes []bool, rebuild bool) {
+  if len(members) <= MaxBatchReplacements {
+    return nil, false
+  }
+  seen := make(map[*ast.SourceFile]struct{}, MaxBatchReplacements+1)
+  changes = make([]bool, len(members))
+  count := 0
+  for i, file := range members {
+    if file == nil {
+      continue
+    }
+    if _, repeated := seen[file]; repeated {
+      continue
+    }
+    seen[file] = struct{}{}
+    if !s.parsedCurrentText(file) {
+      changes[i] = true
+      count++
+      if count > MaxBatchReplacements {
+        return changes, true
+      }
+    }
+  }
+  return changes, false
 }
 
 // parsedCurrentText reports whether file was parsed from the text the session's
