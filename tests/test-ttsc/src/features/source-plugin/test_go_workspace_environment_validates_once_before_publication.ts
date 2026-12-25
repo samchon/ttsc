@@ -13,8 +13,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *
  * 1. Observe a workspace, its two generated selectors and one SDK file.
  * 2. Count native observations without a store and with a store.
- * 3. Change a selector and try to publish again. Only the original answer
- *    should survive, until the SDK file changes too.
+ * 3. Change a selector and try to publish again. Only the original answer should
+ *    survive, until the SDK file changes too.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls remember and recall over an owned store and counts native observations at the publication boundary.
  * @evidence contracts/testing.md#independent-expectations Three disposable inputs and one external file require four checks and one persisted observation.

@@ -122,9 +122,9 @@ const inlineCache = new Map<
 
 /**
  * Trailing `//# sourceMappingURL=<url>` (or legacy `//@`) magic comment.
- * Without the s flag, a dot stops at every JavaScript line terminator.
- * Require the whole line before scanning trailing blanks so the two scans
- * cannot divide a long run of spaces at every possible position (#3049).
+ * Without the s flag, a dot stops at every JavaScript line terminator. Require
+ * the whole line before scanning trailing blanks so the two scans cannot divide
+ * a long run of spaces at every possible position (#3049).
  */
 const SOURCE_MAPPING_URL =
   /\/\/[#@] sourceMappingURL=(.*)(?!.)[ \t\r\n\u2028\u2029]*$/;

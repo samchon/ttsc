@@ -479,9 +479,7 @@ export class RuntimeEmitBundle {
     };
   }
 
-  /**
-   * Reuse ranges only for the same file. Recheck copies against the index.
-   */
+  /** Reuse ranges only for the same file. Recheck copies against the index. */
   private static deliveryIndex(
     fd: number,
     stat: fs.BigIntStats,

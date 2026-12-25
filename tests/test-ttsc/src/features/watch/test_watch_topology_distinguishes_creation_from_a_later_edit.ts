@@ -12,8 +12,8 @@ import {
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a new member's creation and content notifications require one
- * build while a later edit still needs another.
+ * Verifies a new member's creation and content notifications require one build
+ * while a later edit still needs another.
  *
  * 1. Deliver creation and content in separate batches for a new source.
  * 2. Report the source after a build that began before or after notification.

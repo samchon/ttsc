@@ -19,8 +19,8 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * load's watch-input projection registers first serves every later request of
  * the load, so it has to carry the store as well (#1739).
  *
- * 1. Reopen the store after changing scratch and unrelated names. Neither
- *    change should cause a second parse.
+ * 1. Reopen the store after changing scratch and unrelated names. Neither change
+ *    should cause a second parse.
  * 2. Edit the manifest, change GOFLAGS, change the GOENV file's bytes, replace the
  *    tool, and read without a store: each parses again.
  * 3. A manifest Go rejects throws and records nothing.
