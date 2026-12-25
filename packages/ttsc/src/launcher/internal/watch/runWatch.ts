@@ -575,14 +575,15 @@ export function runWatch(
       reportUnobservedProjectInputRoots(roots);
     },
     onInputChange: (change) => {
-      debugWatchInputs(
-        host,
-        `change ${change.kind}${change.invalidate === true ? " invalidate" : ""} ${
-          change.path === undefined
-            ? "(unnamed)"
-            : watchMessagePath(cwd, change.path)
-        }`,
-      );
+      if (host.env.TTSC_WATCH_DEBUG_INPUTS) {
+        const { kind, invalidate, path } = change;
+        const name =
+          path === undefined ? "(unnamed)" : watchMessagePath(cwd, path);
+        debugWatchInputs(
+          host,
+          `change ${kind}${invalidate === true ? " invalidate" : ""} ${name}`,
+        );
+      }
       trigger(change);
     },
     onMembershipCandidates: async (paths) => {
@@ -595,10 +596,11 @@ export function runWatch(
       return answer;
     },
     onProjectInputWatchRoots: (roots) => {
-      debugWatchInputs(
-        host,
-        `roots ${JSON.stringify(roots.map((root) => watchMessagePath(cwd, root)))}`,
-      );
+      if (host.env.TTSC_WATCH_DEBUG_INPUTS)
+        debugWatchInputs(
+          host,
+          `roots ${JSON.stringify(roots.map((root) => watchMessagePath(cwd, root)))}`,
+        );
     },
     onRepeatedRewrite: async (file) =>
       (await resident?.judgeRewrite(file)) ?? "unknown",
@@ -670,11 +672,10 @@ function toExitCode(status: number): number {
  * only that. This separates the two — the roots line states what is covered,
  * and a change line states what was announced — so a missing rebuild can be
  * attributed to the watch that never saw the file or to the decision that
- * declined to report it. Silent unless asked, and on the same ordered stream as
- * the rest of the watch output so it interleaves with the builds it explains.
+ * declined to report it. Callers check the debug flag before formatting any
+ * paths (#3114). The same ordered stream carries the builds they explain.
  */
 function debugWatchInputs(host: WatchEdges["host"], message: string): void {
-  if (!host.env.TTSC_WATCH_DEBUG_INPUTS) return;
   host.stdout.write(`[ttsc:debug] ${message}\n`);
 }
 
