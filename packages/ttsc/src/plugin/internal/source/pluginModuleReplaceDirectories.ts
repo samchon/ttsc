@@ -16,11 +16,11 @@ import { selectPluginModuleReplaceDirectories } from "./selectPluginModuleReplac
  *
  * A `replace` whose target is a filesystem path (Go's rule: absolute, or
  * beginning with `./` or `../`) makes the build compile that directory as the
- * replaced module. A target in the module snapshot is copied and keyed with
- * it. An outside or pruned target supplies its own sources. The key digests
- * it, the load reports its state among `pluginSources`, and a watch observes
- * it. buildSourcePlugin snapshots and proves that target's copy, then anchors
- * the replacement to the copy before compiling. A relative target also has to
+ * replaced module. A target in the module snapshot is copied and keyed with it.
+ * An outside or pruned target supplies its own sources. The key digests it, the
+ * load reports its state among `pluginSources`, and a watch observes it.
+ * buildSourcePlugin snapshots and proves that target's copy, then anchors the
+ * replacement to the copy before compiling. A relative target also has to
  * resolve from the module's own directory, as it does for `go build` there, and
  * not from the scratch copy the build runs in. A non-UTF-8 physical POSIX path
  * cannot supply the string addresses used for selection and copying.
@@ -38,9 +38,9 @@ import { selectPluginModuleReplaceDirectories } from "./selectPluginModuleReplac
  * @param identities The load's record store, carried by a reader this call
  *   registers so the load's later reads reuse recorded syntax.
  * @returns External replacements and, for builds, internal paths needing a
- *   rewrite, sorted by module path. Each record carries the
- *   replaced module path and version, the target as `go.mod` spells it, and the
- *   target's absolute path.
+ *   rewrite, sorted by module path. Each record carries the replaced module
+ *   path and version, the target as `go.mod` spells it, and the target's
+ *   absolute path.
  * @throws On non-ENOENT manifest reads, unusable Go query results, or a local
  *   replacement whose physical path cannot be represented as UTF-8. A no-marker
  *   manifest skips Go parsing here.

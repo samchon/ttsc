@@ -455,7 +455,11 @@ export function test_buildsourceplugin_publishes_only_what_go_built_from_the_key
 
   // The key reads the original once. The next selection must come from
   // the proven copy even when a load already knows another source digest.
-  const reader = SourcePluginWorkspace.createGoModReader(go.binary, "asks", env);
+  const reader = SourcePluginWorkspace.createGoModReader(
+    go.binary,
+    "asks",
+    env,
+  );
   let originals = 0;
   const counted: SourcePluginWorkspace.GoModReader = {
     read(dir, plugin, check) {

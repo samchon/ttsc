@@ -21,8 +21,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Ask for one directory by two spellings, again, and afresh.
  * 2. Let a queue of requests meet a failed reading, a failed worker, one that
  *    ends, one that takes no message and one that cannot start.
- * 3. Change a variable in either caller of a shared request and move a
- *    witnessed file. End the worker between two requests.
+ * 3. Change a variable in either caller of a shared request and move a witnessed
+ *    file. End the worker between two requests.
  * 4. Prove two directories by one check of the file they share. Answer with an
  *    executable, for a scope that is not the working directory of the process:
  *    assert that the clock probe goes into the scope's installation.

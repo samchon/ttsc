@@ -3,8 +3,8 @@
  *
  * A long-lived host sees temporary SDKs, launchers and settings directories
  * (samchon/ttsc#3091). Independent limits keep hint churn from displacing
- * compiler or SDK digests. A miss asks the owner for a fresh observation or
- * its persistent record. Only the owner can decide whether an entry holds.
+ * compiler or SDK digests. A miss asks the owner for a fresh observation or its
+ * persistent record. Only the owner can decide whether an entry holds.
  *
  * @evidence contracts/common.md#principled-implementation A finite working set preserves recent observations while releasing inactive tool paths.
  * @evidence contracts/common.md#clear-and-simple-design A private insertion-ordered map shares the same promotion and eviction rules across tool observations.
