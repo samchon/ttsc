@@ -95,7 +95,7 @@ func TestResidentCompilationReadsAParseMissOnce(t *testing.T) {
 
   for _, version := range []int{1, -1} {
     project.edit("src/value.ts", 1)
-    added := project.edit("src/added.ts", version)
+    added := project.edit("src/barrel.ts", version)
     project.disk.asked = nil
     project.disk.overtaken = map[string]string{value: residentSources["src/value.ts"][2]}
     compile(ResidentChange{Complete: true, Paths: []string{value, added}}, false)
