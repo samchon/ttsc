@@ -12,7 +12,7 @@ import type { ProjectInputPathIdentityContext } from "../../../internal/pathIden
  * @evidence contracts/common.md#prohibited-implementation-shortcuts The caller's resolved compiler membership and path containment operation establish overlap. An output directory alone cannot suppress all project inputs.
  * @evidence contracts/common.md#meaningful-documentation The headline states the condition, and the next paragraph explains mixed input/output subtrees and the reuse lifetime.
  * @evidence contracts/portability.md#os-neutral-implementation The supplied identity operation owns case and physical containment, including native aliases and path boundaries.
- * @evidence contracts/performance.md#efficient-algorithms Index exact outputs once on the first file query. Directory queries scan output roots and check membership up to the first overlap once per containing root.
+ * @evidence contracts/performance.md#efficient-algorithms A registered key needs only a map lookup. Index physical aliases once on the first file miss. Directory queries scan output roots and check membership up to the first overlap once per containing root.
  * @evidence contracts/performance.md#reuse-equivalent-work Replacing the immutable compiler membership resets overlap decisions. Replacing the output map resets only exact keys. A new identity context resolves aliases afresh.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The weak key lets the transaction and its path observations expire together. Each active transaction holds one key per output file and one boolean per examined root.
  */
@@ -35,6 +35,10 @@ export function projectInputCompilerOutputContains(props: {
     projectRoot,
   } = props;
   if (!outputFiles?.size && !outputs.size) return false;
+  // A shared destination can change spelling when a producer leaves. The
+  // registered key still covers it before the new spelling exists (#3187).
+  if (outputFiles?.size && outputFiles.has(identities.lexicalKey(location)))
+    return true;
   let index = cache.get(identities);
   if (!index) {
     index = {};
@@ -72,7 +76,10 @@ export function projectInputCompilerOutputContains(props: {
   return false;
 }
 
-type Identities = Pick<ProjectInputPathIdentityContext, "isWithin" | "resolve">;
+type Identities = Pick<
+  ProjectInputPathIdentityContext,
+  "isWithin" | "lexicalKey" | "resolve"
+>;
 
 interface OutputIndex {
   files?: { population: ReadonlyMap<string, string>; keys: Set<string> };

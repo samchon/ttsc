@@ -1164,6 +1164,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=plugin_cache_admission_checks_physical_source_coverage,descriptor_validation_preserves_source_and_contributor_rejections,plugincontentidentities_reuses_a_digest_only_while_its_metadata_holds,plugin_source_listing_replaces_enumeration_while_directory_stamps_hold 2>&1 | tee "$RUNNER_TEMP/cache_alias_after.log"
+      - name: Reproduce a shared output missed through its remaining spelling
+        id: registered_output_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/projectInputCompilerOutputContains.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=27fe1bc16a60274ec6abad5a29bdf98fc4130166 --worktree -- "$file"
+          log="$RUNNER_TEMP/registered_output_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=project_input_compiler_output_overlap_is_reused >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'registered output key lost its surviving spelling' "$log"
+      - name: Verify registered output hits and physical fallback
+        id: registered_output_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=project_input_compiler_output_overlap_is_reused 2>&1 | tee "$RUNNER_TEMP/registered_output_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2872,6 +2892,8 @@ jobs:
           report copy_alias_after '${{ steps.copy_alias_after.outcome }}' copy_alias_after.log
           report cache_alias_before '${{ steps.cache_alias_before.outcome }}' cache_alias_before.log
           report cache_alias_after '${{ steps.cache_alias_after.outcome }}' cache_alias_after.log
+          report registered_output_before '${{ steps.registered_output_before.outcome }}' registered_output_before.log
+          report registered_output_after '${{ steps.registered_output_after.outcome }}' registered_output_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
