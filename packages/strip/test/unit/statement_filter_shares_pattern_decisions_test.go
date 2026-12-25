@@ -76,6 +76,23 @@ func TestStatementFilterSharesPatternDecisions(t *testing.T) {
     t.Errorf("dense removal left %d statements and allocated %.0f times", len(batch.Nodes), n)
   }
 
+  keep := call("keep")
+  for i := 1; i < len(dense); i += 2 {
+    dense[i] = keep
+  }
+  if n := testing.AllocsPerRun(20, func() {
+    batch.Nodes = batch.Nodes[:len(dense)]
+    copy(batch.Nodes, dense)
+    stripFilterStatements(batch, wildcard)
+  }); n != 0 || len(batch.Nodes) != len(dense)/2 {
+    t.Errorf("alternating removal left %d statements and allocated %.0f times", len(batch.Nodes), n)
+  }
+  for _, stmt := range batch.Nodes {
+    if stmt != keep {
+      t.Fatal("alternating removal kept a matched call")
+    }
+  }
+
   for _, count := range []int{1, 40} {
     first, last := call("keep"), call("console")
     original := []*shimast.Node{first}
