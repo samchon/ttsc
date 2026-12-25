@@ -126,4 +126,9 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
   assert.equal(RuntimeEmitBundle.inspect(file).bundleable, false);
   RuntimeEmitBundle.extract(file, legacy, []);
   assert.equal(fs.readFileSync(path.join(legacy, "old.js"), "utf8"), "xx");
+  write([
+    [path.join("dir", "out.js"), 0, 2],
+    ["dir", 2, 0],
+  ]);
+  assert.throws(() => RuntimeEmitBundle.inspect(file), /bundle population/);
 }

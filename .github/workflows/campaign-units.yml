@@ -208,6 +208,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'rewritten owner' "$log"
+      - name: Reproduce a bundle file serving as a parent directory
+        id: parents_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=e68980b8cac4234a3b6216fb4c6a2726f035f6ad --worktree -- "$file"
+          log="$RUNNER_TEMP/parents_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_separates_files_from_directories >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'file used as a directory' "$log"
       - name: Verify bundle admission, delivery and rollback
         id: bundle_after
         if: always()
@@ -1334,6 +1349,7 @@ jobs:
           report metro_after '${{ steps.metro_after.outcome }}' metro_after.log
           report library_before '${{ steps.library_before.outcome }}' library-before.log
           report library_after '${{ steps.library_after.outcome }}' library_after.log
+          report parents_before '${{ steps.parents_before.outcome }}' parents_before.log
           report ranges_before '${{ steps.ranges_before.outcome }}' ranges-before.log
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
