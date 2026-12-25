@@ -235,12 +235,13 @@ func (r *projectResults) begin(e *projectEvaluation, context *publicrule.Project
 }
 
 // store publishes the reads of a Check and keeps what it produced, before file
-// rules add their reports. An interrupted Check leaves no result.
+// rules add their reports. A check that stopped or observed conflicting answers
+// must run again even if nothing changed after it finished (#3208).
 func (r *projectResults) store(name string, result *projectResult, completed bool, setting ProjectRuleSetting, e *projectEvaluation, reporter *projectReporter) {
   if e.reader != nil {
     e.reader.mergeFrom(result.proof)
   }
-  if !completed {
+  if !completed || !result.trace.Consistent() {
     delete(r.byName, name)
     return
   }

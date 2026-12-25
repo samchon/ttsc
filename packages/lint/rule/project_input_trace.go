@@ -136,6 +136,23 @@ func (t *ProjectInputTrace) Stands(inner ProjectInputReader) bool {
   return true
 }
 
+// Consistent reports whether repeated reads of each name by the same
+// operation agreed. It says nothing about changes since those reads.
+//
+// @evidence contracts/common.md#principled-implementation The recorder remembers a disagreement even when a later answer returns to the first value.
+// @evidence contracts/common.md#clear-and-simple-design The method reads the same flag that prevents replay.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A missing notification cannot validate contradictory observations.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes admission of a finished check from revalidation in a later cycle.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation Only recorded comparison state is inspected.
+// @evidence contracts/performance.md#efficient-algorithms One locked flag read avoids replaying the inputs at publication.
+// @evidence contracts/performance.md#reuse-equivalent-work Each read already compared its answer with the first one.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources This query retains nothing.
+func (t *ProjectInputTrace) Consistent() bool {
+  t.mu.Lock()
+  defer t.mu.Unlock()
+  return !t.withdrawn
+}
+
 // Touches reports whether a recorded read can depend on the source file at
 // path: the file itself, or the listing of its directory.
 //
