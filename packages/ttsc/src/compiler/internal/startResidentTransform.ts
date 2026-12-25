@@ -136,44 +136,35 @@ function residentEnv(
   context: ITtscCompilerContext,
   projectRoot: string,
   tsgoBinary: string,
-  linked: Parameters<typeof publishLinkedTransformPlugins>[2],
+  linked: Parameters<typeof publishLinkedTransformPlugins>[1],
   identities: PluginContentIdentities.Store | undefined,
 ): NodeJS.ProcessEnv {
   const pluginConfigDir = resolvePluginConfigDir(context);
-  const env = SidecarEnvironment.merge(
-    process.env,
-    {
-      ...(pluginConfigDir === undefined
-        ? {}
-        : { TTSC_PLUGIN_CONFIG_DIR: pluginConfigDir }),
-      TTSC_TTSX_BINARY:
-        process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
-    },
-    context.env,
-    { TTSC_TSGO_BINARY: tsgoBinary },
-  );
+  const env = SidecarEnvironment.merge(process.env, {
+    ...(pluginConfigDir === undefined
+      ? {}
+      : { TTSC_PLUGIN_CONFIG_DIR: pluginConfigDir }),
+    TTSC_TTSX_BINARY:
+      process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
+  });
+  const channels = SidecarEnvironment.channels(env, context.env, "merge");
+  channels.write("TTSC_TSGO_BINARY", tsgoBinary);
   const node = resolveNodeBinary(env, projectRoot, identities);
-  SidecarEnvironment.write(env, BATCH_ENV, undefined);
-  SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
-  SidecarEnvironment.write(
-    env,
-    "TTSC_NATIVE_PLUGIN_RECORD_ROOT",
-    identities?.root,
-  );
+  channels.write(BATCH_ENV, undefined);
+  channels.write("TTSC_NODE_BINARY", node);
+  channels.write("TTSC_NATIVE_PLUGIN_RECORD_ROOT", identities?.root);
   // The anchor is per-invocation state owned by this host: when this run
   // declared none (and the caller's env does not name one), drop any value
   // inherited from an ancestor ttsc process so a nested build never
   // mis-anchors its plugins at the outer project.
-  SidecarEnvironment.write(
-    env,
+  channels.write(
     "TTSC_PLUGIN_CONFIG_DIR",
-    SidecarEnvironment.read(context.env, "TTSC_PLUGIN_CONFIG_DIR") ??
-      pluginConfigDir,
+    channels.read("TTSC_PLUGIN_CONFIG_DIR") ?? pluginConfigDir,
   );
   // This lane forwards no tsgo argv of its own, so anything inherited belongs
   // to an outer ttsc run and must not reach the resident sidecar.
-  clearInheritedTsgoArgs(env, context.env);
-  clearInheritedSemanticConfigPath(env, context.env);
-  publishLinkedTransformPlugins(env, context.env, linked);
+  clearInheritedTsgoArgs(channels);
+  clearInheritedSemanticConfigPath(channels);
+  publishLinkedTransformPlugins(channels, linked);
   return env;
 }

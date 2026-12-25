@@ -200,7 +200,7 @@ export namespace ResidentTransformServeHosts {
    * @evidence contracts/portability.md#os-neutral-implementation The environment split uses native name identity.
    * @evidence contracts/performance.md#efficient-algorithms Preparation supplies one key for one map lookup. With no free slot, admission scans the registry at most once.
    * @evidence contracts/performance.md#reuse-equivalent-work A matching idle host answers the generation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Admission before a start and idle timers keep the population within MAX_HOSTS and IDLE_MS; no host starts only to be retired.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Admission limits unleased starts. If a lease ends during a reply, retirement resumes as soon as a host is idle.
    */
   export async function run(
     call: ICall,

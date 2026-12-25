@@ -56,10 +56,10 @@ export namespace linkedNativeCheck {
    */
   export function plugins(
     nativePlugins: readonly ITtscLoadedNativePlugin[],
-    callerEnv: NodeJS.ProcessEnv | undefined,
+    read: (name: string) => string | undefined,
   ): ITtscLoadedNativePlugin[] {
     const linked = linkedTransformPlugins(nativePlugins);
-    const check = selected(nativePlugins, callerEnv);
+    const check = select(nativePlugins, read);
     if (check) linked.push(check);
     return linked;
   }
@@ -81,13 +81,20 @@ export namespace linkedNativeCheck {
     nativePlugins: readonly ITtscLoadedNativePlugin[],
     callerEnv: NodeJS.ProcessEnv | undefined,
   ): ITtscLoadedNativePlugin | undefined {
-    const mode = SidecarEnvironment.read(
-      callerEnv,
-      "TTSC_LINKED_CHECK_DIAGNOSTICS",
+    return select(nativePlugins, (name) =>
+      SidecarEnvironment.read(callerEnv, name),
     );
+  }
+
+  /** Apply the linked check policy using this invocation's variable reader. */
+  function select(
+    nativePlugins: readonly ITtscLoadedNativePlugin[],
+    read: (name: string) => string | undefined,
+  ): ITtscLoadedNativePlugin | undefined {
+    const mode = read("TTSC_LINKED_CHECK_DIAGNOSTICS");
     if (
       (mode === "1" || mode === "transform") &&
-      SidecarEnvironment.read(callerEnv, "TTSC_LINKED_LINT_ARGS") !== undefined
+      read("TTSC_LINKED_LINT_ARGS") !== undefined
     ) {
       return nativePlugins.find((entry) => entry.linkedCheck);
     }

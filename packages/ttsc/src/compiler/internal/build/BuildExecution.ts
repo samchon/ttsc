@@ -97,35 +97,15 @@ export namespace BuildExecution {
     workspaceProjects: boolean;
     timingLabel: string;
   }
-  /**
-   * Merge extra environment variables over `process.env`, always injecting
-   * `TTSC_NODE_BINARY` selected by the runtime capability owner. Explicit
-   * compatible overrides can select a different Node executable; this is not
-   * necessarily the current process binary. An invocation that loaded plugins
-   * passes its record store, so the runtime is proven from metadata instead of
-   * streamed again before every native spawn (#1723).
-   */
-  function mergeEnv(
-    extra: NodeJS.ProcessEnv | undefined,
-    cwd: string,
-    identities: PluginContentIdentities.Store | undefined,
-    selectNode: typeof resolveNodeBinary = resolveNodeBinary,
-    ...later: readonly (NodeJS.ProcessEnv | undefined)[]
-  ): NodeJS.ProcessEnv {
-    const env = SidecarEnvironment.merge(process.env, extra, ...later);
-    const node = selectNode(env, cwd, identities);
-    SidecarEnvironment.write(env, "TTSC_NODE_BINARY", node);
-    return env;
-  }
 
   /**
    * Merge extra environment variables over `process.env` for a spawn of the
    * selected TypeScript-Go compiler itself.
    *
    * WARNING (#1726): the compiler never reads `TTSC_NODE_BINARY`, which only
-   * plugin sidecars consume (`mergeEnv`). Selecting it streamed the 85 MB Node
-   * executable twice and probed it on every launch, plugins or not, about 0.2 s
-   * of a 0.5 s build without plugins.
+   * plugin sidecars consume. Selecting it streamed the 85 MB Node executable
+   * twice and probed it on every launch, plugins or not, about 0.2 s of a 0.5 s
+   * build without plugins.
    */
   function compilerEnv(
     extra: NodeJS.ProcessEnv | undefined,
@@ -135,7 +115,7 @@ export namespace BuildExecution {
 
   /**
    * Build the environment for a native plugin spawn. Injects `TTSC_TSGO_BINARY`
-   * and `TTSC_TTSX_BINARY` alongside the base env from `mergeEnv`, plus
+   * and `TTSC_TTSX_BINARY` alongside inherited variables, plus
    * `TTSC_PLUGIN_CONFIG_DIR` when the caller declared a plugin config anchor
    * (an embedder compiling through a generated wrapper tsconfig) so config-file
    * discovery walks the real project instead of the wrapper's temp-dir
@@ -158,7 +138,7 @@ export namespace BuildExecution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Supported environment channels convey compiler/plugin context without patching strict sidecar parsers; clearing inherited payloads corrects ownership rather than compensating for a stale ancestor selection.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain config anchoring, linked sources, precedence, batch marking and absent-payload effects without mixing prose into tags.
    * @evidence contracts/portability.md#os-neutral-implementation Native environment helpers normalize Windows key aliases while retaining POSIX case distinctions; node:path builds the default launcher path and binary values remain native executable selections.
-   * @evidence contracts/performance.md#efficient-algorithms Environment layering copies inherited/caller fields, and Windows channel reads/writes repeatedly scan native-equivalent key names with key-text normalization costs, including one write-policy removal. Linked selection/projection/JSON adds plugin count and payload work. Ordered runtime-candidate probes are delegated before publication and remain native process costs of this call.
+   * @evidence contracts/performance.md#efficient-algorithms The Windows caller index serves both the environment merge and all channel reads. Writes address the merged destination directly. Linked selection/projection/JSON adds plugin count and payload work. Ordered runtime-candidate probes are delegated before publication and remain native process costs of this call.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Fresh environment composition depends on current invocation and mutable process environment, and coordinates no persistent producer.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The fresh environment and intermediate linked payload have invocation-local ownership and transfer to the spawn caller. Runtime probe acquisition/timeout/cleanup belongs to the capability owner, not a native-release guarantee made here; this function stores no child handle or global payload.
@@ -169,35 +149,35 @@ export namespace BuildExecution {
     plugin?: ITtscLoadedNativePlugin,
     tsgoArgs?: string,
     batch = false,
-    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[1],
   ): NodeJS.ProcessEnv {
-    const env = mergeEnv(
-      {
-        ...(execution.pluginConfigDir === undefined
-          ? {}
-          : { TTSC_PLUGIN_CONFIG_DIR: execution.pluginConfigDir }),
-        TTSC_TTSX_BINARY:
-          process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
-      },
+    const env = SidecarEnvironment.merge(process.env, {
+      ...(execution.pluginConfigDir === undefined
+        ? {}
+        : { TTSC_PLUGIN_CONFIG_DIR: execution.pluginConfigDir }),
+      TTSC_TTSX_BINARY:
+        process.env.TTSC_TTSX_BINARY ?? packagedLauncherPath("ttsx.js"),
+    });
+    const channels = SidecarEnvironment.channels(env, extra, "merge");
+    channels.write("TTSC_TSGO_BINARY", execution.tsgo.binary);
+    const node = (execution.edges?.node ?? resolveNodeBinary)(
+      env,
       execution.projectRoot,
       execution.identities,
-      execution.edges?.node,
-      extra,
-      // The invocation's resolved compiler owns the final environment layer.
-      { TTSC_TSGO_BINARY: execution.tsgo.binary },
     );
     // This opt-in belongs to an emitting watch child, never to a nested build
     // or a host reached through an inherited process environment.
-    SidecarEnvironment.write(env, "TTSC_WATCH_WRITE_IF_CHANGED", undefined);
+    channels.write("TTSC_WATCH_WRITE_IF_CHANGED", undefined);
     return composeNativePluginEnv(
       env,
       extra,
       execution,
-      SidecarEnvironment.read(env, "TTSC_NODE_BINARY"),
+      node,
       plugin,
       tsgoArgs,
       batch,
       linkedManifest,
+      channels,
     );
   }
 
@@ -231,24 +211,16 @@ export namespace BuildExecution {
     plugin?: ITtscLoadedNativePlugin,
     tsgoArgs?: string,
     batch = false,
-    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[1],
+    channels = SidecarEnvironment.channels(env, extra),
   ): NodeJS.ProcessEnv {
     CompilerProjectSelection.assertCurrent(execution.compilerSelection);
-    SidecarEnvironment.write(
-      env,
-      "TTSC_DIAGNOSTICS_COMPLETION_TOKEN",
-      undefined,
-    );
-    SidecarEnvironment.write(env, BATCH_ENV, batch ? "1" : undefined);
-    SidecarEnvironment.write(env, "TTSC_NODE_BINARY", nodeBinary);
-    SidecarEnvironment.write(
-      env,
-      "TTSC_PNPM_WORKSPACE_HELPER",
-      PnpmWorkspace.helperPath,
-    );
-    SidecarEnvironment.write(env, "TTSC_TSGO_BINARY", execution.tsgo.binary);
-    SidecarEnvironment.write(
-      env,
+    channels.write("TTSC_DIAGNOSTICS_COMPLETION_TOKEN", undefined);
+    channels.write(BATCH_ENV, batch ? "1" : undefined);
+    channels.write("TTSC_NODE_BINARY", nodeBinary);
+    channels.write("TTSC_PNPM_WORKSPACE_HELPER", PnpmWorkspace.helperPath);
+    channels.write("TTSC_TSGO_BINARY", execution.tsgo.binary);
+    channels.write(
       "TTSC_NATIVE_PLUGIN_RECORD_ROOT",
       execution.identities?.root,
     );
@@ -256,7 +228,7 @@ export namespace BuildExecution {
     // the config anchor below: publish this run's payload, or drop whatever an
     // ancestor ttsc process left behind when this lane forwards nothing.
     if (tsgoArgs !== undefined) {
-      SidecarEnvironment.write(env, TSGO_ARGS_ENV, tsgoArgs);
+      channels.write(TSGO_ARGS_ENV, tsgoArgs);
       const compilerArgsCwd = execution.compilerSelection.compilerArgsCwd;
       if (
         compilerArgsCwd !== execution.projectRoot &&
@@ -272,35 +244,33 @@ export namespace BuildExecution {
         // whole, so nothing can resolve against the wrong directory. Libraries
         // published before the capability existed cannot declare it, and
         // rejecting them broke them outright.
-        SidecarEnvironment.write(env, TSGO_ARGS_CWD_ENV, compilerArgsCwd);
+        channels.write(TSGO_ARGS_CWD_ENV, compilerArgsCwd);
       } else {
-        SidecarEnvironment.write(env, TSGO_ARGS_CWD_ENV, undefined);
+        channels.write(TSGO_ARGS_CWD_ENV, undefined);
       }
     } else {
-      clearInheritedTsgoArgs(env, extra);
+      clearInheritedTsgoArgs(channels);
     }
-    clearInheritedSemanticConfigPath(env, extra);
+    clearInheritedSemanticConfigPath(channels);
     for (const name of [
       CompilationSnapshot.ENV,
       CompilationSnapshot.PUBLISH_ENV,
     ])
-      SidecarEnvironment.write(env, name, SidecarEnvironment.read(extra, name));
+      channels.write(name, channels.read(name));
     // The anchor is per-invocation state owned by this host: when this run
     // declared none (and the caller's env does not name one), drop any value
     // inherited from an ancestor ttsc process so a nested build never
     // mis-anchors its plugins at the outer project.
-    SidecarEnvironment.write(
-      env,
+    channels.write(
       "TTSC_PLUGIN_CONFIG_DIR",
-      SidecarEnvironment.read(extra, "TTSC_PLUGIN_CONFIG_DIR") ??
-        execution.pluginConfigDir,
+      channels.read("TTSC_PLUGIN_CONFIG_DIR") ?? execution.pluginConfigDir,
     );
     const linked =
       plugin?.stage === "transform"
         ? (linkedManifest ??
-          linkedNativeCheck.plugins(execution.nativePlugins, extra))
+          linkedNativeCheck.plugins(execution.nativePlugins, channels.read))
         : [];
-    publishLinkedTransformPlugins(env, extra, linked);
+    publishLinkedTransformPlugins(channels, linked);
     return env;
   }
 
@@ -2562,7 +2532,7 @@ export namespace BuildExecution {
     timing: BuildTiming.BuildTiming,
     timingLabel: string,
     tsgoArgs?: string,
-    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[2],
+    linkedManifest?: Parameters<typeof publishLinkedTransformPlugins>[1],
   ): TtscBuildResult {
     const startedAt = process.hrtime.bigint();
     const env = nativePluginEnv(

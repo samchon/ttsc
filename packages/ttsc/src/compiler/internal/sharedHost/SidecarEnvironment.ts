@@ -106,6 +106,68 @@ export namespace SidecarEnvironment {
   }
 
   /**
+   * Prepare the channel reads and writes of one child invocation.
+   *
+   * In merge mode the destination already has native names. Overlay the caller
+   * once, keeping its own spellings for later reads. In edit mode preserve
+   * unrelated aliases in the supplied destination. Channel names are uppercase
+   * constants. Neither input may be edited behind this view.
+   *
+   * @evidence contracts/common.md#principled-implementation Only the caller supplies invocation-specific values. Each write removes any older Windows aliases of that channel.
+   * @evidence contracts/common.md#clear-and-simple-design One pair of accessors serves the argument, configuration, snapshot and linked plugin channels.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts The view changes only the caller-owned child environment and never replaces process state.
+   * @evidence contracts/common.md#meaningful-documentation The comment states the lifetime and the destination invariant of each mode.
+   * @evidence contracts/portability.md#os-neutral-implementation Windows selects the same spelling as mergeOn. POSIX reads exact own names and needs no index.
+   * @evidence contracts/performance.md#efficient-algorithms One Windows enumeration per supplied layer with a direct lookup for each later read or write. A normalized destination needs no scan.
+   * @evidence contracts/performance.md#reuse-equivalent-work The accessors share the name selections until this invocation has composed all channels.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Name indexes are owned only by the invocation. No mutable input is cached across calls.
+   */
+  export function channels(
+    target: NodeJS.ProcessEnv,
+    caller: NodeJS.ProcessEnv | undefined,
+    mode: "edit" | "merge" = "edit",
+  ) {
+    const windows = process.platform === "win32";
+    const names =
+      windows && caller !== undefined
+        ? windowsEnvironmentNames(caller)
+        : undefined;
+    let aliases: Map<string, string[]> | undefined;
+    if (mode === "merge") {
+      if (names !== undefined) {
+        for (const [name, key] of names) target[name] = caller![key];
+      } else if (caller !== undefined) Object.assign(target, caller);
+    } else if (windows) {
+      aliases = new Map();
+      for (const key of Object.keys(target)) {
+        const name = key.toUpperCase();
+        if (name === key) continue;
+        const list = aliases.get(name);
+        if (list === undefined) aliases.set(name, [key]);
+        else list.push(key);
+      }
+    }
+    return {
+      read(name: string): string | undefined {
+        if (caller === undefined) return undefined;
+        const key = names === undefined ? name : names.get(name);
+        return key !== undefined && Object.hasOwn(caller, key)
+          ? caller[key]
+          : undefined;
+      },
+      write(name: string, value: string | undefined): void {
+        const prior = aliases?.get(name);
+        if (prior !== undefined) {
+          for (const key of prior) delete target[key];
+          aliases!.delete(name);
+        }
+        if (value === undefined) delete target[name];
+        else target[name] = value;
+      },
+    };
+  }
+
+  /**
    * Read a plain child-environment name using the host's native identity rule.
    * Undefined includes an absent layer or a selected undefined-valued
    * spelling.
