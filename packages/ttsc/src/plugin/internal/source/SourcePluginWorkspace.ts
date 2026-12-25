@@ -163,7 +163,7 @@ export namespace SourcePluginWorkspace {
    * @evidence contracts/common.md#meaningful-documentation Native prose states this operation's authority and delegated boundaries; fields retain separate native comments.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths use formatGoWorkPath for Go syntax, and subprocess wrappers preserve native execution.
    * @evidence contracts/performance.md#efficient-algorithms Traverses admitted overlay/replacement records and emits complete workspace text; delegated Go commands process manifests.
-   * @evidence contracts/performance.md#reuse-equivalent-work A supplied reader shares manifest observations with the same prepared-context caller; otherwise a private reader is allocated.
+   * @evidence contracts/performance.md#reuse-equivalent-work Admission and rendering read a directory once per write. Only the reader can reuse a parse across writes, after reading current bytes.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Workspace files belong to the caller's scratch; captures are released by spawnGoTool and module records by the reader's enclosing load.
    */
   export function writeGoWork(
@@ -187,8 +187,33 @@ export namespace SourcePluginWorkspace {
         undefined,
         projectRoot,
       );
-    validateSourceReplacements(scratchDir, useDirs, goModReader, pluginName);
     const sourceInfo = goModReader.read(scratchDir);
+    // Reuse the module names only while planning this file (#3051). The
+    // reader opens the manifest even when it already knows its syntax.
+    const modules = new Map([[scratchDir, sourceInfo.modulePath]]);
+    const moduleOf = (dir: string): string | null => {
+      const known = modules.get(dir);
+      if (known !== undefined) return known;
+      const name = goModReader.read(dir).modulePath;
+      modules.set(dir, name);
+      return name;
+    };
+    if (
+      sourceInfo.modulePath !== TTSC_GO_MODULE_PATH &&
+      sourceInfo.replacements.length !== 0
+    ) {
+      const overlays = new Set<string>();
+      for (const dir of useDirs) {
+        OwnedSynchronousProcess.checkpoint();
+        const name = moduleOf(dir);
+        if (name !== null) overlays.add(name);
+      }
+      SourcePluginAdmission.requireSourceReplacements(
+        sourceInfo.replacements,
+        overlays,
+        pluginName,
+      );
+    }
     // A project's own compiler source (`TTSC_TSGO_SOURCE`) is the module the
     // bridges, shims and the ttsc module require at ttsc's pinned version. It
     // becomes a workspace replacement as well, which overrides that version in
@@ -199,42 +224,39 @@ export namespace SourcePluginWorkspace {
     if (compilerSource !== undefined)
       SourcePluginAdmission.requireCompilerSource(
         SourcePluginWorkspace.compilerSource(env) ?? compilerSource,
-        goModReader.read(compilerSource).modulePath,
+        moduleOf(compilerSource),
         compilerModule,
         CompilerLine.NEWEST,
       );
-    const shimReplaceLines: string[] = [];
-    const effectiveUseDirs = useDirs.filter((dir) => {
+    const useLines = ["\t."];
+    const replaceLines: string[] = [];
+    let ttscRoot: string | undefined;
+    for (const dir of useDirs) {
       OwnedSynchronousProcess.checkpoint();
-      const modulePath = goModReader.read(dir).modulePath;
+      const modulePath = moduleOf(dir);
       if (
         modulePath === compilerModule ||
         (modulePath !== null &&
           SourcePluginAdmission.isManagedShimModule(modulePath))
       ) {
-        shimReplaceLines.push(
-          `replace ${modulePath} => ${formatGoWorkPath(dir)}`,
-        );
-        return false;
-      }
-      return (
+        replaceLines.push(`replace ${modulePath} => ${formatGoWorkPath(dir)}`);
+      } else if (
         sourceInfo.modulePath !== TTSC_GO_MODULE_PATH ||
         (modulePath !== null &&
           !SourcePluginAdmission.isManagedModule(modulePath))
-      );
-    });
-    const useLines = ["\t."];
-    for (const dir of effectiveUseDirs) {
-      OwnedSynchronousProcess.checkpoint();
-      useLines.push(`\t${formatGoWorkPath(dir)}`);
+      ) {
+        const location = formatGoWorkPath(dir);
+        useLines.push(`\t${location}`);
+        if (modulePath === TTSC_GO_MODULE_PATH) ttscRoot ??= location;
+      }
     }
-    const replaceLines = [
-      ...sourceBuildWorkspaceReplacements(effectiveUseDirs, goModReader),
-      ...shimReplaceLines.sort(),
-    ];
+    replaceLines.sort();
+    if (ttscRoot !== undefined)
+      replaceLines.unshift(`replace ${TTSC_GO_MODULE_PATH} v0.0.0 => ${ttscRoot}`);
     const replaceBlock =
       replaceLines.length === 0 ? "" : `\n\n${replaceLines.join("\n")}\n`;
     const goWork = `use (\n${useLines.join("\n")}\n)${replaceBlock}`;
+    OwnedSynchronousProcess.checkpoint();
     fs.writeFileSync(path.join(scratchDir, "go.work"), goWork, "utf8");
     // The Go tool sets the workspace's `go` directive: `go work use` raises it to
     // what every listed module declares. A fixed directive rejects a module that
@@ -276,43 +298,6 @@ export namespace SourcePluginWorkspace {
         `ttsc: setting the Go workspace version for plugin "${pluginName}" failed:\n${goCommandFailure(settled)}`,
       );
     }
-  }
-
-  function validateSourceReplacements(
-    scratchDir: string,
-    useDirs: readonly string[],
-    goModReader: GoModReader,
-    pluginName: string,
-  ): void {
-    const sourceInfo = goModReader.read(scratchDir);
-    if (sourceInfo.modulePath === TTSC_GO_MODULE_PATH) {
-      return;
-    }
-    const sourceReplacements = sourceInfo.replacements;
-    if (sourceReplacements.length === 0) {
-      return;
-    }
-    const overlayModules = collectOverlayModulePaths(useDirs, goModReader);
-    SourcePluginAdmission.requireSourceReplacements(
-      sourceReplacements,
-      overlayModules,
-      pluginName,
-    );
-  }
-
-  function sourceBuildWorkspaceReplacements(
-    useDirs: readonly string[],
-    goModReader: GoModReader,
-  ): string[] {
-    const ttscRoot = useDirs.find(
-      (dir) => goModReader.read(dir).modulePath === TTSC_GO_MODULE_PATH,
-    );
-    if (!ttscRoot) {
-      return [];
-    }
-    return [
-      `replace ${TTSC_GO_MODULE_PATH} v0.0.0 => ${formatGoWorkPath(ttscRoot)}`,
-    ];
   }
 
   interface GoModReplacement {
@@ -841,21 +826,6 @@ export namespace SourcePluginWorkspace {
     return {
       modulePath,
     };
-  }
-
-  function collectOverlayModulePaths(
-    dirs: readonly string[],
-    goModReader: GoModReader,
-  ): Set<string> {
-    const out = new Set<string>();
-    for (const dir of dirs) {
-      OwnedSynchronousProcess.checkpoint();
-      const modulePath = goModReader.read(dir).modulePath;
-      if (modulePath !== null) {
-        out.add(modulePath);
-      }
-    }
-    return out;
   }
 
   /**
