@@ -18,7 +18,7 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * owner whether a candidate moved (`WatchTopology.compilerChangesToReport`); an
  * event alone proves neither an edit nor a replacement. A named event for an
  * untracked path refreshes membership only when that path could move it
- * (namedEventMayMoveMembership); a write the compiler never reads costs no
+ * (namedEventMembership). A write the compiler never reads costs no
  * listing. Neither does a file the current program emits (`outputFiles`), as
  * tsc's watch passes over the files its program emitted: the build writes them,
  * and a listing after every build bought nothing (samchon/ttsc#1954).
@@ -53,7 +53,7 @@ import { compilerMayReadName } from "./compilerMayReadName";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual tracked membership and existence qualify candidates instead of treating every notification as an edit or guessing missing filenames.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain directory-only events, replacement and unnamed notifications following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation The identity context selects path grammar and compatible indexes. The event platform selects backend policy; lexical key and conservative fallback matching use native parent-directory case observations, retaining sensitive and unknown names as distinct stored inputs.
- * @evidence contracts/performance.md#efficient-algorithms An indexed surviving hit avoids F-member traversal after delegated lexical key work. With an optional caller-owned `trackedIndex`, untracked ASCII events avoid scanning F tracked members for alias matching, ancestor containment, member-free output checks and extension lookup, checking only indexed ASCII buckets plus non-ASCII entries; without it, non-hit branches fall back to scanning F borrowed values. `namedEventMayMoveMembership` runs at most once per event, and `createdDirectory` tests directory kind before membership rules. One transaction shares repeated case observations and lexical key prefixes within the decision.
+ * @evidence contracts/performance.md#efficient-algorithms An indexed survivor avoids a membership walk. ASCII misses use folded buckets and non-ASCII candidates where possible. The inspector receives a known directory without tracked members, so it repeats no existence, kind or containment checks.
  * @evidence contracts/performance.md#reuse-equivalent-work The supplied reconciliation context shares equivalent parent-directory capability observations across key construction and candidate classification, and an optional caller-owned `trackedIndex` reuses pre-indexed tracked-file lookup tables across events for one immutable membership; standalone decisions start fresh observations rather than historical case assumptions.
  *
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The planner borrows tracked membership and any optional caller-owned index, returning invocation-local candidates without retaining a watcher, historical event population or independent resident cache.
@@ -141,9 +141,9 @@ export function planCompilerDirectoryWatchEvent(input: {
   }
   const changed = resolveFilesystemPath(input.changed, identities.platform);
   const pathApi = identities.platform === "win32" ? path.win32 : path.posix;
-  if (!namedEventMayMoveMembership(input, identities, changed, pathApi))
-    return { changes, refresh: false };
-  const directory = createdDirectory(input, identities, changed, pathApi);
+  const decision = namedEventMembership(input, identities, changed, pathApi);
+  if (decision !== "directory") return { changes, refresh: decision };
+  const directory = createdDirectory(input, changed, pathApi);
   if (directory !== undefined)
     return {
       changes,
@@ -220,17 +220,14 @@ function holdsTrackedMember(
  */
 function createdDirectory(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
-  identities: ProjectInputPathIdentityContext,
   changed: string,
   pathApi: typeof path,
 ): { directories: string[]; holds: boolean } | undefined {
   if (
     input.inspectDirectory === undefined ||
-    pathApi.basename(pathApi.dirname(changed)) === "@types" ||
-    input.isDirectory?.(changed) !== true
+    pathApi.basename(pathApi.dirname(changed)) === "@types"
   )
     return undefined;
-  if (holdsTrackedMember(input, identities, changed)) return undefined;
   const extensions =
     input.trackedIndex?.extensions ??
     new Set(
@@ -242,8 +239,8 @@ function createdDirectory(
 }
 
 /**
- * Whether a named event for an untracked path can move compiler membership, so
- * that only it pays for a whole-Program listing (#1865).
+ * Decide whether a named event needs a listing (#1865). Only a directory
+ * known to hold no tracked member can ask for inspection instead (#3125).
  *
  * The compiler admits a root or a resolution only for a source, declaration,
  * JavaScript or JSON name (`package.json` and configs included), or for an
@@ -265,33 +262,40 @@ function createdDirectory(
  * a member-holding directory's entries itself. Other platforms keep the name
  * rules below.
  */
-function namedEventMayMoveMembership(
+function namedEventMembership(
   input: Parameters<typeof planCompilerDirectoryWatchEvent>[0],
   identities: ProjectInputPathIdentityContext,
   changed: string,
   pathApi: typeof path,
-): boolean {
-  const content =
+): boolean | "directory" {
+  // A content event needs the kind before the membership decision. Other
+  // events can skip the filesystem entirely for members and known outputs.
+  const present =
     input.event === "change" &&
     (input.platform === "win32" || input.platform === "linux") &&
-    input.isDirectory !== undefined &&
-    input.exists(changed);
-  if (content && input.isDirectory!(changed)) return input.platform === "linux";
+    input.isDirectory !== undefined
+      ? input.exists(changed)
+      : undefined;
+  if (present && input.isDirectory?.(changed)) {
+    if (input.platform === "win32") return false;
+    if (input.inspectDirectory === undefined) return true;
+    return holdsTrackedMember(input, identities, changed) || "directory";
+  }
   if (holdsTrackedMember(input, identities, changed)) return true;
   if (input.outputFiles?.has(WatchPaths.pathKey(changed, identities)))
     return false;
   if (belowMemberFreeOutput(input, identities, changed)) return false;
   // A content event of a file unchanged since the listing behind membership
   // started was a read: the listing saw it as it is.
-  if (content && listedAsItIs(input, changed)) return false;
-  if (input.exists(changed)) {
+  if (present && listedAsItIs(input, changed)) return false;
+  if (present === undefined && input.exists(changed)) {
     // A caller that cannot tell directories apart gets the listing.
     if (input.isDirectory === undefined) return true;
     if (input.isDirectory(changed))
-      return (
-        input.event === "rename" ||
+      return input.event === "rename" ||
         (input.platform !== "win32" && input.platform !== "darwin")
-      );
+        ? "directory"
+        : false;
   }
   const index = input.trackedIndex;
   return compilerMayReadName(
