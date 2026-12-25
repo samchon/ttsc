@@ -75,6 +75,31 @@ jobs:
       - name: Verify settled format keys and ownership on this revision
         if: always()
         run: go test -count=1 -v -run '^(TestSettledFormatKeyReuse|TestSettledFormatStoreOwnership|TestSettledFormatsHoldOnlyWhatStillCounts)$' ./packages/lint/linthost
+      - name: Prepare Metro unit dependencies
+        if: always()
+        run: |
+          pnpm --filter @ttsc/lint --filter @ttsc/evidence --filter ttsc exec tsc --noCheck
+          pnpm --filter ttsc exec node build/pack.cjs
+          pnpm --filter @ttsc/unplugin exec tsc
+          pnpm --filter @ttsc/unplugin exec node scripts/emit-dual-declarations.mjs
+          pnpm --filter @ttsc/metro exec tsc
+      - name: Reproduce mutable pack contents before the repair
+        if: always()
+        shell: bash
+        run: |
+          file=packages/metro/src/core/TransformFactStore.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=ae7ed40a04b1f53d5354a1dd021d434c06c17b36 --worktree -- "$file"
+          log="$RUNNER_TEMP/metro-before.log"
+          if pnpm --filter @ttsc/test-metro start --include=fact_pack_snapshot >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'producer mutation' "$log"
+      - name: Verify Metro cache units
+        if: always()
+        run: pnpm --filter @ttsc/test-metro start --include=fact_pack,evidence_cache
       - name: Verify formatting
         if: always()
         run: |
