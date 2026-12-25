@@ -28,7 +28,7 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
  * @evidence contracts/common.md#meaningful-documentation The prose states which imports stay silent, who decides about them and what an edit costs.
  * @evidence contracts/portability.md#os-neutral-implementation Members are native paths, and `SourceImports` resolves the specifiers.
- * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned text and one answer per import of a moved source.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned source. A manifest notification revisits the current imports without reading their sources again.
  * @evidence contracts/performance.md#reuse-equivalent-work Successful readings serve the same fingerprint until a policy change needs bindings that were released. A new membership reuses the readings and answers the imports again.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Only the specifiers of present members that can have a silent import are kept, not their text, and one buffer.
  */
@@ -37,10 +37,28 @@ export class SilentImportScan {
   private readonly buffer = Buffer.allocUnsafeSlow(64 * 1024);
   private files: ReadonlyMap<string, string> | undefined;
   private index: ReturnType<typeof SourceImports.index> | undefined;
+  private revisit = false;
   private jsx: string | undefined;
   private sources = new Map<string, Source>();
   /** The last answer, while no source stands for other imports. */
   private text: string | undefined;
+
+  /**
+   * Recheck package entries on the next scan even if the Program kept the same
+   * files. A manifest can move an export between two existing files (#3071).
+   *
+   * @evidence contracts/common.md#principled-implementation The source imports and membership remain valid when only a manifest changes.
+   * @evidence contracts/common.md#clear-and-simple-design A flag defers the work until the next scan.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No timestamp decides whether a manifest moved.
+   * @evidence contracts/common.md#meaningful-documentation The summary explains why the member list alone cannot certify an entry.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation No path is interpreted here.
+   * @evidence contracts/performance.md#efficient-algorithms Constant work per notification.
+   * @evidence contracts/performance.md#reuse-equivalent-work Several events share one scan and its manifest readings.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No event is kept.
+   */
+  public manifestChanged(): void {
+    this.revisit = true;
+  }
 
   /**
    * The unanswered silent imports of the Program.
@@ -56,7 +74,7 @@ export class SilentImportScan {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A source that cannot be read names nothing now and is read again.
    * @evidence contracts/common.md#meaningful-documentation The parameters state what each answer decides.
    * @evidence contracts/portability.md#os-neutral-implementation Members are native paths.
-   * @evidence contracts/performance.md#efficient-algorithms One visit per source, which reads and answers nothing for an unmoved one.
+   * @evidence contracts/performance.md#efficient-algorithms One visit per source. Stable sources reuse their answers until membership, policy or a manifest changes.
    * @evidence contracts/performance.md#reuse-equivalent-work An unchanged fingerprint and check policy reuse successful readings. Equal answers keep the text.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Departed members are dropped with the former map.
    */
@@ -67,14 +85,23 @@ export class SilentImportScan {
     jsx?: string,
   ): string {
     if (this.files !== files) this.admit(files);
-    if (this.jsx !== jsx) this.text = undefined;
+    if (this.revisit || this.jsx !== jsx) this.text = undefined;
     this.jsx = jsx;
-    // Every source is visited for every edit, so a visit creates no object.
-    this.sources.forEach((source) => {
-      if (this.renamed(source, fingerprintOf(source.key), unchecked))
-        this.text = undefined;
-    });
-    return (this.text ??= this.compose());
+    try {
+      // Every source is visited for every edit, so a visit creates no object.
+      this.sources.forEach((source) => {
+        if (this.revisit && source.imports !== undefined)
+          source.names = undefined;
+        if (this.renamed(source, fingerprintOf(source.key), unchecked))
+          this.text = undefined;
+      });
+      const text = (this.text ??= this.compose());
+      this.revisit = false;
+      return text;
+    } finally {
+      // The membership can outlive every import it has answered (#3071).
+      if (this.index !== undefined) this.index.readings = undefined;
+    }
   }
 
   /** Whether a source now stands for other silent imports than before. */

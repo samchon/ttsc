@@ -3486,6 +3486,12 @@ export class WatchTopology {
       this.syncDirectoryWatchers();
     const lost = this.losesItsDirectory(notification);
     const replaced = this.directoriesNamed(notification, lost);
+    if (
+      changed === undefined ||
+      replaced.length !== 0 ||
+      isPackageManifest(changed)
+    )
+      this.silentImports.manifestChanged();
     this.forgetVanishedDirectories(replaced);
     this.renewReplacedDirectories(replaced);
     const pluginInput = changed ?? location;
@@ -4377,6 +4383,7 @@ export class WatchTopology {
    * stale file-watch notification can schedule a second build.
    */
   private reportCompilerFileChange(location: string): void {
+    if (isPackageManifest(location)) this.silentImports.manifestChanged();
     const changed = path.resolve(location);
     const listings = [...this.compilerListings.values()];
     const owners = listings.filter((listing) =>

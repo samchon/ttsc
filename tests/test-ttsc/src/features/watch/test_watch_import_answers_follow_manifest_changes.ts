@@ -8,7 +8,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
  * Verifies a stable member list does not preserve old package exports.
- * A missed target can leave the next import without a watch (samchon/ttsc#3071).
+ * A missed target can leave an import unwatched (samchon/ttsc#3071).
  *
  * 1. Remove and restore a root import while its export moves away from the
  *    only declaration. Keep the same member map across the edits.

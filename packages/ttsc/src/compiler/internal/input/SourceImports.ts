@@ -3,6 +3,7 @@ import { isBuiltin } from "node:module";
 import path from "node:path";
 
 import { detachText } from "../../../internal/detachText";
+import { ParsedTexts } from "../../../internal/ParsedTexts";
 import { readJsonFile } from "../project/readJsonFile";
 
 /**
@@ -20,7 +21,7 @@ import { readJsonFile } from "../project/readJsonFile";
  * @evidence contracts/common.md#meaningful-documentation The prose states what the answers decide and what a false match costs.
  * @evidence contracts/portability.md#os-neutral-implementation Relative specifiers are resolved by the native path functions; another spelling of a member only asks once more.
  * @evidence contracts/performance.md#efficient-algorithms One pass over a text, one over the members, and a fixed number of lookups per import.
- * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps an index for as long as its members, and it reads each manifest once.
+ * @evidence contracts/performance.md#reuse-equivalent-work The caller keeps the member index across edits. Package entries in one scan share successful manifest readings.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is kept here.
  */
 export namespace SourceImports {
@@ -173,7 +174,7 @@ export namespace SourceImports {
       if (folders === undefined) packages.set(imported, (folders = new Set()));
       folders.add(parts.slice(0, at + (scoped ? 3 : 2)).join(path.sep));
     }
-    return { entries: new Map(), members, packages };
+    return { members, packages };
   }
 
   /**
@@ -187,8 +188,8 @@ export namespace SourceImports {
    * @evidence contracts/common.md#meaningful-documentation The parameter states both forms.
    * @evidence contracts/portability.md#os-neutral-implementation Entries are resolved against native folders.
    * @evidence contracts/performance.md#efficient-algorithms One lookup per ending a member can have, the usual ones first, and one manifest per folder of a package.
-   * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per index.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Answers live in the caller's index.
+   * @evidence contracts/performance.md#reuse-equivalent-work An entry is answered once per scan. Subpaths share the same parsed manifest.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller drops the readings or the entire index after each scan.
    */
   export function answered(answers: Answers, specifier: string): boolean {
     if (path.isAbsolute(specifier))
@@ -213,8 +214,11 @@ type Imports = {
 
 /** What the members of one membership answer. */
 type Answers = {
-  /** Whether the entry each package import names is a member, once asked. */
-  entries: Map<string, boolean>;
+  /** Only these answers depend on manifests and the imports of one scan. */
+  readings?: {
+    entries: Map<string, boolean>;
+    texts: ParsedTexts;
+  };
   /** The members' native paths. */
   members: ReadonlySet<string>;
   /** The folders of each package with a member, by the name it is imported by. */
@@ -260,16 +264,20 @@ function mayBeginName(byte: number): boolean {
 }
 
 function entryStands(answers: Answers, specifier: string): boolean {
-  let answer = answers.entries.get(specifier);
+  const { entries, texts } = (answers.readings ??= {
+    entries: new Map<string, boolean>(),
+    texts: new ParsedTexts(),
+  });
+  let answer = entries.get(specifier);
   if (answer === undefined) {
     const [, name, subpath] = /^((?:@[^/]*\/)?[^/]*)(\/.*)?$/.exec(specifier)!;
     answer = [...(answers.packages.get(name!) ?? [])].some((folder) =>
-      entriesOf(folder, `.${subpath ?? ""}`).some((entry) => {
+      entriesOf(folder, `.${subpath ?? ""}`, texts).some((entry) => {
         const location = path.resolve(folder, entry);
         return stands(answers, location) || stands(answers, stemOf(location));
       }),
     );
-    answers.entries.set(specifier, answer);
+    entries.set(specifier, answer);
   }
   return answer;
 }
@@ -281,10 +289,14 @@ function entryStands(answers: Answers, specifier: string): boolean {
  *
  * @param entry `.` for the package itself, or a subpath as `./name`.
  */
-function entriesOf(folder: string, entry: string): string[] {
+function entriesOf(
+  folder: string,
+  entry: string,
+  texts: ParsedTexts,
+): string[] {
   let manifest: unknown;
   try {
-    manifest = readJsonFile(path.join(folder, "package.json"));
+    manifest = readJsonFile(path.join(folder, "package.json"), texts);
   } catch {
     // Without a readable manifest the index is the entry.
   }
