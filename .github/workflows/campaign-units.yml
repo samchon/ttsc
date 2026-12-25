@@ -870,6 +870,28 @@ jobs:
           GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation' . 2>&1 | tee "$RUNNER_TEMP/copies_after.log"
           pnpm --filter ttsc shim:facade
           git diff --exit-code -- packages/ttsc/shim
+      - name: Reproduce stale import names and retained checked bindings
+        id: imports_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/launcher/internal/watch/{InstalledNames,SilentImportScan}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=73fa111e2cdc311922e82424bb5333e99659eff5 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/imports_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_import_names_require_a_successful_reading,names_read_from_a_text_do_not_keep_the_text >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'bytes stayed after checking resumed' "$log"
+          grep -F 'test_watch_import_names_require_a_successful_reading (' "$log"
+      - name: Check import names and retention after policy changes
+        id: imports_after
+        if: always()
+        shell: bash
+        run: |
+          pnpm --filter @ttsc/test-ttsc start --include=watch_import_names_require_a_successful_reading,names_read_from_a_text_do_not_keep_the_text,installed_names_keep_every_package,silent_import_scan_names_only,source_imports_are_read 2>&1 | tee "$RUNNER_TEMP/imports_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -961,6 +983,9 @@ jobs:
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
+          report imports_before '${{ steps.imports_before.outcome }}' imports_before.log
+          report imports_after '${{ steps.imports_after.outcome }}' imports_after.log
+          grep -hE 'bytes stayed|bytes for .* characters' "$RUNNER_TEMP"/imports_*.log || true
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
       - name: Verify formatting
         if: always()
