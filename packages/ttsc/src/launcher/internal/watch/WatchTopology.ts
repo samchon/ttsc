@@ -5428,7 +5428,10 @@ export class WatchTopology {
       keys.set(id, matched ? identity.key : undefined);
       if (matched) next.set(identity.key, identity.path);
     }
-    const holders = projectInputMatchHolders(this.projectInputMatchHolders, keys);
+    const holders = projectInputMatchHolders(
+      this.projectInputMatchHolders,
+      keys,
+    );
     for (const [key, location] of related.before)
       if (
         !next.has(key) &&
@@ -5440,11 +5443,7 @@ export class WatchTopology {
       this.readDirectory,
       this.snapshots,
       { named: changedKey, snapshots: this.projectInputFileSnapshots },
-      (key) =>
-        this.reloadDirectoryMatchEntries(
-          holders.of(key),
-          this.projectInputGlobKeys.has(key),
-        ),
+      this.matchedDirectoryEntries(this.projectInputGlobKeys, holders.of),
     );
     const readAt = Date.now();
     return {
@@ -5499,26 +5498,23 @@ export class WatchTopology {
    * whole: a glob or an exact file declaration reached it, or a contributor
    * needs all of it.
    */
-  private reloadDirectoryMatchEntries(
-    holders: Iterable<string>,
-    glob: boolean,
-  ): ReadonlySet<string> | undefined {
-    if (glob) return undefined;
-    const known = this.reloadDirectoryEntries();
-    const united = new ReloadDirectoryEntries();
-    for (const id of holders) united.add("", known.of(id));
-    return united.of("");
-  }
-
-  /** {@link reloadDirectoryMatchEntries} for the matches collected last. */
   private matchedDirectoryEntries(
     globKeys: ReadonlySet<string>,
+    holders?: (key: string) => Iterable<string>,
   ): (key: string) => ReadonlySet<string> | undefined {
-    return (key) =>
-      this.reloadDirectoryMatchEntries(
-        this.projectInputMatchHolders.get(key) ?? [],
-        globKeys.has(key),
-      );
+    return (key) => {
+      if (globKeys.has(key)) return undefined;
+      const ids = holders?.(key) ?? this.projectInputMatchHolders.get(key);
+      if (ids === undefined) return undefined;
+      const known = this.reloadDirectoryEntries();
+      const united = new ReloadDirectoryEntries();
+      for (const id of ids) {
+        const names = known.of(id);
+        if (names === undefined) return undefined;
+        united.add("", names);
+      }
+      return united.of("");
+    };
   }
 
   /** The entries that count in each declared reload directory, by declaration. */
