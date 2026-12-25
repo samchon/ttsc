@@ -31,7 +31,7 @@ import (
 // @evidence contracts/common.md#meaningful-documentation The comment states the certificate and every refusal.
 // @evidence contracts/portability.md#os-neutral-implementation Only absolute paths are accepted, and each is looked up and re-read under the Program's own file name.
 // @evidence contracts/performance.md#efficient-algorithms Linear in the certified files and the Program's update.
-// @evidence contracts/performance.md#reuse-equivalent-work Unchanged files keep their parsed trees, observations and projections.
+// @evidence contracts/performance.md#reuse-equivalent-work Input observers and the compiler read the same installed batch. Unchanged files keep their parsed trees, observations and projections.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The overlay replaces the old texts, which are released with the previous update.
 func (s *Session) AdvanceContent(paths []string, document string) (moved []string, updates, loads, reads int, ok bool) {
   p := s.prog
@@ -80,21 +80,19 @@ func (s *Session) AdvanceContent(paths []string, document string) (moved []strin
   for index, file := range files {
     moved[index] = string(file)
     edits[index] = SessionEdit{Path: string(file), Content: texts[index]}
-    s.overlay.Set(string(file), texts[index])
   }
-  // The recorded digests follow the text before the compiler reads it, so its
-  // reads repeat them instead of contradicting them.
-  if p.inputObserver != nil {
-    p.inputObserver.reread(files)
-  }
-  if p.sourceInputs != nil {
-    p.sourceInputs.reread(files)
-  }
-  p.ResetSourceProjection()
-  p.replacedInputs = nil
   s.advancing = true
-  updates, loads = s.ApplyAll(edits)
-  s.advancing = false
+  defer func() { s.advancing = false }()
+  updates, loads = s.applyAll(edits, func() {
+    if p.inputObserver != nil {
+      p.inputObserver.reread(files)
+    }
+    if p.sourceInputs != nil {
+      p.sourceInputs.reread(files)
+    }
+    p.ResetSourceProjection()
+    p.replacedInputs = nil
+  })
   if snapshot != nil {
     snapshot.invocation = compilationSnapshotData{}
   }

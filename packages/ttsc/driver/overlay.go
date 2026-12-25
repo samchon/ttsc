@@ -62,7 +62,14 @@ func (o *OverlayFS) key(path string) string {
 // @evidence contracts/performance.md#efficient-algorithms Native normalization and optional case conversion process path bytes before map hashing and replacement. Content is retained as a string value without an independent full-text copy here; insertion may grow map storage with the distinct-key population.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work This operation replaces caller-selected mutable text; it does not coordinate equivalent computation or in-flight work across requests.
 func (o *OverlayFS) Set(path, content string) {
-  o.overrides[o.key(path)] = content
+  o.set(path, content)
+}
+
+// set returns the same key that owns the text for session cleanup.
+func (o *OverlayFS) set(path, content string) string {
+  key := o.key(path)
+  o.overrides[key] = content
+  return key
 }
 
 // Get returns the in-memory override for path, if one is set.

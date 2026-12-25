@@ -44,7 +44,7 @@ type Session struct {
   prog    *Program
   // missed are the files of the Program that its resolutions did not find.
   missed shimcompiler.MissedMembers
-  // overridden holds the paths whose text ApplyAll put into the overlay.
+  // overridden holds the overlay keys installed by this session (#3107).
   overridden map[string]struct{}
   // advancing is true while AdvanceContent applies its edits.
   advancing bool
@@ -230,14 +230,23 @@ const MaxBatchReplacements = 64
 // @evidence contracts/performance.md#reuse-equivalent-work Native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse; a member a reconstruction already read at its new text is not updated again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member, and generations a later edit of the batch replaces become collectable at once.
 func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
+  return s.applyAll(edits, nil)
+}
+
+// A certified advance refreshes its input observations after installing the
+// entire overlay and before the first compiler read of that generation.
+func (s *Session) applyAll(edits []SessionEdit, beforeUpdate func()) (updates, loads int) {
   members := make([]bool, len(edits))
   if s.overridden == nil {
     s.overridden = map[string]struct{}{}
   }
   for index, edit := range edits {
-    s.overlay.Set(edit.Path, edit.Content)
-    s.overridden[edit.Path] = struct{}{}
+    key := s.overlay.set(edit.Path, edit.Content)
+    s.overridden[key] = struct{}{}
     members[index] = s.Contains(edit.Path)
+  }
+  if beforeUpdate != nil {
+    beforeUpdate()
   }
   replaced := false
   copies := 0
@@ -410,10 +419,10 @@ func (s *Session) renew() {
 // dropDepartedOverrides ends the override of every file that left the Program.
 // Its later changes are reported to nobody, so a return reads the disk.
 func (s *Session) dropDepartedOverrides() {
-  for path := range s.overridden {
-    if !s.Contains(path) {
-      s.overlay.Unset(path)
-      delete(s.overridden, path)
+  for key := range s.overridden {
+    if !s.Contains(key) {
+      delete(s.overlay.overrides, key)
+      delete(s.overridden, key)
     }
   }
 }
