@@ -24,7 +24,7 @@ import { recordCacheFileUse } from "./recordCacheFileUse";
  * collector and removed by `ttsc clean`. Their identity includes the format tag
  * and the ttsc version, so another release never reads them.
  *
- * @evidence contracts/common.md#principled-implementation The content-addressed key carries every caller-declared input identity; reads accept only a matching format, version and kind, and writes are refused for unproved computations by the caller contract.
+ * @evidence contracts/common.md#principled-implementation The checksum covers the input key and the answer. Matching the key separately refuses intact records from other inputs. This detects damage without authenticating a writer.
  * @evidence contracts/common.md#clear-and-simple-design One owner stores and loads opaque answers; callers own key composition, validation of the answer shape and the decision to record.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No answer is guessed; a missing, corrupt or foreign entry is a miss and the caller computes.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state the key contract that prevents stale answers, the recording rule and the storage lifetime.
@@ -45,7 +45,7 @@ export namespace PluginLoadAnswers {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unreadable or foreign entries are misses.
    * @evidence contracts/common.md#meaningful-documentation Parameters describe the identity contract.
    * @evidence contracts/portability.md#os-neutral-implementation Native path join and file read.
-   * @evidence contracts/performance.md#efficient-algorithms Hashes the serialized identity and reads one small file; a hit refreshes its use time.
+   * @evidence contracts/performance.md#efficient-algorithms Reads one file, hashes its serialized content and parses it once. A hit refreshes its use time.
    * @evidence contracts/performance.md#reuse-equivalent-work Processes share an answer only for an identical serialized identity under the same version.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Nothing is retained in memory; the collector owns entry lifetime.
    */
@@ -57,9 +57,11 @@ export namespace PluginLoadAnswers {
     if (store === undefined) return undefined;
     const { file, key } = answerFile(store, kind, identity);
     try {
-      const entry = JSON.parse(
-        fs.readFileSync(file, "utf8"),
-      ) as Partial<IEntry>;
+      const text = fs.readFileSync(file, "utf8");
+      const start = text.indexOf(",") + 1;
+      if (start === 0 || text.slice(0, start) !== header(text.slice(start)))
+        return undefined;
+      const entry = JSON.parse(text) as Partial<IEntry>;
       if (
         entry.format !== FORMAT ||
         entry.version !== store.version ||
@@ -106,15 +108,16 @@ export namespace PluginLoadAnswers {
     const { file, key } = answerFile(store, kind, identity);
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
+      const body = JSON.stringify({
+        format: FORMAT,
+        version: store.version,
+        kind,
+        key,
+        value,
+      } satisfies IEntry).slice(1);
       SourceBuildCacheLayout.replaceCacheMetadataFile(
         file,
-        JSON.stringify({
-          format: FORMAT,
-          version: store.version,
-          kind,
-          key,
-          value,
-        } satisfies IEntry),
+        header(body) + body,
       );
       E2ETrace.capabilityResolution("plugin-load-answer", {
         kind,
@@ -126,7 +129,17 @@ export namespace PluginLoadAnswers {
   }
 
   /** Entry format tag; move it when the entry shape changes. */
-  const FORMAT = "ttsc-plugin-load-answer-v2";
+  const FORMAT = "ttsc-plugin-load-answer-v3";
+
+  /**
+   * Replace the opening brace with a checksum field (#3052). The first comma
+   * separates it from the exact JSON text it covers. Readers can check that
+   * text before parsing without serializing the answer again.
+   */
+  function header(body: string): string {
+    const digest = crypto.createHash("sha256").update(body).digest("hex");
+    return `{"checksum":"${digest}",`;
+  }
 
   interface IEntry {
     format: string;
