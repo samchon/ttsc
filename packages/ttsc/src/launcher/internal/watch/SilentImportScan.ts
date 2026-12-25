@@ -24,14 +24,18 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  * (samchon/ttsc#2895). Resuming checks releases its bindings
  * (samchon/ttsc#3069).
  *
- * @evidence contracts/common.md#principled-implementation Whatever no member plainly answers is left to the compiler's resolution.
- * @evidence contracts/common.md#clear-and-simple-design The scan yields one comparable text; `UnresolvedImportWatch` owns the question and the places.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts No package is resolved here and no place is guessed.
- * @evidence contracts/common.md#meaningful-documentation The prose states which imports stay silent, who decides about them and what an edit costs.
- * @evidence contracts/portability.md#os-neutral-implementation Members are native paths, and `SourceImports` resolves the specifiers.
+ * Moving the same name to another source can change where the compiler
+ * looks. The scan keeps a key grouping unanswered names by importing file
+ * alongside the list of names (samchon/ttsc#3072).
+ *
+ * @evidence contracts/common.md#principled-implementation Every unanswered name stays associated with its importing file for the compiler's lookup.
+ * @evidence contracts/common.md#clear-and-simple-design One pass produces the list of names and the lookup key. `UnresolvedImportWatch` owns the question and the places.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts JSON preserves the boundaries of paths and names. No search location is guessed.
+ * @evidence contracts/common.md#meaningful-documentation The prose explains which imports stay silent and why the lookup key includes each source.
+ * @evidence contracts/portability.md#os-neutral-implementation The key keeps each native path as given. `SourceImports` resolves the specifiers.
  * @evidence contracts/performance.md#efficient-algorithms One pass over each scanned source. A manifest notification revisits the current imports without reading their sources again.
  * @evidence contracts/performance.md#reuse-equivalent-work Successful readings serve the same fingerprint until a policy change needs bindings that were released. A new membership reuses the readings and answers the imports again.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Only the specifiers of present members that can have a silent import are kept, not their text, and one buffer.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The scan holds one buffer, current membership and specifiers, and one list and lookup key for the latest answer. A scan releases its manifest readings.
  */
 export class SilentImportScan {
   /** Where each source is read to; nearly every one fits. */
@@ -45,18 +49,7 @@ export class SilentImportScan {
   private text: string | undefined;
   private lookups = "";
 
-  /**
-   * The last scan's unanswered names grouped by importing file (#3072).
-   *
-   * @evidence contracts/common.md#principled-implementation Each file can reach different package directories for the same name.
-   * @evidence contracts/common.md#clear-and-simple-design The same pass produces the name list and the lookup key.
-   * @evidence contracts/common.md#prohibited-implementation-shortcuts JSON preserves the boundary between paths and names.
-   * @evidence contracts/common.md#meaningful-documentation The summary identifies the source of each group.
-   * @evidence contracts/portability.md#os-neutral-implementation The key uses each native path as given.
-   * @evidence contracts/performance.md#efficient-algorithms Reading the cached key costs one field access.
-   * @evidence contracts/performance.md#reuse-equivalent-work Unchanged imports keep the same key.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One key covers the current unanswered imports.
-   */
+  /** The last scan's unanswered names grouped by importing file. */
   public get lookupKey(): string {
     return this.lookups;
   }

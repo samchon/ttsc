@@ -2,8 +2,8 @@ import fs from "node:fs";
 import { isBuiltin } from "node:module";
 import path from "node:path";
 
-import { detachText } from "../../../internal/detachText";
 import { ParsedTexts } from "../../../internal/ParsedTexts";
+import { detachText } from "../../../internal/detachText";
 import { readJsonFile } from "../project/readJsonFile";
 
 /**
