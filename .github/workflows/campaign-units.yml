@@ -3,7 +3,6 @@ on:
   push:
     branches: [fix/metro-fact-packs]
 permissions:
-  actions: read
   contents: read
 jobs:
   units:
@@ -583,35 +582,6 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=generated_go_workspace,go_commands_are_sent_exactly,go_mod_reader 2>&1 | tee "$RUNNER_TEMP/plan_after.log"
-      - name: Identify failed steps in the Windows job on b1dae1667
-        id: windows_log
-        if: always()
-        env:
-          ACTIONS_READ_TOKEN: ${{ github.token }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { stripVTControlCharacters } from "node:util";
-          const job = "https://api.github.com/repos/samchon/ttsc/actions/jobs/159965246528";
-          const read = async (path) => {
-            const result = await fetch(job + path, {
-              headers: { Authorization: "Bearer " + process.env.ACTIONS_READ_TOKEN },
-              signal: AbortSignal.timeout(30000),
-            });
-            if (!result.ok) throw new Error("Windows job lookup returned " + result.status);
-            return result;
-          };
-          const { steps } = await (await read("")).json();
-          for (const step of steps.filter((item) => item.conclusion === "failure")) {
-            console.log("Previous Windows failure", step.number, step.name);
-            const response = await read("/steps/" + step.number + "/logs");
-            const lines = stripVTControlCharacters(await response.text()).split(/\r?\n/);
-            const errors = lines.filter((line) =>
-              /--- FAIL:|Test (?:import )?failed:|AssertionError|panic:|\.go:\d+:| - test_\w+ \(|##\[error\]/.test(line),
-            );
-            for (const line of (errors.length ? errors : lines).slice(-20))
-              console.log("Windows evidence", JSON.stringify(line.slice(0, 320)).replaceAll("##[", "# ["));
-          }
-          NODE
       - name: Report individual campaign results
         if: always()
         run: |
@@ -677,7 +647,6 @@ jobs:
           report permissions_after '${{ steps.permissions_after.outcome }}' permissions_after.log
           report plan_before '${{ steps.plan_before.outcome }}' plan_before.log
           report plan_after '${{ steps.plan_after.outcome }}' plan_after.log
-          report windows_log '${{ steps.windows_log.outcome }}'
       - name: Verify formatting
         if: always()
         shell: bash
