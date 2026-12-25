@@ -1299,6 +1299,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=watch_registration_handles_interrupted_setup,watch_topology_reconciles_project_input_watchers_transactionally,watch_retirement_survives_native_close_failures 2>&1 | tee "$RUNNER_TEMP/setup_after.log"
+      - name: Reproduce a stale alias retaining a deleted input
+        id: alias_drop_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=5ce93f936d9caa574041a3fd1775b6f418343fe6 --worktree -- "$file"
+          log="$RUNNER_TEMP/alias_drop_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=project_input_alias_retirement_preserves_invalidation >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'alias hid JSON removal' "$log"
+      - name: Verify project membership across alias withdrawal
+        id: alias_drop_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=project_input_alias_retirement_preserves_invalidation,watch_topology_reconciles_project_inputs_after_registration,project_input_match_holders_share_one_reverse_lookup 2>&1 | tee "$RUNNER_TEMP/alias_drop_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -3020,6 +3040,8 @@ jobs:
           report fallback_setup_after '${{ steps.fallback_setup_after.outcome }}' fallback_setup_after.log
           report setup_before '${{ steps.setup_before.outcome }}' setup_before.log
           report setup_after '${{ steps.setup_after.outcome }}' setup_after.log
+          report alias_drop_before '${{ steps.alias_drop_before.outcome }}' alias_drop_before.log
+          report alias_drop_after '${{ steps.alias_drop_after.outcome }}' alias_drop_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
