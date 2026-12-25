@@ -14,15 +14,15 @@ import { AuthoredGoTool } from "../../internal/AuthoredGoTool";
  * `use`, a compiler source left out of `replace`, or a manifest edited during
  * its reading builds the plugin against other code, and Go reports nothing.
  *
- * 1. Write the workspace of a plain plugin and compare the whole file. Write it
- *    for ttsc's own module, which must not be used twice.
+ * 1. Compare the whole file and count manifest reads per write. Change an
+ *    overlay and check the next write. Keep ttsc's own module unique.
  * 2. Refuse a plugin that replaces one of these modules, and a compiler source of
  *    another module.
  * 3. Edit the manifest, the settings and the tool while Go reads: refuse, then
  *    read again.
  * 4. Refuse to copy a source into itself.
  *
- * @evidence contracts/testing.md#behavioral-verification SourcePluginWorkspace.writeGoWork, its manifest reader and materialize run over real directories; the case compares the file Go would read.
+ * @evidence contracts/testing.md#behavioral-verification The writer and materializer run over real directories. A supplied reader counts calls while forwarding them to the production reader. The next write must reject a new conflict.
  * @evidence contracts/testing.md#independent-expectations Each workspace is written out by hand from the go.work grammar: `use` for modules the build edits together, `replace` for those required at a version that does not exist.
  * @evidence contracts/testing.md#distinguishing-cases A foreign overlay against ttsc, bridge, facade and compiler modules; a plugin against ttsc's own module; an allowed against a refused replacement; a still manifest against three kinds of movement; a directory inside a source, whose name starts with two dots, against its neighbor.
  * @evidence contracts/testing.md#execution-ownership A unit in one temporary directory that starts no process. Sent arguments and failures of Go belong to `test_go_commands_are_sent_exactly_and_their_failures_named`.
@@ -52,6 +52,7 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
     source: string,
     overlays: readonly string[],
     compiler?: string,
+    reader?: SourcePluginWorkspace.GoModReader,
   ): string => {
     go.run(() =>
       SourcePluginWorkspace.writeGoWork(
@@ -60,7 +61,7 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
         go.binary,
         "layout",
         env,
-        undefined,
+        reader,
         compiler === undefined ? undefined : at(compiler),
         root,
       ),
@@ -87,6 +88,46 @@ export function test_generated_go_workspace_names_exactly_its_modules(): void {
       "",
     ].join("\n"),
   );
+
+  // Validation, compiler admission and output must use the same readings.
+  const reads: string[] = [];
+  const manifests = SourcePluginWorkspace.createGoModReader(
+    go.binary,
+    "layout",
+    env,
+    undefined,
+    undefined,
+    root,
+  );
+  const plan = () =>
+    write("plugin", ["foreign", "compiler", "ttsc"], "compiler", {
+      read(dir) {
+        reads.push(dir);
+        return manifests.read(dir);
+      },
+    });
+  const expected = ["plugin", "foreign", "compiler", "ttsc"].map(at).sort();
+  assert.equal(
+    plan(),
+    [
+      "use (",
+      "\t.",
+      `\t${place("foreign")}`,
+      `\t${place("ttsc")}`,
+      ")",
+      "",
+      `replace ${TTSC} v0.0.0 => ${place("ttsc")}`,
+      `replace ${COMPILER} => ${place("compiler")}`,
+      "",
+    ].join("\n"),
+  );
+  assert.deepEqual(reads.sort(), expected, "one read per workspace manifest");
+  reads.length = 0;
+  const foreign = at("foreign/go.mod");
+  fs.writeFileSync(foreign, "module example.com/kept\n");
+  assert.throws(plan, /replaces ttsc-managed module "example\.com\/kept"/);
+  assert.deepEqual(reads.sort(), expected);
+  fs.writeFileSync(foreign, "module example.com/foreign\n");
 
   // ttsc's module is the source itself here, and may replace its own shims.
   assert.equal(

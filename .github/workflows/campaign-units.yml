@@ -563,6 +563,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=source_toolchain_permissions,computecachekey_reuses_goroot_reads 2>&1 | tee "$RUNNER_TEMP/permissions_after.log"
+      - name: Reproduce repeated manifest reads while planning one workspace
+        id: plan_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/plugin/internal/source/SourcePluginWorkspace.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=03fcd3bf2b2e35d1272f7399d0096f0f70db2f41 --worktree -- "$file"
+          log="$RUNNER_TEMP/plan_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=generated_go_workspace_names_exactly >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'one read per workspace manifest' "$log"
+      - name: Verify workspace plans and manifest changes across writes
+        id: plan_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=generated_go_workspace,go_commands_are_sent_exactly,go_mod_reader 2>&1 | tee "$RUNNER_TEMP/plan_after.log"
       - name: Identify failed steps in the Windows job on b1dae1667
         id: windows_log
         if: always()
@@ -655,6 +675,8 @@ jobs:
           report endings_after '${{ steps.endings_after.outcome }}' endings_after.log
           report permissions_before '${{ steps.permissions_before.outcome }}' permissions_before.log
           report permissions_after '${{ steps.permissions_after.outcome }}' permissions_after.log
+          report plan_before '${{ steps.plan_before.outcome }}' plan_before.log
+          report plan_after '${{ steps.plan_after.outcome }}' plan_after.log
           report windows_log '${{ steps.windows_log.outcome }}'
       - name: Verify formatting
         if: always()
