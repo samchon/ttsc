@@ -144,7 +144,7 @@ export namespace CompilerTrackedFilesIndex {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Unicode and ambiguous spellings remain eligible for native case checks.
    * @evidence contracts/common.md#meaningful-documentation The query includes the entry itself as well as descendants.
    * @evidence contracts/portability.md#os-neutral-implementation The transaction supplies both path grammar and case authority. An incompatible index cannot narrow the population.
-   * @evidence contracts/performance.md#efficient-algorithms An absent ASCII key visits only non-ASCII members. Other names may require a full pass.
+   * @evidence contracts/performance.md#efficient-algorithms An absent ASCII key visits only non-ASCII members. An unambiguous ASCII leaf in an ASCII program costs one comparison. Directories and ambiguous names can require a full pass.
    * @evidence contracts/performance.md#reuse-equivalent-work Each query borrows the current index and the caller's identity observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Only the resulting members escape the call.
    */
@@ -155,14 +155,23 @@ export namespace CompilerTrackedFilesIndex {
     identities: ProjectInputPathIdentityContext,
   ): string[] {
     const resolved = resolveFilesystemPath(directory, identities.platform);
-    const candidates =
-      index.platform === identities.platform &&
-      isAscii(resolved) &&
-      !index.ancestorLowers.has(resolved.toLowerCase())
-        ? index.nonAscii
-        : files.values();
+    let candidates: Iterable<string> | undefined;
+    if (index.platform === identities.platform && isAscii(resolved)) {
+      const lower = resolved.toLowerCase();
+      if (!index.ancestorLowers.has(lower)) candidates = index.nonAscii;
+      else if (
+        index.nonAscii.size === 0 &&
+        "children" in index &&
+        !(index as Owned).children.has(lower)
+      ) {
+        // A directory and a file can share a folded name. Only a leaf with
+        // one spelling can skip the ordered walk (#3116).
+        const bucket = index.byLower.get(lower);
+        if (bucket?.length === 1) candidates = bucket;
+      }
+    }
     const members: string[] = [];
-    for (const file of candidates)
+    for (const file of candidates ?? files.values())
       if (identities.lexicalIsWithin(directory, file)) members.push(file);
     return members;
   }
