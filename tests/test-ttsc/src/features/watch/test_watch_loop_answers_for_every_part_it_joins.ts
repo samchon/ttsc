@@ -359,7 +359,15 @@ function requests(root: string): Rows {
           watch.hearing.onInputChange({ kind: "compiler", path: place });
           watch.hearing.onInputChange({ invalidate: true, kind: "compiler" });
           await watch.hearing.onMembershipCandidates!([place]);
-          watch.hearing.onProjectInputWatchRoots!([place]);
+          let rootReads = 0;
+          watch.hearing.onProjectInputWatchRoots!(
+            new Proxy([place], {
+              get(target, key, receiver) {
+                if (key === "0") ++rootReads;
+                return Reflect.get(target, key, receiver);
+              },
+            }),
+          );
           await watch.settle();
           assert.deepEqual(
             watch.log.filter((line) => line.startsWith("[ttsc:debug]")),
@@ -374,7 +382,27 @@ function requests(root: string): Rows {
                 ].map((line) => `[ttsc:debug] ${line}`)
               : [],
           );
+          // A config change reloads the project without needing the name.
+          // Only a debug message should ask for it (#3114).
+          let pathReads = 0;
+          watch.hearing.onInputChange({
+            kind: "config",
+            get path() {
+              ++pathReads;
+              return place;
+            },
+          });
+          await watch.settle();
           await watch.stop();
+          if (env.TTSC_WATCH_DEBUG_INPUTS) {
+            assert.equal(rootReads, 1);
+            assert.ok(watch.log.includes("[ttsc:debug] change config src"));
+          } else
+            assert.deepEqual(
+              [rootReads, pathReads],
+              [0, 0],
+              "disabled debug read watch paths",
+            );
         }
       },
     ],

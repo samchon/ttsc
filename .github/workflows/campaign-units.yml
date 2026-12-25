@@ -263,6 +263,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce formatting while watch debug is disabled
+        id: debug_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/runWatch.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=6c9c2cf459fb3d9829a69b9ab3bb38dd601a2511 --worktree -- "$file"
+          log="$RUNNER_TEMP/debug_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_loop_answers_for_every_part_it_joins >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'disabled debug read watch paths' "$log"
+      - name: Verify watch debug arguments and transcripts
+        id: debug_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_loop_answers_for_every_part_it_joins 2>&1 | tee "$RUNNER_TEMP/debug_after.log"
       - name: Reproduce the sole project ownership copy
         id: sole_before
         if: always()
@@ -1595,6 +1615,8 @@ jobs:
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report debug_before '${{ steps.debug_before.outcome }}' debug_before.log
+          report debug_after '${{ steps.debug_after.outcome }}' debug_after.log
           report sole_before '${{ steps.sole_before.outcome }}' sole_before.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
