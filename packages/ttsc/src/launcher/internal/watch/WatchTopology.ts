@@ -2858,8 +2858,8 @@ export class WatchTopology {
   }
 
   /**
-   * When a file was written again with the bytes last observed.
-   * Only the caller knows whether a build could have read the bytes between
+   * When a file was written again with the bytes last observed. Only the caller
+   * knows whether a build could have read the bytes between
    * (samchon/ttsc#2306).
    */
   private rewriteTime(
@@ -3813,9 +3813,9 @@ export class WatchTopology {
    * An entry that appears, leaves or is renamed moves its directory's time, so
    * the files of a directory older than `since` are passed over, except a
    * manifest, which decides resolution by its content. A directory above a
-   * member whose entries moved names its manifest even when it is gone.
-   * Return undefined as soon as the names exceed the limit or an I/O error
-   * leaves them incomplete. Either requires a whole listing (#3174, #3175).
+   * member whose entries moved names its manifest even when it is gone. Return
+   * undefined as soon as the names exceed the limit or an I/O error leaves them
+   * incomplete. Either requires a whole listing (#3174, #3175).
    */
   private async scanEntries(
     locations: readonly string[],

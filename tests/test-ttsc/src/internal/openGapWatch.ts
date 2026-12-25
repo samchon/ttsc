@@ -15,7 +15,9 @@ import { recordWatchers } from "../../../utils/src/RecordedWatchers";
  */
 export function openGapWatch(
   root: string,
-  snapshots: Partial<NonNullable<ConstructorParameters<typeof WatchTopology>[7]>>,
+  snapshots: Partial<
+    NonNullable<ConstructorParameters<typeof WatchTopology>[7]>
+  >,
 ) {
   const tsconfig = path.join(root, "tsconfig.json");
   fs.writeFileSync(tsconfig, JSON.stringify({ include: ["*.ts"] }));

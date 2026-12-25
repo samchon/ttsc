@@ -12,10 +12,10 @@ import { openGapWatch } from "../../internal/openGapWatch";
 /**
  * Verifies shutdown stops a scan recovering lost names (#3170).
  *
- * 1. Move the timestamps of eight files without changing their bytes. Require
- *    a rewrite for each while the topology stays open.
- * 2. Close inside the first metadata or content request. No later source may
- *    start that work and no read may announce a rewrite after shutdown.
+ * 1. Move the timestamps of eight files without changing their bytes. Require a
+ *    rewrite for each while the topology stays open.
+ * 2. Close inside the first metadata or content request. No later source may start
+ *    that work and no read may announce a rewrite after shutdown.
  *
  * @evidence contracts/testing.md#behavioral-verification A recorded directory event starts real gap recovery. Both supplied readers take actual snapshots and close before returning their answers.
  * @evidence contracts/testing.md#independent-expectations Every source has identical content with a different modification time. Closing before an observation returns permits no report from that observation.

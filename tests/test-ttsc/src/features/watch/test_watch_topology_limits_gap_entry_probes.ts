@@ -6,13 +6,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { openGapWatch } from "../../internal/openGapWatch";
 
 /**
- * Verifies a lost event stops costing entry reads once only a complete
- * listing can decide membership (#3174).
+ * Verifies a lost event stops costing entry reads once only a complete listing
+ * can decide membership (#3174).
  *
  * 1. Supply one directory with 1,024, 1,025 or 4,096 possible additions.
  * 2. Edit an existing member and lose the directory notification.
- * 3. Require a named question at the limit and one listing above it. Count
- *    the probes needed for that decision and check the edit in both cases.
+ * 3. Require a named question at the limit and one listing above it. Count the
+ *    probes needed for that decision and check the edit in both cases.
  *
  * @evidence contracts/testing.md#behavioral-verification A recorded notification drives the scanner and the membership host. The entry reader counts actual metadata requests.
  * @evidence contracts/testing.md#independent-expectations The first 1,025 candidates suffice to cross the 1,024 name limit. A known member is independent of the new candidates.

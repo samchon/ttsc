@@ -8,12 +8,12 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { openGapWatch } from "../../internal/openGapWatch";
 
 /**
- * Verifies recovered edits still belong to the current report when a gap
- * scan finishes (#3171).
+ * Verifies recovered edits still belong to the current report when a gap scan
+ * finishes (#3171).
  *
  * 1. Edit two files. Let one observation finish while the other yields.
- * 2. Remove the first member or deliver a named event with the same or newer
- *    bytes before the second observation returns.
+ * 2. Remove the first member or deliver a named event with the same or newer bytes
+ *    before the second observation returns.
  * 3. Require one report per remaining edit and silence on the next gap.
  *
  * @evidence contracts/testing.md#behavioral-verification Recorded events drive the real scanner. The second read yields to a report or an event through the public watch boundary.

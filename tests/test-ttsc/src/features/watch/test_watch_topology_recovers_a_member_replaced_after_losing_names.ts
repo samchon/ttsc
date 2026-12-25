@@ -11,8 +11,8 @@ import { openGapWatch } from "../../internal/openGapWatch";
  *
  * 1. Report a source with a cutoff beyond every directory timestamp. Only the
  *    member probe can tell the topology that its name changed kind.
- * 2. Replace it before the probe or between the probe and the read. Deliver a
- *    gap and require one structural change in either case.
+ * 2. Replace it before the probe or between the probe and the read. Deliver a gap
+ *    and require one structural change in either case.
  *
  * @evidence contracts/testing.md#behavioral-verification The registered directory listener drives the topology through gap recovery and membership settlement.
  * @evidence contracts/testing.md#independent-expectations An empty directory removes the only member. No listing or content comparison can admit that directory as a source.

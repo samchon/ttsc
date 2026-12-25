@@ -44,8 +44,8 @@ export class TtscBenchmarkWatchReports {
   }
 
   /**
-   * An IPC receipt can precede its stdout or be overtaken by another build.
-   * The minimum is the marker count when this request was sent.
+   * An IPC receipt can precede its stdout or be overtaken by another build. The
+   * minimum is the marker count when this request was sent.
    */
   public settlement(
     builds: unknown,

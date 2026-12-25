@@ -20,8 +20,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    input between the phases, and require that input alone to be refused.
  * 3. Capture a directory and an unreadable file, and require their kinds without a
  *    content hash.
- * 4. Refuse a required native read in either phase. Keep its stable sibling
- *    and admit the failed path in a later batch (#3167).
+ * 4. Refuse a required native read in either phase. Keep its stable sibling and
+ *    admit the failed path in a later batch (#3167).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual batch capture reads real temporary files and directory links. Assertions require current raw/compiler hashes, independent phase reads, namespace sharing, per-input rejection and fresh later invocations.
  * @evidence contracts/testing.md#independent-expectations SHA-256 of literal raw BOM bytes and decoded text defines the codec oracle. Authored filesystem mutations define which paths must decline; query counts distinguish two phases from repeated sibling probes or historical reuse without asserting elapsed time.

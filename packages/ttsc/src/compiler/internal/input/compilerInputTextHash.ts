@@ -19,12 +19,11 @@ export function compilerInputTextHash(bytes: Buffer): string {
 }
 
 /**
- * Compute the raw and compiler digests of one observation. An unmarked
- * buffer is already the compiler input, so its digest serves both readers.
+ * Compute the raw and compiler digests of one observation. An unmarked buffer
+ * is already the compiler input, so its digest serves both readers.
  *
  * @param bytes Bytes of the current read, borrowed for this call.
  * @param digest Hash one buffer without modifying it.
- *
  * @evidence contracts/common.md#principled-implementation Both hashes come from one read and the same decoder used by compilerInputTextHash.
  * @evidence contracts/common.md#clear-and-simple-design Buffer identity distinguishes untouched bytes from a slice or conversion.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the decoder can return the original buffer. Neither timestamps nor previous hashes authorize reuse.

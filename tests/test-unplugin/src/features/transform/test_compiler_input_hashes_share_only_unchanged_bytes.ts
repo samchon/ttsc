@@ -13,10 +13,10 @@ import { graphInputReadProof } from "../../../../../packages/unplugin/src/core/t
  * Verifies a raw witness and compiler text share one digest only when the
  * compiler keeps the observed bytes (#3168).
  *
- * 1. Count digest calls for ordinary bytes, incomplete marks, marked UTF-8
- *    and either byte order of UTF-16 with a trailing partial unit.
- * 2. Replay a fresh and a stale witness for each codec without lending it.
- *    Require the compiler digest in both cases and preserve the source bytes.
+ * 1. Count digest calls for ordinary bytes, incomplete marks, marked UTF-8 and
+ *    either byte order of UTF-16 with a trailing partial unit.
+ * 2. Replay a fresh and a stale witness for each codec without lending it. Require
+ *    the compiler digest in both cases and preserve the source bytes.
  *
  * @evidence contracts/testing.md#behavioral-verification The dual digest operation and graph proof consume the same authored buffer.
  * @evidence contracts/testing.md#independent-expectations Literal byte sequences and their decoded UTF-8 values define both expected digests.
