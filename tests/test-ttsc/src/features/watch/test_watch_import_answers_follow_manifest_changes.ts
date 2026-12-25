@@ -7,14 +7,11 @@ import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/inte
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a stable member list does not preserve old package exports.
- * A missed target can leave an import unwatched (samchon/ttsc#3071).
+ * Verifies watch follows new exports with unchanged members (#3071).
  *
- * 1. Remove and restore a root import while its export moves away from the
- *    only declaration. Keep the same member map across the edits.
+ * 1. Move the target while the import is absent, then restore the import.
  * 2. Restore the export and change it again without editing the source.
- * 3. Ask about two subpaths across a manifest rewrite. One scan must see
- *    one reading, and the next must see the new target.
+ * 3. Check two subpaths in one scan and a new target in the next.
  *
  * @evidence contracts/testing.md#behavioral-verification The scan and the package index answer from a source and a manifest on disk.
  * @evidence contracts/testing.md#independent-expectations Only api.d.ts is a member. A target of other.d.ts requires the compiler.
