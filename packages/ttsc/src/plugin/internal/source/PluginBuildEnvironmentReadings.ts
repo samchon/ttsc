@@ -93,13 +93,7 @@ export namespace PluginBuildEnvironmentReadings {
     directory: string,
     scope: Scope = process,
   ): string | undefined {
-    const known = readings.get(
-      key(anchorDirectory(directory, scope), scope.env),
-    );
-    return known !== undefined &&
-      PluginBuildEnvironmentWitness.reusable(known.witness)
-      ? known.environment
-      : undefined;
+    return lookup(key(anchorDirectory(directory, scope), scope.env));
   }
 
   /**
@@ -131,16 +125,9 @@ export namespace PluginBuildEnvironmentReadings {
     const result = new Map<string, string | undefined>();
     for (const directory of directories) {
       if (result.has(directory)) continue;
-      const known = readings.get(
-        anchorDirectory(directory, scope) + (variables ??= key("", scope.env)),
-      );
-      result.set(
-        directory,
-        known !== undefined &&
-          PluginBuildEnvironmentWitness.reusable(known.witness, current)
-          ? known.environment
-          : undefined,
-      );
+      const identity =
+        anchorDirectory(directory, scope) + (variables ??= key("", scope.env));
+      result.set(directory, lookup(identity, current));
     }
     return result;
   }
@@ -179,9 +166,10 @@ export namespace PluginBuildEnvironmentReadings {
     clock = projectClockReferences,
   ): string {
     directory = anchorDirectory(directory, scope);
-    const known = refresh ? undefined : cached(directory, scope);
-    if (known !== undefined) return known;
     const env = SidecarEnvironment.merge(scope.env);
+    const identity = snapshotKey(directory, env);
+    const known = refresh ? undefined : lookup(identity);
+    if (known !== undefined) return known;
     if (projectRoot !== undefined)
       projectRoot = anchorDirectory(projectRoot, scope);
     const identities =
@@ -204,7 +192,7 @@ export namespace PluginBuildEnvironmentReadings {
       );
       promote(witness, directory, projectRoot, env, scope, clock);
       if (PluginBuildEnvironmentWitness.hasChanged(witness)) continue;
-      readings.set(key(directory, env), { environment, witness });
+      readings.set(identity, { environment, witness });
       return environment;
     }
     throw new Error(
@@ -251,10 +239,10 @@ export namespace PluginBuildEnvironmentReadings {
     clock = projectClockReferences,
   ): Promise<string> {
     directory = anchorDirectory(directory, scope);
-    const known = refresh ? undefined : cached(directory, scope);
-    if (known !== undefined) return known;
     const env = SidecarEnvironment.merge(scope.env);
-    const identity = key(directory, env);
+    const identity = snapshotKey(directory, env);
+    const known = refresh ? undefined : lookup(identity);
+    if (known !== undefined) return known;
     let work = pending.get(identity);
     if (work === undefined) {
       if (projectRoot !== undefined)
@@ -330,11 +318,27 @@ export namespace PluginBuildEnvironmentReadings {
       : `${scope.cwd()}${path.sep}${directory}`;
   }
 
+  function lookup(
+    identity: string,
+    current?: Map<string, string>,
+  ): string | undefined {
+    const known = readings.get(identity);
+    return known !== undefined &&
+      PluginBuildEnvironmentWitness.reusable(known.witness, current)
+      ? known.environment
+      : undefined;
+  }
+
   function key(directory: string, env: NodeJS.ProcessEnv): string {
+    return snapshotKey(directory, SidecarEnvironment.merge(env));
+  }
+
+  // On a miss the lookup and the native query use the same snapshot (#3096).
+  function snapshotKey(directory: string, env: NodeJS.ProcessEnv): string {
     const variables = crypto.createHash("sha256");
-    for (const [name, value] of Object.entries(
-      SidecarEnvironment.merge(env),
-    ).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)))
+    for (const [name, value] of Object.entries(env).sort(([left], [right]) =>
+      left < right ? -1 : left > right ? 1 : 0,
+    ))
       if (value !== undefined)
         variables.update(`${name.length}:${name}${value.length}:${value}\0`);
     return `${directory}\0${variables.digest("hex")}`;
