@@ -977,7 +977,14 @@ func (b *sourceBatch) ReadFile(name shimtspath.RootedFilePath) (string, bool) {
 func (b *sourceBatch) capture(file *shimast.SourceFile) batchReading {
   name := file.FileName()
   text, ok := b.FS.ReadFile(name)
-  reading := batchReading{text: text, ok: ok, changed: !ok || text != shimast.SourceFileInputText(file)}
+  reading := batchReading{text: text, ok: ok, changed: true}
+  // The batch can outlive this comparison until a sibling edit reloads the
+  // graph. Lend the original input, including any mapper preamble (#3205).
+  if ok {
+    if held := shimast.SourceFileInputText(file); text == held {
+      reading.text, reading.changed = held, false
+    }
+  }
   b.readings[name] = reading
   return reading
 }
