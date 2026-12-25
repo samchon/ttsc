@@ -78,8 +78,22 @@ func openSettledFormats(location string) *settledFormats {
   return s
 }
 
+// ordinary reports whether both the formats directory and the project file
+// belong to this store. Neither a read nor a timestamp update may follow a link.
+func (s *settledFormats) ordinary() bool {
+  directory, err := os.Lstat(filepath.Dir(s.path))
+  if err != nil || !directory.IsDir() {
+    return false
+  }
+  entry, err := os.Lstat(s.path)
+  return err == nil && entry.Mode().IsRegular()
+}
+
 // load reads this project's settled texts from the current formatter build.
 func (s *settledFormats) load() {
+  if !s.ordinary() {
+    return
+  }
   body, err := os.ReadFile(s.path)
   if err != nil || len(body)%sha256.Size != 0 || !bytes.HasPrefix(body, s.host[:]) {
     return
@@ -126,7 +140,9 @@ func (s *settledFormats) save(now time.Time) {
     return
   }
   if maps.Equal(s.stored, s.met) {
-    _ = os.Chtimes(s.path, now, now)
+    if len(s.stored) != 0 && s.ordinary() {
+      _ = os.Chtimes(s.path, now, now)
+    }
     return
   }
   directory := filepath.Dir(s.path)
