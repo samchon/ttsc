@@ -11,7 +11,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies that an index accounts for each output and each body byte once.
  *
  * 1. Write a checksummed index for two identical bytes and one empty output.
- * 2. Change coordinates or names while keeping the total body length.
+ * 2. Change coordinates, names or row fields while keeping the body length.
  * 3. Require both inspection and extraction to refuse before writing anything.
  *
  * @evidence contracts/testing.md#behavioral-verification The real index reader serves both the inspector and the extractor.
@@ -24,15 +24,8 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
   const file = path.join(root, "outputs");
   const hash = (text: string) =>
     crypto.createHash("sha256").update(text).digest("hex");
-  const write = (rows: [string, number, number][]): void => {
-    const payload = JSON.stringify(
-      rows.map(([name, offset, size]) => [
-        name,
-        offset,
-        size,
-        hash(size === 0 ? "" : "x"),
-      ]),
-    );
+  const writeRows = (rows: unknown): void => {
+    const payload = JSON.stringify(rows);
     const metadata = Buffer.from(
       JSON.stringify({
         payload,
@@ -50,6 +43,15 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
       Buffer.concat([header, metadata, Buffer.from("xx")]),
     );
   };
+  const write = (rows: [string, number, number][]): void =>
+    writeRows(
+      rows.map(([name, offset, size]) => [
+        name,
+        offset,
+        size,
+        hash(size === 0 ? "" : "x"),
+      ]),
+    );
   const ledger = new TestFailureLedger();
   write([
     ["a", 0, 1],
@@ -97,4 +99,20 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
     });
   }
   ledger.throwIfFailed("invalid output layout survived its index checksum");
+
+  const digest = hash("xx");
+  for (const [label, row] of [
+    ["missing digest", ["a.js", 0, 2]],
+    ["extra field", ["a.js", 0, 2, digest, 0]],
+    ["short digest", ["a.js", 0, 2, "00"]],
+    ["nonhex digest", ["a.js", 0, 2, "z".repeat(64)]],
+    ["NUL", ["a\0.js", 0, 2, digest]],
+    ["directory", ["a" + path.sep, 0, 2, digest]],
+  ] as const) {
+    writeRows([row]);
+    ledger.row(label, () =>
+      assert.throws(() => RuntimeEmitBundle.inspect(file), /bundle population/),
+    );
+  }
+  ledger.throwIfFailed("malformed output rows reached inspection");
 }
