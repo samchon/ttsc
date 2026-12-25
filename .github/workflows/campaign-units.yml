@@ -1588,13 +1588,16 @@ jobs:
           trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
           git restore --source=cc9bd3141ff94a044711942097397acd9e1ac229 --worktree -- "$file"
           log="$RUNNER_TEMP/replacement_signatures_before.log"
-          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(SkipsSpentComparisons|ReadsAParseMissOnce)$' . >"$log" 2>&1; then
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilation(SkipsSpentComparisons|ReadsAParseMissOnce|RevalidatesBuildInformation)$' . >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
           cat "$log"
           grep -F 'compared declarations with no checked source to reuse' "$log"
           grep -F 'mixed reload read the source 2 times' "$log"
+          grep -F 'FAIL: TestResidentCompilationRevalidatesBuildInformation/alias' "$log"
+          grep -F 'FAIL: TestResidentCompilationRevalidatesBuildInformation/external_alias' "$log"
+          grep -F 'PASS: TestResidentCompilationRevalidatesBuildInformation/reported' "$log"
           grep -F 'PASS: TestResidentCompilationSkipsSpentComparisons/one_unchanged' "$log"
       - name: Reproduce repeated resident parses and whole-project copies
         id: copies_before
