@@ -564,6 +564,37 @@ jobs:
             }
           }
           NODE
+      - name: Read the failed steps of the existing Windows job
+        id: windows_log
+        if: always()
+        continue-on-error: true
+        env:
+          ACTIONS_READ_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { stripVTControlCharacters } from "node:util";
+          const job = "https://api.github.com/repos/samchon/ttsc/actions/jobs/159938754438";
+          const read = async (path) => {
+            const result = await fetch(job + path, {
+              headers: { Authorization: "Bearer " + process.env.ACTIONS_READ_TOKEN },
+              signal: AbortSignal.timeout(30000),
+            });
+            if (!result.ok) throw new Error("Windows job lookup returned " + result.status);
+            return result;
+          };
+          const { steps } = await (await read("")).json();
+          for (const step of steps.filter((step) => step.conclusion === "failure")) {
+            console.log("Previous Windows failure", step.number, step.name);
+            const response = await read("/steps/" + step.number + "/logs");
+            const lines = stripVTControlCharacters(await response.text()).split(/\r?\n/);
+            const first = lines.findIndex((line) =>
+              /--- FAIL:|Test (?:import )?failed:|AssertionError|panic:|\.go:\d+:\d+:/.test(line),
+            );
+            const start = first < 0 ? Math.max(0, lines.length - 16) : Math.max(0, first - 2);
+            for (const line of lines.slice(start, start + 32))
+              console.log("Windows evidence", JSON.stringify(line.slice(0, 320)).replaceAll("##[", "# ["));
+          }
+          NODE
       - name: Report individual campaign results
         if: always()
         run: |
@@ -624,3 +655,5 @@ jobs:
           report ownership_before '${{ steps.ownership_before.outcome }}' ownership_before.log
           report ownership_after '${{ steps.ownership_after.outcome }}' ownership_after.log
           report formatting '${{ steps.formatting.outcome }}'
+          report windows_receipts '${{ steps.receipts.outcome }}'
+          report windows_log '${{ steps.windows_log.outcome }}'
