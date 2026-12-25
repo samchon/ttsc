@@ -3,6 +3,7 @@ import path from "node:path";
 
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import { WatchPaths } from "./WatchPaths";
+import { closeWatchers } from "./closeWatchers";
 import { directoryIdentity } from "./directoryIdentity";
 import { syncWatchers } from "./syncWatchers";
 import type { watchDirectory } from "./watchDirectory";
@@ -219,17 +220,18 @@ export class PlaceWatch<
    * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers, places and the scheduled decision are released.
    */
   public close(): void {
+    if (this.closed) return;
     this.closed = true;
     if (this.scheduled !== undefined) clearImmediate(this.scheduled);
     this.scheduled = undefined;
     this.held = [];
+    this.expected.clear();
     this.above.clear();
     this.steps.clear();
     this.whole.clear();
     this.failed.clear();
     this.identities.clear();
-    for (const watcher of this.watchers.values()) watcher.close();
-    this.watchers.clear();
+    closeWatchers([this.watchers]);
   }
 
   /**

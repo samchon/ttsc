@@ -448,10 +448,10 @@ export class MemberLinkWatch {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Watchers and the links read are released.
    */
   public close(): void {
-    this.places.close();
     this.dependencies.clear();
     this.gained.clear();
     this.holders.clear();
+    this.places.close();
   }
 
   /**

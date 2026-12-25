@@ -48,6 +48,7 @@ import type { WatchInputChange } from "./WatchInputChange";
 import { WatchLinkIndex } from "./WatchLinkIndex";
 import type { WatchMembershipAnswer } from "./WatchMembershipAnswer";
 import { WatchPaths } from "./WatchPaths";
+import { closeWatchers } from "./closeWatchers";
 import { compilerMayReadName } from "./compilerMayReadName";
 import { directoryIdentity } from "./directoryIdentity";
 import { foldReloadDirectoryEntries } from "./foldReloadDirectoryEntries";
@@ -120,7 +121,7 @@ import { watchFilesystem } from "./watchFilesystem";
  *
  * @evidence contracts/performance.md#efficient-algorithms Identity-keyed maps separate membership, baselines and handle registries. Reconciliation delegates config discovery, native compiler listing, filesystem traversal, hashing and backend work. A candidate for selection reuse after membership changes reads the active reload files and compares their owners. Other directory refreshes visit those files even on failure and read bytes when metadata or owners move. A directory refresh uses one reload-file scan. Matching rooted reports compare ordered names and share native paths and ownership sets. Changed-owner and notification lists and a reported-key set hold at most one entry per reload file. Moved owners share one watcher synchronization. The reload-file check starts no additional compiler listing. A watch that lost its names compares metadata on 32 lanes and reads only moved files on four (#2147). Construction acquires no observation or handle. Attribution shares ancestor keys within a transaction.
  * @evidence contracts/performance.md#reuse-equivalent-work Current membership, content baselines and live registrations belong to one topology. Compiler-only membership deltas invalidate the Program with execution selection retained. Plugin publication can reuse a matching listing, and a completed build can supply its own Program files, including the root project's first membership. Notifications delivered in one poll iteration share reconciliation in the check phase. Consecutive unrelated project events share one matcher and identity transaction until a scan, callback, compiler event or batch boundary. A resident host's answer about the named paths replaces a listing, and a listing no host can replace runs on another thread (#2145).
- * @evidence contracts/performance.md#bound-retention-and-release-resources Current and pending maps and live subscriptions remain topology-owned without a population cap; compiler listings are replaced by each resolution and hold only its projects; reconciliation attempts obsolete handle retirement. Constructor acquires no handle; directory arrays and attribution deltas are call-local. close invokes supplied close methods but does not await backend closure, and a thrown close can interrupt later map cleanup; retained snapshots remain until the facade is released.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The topology owns its current and pending maps and live subscriptions. Each resolution replaces the compiler listing. Shutdown attempts every handle without awaiting backend closure. Retained snapshots remain until the facade is released.
  */
 export class WatchTopology {
   private analysisOnly = false;
@@ -2228,9 +2229,8 @@ export class WatchTopology {
   /**
    * Invoke close on owned watchers so their backends can retire. Scheduled
    * reconciliation callbacks observe the closed state and retire without
-   * creating replacement subscriptions. A thrown close propagates and
-   * interrupts remaining cleanup; this void method does not await
-   * native/backend shutdown or guarantee event-loop drain.
+   * creating replacement subscriptions. Failures propagate after all owners
+   * have attempted cleanup. This method does not await backend shutdown.
    *
    * @evidence contracts/common.md#principled-implementation Marking the owner closed before retiring subscriptions prevents queued reconciliations from reopening native handles.
    * @evidence contracts/common.md#clear-and-simple-design One shutdown operation closes and clears each distinct watcher population through a shared helper.
@@ -2241,12 +2241,13 @@ export class WatchTopology {
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shutdown decides no equivalence of compilation or fingerprint work.
    *
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Close cancels the alias retry before releasing watchers. On successful completion every watcher map clears and the lexical transaction is replaced; other queued tasks observe the closed guard. A thrown close can leave later maps retained, and backend closure is not joined. Snapshot/declaration/pending byte state remains until replaced or the facade is released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Shutdown clears all watcher maps even when a close throws. Queued tasks observe the closed guard. Snapshots remain until the facade is released.
    */
   public close(): void {
+    if (this.closed) return;
     this.closed = true;
     this.idle.close();
-    this.cancelWorkspacePoll?.();
+    const cancel = this.cancelWorkspacePoll;
     this.cancelWorkspacePoll = undefined;
     this.workspaceEntries = [];
     this.endedWatches.clear();
@@ -2254,17 +2255,24 @@ export class WatchTopology {
       clearImmediate(this.pluginAliasRetry.immediate);
       this.pluginAliasRetry = undefined;
     }
-    closeWatchers(this.earlyWatchers);
-    closeWatchers(this.fileWatchers);
-    closeWatchers(this.directoryWatchers);
-    closeWatchers(this.extraWatchers);
-    closeWatchers(this.projectInputWatchers);
-    closeWatchers(this.projectInputLinkWatchers);
-    closeWatchers(this.projectInputEntryWatchers);
-    this.unresolvedImports.close();
-    this.memberLinks.close();
-    this.pendingRoots.close();
-    this.beginLexicalTransaction();
+    closeWatchers(
+      [
+        this.earlyWatchers,
+        this.fileWatchers,
+        this.directoryWatchers,
+        this.extraWatchers,
+        this.projectInputWatchers,
+        this.projectInputLinkWatchers,
+        this.projectInputEntryWatchers,
+      ],
+      [
+        () => cancel?.(),
+        () => this.unresolvedImports.close(),
+        () => this.memberLinks.close(),
+        () => this.pendingRoots.close(),
+        () => this.beginLexicalTransaction(),
+      ],
+    );
   }
 
   /** Start fresh native case observations for one synchronous watch decision. */
@@ -7312,11 +7320,6 @@ function recordOpened(
   const directories = opened.get(location) ?? new Map<string, string>();
   opened.set(location, directories.set(directory, identity));
   return identity;
-}
-
-function closeWatchers(watchers: Map<string, DirectoryWatcher>): void {
-  for (const watcher of watchers.values()) watcher.close();
-  watchers.clear();
 }
 
 function addPaths(
