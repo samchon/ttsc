@@ -16,6 +16,8 @@ import (
 //  2. Change the body, restore an older version and remove the file. Count
 //     reads, check tree identity and let a custom host answer a miss.
 //  3. Save another edit during a reload and require it on the next cycle.
+//  4. Add or remove a root after a member in the same report and require
+//     the same single observation across the resulting config reload.
 //
 // @evidence contracts/testing.md#behavioral-verification The real lending and sharing hosts and the resident compiler read from a disk that records each read.
 // @evidence contracts/testing.md#independent-expectations A request needs only one observation. The first body is numeric and the later string cannot satisfy the numeric reader.
@@ -90,6 +92,20 @@ func TestResidentCompilationReadsAParseMissOnce(t *testing.T) {
   project.disk.overtaken = nil
   once("reload")
   compile(ResidentChange{Complete: true, Paths: []string{value}}, true)
+
+  for _, version := range []int{1, -1} {
+    project.edit("src/value.ts", 1)
+    added := project.edit("src/added.ts", version)
+    project.disk.asked = nil
+    project.disk.overtaken = map[string]string{value: residentSources["src/value.ts"][2]}
+    compile(ResidentChange{Complete: true, Paths: []string{value, added}}, false)
+    project.disk.overtaken = nil
+    once("mixed reload")
+    if present := project.program().GetSourceFile(tspath.RootedFilePathFromAbsolute(added)) != nil; present != (version == 1) {
+      t.Errorf("membership after edit %d: present=%v", version, present)
+    }
+    compile(ResidentChange{Complete: true, Paths: []string{value}}, true)
+  }
 }
 
 type customSourceLoader struct {
