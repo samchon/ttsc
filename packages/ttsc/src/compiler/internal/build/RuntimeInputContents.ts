@@ -229,8 +229,8 @@ export namespace RuntimeInputContents {
         reused: false,
       };
     };
-    const own = ledger(subject);
-    // Read with the first file it holds, so a session without one never pays.
+    // A partial proof can stop before it needs either record (#3143).
+    let own: Ledger | undefined;
     let common: Ledger | undefined;
     const directories = new Map<string, string>();
     const observed = new Map<string, Row>();
@@ -260,7 +260,7 @@ export namespace RuntimeInputContents {
       try {
         const entry = fs.lstatSync(file, { bigint: true });
         if (entry.isSymbolicLink()) {
-          linked.add(file);
+          if (stamped !== false) linked.add(file);
           return {
             physical: fs.realpathSync.native(file),
             stats: fs.statSync(file, { bigint: true }),
@@ -287,12 +287,12 @@ export namespace RuntimeInputContents {
             `Input left after the reference: ${file}`,
             false,
           );
-        signatures.set(file, null);
+        if (stamped !== false) signatures.set(file, null);
         return [file, null, null];
       }
       const state = signature(before.stats, store);
-      signatures.set(file, state.signature);
       if (stamped !== false) {
+        signatures.set(file, state.signature);
         const references = clock();
         if (!references.has(before.stats.dev))
           throw new UnsettledInput(
@@ -309,12 +309,17 @@ export namespace RuntimeInputContents {
       // named by its physical path.
       const isShared =
         shared !== undefined && before.physical.startsWith(shared + path.sep);
-      const record = isShared ? (common ??= ledger(shared)) : own;
+      // The recording process proved its own clock. This capture must also
+      // be able to order the file against the current device reference.
+      const record = !state.separable
+        ? undefined
+        : isShared
+          ? (common ??= ledger(shared))
+          : (own ??= ledger(subject));
       const name = isShared ? before.physical : file;
-      // A row was written only when the clock had left the file's stamps, so any
-      // later write moved one of them.
-      const row = record.known.get(name);
+      const row = record?.known.get(name);
       if (
+        record !== undefined &&
         row !== undefined &&
         row[0] === before.physical &&
         row[1] === state.signature
@@ -332,7 +337,7 @@ export namespace RuntimeInputContents {
         signature(after.stats, store).signature !== state.signature
       )
         throw new Error("Compiler input changed during observation.");
-      if (state.separable) {
+      if (record !== undefined) {
         // A shared record keeps every project's rows. Update it directly
         // so another spelling in this capture can reuse the same proof.
         const rows = isShared ? record.known : record.current;
@@ -417,7 +422,8 @@ export namespace RuntimeInputContents {
         // the record with the few rows a failed proof reached made the next
         // capture read every file again (samchon/ttsc#1859). One project never
         // selects the whole shared population, so that record only gains rows.
-        publish(own, store, complete);
+        if (complete) own ??= ledger(subject);
+        if (own !== undefined) publish(own, store, complete);
         if (common !== undefined) publish(common, store, false);
         E2ETrace.capabilityResolution("runtime-input-content", {
           project: subject,
