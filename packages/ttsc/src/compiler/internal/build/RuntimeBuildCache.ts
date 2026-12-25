@@ -498,8 +498,6 @@ export namespace RuntimeBuildCache {
         if (!stat.isFile() || stat.isSymbolicLink() || stat.size > maxBytes)
           throw new Error("unusable runtime cache document");
         const { record, entry } = readDocument(file, stat, parseRecord);
-        if (props.canChange !== undefined && !fs.lstatSync(bodies).isFile())
-          throw new Error("aliased runtime cache outputs");
         const document = RuntimeEmitBundle.inspect(bodies);
         // A bundle published for another record, or left by an interrupted
         // publication, never supplies this record's outputs.

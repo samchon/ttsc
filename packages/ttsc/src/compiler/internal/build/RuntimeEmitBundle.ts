@@ -199,13 +199,12 @@ export class RuntimeEmitBundle {
         fd,
         Number(stat.size),
       );
-      // Read from the descriptor, which a concurrent publication cannot move.
-      const { dev, ino, size } = fs.fstatSync(fd, { bigint: true });
+      const { dev, ino, size, mtimeNs } = this.checkedFile(fd, stat);
       return {
         annex,
         bundleable,
         names: rows.map(([name]) => name),
-        index: { dev, ino, rows, size, start },
+        index: { dev, ino, rows, size, mtimeNs, start },
       };
     } finally {
       fs.closeSync(fd);
@@ -221,8 +220,8 @@ export class RuntimeEmitBundle {
    *
    * Every body of the artifact is then verified, and a damaged one, or a
    * document published for another record meanwhile, throws. The index needs no
-   * second reading while the artifact is the inspected file itself
-   * (samchon/ttsc#2837).
+   * second reading while the artifact is the inspected file with the same
+   * modification time (samchon/ttsc#2837, samchon/ttsc#3033).
    *
    * Only a name starting with a dot can fold to the artifact's own, whose first
    * character has no other case or normalization form, and only a name with a
@@ -453,7 +452,8 @@ export class RuntimeEmitBundle {
    *
    * With `inspected`, the artifact must carry that document's annex. The index
    * already read from the document serves while the artifact is the same native
-   * file; a copy or a newer document has its own index read.
+   * file with an unchanged modification stamp. Linking can change ctime. A
+   * copy, rewrite or cache age update requires reading the index again.
    */
   private static opened(
     root: string,
@@ -489,11 +489,9 @@ export class RuntimeEmitBundle {
     const size = Number(stat.size);
     const fd = fs.openSync(file, "r");
     try {
+      if (inspected !== undefined) this.checkedFile(fd, stat);
       const { rows, start } =
-        inspected !== undefined &&
-        inspected.index.dev === stat.dev &&
-        inspected.index.ino === stat.ino &&
-        inspected.index.size === stat.size
+        inspected !== undefined && this.sameFile(inspected.index, stat)
           ? inspected.index
           : this.readIndex(fd, size, inspected?.annex);
       if (whole && rows.length !== 0) {
@@ -573,6 +571,27 @@ export class RuntimeEmitBundle {
     string,
     { signature: string; bundle: RuntimeEmitBundle; whole: boolean }
   >();
+
+  /** A hard link can change the change stamp without changing the document. */
+  private static sameFile(
+    entry: Pick<fs.BigIntStats, "dev" | "ino" | "size" | "mtimeNs">,
+    file: fs.BigIntStats,
+  ): boolean {
+    return (
+      entry.dev === file.dev &&
+      entry.ino === file.ino &&
+      entry.size === file.size &&
+      entry.mtimeNs === file.mtimeNs
+    );
+  }
+
+  /** Bind the index to the open file even if the name was replaced. */
+  private static checkedFile(fd: number, entry: fs.BigIntStats): fs.BigIntStats {
+    const file = fs.fstatSync(fd, { bigint: true });
+    if (!this.sameFile(entry, file))
+      throw new Error("runtime output bundle changed");
+    return file;
+  }
 
   /** Identity, size and both stamps of an artifact. */
   private static signature(stat: fs.BigIntStats): string {
@@ -763,6 +782,7 @@ interface InspectedDocument {
     ino: bigint;
     rows: OutputRange[];
     size: bigint;
+    mtimeNs: bigint;
     start: number;
   };
 }
