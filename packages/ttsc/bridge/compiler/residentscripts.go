@@ -18,9 +18,20 @@ func forEachReachedScript(
   everywhere bool,
   mark func(tspath.PathKey),
 ) {
-  for _, file := range program.GetSourceFiles() {
-    if _, follows := reached[file.PathKey()]; (follows || everywhere) && !file.IsDeclarationFile {
-      mark(file.PathKey())
+  if everywhere {
+    for _, file := range program.GetSourceFiles() {
+      if !file.IsDeclarationFile {
+        mark(file.PathKey())
+      }
+    }
+    return
+  }
+  // The reverse index already found every path to visit (#3094). Keep
+  // the same membership as a walk of current files, even for alias keys.
+  for path := range reached {
+    file := program.GetSourceFileByPath(path)
+    if file != nil && file.PathKey() == path && !file.IsDeclarationFile {
+      mark(path)
     }
   }
 }

@@ -983,6 +983,21 @@ jobs:
           cat "$log"
           grep -F 'missing new spelling /project/src/Group/item.ts' "$log"
           grep -F 'resolve /project/src/value.ts' "$log"
+      - name: Count the previous full scan after a sparse dependency walk
+        id: scripts_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentscripts.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=7d88ad7c1e2929d398e7077cbe2deb45eba3b753 --worktree -- "$file"
+          log="$RUNNER_TEMP/scripts_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationIndexesReachedScripts$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'sparse scheduling scanned 1 lists and looked up 0 paths with 256 unrelated files' "$log"
       - name: Reproduce internal signature copies without declaration writes
         id: backups_before
         if: always()
@@ -1352,6 +1367,7 @@ jobs:
           report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report release_overlap '${{ steps.release_overlap.outcome }}' release_overlap.log
           report spelling_before '${{ steps.spelling_before.outcome }}' spelling_before.log
+          report scripts_before '${{ steps.scripts_before.outcome }}' scripts_before.log
           report backups_before '${{ steps.backups_before.outcome }}' backups_before.log
           report initial_before '${{ steps.initial_before.outcome }}' initial_before.log
           report locations_before '${{ steps.locations_before.outcome }}' locations_before.log
