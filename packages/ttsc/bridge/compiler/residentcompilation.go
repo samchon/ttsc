@@ -758,6 +758,13 @@ func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *inne
 
 func (p *residentProgram) Emit(ctx context.Context, options innercompiler.EmitOptions) (result *innercompiler.EmitResult) {
   p.state.settleChanges(ctx)
+  // The compiler's ordinary noEmit path may write build information, but
+  // cannot write source outputs or replace their declaration signatures.
+  // Pending files can span the whole project on every save (#3092).
+  if p.Options().NoEmit.IsTrue() && !options.ForceEmit && options.EmitOnly != innercompiler.EmitOnlyBuilderSignature {
+    result, p.refused = emitPastRefusals(ctx, p.incrementalProgram, options)
+    return result
+  }
   if len(p.state.reached) != 0 {
     options.WriteFile = p.writeMoved(options.WriteFile)
   }

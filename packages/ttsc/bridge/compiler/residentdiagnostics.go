@@ -914,14 +914,21 @@ func (s incrementalSnapshot) withdrawStrippedSignatures(program *Program, old in
 // that declaration has every member. A file without the mark has the same
 // declaration either way.
 func (s *ResidentDiagnostics) internalSignatures() map[*incremental.FileInfo]string {
-  if !s.wrapper.Options().StripInternal.IsTrue() {
+  options := s.wrapper.Options()
+  if !options.StripInternal.IsTrue() || !options.GetEmitDeclarations() {
     return nil
   }
   program, snapshot := s.wrapper.GetProgram(), snapshotOf(s.wrapper)
-  signatures := make(map[*incremental.FileInfo]string)
-  snapshot.pendingEmit.Range(func(path tspath.PathKey, _ incremental.FileEmitKind) bool {
-    if file := program.GetSourceFileByPath(path); file != nil && marksInternal(file) {
+  var signatures map[*incremental.FileInfo]string
+  snapshot.pendingEmit.Range(func(path tspath.PathKey, kinds incremental.FileEmitKind) bool {
+    if kinds&incremental.FileEmitKindAllDts == 0 {
+      return true
+    }
+    if file := program.GetSourceFileByPath(path); usesDeclarationSignature(file) && marksInternal(file) {
       if info, ok := snapshot.fileInfos.Load(path); ok {
+        if signatures == nil {
+          signatures = make(map[*incremental.FileInfo]string)
+        }
         signatures[info] = info.Signature()
       }
     }
