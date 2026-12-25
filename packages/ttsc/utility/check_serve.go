@@ -293,21 +293,14 @@ func (s *checkServeState) membership(candidates []string) string {
   if s.session == nil {
     return "unknown"
   }
-  disk, answer := driver.DefaultFS(), "same"
-  for _, location := range candidates {
-    if !filepath.IsAbs(location) || !s.session.Contains(location) {
-      answer = "unknown"
-      continue
-    }
-    text, ok := disk.ReadFile(shimtspath.RootedFilePathFromAbsolute(filepath.Clean(location)))
-    if _, same := s.session.Holds(location, text); !ok || !same {
-      return "moved"
-    }
-    if !s.session.Accepts(location) {
-      answer = "unknown"
-    }
+  known, same := s.session.Membership(candidates)
+  if !known {
+    return "unknown"
   }
-  return answer
+  if !same {
+    return "moved"
+  }
+  return "same"
 }
 
 // apply moves the resident Program to the request's filesystem state, or drops
