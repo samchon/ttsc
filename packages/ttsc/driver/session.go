@@ -323,8 +323,7 @@ func (s *Session) Holds(absPath, content string) (member, same bool) {
   if redirected {
     return true, false
   }
-  text := ApplySourcePreambleToFile(string(file.FileName()), content, s.prog.SourcePreamble)
-  return true, parsedFrom(file, text) && !s.missed.Has(s.overlay.disk(), file.PathKey())
+  return true, s.matchesContent(file, content) && !s.missed.Has(s.overlay.disk(), file.PathKey())
 }
 
 // update replaces the resident generation after the file called name changed.
