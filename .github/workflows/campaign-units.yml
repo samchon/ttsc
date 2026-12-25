@@ -209,6 +209,25 @@ jobs:
       - name: Verify publication size and oversized parking
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimebuildcache_counts_the_encoded_bundle,runtimebuildcache_parks_a_build_over_the_document_limit
+      - name: Reproduce discarded Go scratch inputs in both records
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/plugin/internal/source/{GoSourceInputs,NativeSourcePackages,SourcePluginWorkspace,goToolchainVariables}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=ef02a7e53e1270cd14ee9214594a12a4beb1241f --worktree -- "${files[@]}"
+          for unit in go_mod_reader_reuses_a_recorded_parse native_source_selection_reuses_recorded_answers; do
+            log="$RUNNER_TEMP/$unit.log"
+            if pnpm --filter @ttsc/test-ttsc start --include="$unit" >"$log" 2>&1; then
+              cat "$log"
+              exit 1
+            fi
+            cat "$log"
+            grep -F 'discarded variables triggered another' "$log"
+          done
+      - name: Verify command records and toolchain lookup
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=go_mod_reader_reuses_a_recorded_parse,native_source_selection_reuses_recorded_answers,go_toolchain_variables_key_only
       - name: Verify formatting
         if: always()
         run: |
