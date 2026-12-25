@@ -360,7 +360,7 @@ function requests(root: string): Rows {
           watch.hearing.onInputChange({ invalidate: true, kind: "compiler" });
           await watch.hearing.onMembershipCandidates!([place]);
           let rootReads = 0;
-          watch.hearing.onProjectInputWatchRoots!(
+          watch.hearing.onProjectInputWatchRoots?.(
             new Proxy([place], {
               get(target, key, receiver) {
                 if (key === "0") ++rootReads;
@@ -403,6 +403,11 @@ function requests(root: string): Rows {
               [0, 0],
               "disabled debug read watch paths",
             );
+          assert.equal(
+            watch.hearing.onProjectInputWatchRoots !== undefined,
+            Boolean(env.TTSC_WATCH_DEBUG_INPUTS),
+            "watch subscribed to roots without debug",
+          );
         }
       },
     ],

@@ -42,7 +42,7 @@ import { passClock } from "../../../../utils/src/internal/passClock";
  */
 export async function test_watch_topology_worker_carries_everything_until_it_ends(): Promise<void> {
   // 1. Everything crosses.
-  const options: Required<WatchTopologyWorkerProtocol.Options> = {
+  const options: Required<ConstructorParameters<typeof WatchTopology>[0]> = {
     binary: "/bin/tsc",
     cacheDir: "/cache",
     compilerArgsCwd: "/args",
@@ -78,7 +78,7 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
     },
     { ...options, onBuild: () => undefined } as typeof options,
   );
-  assert.deepEqual(watch.worker.options, options);
+  assert.deepEqual(watch.worker.options, { ...options, reportRoots: true });
   const edit = { kind: "compiler", path: "/project/main.ts" } as const;
   for (const event of [
     { change: edit, event: "input", membershipRevision: 2 },
@@ -326,17 +326,40 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
   asked.worker.emit("exit", 0);
   await left;
 
-  // 4. The far end counts what can move the membership.
+  // 4. Only a subscriber pays to collect the roots. A failed registration
+  // must still reach a client that never requested root reports (#3119).
+  const quiet = new FakePort();
+  openWatchTopology(
+    asked.worker.options,
+    quiet as unknown as MessagePort,
+    (_selected, callbacks) => {
+      assert.equal(
+        callbacks.onProjectInputWatchRoots,
+        undefined,
+        "worker subscribed to roots without a listener",
+      );
+      callbacks.onProjectInputWatchUnavailable!(["/missing"]);
+      return { close: (): void => undefined } as WatchTopology;
+    },
+  );
+  assert.deepEqual(quiet.posted, [
+    { event: "unavailable", roots: ["/missing"] },
+  ]);
+  quiet.emit("message", { id: 1, method: "close" });
+  await turn();
+  assert.equal(quiet.closed, 1);
+
+  // The far end counts what can move the membership.
   const port = new FakePort();
   const applied: (number | undefined)[] = [];
   const barrier = Promise.withResolvers<void>();
   let topologyCloses = 0;
   let tell!: ConstructorParameters<typeof WatchTopology>[1];
   openWatchTopology(
-    options,
+    watch.worker.options,
     port as unknown as MessagePort,
     (selected, callbacks) => {
-      assert.equal(selected, options);
+      assert.equal(selected, watch.worker.options);
       tell = callbacks;
       return {
         close: () => ++topologyCloses,
@@ -349,6 +372,8 @@ export async function test_watch_topology_worker_carries_everything_until_it_end
       > as WatchTopology;
     },
   );
+  tell.onProjectInputWatchRoots!(["/a", "/b"]);
+  assert.deepEqual(port.posted, [{ event: "roots", roots: ["/a", "/b"] }]);
   let id = 0;
   const readSince = async (revision: number): Promise<number> => {
     port.emit("message", {
