@@ -61,7 +61,7 @@ export class SharedWatchTopologyThread {
   ): WatchTopologyWorkerProtocol.Endpoint => {
     const thread = (this.thread ??= this.start());
     const { port1, port2 } = new MessageChannel();
-    const connection = new Connection(port1, (forced) => {
+    const release = (forced: boolean): void => {
       if (!thread.connections.delete(connection)) return;
       if (thread.connections.size !== 0) {
         connection.emit("exit", 0);
@@ -74,12 +74,21 @@ export class SharedWatchTopologyThread {
         thread.worker.postMessage({
           retire: true,
         } satisfies WatchTopologyWorkerProtocol.Opening);
-    });
+    };
+    const connection = new Connection(port1, release);
     thread.connections.add(connection);
-    thread.worker.postMessage(
-      { options, port: port2 } satisfies WatchTopologyWorkerProtocol.Opening,
-      [port2],
-    );
+    try {
+      thread.worker.postMessage(
+        { options, port: port2 } satisfies WatchTopologyWorkerProtocol.Opening,
+        [port2],
+      );
+    } catch (error) {
+      // The caller never received a connection to close (#3122).
+      port1.close();
+      port2.close();
+      release(true);
+      throw error;
+    }
     return connection;
   };
 
@@ -113,7 +122,12 @@ class Connection
     release: (forced: boolean) => void,
   ) {
     super();
-    port.on("message", (reply) => this.emit("message", reply));
+    port.on("message", (reply: WatchTopologyWorkerProtocol.Reply) => {
+      // A refused opening ends with the worker closing this port. The
+      // client may start shutdown after that close has already arrived.
+      if ("event" in reply && reply.event === "failure") this.ending = true;
+      this.emit("message", reply);
+    });
     // The port of a dead thread closes too, and the thread reports that death.
     port.on("close", () => {
       if (this.ending) release(this.forced);
