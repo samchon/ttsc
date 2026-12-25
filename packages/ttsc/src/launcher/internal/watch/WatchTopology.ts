@@ -1511,7 +1511,9 @@ export class WatchTopology {
     // Every project was just listed or answered by a report read after the
     // registration, so no re-resolution waits any longer, unless the root
     // project still waits for its first report.
-    const rootPending = [...listings.values()][0]?.pending === true;
+    const first = listings.values().next().value;
+    if (first !== undefined && listings.size === 1) first.inputSet = undefined;
+    const rootPending = first?.pending === true;
     if (!rootPending) {
       this.heardWhilePending = false;
       this.pendingStates.clear();
@@ -4380,14 +4382,20 @@ export class WatchTopology {
    */
   private reportCompilerFileChange(location: string): void {
     if (isPackageManifest(location)) this.silentImports.manifestChanged();
-    const changed = path.resolve(location);
-    const listings = [...this.compilerListings.values()];
-    const owners = listings.filter((listing) =>
-      (listing.inputSet ??= new Set(listing.inputs)).has(changed),
-    );
-    // A path no listing names, such as a config, can move any of them.
-    for (const listing of owners.length === 0 ? listings : owners)
-      listing.stale = true;
+    // A path no listing names, such as a config, can move every project. For
+    // one project both outcomes are identical, so skip the index (#3113).
+    let owned = false;
+    if (this.compilerListings.size > 1) {
+      const changed = path.resolve(location);
+      for (const listing of this.compilerListings.values()) {
+        listing.inputSet ??= new Set(listing.inputs);
+        if (!listing.inputSet.has(changed)) continue;
+        listing.stale = true;
+        owned = true;
+      }
+    }
+    if (!owned)
+      for (const listing of this.compilerListings.values()) listing.stale = true;
     if (this.classifyCompilerInput(location) === "compiler") {
       if (fs.existsSync(location)) {
         if (this.projectInputMatches.size !== 0) {
