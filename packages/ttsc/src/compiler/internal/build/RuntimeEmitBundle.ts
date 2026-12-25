@@ -105,7 +105,7 @@ export class RuntimeEmitBundle {
         hash: this.digest(payload),
         annex,
         annexHash: this.digest(annex),
-        bundleable,
+        selfMapped: bundleable,
       }),
     );
   }
@@ -357,13 +357,28 @@ export class RuntimeEmitBundle {
     const names = new Set(outputs.map(([name]) => name));
     return outputs.every(([name, bytes]) => {
       if (!/\.(?:[cm]?js|jsx)$/i.test(name)) return true;
-      // The directive is the text's last line, so only a tail is decoded. A
-      // longer last line is an inline map, which needs no file lookup.
-      const url = /\/\/[#@] sourceMappingURL=([^\r\n]*)(?![^\r\n])[ \t\r\n]*$/
-        .exec(
-          bytes.subarray(Math.max(0, bytes.length - 8192)).toString("utf8"),
-        )?.[1]
-        ?.trim();
+      // Locate the last nonblank line before decoding. A long URL can be
+      // external, and an inline map can dwarf the script that owns it.
+      let end = bytes.length;
+      while (end > 0) {
+        const byte = bytes[end - 1];
+        if (byte !== 32 && byte !== 9 && byte !== 10 && byte !== 13) break;
+        --end;
+      }
+      if (end === 0) return true;
+      const tail = bytes.subarray(bytes.lastIndexOf(10, end - 1) + 1, end);
+      const line = tail.subarray(tail.lastIndexOf(13) + 1);
+      const marker = " sourceMappingURL=";
+      let at = line.indexOf(marker);
+      while (at !== -1) {
+        const prefix = line.toString("utf8", Math.max(0, at - 3), at);
+        if (prefix === "//#" || prefix === "//@") break;
+        at = line.indexOf(marker, at + marker.length);
+      }
+      if (at === -1) return true;
+      const start = at + marker.length;
+      if (line.toString("utf8", start, start + 5) === "data:") return true;
+      const url = line.toString("utf8", start).trim();
       return (
         !url ||
         url.startsWith("data:") ||
@@ -431,7 +446,9 @@ export class RuntimeEmitBundle {
       start,
       hash: document.hash,
       annex: document.annex,
-      bundleable: document.bundleable === true,
+      // The former bundleable flag examined only a suffix. Its outputs
+      // can still be extracted, but it cannot certify source map ownership.
+      bundleable: document.selfMapped === true,
     };
   }
 

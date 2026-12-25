@@ -120,6 +120,9 @@ export function test_runtimeemitbundle_refuses_every_document_it_cannot_prove():
     store(["main.js", "body;\r//@ sourceMappingURL=other.map\r"]);
     assert.equal(RuntimeEmitBundle.inspect(document).bundleable, false);
 
+    edited(replaced('"selfMapped":', '"bundleable":'));
+    assert.equal(RuntimeEmitBundle.inspect(document).bundleable, false);
+
     const changed = path.join(root, "changed");
     fs.mkdirSync(changed);
     assert.equal(placeRunBundle(changed, [["main.js", "body"]]), true);
