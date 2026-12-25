@@ -46,9 +46,9 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
  *    an edit of a `package.json` above no member lists without a rebuild. Edit
  *    the member and deliver `change`: assert it is reported without a listing.
  * 4. On Windows and Linux, edit the untracked source while a build runs whose
- *    report then names it: assert its edit is reported with the report. Record
- *    more such edits than the limit: assert no name is kept and every file
- *    counts as edited (samchon/ttsc#2850).
+ *    report then names it. Require a second update unless a matching file
+ *    was observed before the build. Beyond the limit, require every file to
+ *    count as edited (samchon/ttsc#2850, samchon/ttsc#3045).
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology decides recorded notifications; compiler listings counted through its supplied operation and reported input changes are the observed behavior.
  * @evidence contracts/testing.md#independent-expectations The supplied listing fixes membership independently of the files on disk; untracked source, declaration and script names are ones the compiler can read, so only the event kind, the platform and the file times separate a listing from none.
@@ -58,9 +58,24 @@ import { waitPastFileTimeSlack } from "../../internal/waitPastFileTimeSlack";
 export async function test_watch_topology_lists_no_program_for_content_events_outside_it(): Promise<void> {
   await Promise.all((["win32", "linux", "darwin"] as const).map(run));
 
-  // 4. An idle watch keeps no name past the limit, and rules no edit out.
+  // 4. Only a matching, readable member can settle a pre-build event.
   const edited = new EditedOutsideProgram(2);
-  for (const key of ["a", "b", "a"]) edited.add(key);
+  const observed = { owner: "1:2", content: "3:4:5", fingerprint: "" };
+  const member = { ...observed, fingerprint: "read" };
+  const later = Number.MAX_SAFE_INTEGER;
+  edited.add("a", observed);
+  edited.add("b");
+  assert.equal(edited.has("a", later, member), false);
+  assert.equal(edited.has("a", 0, member), true);
+  assert.equal(edited.has("a", undefined, member), true);
+  assert.equal(edited.has("a", later), true);
+  assert.equal(edited.has("a", later, observed), true);
+  assert.equal(edited.has("b", later, member), true);
+  for (const changed of [{ owner: "1:7" }, { content: "3:6:5" }])
+    assert.equal(edited.has("a", later, { ...member, ...changed }), true);
+  edited.add("a");
+  assert.equal(edited.has("a", later, member), true);
+  edited.add("a", observed);
   assert.equal(edited.size, 2);
   assert.deepEqual(
     ["a", "b", "c"].map((key) => edited.has(key)),
@@ -69,7 +84,7 @@ export async function test_watch_topology_lists_no_program_for_content_events_ou
   for (const key of ["c", "d"]) {
     edited.add(key);
     assert.equal(edited.size, 0, `${key} is past the limit`);
-    assert.equal(edited.has("a"), true, "an earlier edit still counts");
+    assert.equal(edited.has("a", later, member), true, "overflow loses proof");
     assert.equal(edited.has("e"), true, "no other edit is ruled out");
   }
 }
