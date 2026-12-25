@@ -7,6 +7,7 @@ import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/Sideca
 import { workerModuleUrl } from "../../../internal/workerModuleUrl";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
+import { createGoToolMemo } from "./createGoToolMemo";
 import { pluginBuildEnvironment } from "./pluginBuildEnvironment";
 import { projectClockReferences } from "./projectClockReferences";
 
@@ -31,7 +32,7 @@ import { projectClockReferences } from "./projectClockReferences";
  * @evidence contracts/portability.md#os-neutral-implementation Complete environment snapshots use the shared native-name merger; metadata witnesses preserve actual native filesystem and link identity. A supported module URL requires the CommonJS source or emitted worker entry while Node retains inherited execution options and preload hooks.
  * @evidenceExclude contracts/performance.md#efficient-algorithms Individual members own variable indexing, witness validation and native preparation.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The members specify the invalidation and sharing boundaries.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Readings replace existing keys but retain historical directory/environment keys without eviction. One idle worker and its retirement listeners remain process-owned/unreferenced; active work is ref'ed and per-request listeners are removed at settlement. Distinct requests can queue without a population bound/timeout; a stalled request can delay successors. Failed-worker termination is initiated without joining its promise, and this owner does not mutate the shared environment.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The 64 most recently used variable sets retain their directory readings. Directory counts and witness sizes within a set have no fixed bound. One idle worker stays unreferenced. Active work holds a reference and removes its listeners at settlement. Distinct requests can queue without a bound or timeout. A stalled request can delay successors. Failed worker termination starts without joining its promise.
  */
 export namespace PluginBuildEnvironmentReadings {
   /**
@@ -66,7 +67,9 @@ export namespace PluginBuildEnvironmentReadings {
    */
   export type Scope = Pick<NodeJS.Process, "cwd" | "env">;
 
-  const readings = new Map<string, Reading>();
+  // A bundler can prepare any number of directories before one cachedAll
+  // proof. Retire entire variable sets, never part of that batch (#3105).
+  const readings = createGoToolMemo<Map<string, Reading>>();
   const pending = new Map<
     string,
     { reading: Promise<Reading>; results: Map<Scope, Promise<string>> }
@@ -93,7 +96,8 @@ export namespace PluginBuildEnvironmentReadings {
     directory: string,
     scope: Scope = process,
   ): string | undefined {
-    return lookup(key(anchorDirectory(directory, scope), scope.env));
+    directory = anchorDirectory(directory, scope);
+    return lookup(readings.get(key(scope.env))?.get(directory));
   }
 
   /**
@@ -120,14 +124,14 @@ export namespace PluginBuildEnvironmentReadings {
     directories: Iterable<string>,
     scope: Scope = process,
   ): ReadonlyMap<string, string | undefined> {
-    let variables: string | undefined;
+    let batch: Map<string, Reading> | undefined;
     const current = new Map<string, string>();
     const result = new Map<string, string | undefined>();
     for (const directory of directories) {
       if (result.has(directory)) continue;
-      const identity =
-        anchorDirectory(directory, scope) + (variables ??= key("", scope.env));
-      result.set(directory, lookup(identity, current));
+      const anchored = anchorDirectory(directory, scope);
+      if (result.size === 0) batch = readings.get(key(scope.env));
+      result.set(directory, lookup(batch?.get(anchored), current));
     }
     return result;
   }
@@ -168,11 +172,12 @@ export namespace PluginBuildEnvironmentReadings {
   ): string {
     directory = anchorDirectory(directory, scope);
     const env = SidecarEnvironment.merge(scope.env);
-    const identity = snapshotKey(directory, env);
-    const known = refresh ? undefined : lookup(identity);
+    const variables = snapshotKey(env);
+    const batch = readings.get(variables);
+    const known = refresh ? undefined : lookup(batch?.get(directory));
     if (known !== undefined) return known;
-    readings.delete(identity);
-    pending.delete(identity);
+    batch?.delete(directory);
+    pending.delete(`${directory}\0${variables}`);
     if (projectRoot !== undefined)
       projectRoot = anchorDirectory(projectRoot, scope);
     const identities =
@@ -195,7 +200,7 @@ export namespace PluginBuildEnvironmentReadings {
       );
       promote(witness, directory, projectRoot, env, scope, clock);
       if (PluginBuildEnvironmentWitness.hasChanged(witness)) continue;
-      readings.set(identity, { environment, witness });
+      publish(variables, directory, { environment, witness });
       return environment;
     }
     throw new Error(
@@ -244,12 +249,14 @@ export namespace PluginBuildEnvironmentReadings {
   ): Promise<string> {
     directory = anchorDirectory(directory, scope);
     const env = SidecarEnvironment.merge(scope.env);
-    const identity = snapshotKey(directory, env);
-    const known = refresh ? undefined : lookup(identity);
+    const variables = snapshotKey(env);
+    const batch = readings.get(variables);
+    const known = refresh ? undefined : lookup(batch?.get(directory));
     if (known !== undefined) return known;
+    const identity = `${directory}\0${variables}`;
     let work = pending.get(identity);
     if (work === undefined) {
-      readings.delete(identity);
+      batch?.delete(directory);
       if (projectRoot !== undefined)
         projectRoot = anchorDirectory(projectRoot, scope);
       const request = observe(directory, env, projectRoot, start);
@@ -266,14 +273,14 @@ export namespace PluginBuildEnvironmentReadings {
     if (existing !== undefined) return existing;
     const result = work.reading.then((reading) => {
       if (
-        identity !== key(directory, scope.env) ||
+        variables !== key(scope.env) ||
         !PluginBuildEnvironmentWitness.holds(reading.witness) ||
         pending.get(identity) !== work
       )
         throw new Error(
           `ttsc: plugin build environment could not be qualified for ${directory}`,
         );
-      readings.set(identity, reading);
+      publish(variables, directory, reading);
       return reading.environment;
     });
     work.results.set(scope, result);
@@ -324,30 +331,40 @@ export namespace PluginBuildEnvironmentReadings {
       : `${scope.cwd()}${path.sep}${directory}`;
   }
 
+  function publish(variables: string, directory: string, reading: Reading): void {
+    // Other requests can retire a set while the worker is reading. Publish
+    // into the current set without bringing its retired siblings back.
+    let batch = readings.get(variables);
+    if (batch === undefined) {
+      batch = new Map();
+      readings.set(variables, batch);
+    }
+    batch.set(directory, reading);
+  }
+
   function lookup(
-    identity: string,
+    known: Reading | undefined,
     current?: Map<string, string>,
   ): string | undefined {
-    const known = readings.get(identity);
     return known !== undefined &&
       PluginBuildEnvironmentWitness.reusable(known.witness, current)
       ? known.environment
       : undefined;
   }
 
-  function key(directory: string, env: NodeJS.ProcessEnv): string {
-    return snapshotKey(directory, SidecarEnvironment.merge(env));
+  function key(env: NodeJS.ProcessEnv): string {
+    return snapshotKey(SidecarEnvironment.merge(env));
   }
 
   // On a miss the lookup and the native query use the same snapshot (#3096).
-  function snapshotKey(directory: string, env: NodeJS.ProcessEnv): string {
+  function snapshotKey(env: NodeJS.ProcessEnv): string {
     const variables = crypto.createHash("sha256");
     for (const [name, value] of Object.entries(env).sort(([left], [right]) =>
       left < right ? -1 : left > right ? 1 : 0,
     ))
       if (value !== undefined)
         variables.update(`${name.length}:${name}${value.length}:${value}\0`);
-    return `${directory}\0${variables.digest("hex")}`;
+    return variables.digest("hex");
   }
 
   function observe(
