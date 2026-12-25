@@ -2110,7 +2110,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/driver/{session,session_membership}.go)
+          files=(packages/ttsc/driver/{session,session_content,session_membership}.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=9d929de91ac5485ddb1c2a65d1c06cf211800472 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/driver_members_before.log"
