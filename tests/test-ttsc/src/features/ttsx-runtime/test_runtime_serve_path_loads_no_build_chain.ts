@@ -24,8 +24,8 @@ import { assert, path, workspaceRoot } from "../../internal/script-unit";
  *    modules.
  * 2. Follow the build barrel the same way and find the same build modules there,
  *    so the walk can see them.
- * 3. Follow each compiler entry to the build without loading a native host.
- *    Check that the ttsc launcher also defers watch, prepare and cleanup.
+ * 3. Follow each compiler entry to the build without loading a native host. Check
+ *    that the ttsc launcher also defers watch, prepare and cleanup.
  * 4. Follow the preload of every process: it reaches the hooks, but no compiler
  *    module, neither barrel and nothing a barrel hands out.
  *

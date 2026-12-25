@@ -22,10 +22,10 @@ export function test_runtimeemitbundle_reuses_the_inspected_ranges(): void {
   const file = path.join(root, "document");
   const run = path.join(root, "run");
   fs.mkdirSync(run);
-  const outputs = Array.from(
-    { length: 256 },
-    (_, i): [string, Buffer] => [`m${i}.js`, Buffer.from(String(i))],
-  );
+  const outputs = Array.from({ length: 256 }, (_, i): [string, Buffer] => [
+    `m${i}.js`,
+    Buffer.from(String(i)),
+  ]);
   assert.ok(RuntimeEmitBundle.archive(file, outputs, "owner"));
   const inspected = RuntimeEmitBundle.inspect(file);
   fs.utimesSync(file, new Date(1000), new Date(1000));

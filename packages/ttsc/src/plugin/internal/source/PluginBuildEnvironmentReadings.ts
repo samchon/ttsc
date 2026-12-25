@@ -331,7 +331,11 @@ export namespace PluginBuildEnvironmentReadings {
       : `${scope.cwd()}${path.sep}${directory}`;
   }
 
-  function publish(variables: string, directory: string, reading: Reading): void {
+  function publish(
+    variables: string,
+    directory: string,
+    reading: Reading,
+  ): void {
     // Other requests can retire a set while the worker is reading. Publish
     // into the current set without bringing its retired siblings back.
     let batch = readings.get(variables);

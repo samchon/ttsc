@@ -14,12 +14,12 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  * same bytes back out (samchon/ttsc#1852).
  *
  * 1. Archive outputs with an owner annex and inspect the document.
- * 2. Restore it by copy and read through the run bundle. Reuse the parsed index
- *    on the same file and extract it as files.
+ * 2. Restore it by copy and read through the run bundle. Reuse the parsed index on
+ *    the same file and extract it as files.
  * 3. Refuse what cannot be trusted: an absent document, a damaged body, an
  *    occupied destination, and a map reference needing file lookup.
- * 4. Replace or rewrite an inspected document. Reject a new owner or output
- *    name even when the timestamp stays the same.
+ * 4. Replace or rewrite an inspected document. Reject a new owner or output name
+ *    even when the timestamp stays the same.
  *
  * @evidence contracts/testing.md#behavioral-verification The production archive, inspection, copy restore and extraction run over real files; restored bytes are read back through the run bundle and from disk, and a released descriptor lets the run directory be removed.
  * @evidence contracts/testing.md#independent-expectations Authored output texts, a non-UTF-8 byte sequence and the authored annex are the expected bytes; document size is compared with their summed lengths, which a text encoding would exceed.
@@ -215,7 +215,10 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     RuntimeEmitBundle.archive(renamed, moved, prior.annex);
     fs.writeFileSync(original, fs.readFileSync(renamed));
     fs.utimesSync(original, stamp, stamp);
-    assert.equal(fs.statSync(original, { bigint: true }).size, prior.index.size);
+    assert.equal(
+      fs.statSync(original, { bigint: true }).size,
+      prior.index.size,
+    );
     assert.throws(
       () => RuntimeEmitBundle.extract(original, swapped, rejected, prior),
       /another output index/,

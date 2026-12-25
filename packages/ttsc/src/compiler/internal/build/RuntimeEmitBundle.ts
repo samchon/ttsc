@@ -402,8 +402,8 @@ export class RuntimeEmitBundle {
   /**
    * Read and validate the prefix and metadata of an open artifact of `size`
    * bytes. Even a checksummed index must describe one contiguous sequence of
-   * outputs. Each name has one range, including zero-length outputs. No
-   * output can be the parent directory of another.
+   * outputs. Each name has one range, including zero-length outputs. No output
+   * can be the parent directory of another.
    */
   private static readIndex(
     fd: number,
