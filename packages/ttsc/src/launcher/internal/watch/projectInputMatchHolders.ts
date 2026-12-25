@@ -5,7 +5,6 @@
  * @param previous The declaration IDs holding each key before this event.
  * @param changes The new key of every selected ID, or undefined on removal.
  * @returns A retention check for unmatched keys and holder IDs for directories.
- *
  * @evidence contracts/common.md#principled-implementation A selected declaration loses its prior match even when it no longer names an input.
  * @evidence contracts/common.md#clear-and-simple-design The two lookups share one batch of selected declarations.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Each lookup accounts for aliases by declaration ID.

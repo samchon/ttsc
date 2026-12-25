@@ -6,7 +6,6 @@
  * @param inputs Project inputs, including paths with unavailable witnesses.
  * @param realpaths The load fills these before its first watch publication.
  * @returns Missing observations and the roots to publish at each handoff.
- *
  * @evidence contracts/common.md#principled-implementation Lexical declarations keep link changes observable while replacing their physical targets in the watch list.
  * @evidence contracts/common.md#clear-and-simple-design One declaration list informs both host observations and watch selection.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Membership comes from the input paths even when the snapshot could not prove their contents.
@@ -23,7 +22,9 @@ export function pluginSourceDeclarations(
   realpaths: Readonly<Record<string, string | null>>,
 ): {
   unobserved: string[];
-  watch(directories: readonly string[] | ReadonlySet<string>): readonly string[];
+  watch(
+    directories: readonly string[] | ReadonlySet<string>,
+  ): readonly string[];
 } {
   const declarations = [...aliases.keys()];
   if (compiler !== undefined && !aliases.has(compiler))

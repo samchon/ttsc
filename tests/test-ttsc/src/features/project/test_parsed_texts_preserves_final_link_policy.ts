@@ -50,6 +50,9 @@ export function test_parsed_texts_preserves_final_link_policy(): void {
     fs.writeFileSync(link, "replacement");
     refuse(parsed);
     assert.equal(parsed.bytes(link)?.toString(), "original");
-    assert.equal(new ParsedTexts().bytes(link, true)?.toString(), "replacement");
+    assert.equal(
+      new ParsedTexts().bytes(link, true)?.toString(),
+      "replacement",
+    );
   }
 }

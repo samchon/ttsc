@@ -3,7 +3,6 @@
  *
  * @param target The array being built.
  * @param items The original items to append.
- *
  * @evidence contracts/common.md#principled-implementation Iteration order determines the appended sequence.
  * @evidence contracts/common.md#clear-and-simple-design The same operation accepts arrays and sets.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No item is filtered or truncated.

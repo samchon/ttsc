@@ -22,8 +22,8 @@ import { crowdDirectory } from "../../internal/crowdDirectory";
  * 1. Under a recursive backend, create a source or only an unreadable file below
  *    subdirectories older than the read: assert only the source needs a
  *    listing.
- * 2. Exceed the walk limit for one of two observers of the same directory.
- *    Only the first needs a listing, and only for readable files (#3179).
+ * 2. Exceed the walk limit for one of two observers of the same directory. Only
+ *    the first needs a listing, and only for readable files (#3179).
  * 3. Under a per-directory backend, put the older readable crowd and a new source
  *    below unchanged subdirectories: assert no listing; install a package
  *    beside them after the read: assert a listing.

@@ -4,7 +4,6 @@
  * @param since Earliest read among all projects, if each start is known.
  * @param events The directory events whose membership is in question.
  * @returns True when the report answers the whole batch.
- *
  * @evidence contracts/common.md#principled-implementation A same-tick read cannot establish that it saw the event.
  * @evidence contracts/common.md#clear-and-simple-design One comparison rule applies to all projects and event kinds.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Event order is not assumed to be timestamp order.
