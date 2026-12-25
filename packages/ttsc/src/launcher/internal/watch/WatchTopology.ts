@@ -542,8 +542,8 @@ export class WatchTopology {
    *   topology does not mutate.
    * @param observeCaseSensitivity Create one decision's directory case-policy
    *   observations; the default asks the native filesystem.
-   * @param snapshots The reads of tracked files' metadata and bytes; the
-   *   default asks the native filesystem.
+   * @param snapshots Reads of tracked files and directory entries during
+   *   recovery. The default asks the native filesystem.
    * @param getCompilerInputsInBackground The listing a directory event needs
    *   when `onMembershipCandidates` cannot answer it; the default runs the
    *   native compiler on a thread of its own.
@@ -3809,6 +3809,7 @@ export class WatchTopology {
     since: number,
   ): Promise<string[]> {
     const found: string[] = [];
+    const reader = this.snapshots.entries ?? fs.promises;
     const recursive = this.backend.platform === "win32";
     const { extensions } = this.trackedFilesIndex();
     const mapped = this.resolved?.mapped ?? [];
@@ -3817,7 +3818,7 @@ export class WatchTopology {
     const movedSince = async (location: string): Promise<boolean> => {
       let stats: fs.BigIntStats;
       try {
-        stats = await fs.promises.lstat(location, { bigint: true });
+        stats = await reader.lstat(location, { bigint: true });
       } catch {
         return false;
       }
@@ -3832,7 +3833,7 @@ export class WatchTopology {
       await this.scanEach(level, SCAN_LANES, async (directory) => {
         let entries: fs.Dirent[];
         try {
-          entries = await fs.promises.readdir(directory, {
+          entries = await reader.readdir(directory, {
             withFileTypes: true,
           });
         } catch {
@@ -6490,7 +6491,16 @@ type BackgroundListing = { since: number } & (
 type WatchTopologySnapshots = Pick<
   typeof WatchFileSnapshot,
   "read" | "readAsync" | "stat" | "statAsync"
->;
+> & {
+  /** Inspect entries themselves, including links whose targets may be gone. */
+  entries?: {
+    lstat(file: string, options: { bigint: true }): Promise<fs.BigIntStats>;
+    readdir(
+      directory: string,
+      options: { withFileTypes: true },
+    ): Promise<fs.Dirent[]>;
+  };
+};
 
 /** How many metadata lookups one scan keeps waiting on the disk. */
 const SCAN_LANES = 32;

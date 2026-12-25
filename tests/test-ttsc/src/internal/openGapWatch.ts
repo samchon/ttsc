@@ -10,12 +10,12 @@ import { recordWatchers } from "../../../utils/src/RecordedWatchers";
 
 /**
  * Record a topology over a test-owned source directory. The report cutoff
- * excludes new directory entries so only probes of existing members decide
- * the recovered edits. Each test controls when those probes finish.
+ * excludes ordinary timestamps. A test can supply directory entries with
+ * unknown timestamps to exercise discovery alongside known member edits.
  */
 export function openGapWatch(
   root: string,
-  snapshots: Partial<Pick<typeof WatchFileSnapshot, "readAsync" | "statAsync">>,
+  snapshots: Partial<NonNullable<ConstructorParameters<typeof WatchTopology>[7]>>,
 ) {
   const tsconfig = path.join(root, "tsconfig.json");
   fs.writeFileSync(tsconfig, JSON.stringify({ include: ["*.ts"] }));
@@ -23,6 +23,7 @@ export function openGapWatch(
     watchDirectoryThroughFsWatch,
   );
   const changes: WatchInputChange[] = [];
+  const questions: string[][] = [];
   const rewrites: string[] = [];
   let members: string[] = [];
   let listings = 0;
@@ -37,7 +38,10 @@ export function openGapWatch(
         throw error;
       },
       onInputChange: (change) => changes.push(change),
-      onMembershipCandidates: async () => "same",
+      onMembershipCandidates: async (paths) => {
+        questions.push([...paths]);
+        return "same";
+      },
       onRewrite: (change) => rewrites.push(change.path!),
       onTopologyChange: () => undefined,
     },
@@ -56,6 +60,7 @@ export function openGapWatch(
   };
   return {
     changes,
+    questions,
     report,
     rewrites,
     watchers,
@@ -67,6 +72,7 @@ export function openGapWatch(
       await topology.whenIdle();
       listings = 0;
       assert.deepEqual(changes, []);
+      assert.deepEqual(questions, []);
       assert.deepEqual(rewrites, []);
     },
     async gap() {
