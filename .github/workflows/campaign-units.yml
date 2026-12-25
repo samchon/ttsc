@@ -693,6 +693,26 @@ jobs:
         run: |
           go test -count=1 -v -run '^TestIncludePatternsSelectTheRecordedFiles$' ./packages/ttsc/test/driver 2>&1 | tee "$RUNNER_TEMP/selection_fixture.log"
           pnpm --filter @ttsc/test-ttsc start --include=compiler_include_directories,readprojectconfig_merges,project_root_lists 2>&1 | tee "$RUNNER_TEMP/separators_after.log"
+      - name: Reproduce repeated walks of the same include base
+        id: includes_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/input/compilerIncludeDirectories.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=32d5bc81633e305bd921d62ed5f7105b72b6f418 --worktree -- "$file"
+          log="$RUNNER_TEMP/includes_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=compiler_include_directories >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'repeated include base or lost recursion' "$log"
+      - name: Verify include bases across watch and runtime consumers
+        id: includes_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=compiler_include_directories,compiler_root_names,project_root_lists,watch_topology_looks_at_a_reported_directory,watch_topology_hears_the_first_source 2>&1 | tee "$RUNNER_TEMP/includes_after.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -768,6 +788,8 @@ jobs:
           report roots_after '${{ steps.roots_after.outcome }}' roots_after.log
           report separators_before '${{ steps.separators_before.outcome }}' separators_compiler_include_directories.log separators_project_root_lists.log
           report separators_after '${{ steps.separators_after.outcome }}' selection_fixture.log separators_after.log
+          report includes_before '${{ steps.includes_before.outcome }}' includes_before.log
+          report includes_after '${{ steps.includes_after.outcome }}' includes_after.log
       - name: Verify formatting
         if: always()
         shell: bash
