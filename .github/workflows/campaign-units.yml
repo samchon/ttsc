@@ -28,6 +28,8 @@ jobs:
           files=(packages/ttsc/cmd/ttsc-cache/{main,store,seal}.go)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=a5eb89116f9ddc76e7e7a5653c0bb8b854e0095f --worktree -- "${files[@]}"
+          files+=(packages/ttsc/cmd/ttsc-cache/store_identity_test.go)
+          git restore --source=20c551bbcbda268db9e134f0006edd6c3ab910ac --worktree -- packages/ttsc/cmd/ttsc-cache/store_identity_test.go
           log="$RUNNER_TEMP/overlay-before.log"
           if go test -count=1 -v -run '^(TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache >"$log" 2>&1; then
             cat "$log"
@@ -37,9 +39,23 @@ jobs:
           grep -F 'invalid length : hit=true' "$log"
           grep -F 'linked action: hit=true' "$log"
           grep -F 'FAIL: TestSealPolicies/linked_body' "$log"
+      - name: Count duplicate reads before carrying the put proof
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/cmd/ttsc-cache/store.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=65f3de1f1d3a11223d68c659e4c1af4f3b93d2f2 --worktree -- "$file"
+          log="$RUNNER_TEMP/put-before.log"
+          if go test -count=1 -v -run '^TestPutVerification$' ./packages/ttsc/cmd/ttsc-cache >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'body checks after put and lookup = 1, want 0' "$log"
       - name: Exercise the store and request loop with temporary files and memory streams
         if: always()
-        run: go test -count=1 -v -run '^(TestCacheProtocol|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache
+        run: go test -count=1 -v -run '^(TestCacheProtocol|TestPutVerification|TestArtifactStore|TestArtifactStoreChangedPin|TestArtifactStoreMarker|TestAccountArtifactStore|TestUsageReceiptLimits|TestOverlayMappings|TestSealPolicies)$' ./packages/ttsc/cmd/ttsc-cache
       - name: Reproduce both formatter defects before the repair
         if: always()
         shell: bash
