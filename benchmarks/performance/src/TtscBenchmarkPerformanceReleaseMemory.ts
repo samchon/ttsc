@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { Worker, parentPort } from "node:worker_threads";
 
 import type { ITtscBenchmarkPerformanceRelease as Report } from "./structures/ITtscBenchmarkPerformanceRelease.ts";
 
@@ -33,11 +34,26 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     [];
   private loop: Promise<void> = Promise.resolve();
 
+  /** Edit group starts in monotonic nanoseconds since the last reset. */
+  private readonly phases: { at: bigint; name: string }[] = [];
+  /** Earliest accepted sample in nanoseconds, zero before following. */
+  private since = 0n;
+  /** Collection time of the latest independent reading, in nanoseconds. */
+  private sampled = 0n;
+
   /** Current edit group, empty when no group has been named. */
-  public phase = "";
+  public set phase(name: string) {
+    this.phases.push({ at: this.clock(), name });
+  }
+
+  public get phase(): string {
+    return this.phases.at(-1)?.name ?? "";
+  }
 
   private constructor(
-    private readonly source: TtscBenchmarkPerformanceReleaseMemory.ISource,
+    private readonly source?: TtscBenchmarkPerformanceReleaseMemory.ISource,
+    private readonly worker?: Worker,
+    private readonly clock: () => bigint = process.hrtime.bigint,
   ) {}
 
   /**
@@ -46,9 +62,71 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    * start than a short command runs.
    */
   public static async ready(): Promise<TtscBenchmarkPerformanceReleaseMemory> {
-    const memory = new TtscBenchmarkPerformanceReleaseMemory(this.open());
-    await memory.source.read();
-    return memory;
+    const source = this.open();
+    await source.read();
+    return new TtscBenchmarkPerformanceReleaseMemory(source);
+  }
+
+  /**
+   * Read Linux tables independently of synchronous writes during watch memory
+   * turns (#3128). Other systems already have separate collectors.
+   */
+  public static async watch(
+    sampler?: Worker,
+    clock: () => bigint = process.hrtime.bigint,
+  ): Promise<TtscBenchmarkPerformanceReleaseMemory> {
+    if (sampler === undefined && process.platform !== "linux")
+      return this.ready();
+    const worker =
+      sampler ??
+      new Worker(new URL("./executable/watchMemory.ts", import.meta.url));
+    const memory = new TtscBenchmarkPerformanceReleaseMemory(
+      undefined,
+      worker,
+      clock,
+    );
+    const first = Promise.withResolvers<void>();
+    const fail = (error: unknown) => {
+      if (!memory.running) return;
+      memory.failure ??= error;
+      first.reject(error);
+    };
+    worker.on("error", fail);
+    worker.once("exit", (code) =>
+      fail(new Error(`Linux watch sampler exited with code ${code}`)),
+    );
+    worker.on(
+      "message",
+      ({ at, table }: TtscBenchmarkPerformanceReleaseMemory.ISample) => {
+        if (!memory.running) return;
+        if (!memory.root) {
+          first.resolve();
+          return;
+        }
+        if (at < memory.since) return;
+        memory.sampled = at;
+        const phase = memory.phases.findLast((part) => part.at <= at);
+        memory.observe(table, phase?.name ?? "");
+      },
+    );
+    try {
+      await first.promise;
+      return memory;
+    } catch (error) {
+      memory.running = false;
+      await worker.terminate();
+      throw error;
+    }
+  }
+
+  /** Send each Linux table with the time its collection began. */
+  public static async main(): Promise<void> {
+    if (!parentPort) throw new Error("Watch sampler needs a parent port");
+    for (;;) {
+      const at = process.hrtime.bigint();
+      parentPort.postMessage({ at, table: this.linux() });
+      await sleep(20);
+    }
   }
 
   /**
@@ -58,7 +136,9 @@ export class TtscBenchmarkPerformanceReleaseMemory {
    */
   public follow(root: number): void {
     this.root = root;
-    this.loop = this.repeat().catch((error: unknown): void => {
+    this.since = this.clock();
+    if (!this.source) return;
+    this.loop = this.repeat(this.source).catch((error: unknown): void => {
       // Closing the source ends the read that waits for it.
       if (this.running) this.failure = error;
     });
@@ -127,7 +207,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   public async now(except: readonly number[] = []): Promise<number> {
     // The table being read now may have begun before the call.
     const wanted: number = this.taken + 2;
-    while (this.taken < wanted) {
+    const after = this.worker ? this.clock() : 0n;
+    while (this.taken < wanted || this.sampled < after) {
       if (this.failure !== undefined) throw this.failure;
       await sleep(5);
     }
@@ -141,39 +222,50 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     this.before = this.current;
     this.atPeak = [];
     this.largest = undefined;
-    this.phase = "";
+    this.since = this.clock();
+    this.phases.length = 0;
   }
 
   /** Stops following and returns the {@link peak}. */
   public async stop(): Promise<number | undefined> {
     this.running = false;
-    this.source.close();
+    this.source?.close();
+    if (this.worker) await this.worker.terminate();
     await this.loop;
     if (this.failure !== undefined) throw this.failure;
     return this.peak;
   }
 
-  private async repeat(): Promise<void> {
+  private async repeat(
+    source: TtscBenchmarkPerformanceReleaseMemory.ISource,
+  ): Promise<void> {
     while (this.running) {
-      const table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
-        await this.source.read();
+      const table = await source.read();
       if (!this.running) return;
-      this.current = TtscBenchmarkPerformanceReleaseMemory.followed(
-        this.root,
-        this.members,
-        table,
-      );
-      const peak = TtscBenchmarkPerformanceReleaseMemory.maximum(
-        this.largest,
-        this.root,
-        this.current,
-        this.phase,
-      );
-      if (this.before && peak !== this.largest) this.atPeak = this.current;
-      this.largest = peak;
-      ++this.taken;
-      await sleep(this.source.pause);
+      this.observe(table, this.phase);
+      await sleep(source.pause);
     }
+  }
+
+  /** Apply one complete table in collection order. */
+  private observe(
+    table: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
+    phase: string,
+  ): void {
+    this.current = TtscBenchmarkPerformanceReleaseMemory.followed(
+      this.root,
+      this.members,
+      table,
+    );
+    const peak = TtscBenchmarkPerformanceReleaseMemory.maximum(
+      this.largest,
+      this.root,
+      this.current,
+      phase,
+    );
+    if (this.before && peak !== this.largest) this.atPeak = this.current;
+    this.largest = peak;
+    ++this.taken;
   }
 
   /**
@@ -384,6 +476,14 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
 /** Values the memory follower reads. */
 export namespace TtscBenchmarkPerformanceReleaseMemory {
+  /** One Linux watch reading, delivered in collection order. */
+  export interface ISample {
+    /** Monotonic nanoseconds at collection start. */
+    at: bigint;
+    /** The process table at this reading. */
+    table: IProcess[];
+  }
+
   /** One row of the system's process table. */
   export interface IProcess {
     /** Process identifier. */

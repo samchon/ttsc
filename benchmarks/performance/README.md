@@ -67,6 +67,8 @@ The report lists the CPU model of each runner. In each burst total and clean reb
 
 For each memory turn, `editPeaks` records the edit group active when the observed process tree first reached its maximum during edits. The launcher and descendant readings come from that same sample. The group includes the pause after the edit. Memory held from earlier work can contribute to the peak.
 
+During Linux watch memory turns, a worker reads the process table independently of the writer. It waits 20 ms between reads. Each sample belongs to the edit group active when collection began, even when the harness receives it after a burst. Older runs could miss all samples during synchronous writes. Short spikes between readings can still go unseen. Timing turns run without the sampler.
+
 Each descendant at the peak also shows its memory in the last sample before edits if its process ID and start time match. These rows reuse the two existing samples. Linux supplies a short command name that may be truncated. Other systems show `unknown`. The report omits process IDs and arguments. Shared pages count once per process.
 
 - The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.

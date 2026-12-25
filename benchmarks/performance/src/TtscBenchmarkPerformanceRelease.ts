@@ -303,15 +303,17 @@ export class TtscBenchmarkPerformanceRelease {
     await this.alternate(async (variant, record, observed) => {
       this.installation.empty(variant);
       const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
-        ? await TtscBenchmarkPerformanceReleaseMemory.ready()
+        ? await TtscBenchmarkPerformanceReleaseMemory.watch()
         : undefined;
-      const session = new TtscBenchmarkPerformanceReleaseWatch(
-        this.installation,
-        variant,
-        kind,
-      );
-      memory?.follow(session.pid);
+      let opened: TtscBenchmarkPerformanceReleaseWatch | undefined;
       try {
+        const session = new TtscBenchmarkPerformanceReleaseWatch(
+          this.installation,
+          variant,
+          kind,
+        );
+        opened = session;
+        memory?.follow(session.pid);
         const name: string = `watch, ${kind}`;
         // AutoMovie has findings of its own at the measured commit.
         const first: number = await session.first(kind !== "automovie");
@@ -365,7 +367,7 @@ export class TtscBenchmarkPerformanceRelease {
         try {
           await memory?.stop();
         } finally {
-          await session.close();
+          await opened?.close();
         }
       }
     });
