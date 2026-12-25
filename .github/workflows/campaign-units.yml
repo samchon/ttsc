@@ -263,6 +263,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce the sole project ownership copy
+        id: sole_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=eb446bf57a29084052283c4bb5c6487d7f7e9f1b --worktree -- "$file"
+          log="$RUNNER_TEMP/sole_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_one_project_without_copying_members >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'searched the sole project for an owner' "$log"
+      - name: Verify compiler listing ownership across project selections
+        id: sole_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_invalidates_one_project_without_copying_members,watch_topology_keeps_an_unmoved_membership_after_a_build 2>&1 | tee "$RUNNER_TEMP/sole_after.log"
       - name: Reproduce missing membership refresh beside a possible alias
         id: alias_member_before
         if: always()
@@ -1575,6 +1595,8 @@ jobs:
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report sole_before '${{ steps.sole_before.outcome }}' sole_before.log
+          report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
           report retire_before '${{ steps.retire_before.outcome }}' retire_before.log
