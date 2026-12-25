@@ -40,7 +40,7 @@ import type {
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unusable stored evidence has no fallback and yields no facts.
  * @evidence contracts/common.md#meaningful-documentation The comment states the layout, the write order and what an unusable pack means.
  * @evidence contracts/portability.md#os-neutral-implementation Facts are carried as JSON without reading their paths.
- * @evidence contracts/performance.md#efficient-algorithms Writing encodes each fact of a result once, and reading resolves one array position per fact.
+ * @evidence contracts/performance.md#efficient-algorithms Each write encodes its facts once. Only new and cold facts need an immutable snapshot. A read resolves one position per fact and copies its module's environment.
  * @evidence contracts/performance.md#reuse-equivalent-work A fact is stored once per store and process unless its pack was removed or released. It is shared by reference between the results that name it, and writes within one second share the proof of a pack.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The process keeps the packs that the last 4,096 results used, with their facts and proofs. Clearing the store releases them all.
  */
@@ -89,6 +89,8 @@ export class TransformFactStore {
    */
   public async write(evidence: TransformEvidence): Promise<StoredEvidence> {
     const generation = this.generation;
+    const environment = { ...evidence.environment };
+    const wholeEnvironment = evidence.wholeEnvironment ?? null;
     const locations = evidence.inputs.map((input) => this.locate(input));
     const digests = new Map(
       await Promise.all(
@@ -109,8 +111,8 @@ export class TransformFactStore {
       (facts[digests.get(pack)!] ??= []).push(index);
     return {
       version: 3,
-      environment: evidence.environment,
-      wholeEnvironment: evidence.wholeEnvironment ?? null,
+      environment,
+      wholeEnvironment,
       facts,
     };
   }
@@ -159,7 +161,7 @@ export class TransformFactStore {
     return {
       version: 1,
       inputs,
-      environment: stored.environment,
+      environment: { ...stored.environment },
       ...(stored.wholeEnvironment === null
         ? {}
         : { wholeEnvironment: stored.wholeEnvironment }),
@@ -248,9 +250,10 @@ export class TransformFactStore {
     const text = JSON.stringify(input);
     let location = this.locations.get(text);
     if (location === undefined) {
+      const fact = snapshotFact(text);
       const open = (this.open ??= this.openPack());
       location = { index: open.pack.texts.push(text) - 1, pack: open.pack };
-      open.facts.push(input);
+      open.facts.push(fact);
       this.locations.set(text, location);
     }
     return location;
@@ -265,6 +268,7 @@ export class TransformFactStore {
       const digest = packDigest(texts);
       if (generation !== this.generation) return digest;
       this.open = undefined;
+      Object.freeze(facts);
       try {
         await this.store.set(Buffer.from(digest, "hex"), {
           [TRANSFORM_FACTS_KEY]: facts,
@@ -303,7 +307,7 @@ export class TransformFactStore {
     if (kept !== undefined) return kept.facts;
     const pack: IPack = {
       digest: Promise.resolve(digest),
-      facts: this.load(digest).then((loaded) => {
+      facts: this.load(digest, true).then((loaded) => {
         // A pack cleared or released meanwhile answers this read alone.
         if (this.packs.get(digest) !== pack) return loaded?.facts;
         if (loaded === undefined) {
@@ -324,9 +328,10 @@ export class TransformFactStore {
     return pack.facts;
   }
 
-  /** Read and verify one pack. */
+  /** Only an admitted pack needs its own facts. A proof just checks bytes. */
   private async load(
     digest: string,
+    retain = false,
   ): Promise<{ facts: FactPack; texts: string[] } | undefined> {
     try {
       const value = await this.store.get(Buffer.from(digest, "hex"));
@@ -334,7 +339,11 @@ export class TransformFactStore {
       const facts = value[TRANSFORM_FACTS_KEY];
       if (!Array.isArray(facts)) return undefined;
       const texts = facts.map((fact) => JSON.stringify(fact));
-      return packDigest(texts) === digest ? { facts, texts } : undefined;
+      if (packDigest(texts) !== digest) return undefined;
+      return {
+        facts: retain ? Object.freeze(texts.map(snapshotFact)) : facts,
+        texts,
+      };
     } catch {
       // A store that cannot answer holds no usable pack.
       return undefined;
@@ -413,6 +422,13 @@ function isStoredEvidence(value: unknown): value is StoredEvidence {
       (typeof value.wholeEnvironment === "string" &&
         /^[0-9a-f]{64}$/.test(value.wholeEnvironment))) &&
     isRecord(value.facts)
+  );
+}
+
+/** Own exactly the JSON used for the digest, shared across module reads. */
+function snapshotFact(text: string): TransformEvidenceInput {
+  return JSON.parse(text, (_key, value: unknown) =>
+    value !== null && typeof value === "object" ? Object.freeze(value) : value,
   );
 }
 
