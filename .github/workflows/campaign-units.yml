@@ -846,6 +846,22 @@ jobs:
           cat "$log"
           grep -F 'repeated edit loaded=false parsed=64' "$log"
           grep -F 'batch allocated' "$log"
+      - name: Reproduce a redirected package hiding a deletion
+        id: redirect_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/bridge/compiler/residentcompilation.go
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=d49f9d43bcab572ea9288c457aa6f8cc9a382f55 --worktree -- "$file"
+          log="$RUNNER_TEMP/redirect_before.log"
+          if GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationDistinguishesRedirectedPackages$' . >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'deleted redirect member=true same=true' "$log"
+          grep -F 'TS2307' "$log"
       - name: Check resident compilation through bursts and repairs
         id: copies_after
         if: always()
@@ -943,6 +959,7 @@ jobs:
           report overflow_before '${{ steps.overflow_before.outcome }}' overflow_before.log editor_before.log
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
+          report redirect_before '${{ steps.redirect_before.outcome }}' redirect_before.log
           report copies_after '${{ steps.copies_after.outcome }}' copies_after.log
           grep -hF 'allocated bytes for' "$RUNNER_TEMP"/copies_*.log || true
       - name: Verify formatting
