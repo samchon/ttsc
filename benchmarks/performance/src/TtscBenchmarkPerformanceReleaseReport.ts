@@ -19,7 +19,12 @@ export class TtscBenchmarkPerformanceReleaseReport {
     value: number,
     writeSpan?: number,
   ): void {
-    TtscBenchmarkPerformanceReleaseReport.validate(name, unit, value, writeSpan);
+    TtscBenchmarkPerformanceReleaseReport.validate(
+      name,
+      unit,
+      value,
+      writeSpan,
+    );
     let measure: ITtscBenchmarkPerformanceRelease.IMeasure | undefined =
       this.measures.get(name);
     if (measure === undefined) {
