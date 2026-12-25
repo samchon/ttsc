@@ -19,6 +19,7 @@ import (
   innerlocale "github.com/microsoft/TypeScript/tsc/internal/locale"
   innermodule "github.com/microsoft/TypeScript/tsc/internal/module"
   inneroutputpaths "github.com/microsoft/TypeScript/tsc/internal/outputpaths"
+  innerparser "github.com/microsoft/TypeScript/tsc/internal/parser"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   innertspath "github.com/microsoft/TypeScript/tsc/internal/tspath"
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
@@ -45,7 +46,7 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call returns a fresh host; callers share one by holding it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The host retains fs and the library path for the caller's lifetime and owns no handle.
 func NewHost(currentDirectory innertspath.RootedDirectoryPath, fs innervfs.FS, defaultLibraryPath innertspath.RootedDirectoryPath) innercompiler.CompilerHost {
-  return innercompiler.NewCompilerHost(fs, defaultLibraryPath, nil, nil, nil)
+  return &sourceHost{innercompiler.NewCompilerHost(fs, defaultLibraryPath, nil, nil, nil)}
 }
 
 // ProjectHosts builds the compiler hosts of the Programs one parsed project
@@ -146,7 +147,7 @@ func (h *ProjectHosts) Host(currentDirectory innertspath.RootedDirectoryPath, fs
   if h == nil {
     return NewHost(currentDirectory, fs, defaultLibraryPath)
   }
-  return innercompiler.NewCompilerHost(fs, defaultLibraryPath, nil, nil, h.project)
+  return &sourceHost{innercompiler.NewCompilerHost(fs, defaultLibraryPath, nil, nil, h.project)}
 }
 
 // Close closes the mapper project and stops every mapper process. Later calls
@@ -216,8 +217,10 @@ func ReuseProgram(program *innercompiler.Program, changed innertspath.PathKey, h
 // builds its next Program from the files it parsed: a Program whose imports
 // moved, or a reload after files were added or removed, parses only what
 // changed. Files that program lacked, or that now read differently, are parsed
-// by host. Release ends the lending, after which the wrapper is host itself;
-// the built Program may keep the wrapper but never keeps program reachable
+// by host. Ordinary hosts parse the text read for comparison. A custom
+// loader retains its own GetSourceFile on a miss. Release ends the lending,
+// after which the wrapper delegates to host. The built Program may keep
+// the wrapper but never keeps program reachable
 // through it. program must not have had its ASTs changed in place, since only
 // its text is compared.
 //
@@ -226,13 +229,54 @@ func ReuseProgram(program *innercompiler.Program, changed innertspath.PathKey, h
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Every lent file is proven by its current text, not by an event, a time or the caller's report.
 // @evidence contracts/common.md#meaningful-documentation Native prose states what is lent, what is parsed, the release and the in-place mutation precondition.
 // @evidence contracts/portability.md#os-neutral-implementation The text is read through host's own filesystem, the read the compiler's host makes, and paths are the compiler's own keys.
-// @evidence contracts/performance.md#efficient-algorithms Each requested file costs one indexed lookup and one read of its text; only a file whose text or options changed is parsed.
+// @evidence contracts/performance.md#efficient-algorithms Each requested file costs one indexed lookup. The compiler's ordinary loader shares one read across comparison and parsing. Custom loaders own any further reads.
 // @evidence contracts/performance.md#reuse-equivalent-work Every unchanged file parsed once serves each later generation, so incremental diagnostics keep the same files too.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Release drops program, so no generation keeps its predecessor reachable through its host; the files lent are shared with program.
 func LendParsedFiles(program *innercompiler.Program, host innercompiler.CompilerHost) (innercompiler.CompilerHost, func()) {
   lending := &lendingHost{CompilerHost: host}
   lending.program.Store(program)
   return lending, func() { lending.program.Store(nil) }
+}
+
+// sourceHost can finish the ordinary compiler host's GetSourceFile from
+// text already read. Mapped files use GetContentMappedSourceFiles instead.
+type sourceHost struct{ innercompiler.CompilerHost }
+
+func (*sourceHost) parse(opts innerast.SourceFileParseOptions, text string) *innerast.SourceFile {
+  return innerparser.ParseSourceFile(opts, text, innercore.EnsureScriptKindFromFileName(opts.FileName))
+}
+
+// One GetSourceFile request carries its observation through all the caches.
+// A missing file is an answer too. Neither survives the request (#3139).
+type sourceRead struct {
+  text          string
+  asked, exists bool
+}
+
+func (r *sourceRead) observe(host innercompiler.CompilerHost, opts innerast.SourceFileParseOptions) {
+  if !r.asked {
+    r.text, r.exists = host.FS().ReadFile(opts.FileName)
+    r.asked = true
+  }
+}
+
+func (r sourceRead) load(host innercompiler.CompilerHost, opts innerast.SourceFileParseOptions) *innerast.SourceFile {
+  if r.asked {
+    switch h := host.(type) {
+    case interface {
+      source(innerast.SourceFileParseOptions, sourceRead) *innerast.SourceFile
+    }:
+      return h.source(opts, r)
+    case interface {
+      parse(innerast.SourceFileParseOptions, string) *innerast.SourceFile
+    }:
+      if !r.exists {
+        return nil
+      }
+      return h.parse(opts, r.text)
+    }
+  }
+  return host.GetSourceFile(opts)
 }
 
 // lendingHost answers GetSourceFile from the Program it lends while lending.
@@ -242,14 +286,19 @@ type lendingHost struct {
 }
 
 func (h *lendingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *innerast.SourceFile {
+  return h.source(opts, sourceRead{})
+}
+
+func (h *lendingHost) source(opts innerast.SourceFileParseOptions, read sourceRead) *innerast.SourceFile {
   if program := h.program.Load(); program != nil {
     if file := program.GetSourceFileByPath(opts.PathKey); file != nil && file.ContentMapper() == "" && file.ParseOptions() == opts {
-      if text, ok := h.FS().ReadFile(opts.FileName); ok && text == file.Text() {
+      read.observe(h.CompilerHost, opts)
+      if read.exists && read.text == file.Text() {
         return file
       }
     }
   }
-  return h.CompilerHost.GetSourceFile(opts)
+  return read.load(h.CompilerHost, opts)
 }
 
 // ParsedFileCache holds the files the Programs of one process parsed, so a
@@ -302,7 +351,7 @@ func NewParsedFileCache() *ParsedFileCache {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Every shared file is proven by its current text, not by an event, a time or the caller's report.
 // @evidence contracts/common.md#meaningful-documentation Native prose states what is taken, what is added and the in-place mutation precondition.
 // @evidence contracts/portability.md#os-neutral-implementation The text is read through host's own filesystem, the read the compiler's host makes, and the key is the compiler's own parse options.
-// @evidence contracts/performance.md#efficient-algorithms A cached file costs one lookup and one read of its text; only a file whose text or options changed, or that no Program keeps, is parsed.
+// @evidence contracts/performance.md#efficient-algorithms The cache checks live versions against one read and passes that observation to the ordinary parser on a miss. Custom loaders retain their own behavior.
 // @evidence contracts/performance.md#reuse-equivalent-work Each file parsed once serves every Program built over the cache while one of them keeps it.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The wrapper keeps host and cache; the files belong to the Programs that took them.
 func ShareParsedFiles(cache *ParsedFileCache, host innercompiler.CompilerHost) innercompiler.CompilerHost {
@@ -316,21 +365,26 @@ type sharingHost struct {
 }
 
 func (h *sharingHost) GetSourceFile(opts innerast.SourceFileParseOptions) *innerast.SourceFile {
+  return h.source(opts, sourceRead{})
+}
+
+func (h *sharingHost) source(opts innerast.SourceFileParseOptions, read sourceRead) *innerast.SourceFile {
   versions := h.cache.lookup(opts)
   latest := versions.latest.Value()
   if latest != nil || len(versions.older) != 0 {
-    if text, ok := h.FS().ReadFile(opts.FileName); ok {
-      if latest != nil && text == latest.Text() {
+    read.observe(h.CompilerHost, opts)
+    if read.exists {
+      if latest != nil && read.text == latest.Text() {
         return latest
       }
       for _, entry := range versions.older {
-        if file := entry.Value(); file != nil && text == file.Text() {
+        if file := entry.Value(); file != nil && read.text == file.Text() {
           return file
         }
       }
     }
   }
-  file := h.CompilerHost.GetSourceFile(opts)
+  file := read.load(h.CompilerHost, opts)
   if file != nil && file.ContentMapper() == "" && file.ParseOptions() == opts {
     h.cache.store(opts, file)
   }
