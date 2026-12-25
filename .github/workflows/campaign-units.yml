@@ -199,8 +199,10 @@ jobs:
         shell: bash
         run: |
           file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
-          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          unit=tests/test-ttsc/src/features/ttsx-runtime/test_runtimeemitbundle_documents_restore_by_copy_or_extraction.ts
+          trap 'git restore --source=HEAD --worktree -- "$file" "$unit"' EXIT
           git restore --source=ebe2d1ec91cea3724c550ddd741cc1ddf21897d7 --worktree -- "$file"
+          git restore --source=0b06fddbadc0fd4d8a221e8271ba36e87b06aa22 --worktree -- "$unit"
           log="$RUNNER_TEMP/owner-before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_documents_restore_by_copy_or_extraction >"$log" 2>&1; then
             cat "$log"
@@ -223,11 +225,26 @@ jobs:
           fi
           cat "$log"
           grep -F 'file used as a directory' "$log"
+      - name: Count lookups through the original inspected index
+        id: index_reuse_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/compiler/internal/build/{RuntimeBuildCache,RuntimeEmitBundle}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=0b06fddbadc0fd4d8a221e8271ba36e87b06aa22 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/index_reuse_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_reuses_the_inspected_ranges >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'delivery rebuilt the inspected index' "$log"
       - name: Verify bundle admission, delivery and rollback
         id: bundle_after
         if: always()
         shell: bash
-        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_ 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
       - name: Reproduce incorrect archive budget decisions
         id: budget_before
         if: always()
@@ -1349,6 +1366,7 @@ jobs:
           report metro_after '${{ steps.metro_after.outcome }}' metro_after.log
           report library_before '${{ steps.library_before.outcome }}' library-before.log
           report library_after '${{ steps.library_after.outcome }}' library_after.log
+          report index_reuse_before '${{ steps.index_reuse_before.outcome }}' index_reuse_before.log
           report parents_before '${{ steps.parents_before.outcome }}' parents_before.log
           report ranges_before '${{ steps.ranges_before.outcome }}' ranges-before.log
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
