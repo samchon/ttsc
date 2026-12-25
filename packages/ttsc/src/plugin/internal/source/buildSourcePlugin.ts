@@ -934,21 +934,16 @@ function compileSourcePlugin(opts: {
             },
             (env) => {
               if (opts.packageOwnership === undefined) return;
-              const selected = opts.packageOwnership.map((input) =>
-                selectedPackage(opts, input.entry),
-              );
-              const observations = selected.every(
-                (input) => input !== undefined,
-              )
-                ? selected
-                : NativeSourcePackages.read({
-                    cwd: scratchDir,
-                    entries: opts.packageOwnership.map((input) => input.entry),
-                    env,
-                    goBinary: opts.goBinary,
-                    pluginName: opts.pluginName,
-                    projectRoot: opts.projectRoot,
-                  });
+              const observations =
+                selectedPackages(opts, opts.packageOwnership) ??
+                NativeSourcePackages.read({
+                  cwd: scratchDir,
+                  entries: opts.packageOwnership.map((input) => input.entry),
+                  env,
+                  goBinary: opts.goBinary,
+                  pluginName: opts.pluginName,
+                  projectRoot: opts.projectRoot,
+                });
               opts.packageOwnership.forEach((input, index) => {
                 NativeSourcePackages.kind(
                   observations[index]!,
@@ -1069,38 +1064,40 @@ function compileSourcePlugin(opts: {
 }
 
 /**
- * What the load's own selection found in this build's copy of `entry`, or
- * `undefined` when no selection read the same content.
+ * Reuse the load's selections in ownership order. The first miss sends the
+ * whole batch to Go, so no later selection can save a command.
  *
  * The copy was proven against the digests asked for here, and publication
  * refuses a toolchain that moved since the environment was read, so Go would
  * answer the same again (samchon/ttsc#2779).
  */
-function selectedPackage(
+function selectedPackages(
   opts: Pick<
     Parameters<typeof compileSourcePlugin>[0],
     "contributors" | "dir" | "environment" | "keyedDigests" | "selections"
   >,
-  entry: string,
-): NativeSourcePackages.Package | undefined {
+  ownership: readonly { entry: string }[],
+): NativeSourcePackages.Package[] | undefined {
+  const { environment, selections } = opts;
+  if (environment === undefined || selections === undefined) return undefined;
   const module = opts.keyedDigests.get(path.resolve(opts.dir));
-  if (module === undefined || opts.environment === undefined) return undefined;
-  const contributor = opts.contributors.find(
-    (input) => entry === `./${CONTRIB_DIRNAME}/${input.name}`,
-  );
-  const linked =
-    contributor === undefined
-      ? null
-      : opts.keyedDigests.get(path.resolve(contributor.source));
-  if (linked === undefined) return undefined;
-  return opts.selections?.get(
-    NativeSourcePackages.selectionKey({
-      module,
-      entry,
-      linked,
-      environment: opts.environment,
-    }),
-  );
+  if (module === undefined) return undefined;
+  const sources = new Map<string, string>();
+  for (const { name, source } of opts.contributors)
+    sources.set(`./${CONTRIB_DIRNAME}/${name}`, source);
+  const selected: NativeSourcePackages.Package[] = [];
+  for (const { entry } of ownership) {
+    const source = sources.get(entry);
+    const linked =
+      source === undefined ? null : opts.keyedDigests.get(path.resolve(source));
+    if (linked === undefined) return undefined;
+    const found = selections.get(
+      NativeSourcePackages.selectionKey({ module, entry, linked, environment }),
+    );
+    if (found === undefined) return undefined;
+    selected.push(found);
+  }
+  return selected;
 }
 
 /** Remove an owned workspace, unless a lost command may still read it. */

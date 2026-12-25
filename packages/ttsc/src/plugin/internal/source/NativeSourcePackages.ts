@@ -350,14 +350,15 @@ export namespace NativeSourcePackages {
           else fs.rmSync(target, { force: true });
         }
       }
-      for (const input of opts.packages) {
+      for (const [index, input] of opts.packages.entries()) {
         if (input.source === undefined) continue;
         const contributor = { source: input.source, name: input.name! };
         SourcePluginAdmission.requireContributorPackage(
           opts.pluginName,
           contributor,
         );
-        const target = path.resolve(scratch, input.entry);
+        const entry = input.entry;
+        const target = path.resolve(scratch, entry);
         if (!isPathWithin(target, scratch) || target === scratch)
           throw new Error("ttsc: invalid package selection target");
         if (fs.existsSync(target))
@@ -365,9 +366,9 @@ export namespace NativeSourcePackages {
             `ttsc: package selection target already exists: ${target}`,
           );
         const digest = SourcePluginWorkspace.materialize(input.source, target);
-        copiesKeyed &&=
-          digest ===
-          identity?.entries.find((entry) => entry[0] === input.entry)?.[2];
+        // The identity records every request in order, including the host.
+        const keyed = identity?.entries[index];
+        copiesKeyed &&= keyed?.[0] === entry && keyed[2] === digest;
       }
       const reader = SourcePluginWorkspace.createGoModReader(
         goBinary,
