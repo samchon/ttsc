@@ -36,6 +36,9 @@ type artifactStore struct {
   pins        map[string]pinnedBody
   receiptName string
 
+  // verifyBody checks a file whose contents have no reusable proof.
+  verifyBody func(io.Reader, mapping) bool
+
   // maxEntries is how many entries accounting accepts.
   maxEntries int
 
@@ -73,6 +76,7 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
     base:       make(map[string]packageartifacts.Action),
     packs:      make(map[string]packageartifacts.Pack),
     pins:       make(map[string]pinnedBody),
+    verifyBody: verifyBody,
     maxEntries: 100000,
     lookAgain:  func() <-chan time.Time { return time.After(50 * time.Millisecond) },
   }
@@ -279,6 +283,12 @@ func (store *artifactStore) bodyInfo(relative string, value mapping) (os.FileInf
   return info, nil
 }
 
+func verifyBody(body io.Reader, value mapping) bool {
+  hash := sha256.New()
+  count, err := io.Copy(hash, io.LimitReader(body, value.Size+1))
+  return err == nil && count == value.Size && hex.EncodeToString(hash.Sum(nil)) == value.OutputID
+}
+
 // pinBody reuses a verified immutable body while the path still names the
 // pinned file with the same size and modification time. This cannot detect
 // an in-place edit that also preserves both metadata values.
@@ -302,11 +312,10 @@ func (store *artifactStore) pinBody(owner string, value mapping) (string, error)
   if err != nil {
     return "", err
   }
-  hash := sha256.New()
-  count, err := io.Copy(hash, io.LimitReader(file, value.Size+1))
+  valid := store.verifyBody(file, value)
   after, statErr := file.Stat()
-  if err != nil || statErr != nil || count != value.Size || after.Size() != value.Size ||
-    !os.SameFile(info, after) || !info.ModTime().Equal(after.ModTime()) || hex.EncodeToString(hash.Sum(nil)) != value.OutputID {
+  if !valid || statErr != nil || after.Size() != value.Size ||
+    !os.SameFile(info, after) || !info.ModTime().Equal(after.ModTime()) {
     file.Close()
     return "", fmt.Errorf("artifact body failed validation: %s", relative)
   }
