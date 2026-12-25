@@ -400,12 +400,7 @@ export class WatchTopology {
     | undefined;
   private outputFiles = new Map<string, string>();
   private ownWrites:
-    | {
-        all: readonly string[];
-        lexical: string[];
-        physical: Map<string, string>;
-        root: string;
-      }
+    | { lexical: readonly string[]; root: string }
     | undefined;
   private outputs = new Map<string, string>();
   private memberAncestorKeys:
@@ -1678,7 +1673,7 @@ export class WatchTopology {
     } else if (this.ownWrites === undefined)
       // Known before the report asks for it, while the build runs.
       setImmediate(() => {
-        if (!this.closed) this.ownWriteDirectories();
+        if (!this.closed) this.ownWriteDirectories(false);
       });
     this.readings = undefined;
     // Only a matching Program report can reuse the resolved topology.
@@ -3107,9 +3102,9 @@ export class WatchTopology {
    * refresh therefore starts after every notification it absorbs, and one
    * delivered later schedules another batch.
    *
-   * A repeated notification ends here. A write in ttsc's own cache is passed
-   * over where a known spelling of the cache names it; a spelling not known yet
-   * is looked up once for the batch (#2308).
+   * A repeated notification ends here. The configured cache paths can also
+   * reject writes here. Their physical targets are checked once for the
+   * batch because a link outside the watch may have moved (#2308, #3110).
    */
   private deferNotification(notification: PendingNotification): void {
     if (this.closed) return;
@@ -3194,11 +3189,11 @@ export class WatchTopology {
    * The directories ttsc owns in this project's build cache, in each spelling
    * an event can name them by: the cache root and a ttsc-dedicated Go build
    * cache. They are resolved for the root the build reports
-   * (`setProjectInputs`), or the configured one before that. A cache that
-   * cannot be resolved names nothing and is asked again; one that does not
-   * exist yet gains its physical spelling once it does.
+   * (`setProjectInputs`), or the configured one before that. Only the
+   * configured paths survive a batch. A link can change or disappear
+   * independently of the project root.
    *
-   * @param lookUp Whether to ask the disk for the spellings not known yet.
+   * @param lookUp Whether to include the current physical targets.
    */
   private ownWriteDirectories(lookUp: boolean = true): readonly string[] {
     const root =
@@ -3222,36 +3217,28 @@ export class WatchTopology {
       const lexical = [path.resolve(paths.root)];
       if (paths.goBuildRootSource !== "GOCACHE")
         lexical.push(path.resolve(paths.goBuildRoot));
-      owned = {
-        all: [...new Set(lexical)],
-        lexical,
-        physical: new Map(),
-        root,
-      };
+      owned = { lexical: [...new Set(lexical)], root };
       this.ownWrites = owned;
     }
-    if (!lookUp) return owned.all;
-    let resolvedNew = false;
+    if (!lookUp) return owned.lexical;
+    let all: string[] | undefined;
     for (const directory of owned.lexical) {
-      if (owned.physical.has(directory)) continue;
       try {
-        owned.physical.set(directory, fs.realpathSync.native(directory));
-        resolvedNew = true;
+        const target = fs.realpathSync.native(directory);
+        if (!(all ?? owned.lexical).includes(target))
+          (all ??= [...owned.lexical]).push(target);
       } catch {
-        // Not created yet, so no event names it under another spelling.
+        // An unavailable target cannot claim events under its old spelling.
       }
     }
-    if (resolvedNew) {
-      owned.all = [...new Set([...owned.lexical, ...owned.physical.values()])];
-    }
-    return owned.all;
+    return all ?? owned.lexical;
   }
 
   private decideNotifications(): void {
     const arrived = [...this.pendingNotifications.values()];
     this.pendingNotifications.clear();
     if (this.closed) return;
-    // A cache created since can have gained its physical spelling only now.
+    // Every path in the batch sees the same cache targets.
     const ownWrites = this.ownWriteDirectories();
     const pending = arrived.filter(
       ({ changed }) =>
