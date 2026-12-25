@@ -92,7 +92,10 @@ export class InotifyQueueGauge {
       this.afterRead(() => this.announce());
       watcher = open();
     }
-    const notice = (): void => listener("rename", null);
+    const notice = (): void => {
+      // An earlier listener in this broadcast may have retired us (#3132).
+      if (!closed) listener("rename", null);
+    };
     this.notices.add(notice);
     return {
       close: () => {
