@@ -246,8 +246,11 @@ jobs:
         shell: bash
         run: |
           files=(packages/ttsc/src/compiler/internal/build/{RuntimeBuildCache,RuntimeEmitBundle}.ts)
-          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          unit=tests/test-ttsc/src/features/ttsx-runtime/test_runtimeemitbundle_reuses_the_inspected_ranges.ts
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}" "$unit"' EXIT
           git restore --source=0b06fddbadc0fd4d8a221e8271ba36e87b06aa22 --worktree -- "${files[@]}"
+          # Isolate the duplicate index from the later cache age touch in #3104.
+          git restore --source=59e7d6edfabf16cb18969ebc3d9005d48cbd6dcd --worktree -- "$unit"
           log="$RUNNER_TEMP/index_reuse_before.log"
           if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_reuses_the_inspected_ranges >"$log" 2>&1; then
             cat "$log"
