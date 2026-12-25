@@ -7,6 +7,7 @@ import { WatchTopology } from "../../../../../packages/ttsc/src/launcher/interna
 import { watchDirectoryThroughFsWatch } from "../../../../../packages/ttsc/src/launcher/internal/watch/watchDirectoryThroughFsWatch";
 import { recordWatchers } from "../../../../utils/src/RecordedWatchers";
 import { TestProject } from "../../../../utils/src/TestProject";
+import { openGapWatch } from "../../internal/openGapWatch";
 
 /**
  * Verifies shutdown stops a scan recovering lost names (#3170).
@@ -28,8 +29,6 @@ export async function test_watch_topology_stops_gap_recovery_on_close(): Promise
     ["read", 8, 1],
   ] as const) {
     const root = TestProject.physicalPath(TestProject.tmpdir("ttsc-gap-end-"));
-    const tsconfig = path.join(root, "tsconfig.json");
-    fs.writeFileSync(tsconfig, JSON.stringify({ include: ["*.ts"] }));
     const files = Array.from({ length: 8 }, (_, i) =>
       path.join(root, i + ".ts"),
     );
@@ -37,60 +36,32 @@ export async function test_watch_topology_stops_gap_recovery_on_close(): Promise
       fs.writeFileSync(file, "export {};");
       fs.utimesSync(file, 1000000000, 1000000000);
     }
-    const recorder = recordWatchers(watchDirectoryThroughFsWatch);
-    const rewrites: string[] = [];
     let probes = 0;
     let reads = 0;
-    const topology: WatchTopology = new WatchTopology(
-      { cwd: root, files: [], projectRoot: root, tsconfig },
-      {
-        onError: (_location, error) => {
-          throw error;
-        },
-        onInputChange: (change) => assert.fail(JSON.stringify(change)),
-        onMembershipCandidates: async () => "same",
-        onRewrite: (change) => rewrites.push(change.path!),
-        onTopologyChange: () => undefined,
+    const watch = openGapWatch(root, {
+      statAsync: async (file) => {
+        const stats = WatchFileSnapshot.stat(file);
+        if (files.includes(file) && ++probes === 1 && stop === "stat")
+          watch.close();
+        return stats;
       },
-      recorder.openDirectoryWatch,
-      recorder.openFileWatch,
-      fs.readdirSync,
-      () => files,
-      undefined,
-      {
-        ...WatchFileSnapshot,
-        statAsync: async (file) => {
-          const stats = WatchFileSnapshot.stat(file);
-          if (files.includes(file) && ++probes === 1 && stop === "stat")
-            topology.close();
-          return stats;
-        },
-        readAsync: async (file) => {
-          const read = WatchFileSnapshot.read(file);
-          if (files.includes(file) && ++reads === 1 && stop === "read")
-            topology.close();
-          return read;
-        },
+      readAsync: async (file) => {
+        const read = WatchFileSnapshot.read(file);
+        if (files.includes(file) && ++reads === 1 && stop === "read")
+          watch.close();
+        return read;
       },
-      async () => files,
-      async () => ({ files: [], places: [] }),
-    );
+    });
     try {
-      topology.refresh(false, files, undefined, Number.MAX_SAFE_INTEGER);
-      await topology.whenIdle();
-      const directory = recorder.watchers.find(
-        (watcher) => watcher.active && watcher.location === root,
-      );
-      assert.ok(directory);
+      await watch.start(files);
       for (const file of files) fs.utimesSync(file, 1100000000, 1100000000);
-      directory.listener("rename", null);
-      await topology.whenIdle();
+      await watch.gap();
       assert.equal(probes, expectedProbes, "late probes");
       assert.equal(reads, expectedReads, "late reads");
-      assert.deepEqual(rewrites.sort(), stop === "open" ? files : []);
+      assert.deepEqual(watch.changes, []);
+      assert.deepEqual(watch.rewrites.sort(), stop === "open" ? files : []);
     } finally {
-      topology.close();
+      watch.close();
     }
-    assert.ok(recorder.watchers.every((watcher) => !watcher.active));
   }
 }
