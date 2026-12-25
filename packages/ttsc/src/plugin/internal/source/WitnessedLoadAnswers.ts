@@ -90,6 +90,8 @@ export namespace WitnessedLoadAnswers {
    * @param identity Every keyed input of the answer.
    * @param value JSON-serializable answer.
    * @param witness Metadata observed before the reading.
+   * @param transient Inputs checked now but covered by the caller's content
+   *   key once the generated workspace is removed.
    * @evidence contracts/common.md#principled-implementation Only a reading whose witness held right after it is recorded.
    * @evidence contracts/common.md#clear-and-simple-design Admission and serialization share the store's single-file publication.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A refused or moved witness records nothing.
@@ -105,12 +107,12 @@ export namespace WitnessedLoadAnswers {
     identity: unknown,
     value: unknown,
     witness: PluginBuildEnvironmentWitness.Record,
+    transient?: ReadonlySet<string>,
   ): void {
     if (store === undefined || !PluginBuildEnvironmentWitness.reusable(witness))
       return;
-    PluginLoadAnswers.write(store, kind, identity, {
-      value,
-      witness: [...witness],
-    });
+    const rows: [string, string][] = [];
+    for (const row of witness) if (!transient?.has(row[0])) rows.push(row);
+    PluginLoadAnswers.write(store, kind, identity, { value, witness: rows });
   }
 }

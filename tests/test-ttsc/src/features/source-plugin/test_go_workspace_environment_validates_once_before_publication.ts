@@ -41,7 +41,10 @@ export function test_go_workspace_environment_validates_once_before_publication(
   PluginBuildEnvironmentWitness.addDirectoryIdentity(witness, dir);
   for (const file of [path.join(dir, "go.mod"), work, sdk])
     PluginBuildEnvironmentWitness.add(witness, file);
-  const save = (target: PluginContentIdentities.Store | undefined, id: string) => {
+  const save = (
+    target: PluginContentIdentities.Store | undefined,
+    id: string,
+  ) => {
     const start = PluginBuildEnvironmentWitness.observations();
     GoWorkspaceEnvironment.remember(target, id, dir, {
       local: true,

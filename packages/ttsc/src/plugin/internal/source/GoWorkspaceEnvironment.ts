@@ -192,7 +192,7 @@ export namespace GoWorkspaceEnvironment {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The three disposable observations are dropped only after live validation. External SDK evidence remains validated by the store.
    * @evidence contracts/common.md#meaningful-documentation States the caller's precondition and why scratch observations are removed.
    * @evidence contracts/portability.md#os-neutral-implementation Native joined paths identify the two generated selectors, and the witness checks native metadata.
-   * @evidence contracts/performance.md#efficient-algorithms Checks the live observations before copying the witness map and removing scratch selectors. The store validates the external entries again at publication.
+   * @evidence contracts/performance.md#efficient-algorithms The store validates all live entries once and serializes only external rows. Without a store no validation or projection runs.
    * @evidence contracts/performance.md#reuse-equivalent-work Equal generation inputs can replay the persisted local proof under unchanged external observations.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The shared answer store retains the persisted record and the caller owns the scratch directory.
    */
@@ -202,18 +202,15 @@ export namespace GoWorkspaceEnvironment {
     directory: string,
     observation: ReturnType<typeof observe>,
   ): void {
-    if (
-      !observation.replayable ||
-      !observation.qualified ||
-      !PluginBuildEnvironmentWitness.reusable(observation.witness)
-    )
+    if (!identities || !observation.replayable || !observation.qualified)
       return;
     WitnessedLoadAnswers.write(
       identities,
       KIND,
       identity,
       observation.value,
-      externalWitness(directory, observation.witness),
+      observation.witness,
+      generatedInputs(directory),
     );
   }
 
@@ -236,11 +233,18 @@ export namespace GoWorkspaceEnvironment {
     env?: NodeJS.ProcessEnv,
   ): PluginBuildEnvironmentWitness.Record {
     const external = new Map(witness);
-    external.delete(`\0directory:${directory}`);
-    external.delete(path.join(directory, "go.mod"));
-    external.delete(path.join(directory, "go.work"));
+    for (const key of generatedInputs(directory)) external.delete(key);
     return env === undefined
       ? external
       : projectWorkspaceGoEnvironmentFile(directory, env, external);
+  }
+
+  /** The generated inputs whose content the workspace owner proves. */
+  function generatedInputs(directory: string): ReadonlySet<string> {
+    return new Set([
+      `\0directory:${directory}`,
+      path.join(directory, "go.mod"),
+      path.join(directory, "go.work"),
+    ]);
   }
 }
