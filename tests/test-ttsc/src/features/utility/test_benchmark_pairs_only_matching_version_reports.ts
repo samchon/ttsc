@@ -141,6 +141,7 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
   assert.throws(() => collector.record("peak", "MiB", "release", 10, 1));
   collector.record("burst", "ms", "candidate", 0, 0);
   collector.record("burst", "ms", "candidate", 10, 10);
+  assert.throws(() => collector.record("burst", "MiB", "release", 10));
   slower.writeSpans = { candidate: [0, 160, 7] };
   assert.doesNotThrow(pair);
 }

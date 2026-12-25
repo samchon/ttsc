@@ -19,17 +19,36 @@ export class TtscBenchmarkPerformanceReleaseReport {
     value: number,
     writeSpan?: number,
   ): void {
+    TtscBenchmarkPerformanceReleaseReport.validate(name, unit, value, writeSpan);
     let measure: ITtscBenchmarkPerformanceRelease.IMeasure | undefined =
       this.measures.get(name);
     if (measure === undefined) {
       measure = { name, unit, samples: { release: [], candidate: [] } };
       this.measures.set(name, measure);
     }
+    if (measure.unit !== unit)
+      throw new Error(`Inconsistent samples for ${name}`);
     measure.samples[variant].push(value);
     if (writeSpan !== undefined) {
       measure.writeSpans ??= {};
       (measure.writeSpans[variant] ??= []).push(writeSpan);
     }
+  }
+
+  /** Check each measurement and its optional write duration in milliseconds. */
+  private static validate(
+    name: string,
+    unit: ITtscBenchmarkPerformanceRelease.Unit,
+    value: number,
+    span?: number,
+  ): void {
+    if (!Number.isFinite(value) || value < 0)
+      throw new Error(`Inconsistent samples for ${name}`);
+    if (
+      span !== undefined &&
+      (unit !== "ms" || !Number.isFinite(span) || span < 0 || span > value)
+    )
+      throw new Error(`Inconsistent write spans for ${name}`);
   }
 
   /**
@@ -103,17 +122,20 @@ export class TtscBenchmarkPerformanceReleaseReport {
         if (
           unit !== row.unit ||
           row.samples[variant].length ||
+          !Array.isArray(samples[variant]) ||
           !samples[variant].length
         )
           throw new Error(`Inconsistent samples for ${name}`);
         row.samples[variant] = samples[variant];
         const spans = writeSpans?.[variant];
         if (spans !== undefined) {
-          if (unit !== "ms" || spans.length !== samples[variant].length)
+          if (!Array.isArray(spans) || spans.length !== samples[variant].length)
             throw new Error(`Inconsistent write spans for ${name}`);
           row.writeSpans ??= {};
           row.writeSpans[variant] = spans;
         }
+        for (const [i, value] of samples[variant].entries())
+          this.validate(name, unit, value, spans?.[i]);
         rows.set(name, row);
       }
     }
