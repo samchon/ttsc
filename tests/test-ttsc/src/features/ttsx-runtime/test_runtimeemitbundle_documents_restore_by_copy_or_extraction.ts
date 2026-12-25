@@ -18,7 +18,7 @@ import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/int
  *    only for another file; extract it as files.
  * 3. Refuse what cannot be trusted: an absent document, a damaged body, an
  *    occupied destination, and a map reference needing file lookup.
- * 4. Replace a verified document before restoration and reject both forms.
+ * 4. Replace or rewrite an inspected document and reject the new owner.
  *
  * @evidence contracts/testing.md#behavioral-verification The production archive, inspection, copy restore and extraction run over real files; restored bytes are read back through the run bundle and from disk, and a released descriptor lets the run directory be removed.
  * @evidence contracts/testing.md#independent-expectations Authored output texts, a non-UTF-8 byte sequence and the authored annex are the expected bytes; document size is compared with their summed lengths, which a text encoding would exceed.
@@ -183,6 +183,23 @@ export function test_runtimeemitbundle_documents_restore_by_copy_or_extraction()
     assert.equal(fs.existsSync(path.join(swapped, "other.js")), false);
 
     // A map reference that is not the recorded sibling needs file lookup.
+    const original = path.join(root, "original.emit");
+    const revised = path.join(root, "revised.emit");
+    RuntimeEmitBundle.archive(original, outputs, "owner A");
+    RuntimeEmitBundle.archive(revised, outputs, "owner B");
+    const prior = RuntimeEmitBundle.inspect(original);
+    fs.writeFileSync(original, fs.readFileSync(revised));
+    fs.utimesSync(original, new Date(1000), new Date(1000));
+    const after = fs.statSync(original, { bigint: true });
+    assert.equal(after.ino, prior.index.ino);
+    assert.equal(after.size, prior.index.size);
+    assert.throws(
+      () => RuntimeEmitBundle.restore(original, swapped, prior),
+      /another record/,
+      "rewritten owner",
+    );
+    assert.equal(RuntimeEmitBundle.open(swapped), undefined);
+
     const external = path.join(root, "external.emit");
     RuntimeEmitBundle.archive(
       external,
