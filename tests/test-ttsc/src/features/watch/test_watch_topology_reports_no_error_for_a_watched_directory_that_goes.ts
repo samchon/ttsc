@@ -23,14 +23,14 @@ import { authorDirectoryWatches } from "../../internal/authorDirectoryWatches";
  *    told and no error is. Report a build that read the member before: still no
  *    error.
  * 2. Bring it back, and twice move a directory with other bytes into its place and
- *    end the watch, without a build in between: the member is told each time, no
- *    error is, and the place is watched again. Let another member's directory
- *    end in the same moment and return, as it was, before it is searched: it is
- *    watched again and its next edit is told.
+ *    end the watch, without a build in between: the member is told each time,
+ *    no error is, and the place is watched again. Let another member's
+ *    directory end in the same moment and return, as it was, before it is
+ *    searched: it is watched again and its next edit is told.
  * 3. Replace a directory of a plugin's source twice, remove it, and remove the
  *    directory that holds the whole plugin, which ends several watches: the
- *    plugin is told each time and no error is. Let that directory return without
- *    the plugin and go again: no error is told.
+ *    plugin is told each time and no error is. Let that directory return
+ *    without the plugin and go again: no error is told.
  * 4. Replace the directory of a declared project input, and then remove it: the
  *    input is told each time, no error is, and the replacement is watched. Do
  *    the same with the directory a linked member leads to, and report a build

@@ -92,9 +92,7 @@ export class ParentWatches {
         // The entry stands, and only what it holds changed.
         if (name !== null && event === "change") return;
         const asked =
-          name === null
-            ? all()
-            : [...(children.get(name.toLowerCase()) ?? [])];
+          name === null ? all() : [...(children.get(name.toLowerCase()) ?? [])];
         for (const child of asked)
           if (directoryIdentity(child.directory) !== child.identity)
             child.leave();

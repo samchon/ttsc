@@ -12,23 +12,23 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * away.
  *
  * Node 22 and later repeat the removal without end, as a `rename` with the full
- * path of the watched directory, until the watch is closed
- * (nodejs/node#61398), and Node 20 lets the watch fail. No version tells a
- * move: the watch stays with the moved directory, and only a watch on the
- * parent hears it. A watch that ended unnoticed stayed deaf after another
- * directory took the place (samchon/ttsc#2996).
+ * path of the watched directory, until the watch is closed (nodejs/node#61398),
+ * and Node 20 lets the watch fail. No version tells a move: the watch stays
+ * with the moved directory, and only a watch on the parent hears it. A watch
+ * that ended unnoticed stayed deaf after another directory took the place
+ * (samchon/ttsc#2996).
  *
  * 1. Watch a directory the way Windows does and name an entry, an entry with the
  *    directory's own name, and lost names. All of them are heard.
  * 2. Name the directory by its full path three times: the native watch is closed
  *    once, one error is told and nothing is heard. Let the watch of another
  *    directory fail: its own error is told.
- * 3. Watch two neighbours. Their parent is watched once, without what lies
- *    deeper. A change of an entry, another name, another case of the name and
- *    lost names end nothing.
- * 4. Move one away, and replace the other by a move. Each watch ends once, and
- *    the parent's closes with the last. Watch a file and move its directory
- *    away: its watch ends too.
+ * 3. Watch two neighbours. Their parent is watched once, without what lies deeper.
+ *    A change of an entry, another name, another case of the name and lost
+ *    names end nothing.
+ * 4. Move one away, and replace the other by a move. Each watch ends once, and the
+ *    parent's closes with the last. Watch a file and move its directory away:
+ *    its watch ends too.
  * 5. Remove the parent, and let one fail: each watch below ends once. Refuse the
  *    parent: the watch still opens. Refuse the watch itself: its parent is
  *    released. Close a watch: nothing reaches its owner any more.
