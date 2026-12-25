@@ -577,6 +577,12 @@ export class WorkspaceProjectWatch {
               captured.projectInputs = snapshot;
             },
             onWatchInputs: ((...inputs) => {
+              // An intermediate root report leaves an earlier workspace in
+              // force. An explicit empty workspace withdraws it (#3121).
+              if (inputs[2] === undefined && captured.watchInputs !== undefined) {
+                inputs[2] = captured.watchInputs[2];
+                inputs[3] = captured.watchInputs[3];
+              }
               captured.watchInputs = inputs;
             }) as TtscPluginSourceInputsHandler,
             onWorkspaceInputs: (inputs) => {
@@ -641,10 +647,7 @@ export class WorkspaceProjectWatch {
         ...inputs: Parameters<AsyncWatchTopology["setExtraInputs"]>
       ) => {
         await topology.setExtraInputs(...inputs);
-        unit.published = {
-          ...unit.published,
-          watchInputsKey: JSON.stringify(inputs[0]),
-        };
+        rememberPluginInputs(unit, inputs);
       }) as TtscPluginSourceInputsHandler,
     };
   }
@@ -673,11 +676,16 @@ export class WorkspaceProjectWatch {
       }
     }
     if (captured.watchInputs !== undefined) {
-      const key = JSON.stringify(captured.watchInputs[0]);
-      if (key !== unit.published?.watchInputsKey) {
+      const [roots, , workspace, repaired] = captured.watchInputs;
+      if (
+        !sameStringList(roots, unit.published?.pluginRoots) ||
+        (workspace !== undefined &&
+          (repaired?.some((anchor) => Object.hasOwn(workspace, anchor)) ||
+            !isDeepStrictEqual(workspace, unit.published?.pluginWorkspace)))
+      ) {
         await topology.setExtraInputs(...captured.watchInputs);
         if (this.closed) return false;
-        unit.published = { ...unit.published, watchInputsKey: key };
+        rememberPluginInputs(unit, captured.watchInputs);
         moved = true;
       }
     }
@@ -891,6 +899,18 @@ function stands(unit: Unit): unit is Unit & { result: TtscBuildResult } {
   );
 }
 
+/** Keep the inputs the topology accepted, excluding the load's identity store. */
+function rememberPluginInputs(
+  unit: Unit,
+  [roots, , workspace]: Parameters<AsyncWatchTopology["setExtraInputs"]>,
+): void {
+  unit.published = {
+    ...unit.published,
+    pluginRoots: roots,
+    pluginWorkspace: workspace ?? unit.published?.pluginWorkspace,
+  };
+}
+
 function sameStringList(
   left: readonly string[] | undefined,
   right: readonly string[] | undefined,
@@ -947,7 +967,8 @@ interface Unit {
   published?: {
     projectInputs?: ITtscProjectInputSnapshot;
     projectInputsKey?: string;
-    watchInputsKey?: string;
+    pluginRoots?: readonly string[];
+    pluginWorkspace?: Parameters<AsyncWatchTopology["setExtraInputs"]>[2];
   };
   result?: TtscBuildResult;
   revision?: number;
