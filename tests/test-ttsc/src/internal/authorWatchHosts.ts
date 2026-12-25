@@ -75,7 +75,10 @@ export function authorWatchHosts() {
     log.length = 0;
     const replies = new Map<string, Reply[]>();
     const starts: ResidentCheckProcessOptions[] = [];
-    const snapshots: ITtscProjectInputSnapshot[] = [];
+    const snapshots: (
+      | ITtscProjectInputSnapshot
+      | { failure: string; stdout: string }
+    )[] = [];
     let refusedExit: Error | undefined;
     let setupFailure: Error | undefined;
     const edges: BuildEdges = {
@@ -158,15 +161,18 @@ export function authorWatchHosts() {
                 : {}),
             }),
           );
+        const snapshot =
+          args[0] === "project-inputs" ? snapshots.at(-1) : undefined;
+        const failed = snapshot && "failure" in snapshot ? snapshot : undefined;
         return {
           output: [],
           pid: 1,
           signal: null,
-          status: 0,
-          stderr: "",
+          status: failed === undefined ? 0 : 2,
+          stderr: failed?.failure ?? "",
           stdout:
             args[0] === "project-inputs"
-              ? JSON.stringify(snapshots.at(-1))
+              ? (failed?.stdout ?? JSON.stringify(snapshot))
               : `${path.basename(binary)} one-shot\n`,
         };
       },

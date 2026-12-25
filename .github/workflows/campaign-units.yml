@@ -1478,6 +1478,35 @@ jobs:
           done
           git restore --source=HEAD --worktree -- "$file"
           go test -count=1 -v ./packages/ttsc/driver/residentmemory 2>&1 | tee -a "$log"
+      - name: Reproduce missing lint repair paths and publication
+        id: lint_repair_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/lint/linthost/project_inputs.go packages/ttsc/src/compiler/internal/build/{BuildExecution,ResidentCheckWatchSession,parseProjectInputSnapshot}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=127317d87d5e0eca0197417d6bd1b137b0f8ee54 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/lint_repair_before.log"
+          if go test -count=1 -v -run '^TestProjectInputsKeepInvalidRuleConfig$' ./packages/lint/linthost >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'missing config response' "$log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_session_registers_repairs >>"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'missing repair barrier' "$log"
+      - name: Verify invalid options retain repair paths without authorizing reuse
+        id: lint_repair_after
+        if: always()
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/lint_repair_after.log"
+          go test -count=1 -v -run '^TestProjectInput(sKeepInvalidRuleConfig|SnapshotRejectsRemoteURLs|SnapshotReconcilesOptionsAndPhysicalPaths)$' ./packages/lint/linthost 2>&1 | tee "$log"
+          pnpm --filter @ttsc/test-ttsc start --include=watch_session_registers_repairs,watch_session_selects_its_plugins_again,watch_session_keeps_its_hosts,watch_input_publication_waits,resident_watch_publication_respects,one_shot_build_follows 2>&1 | tee -a "$log"
       - name: Reproduce package probes repeated for each candidate
         id: membership_batch_before
         if: always()
@@ -2062,6 +2091,8 @@ jobs:
           report sessions_after '${{ steps.sessions_after.outcome }}' sessions_after.log
           report overflow_before '${{ steps.overflow_before.outcome }}' overflow_before.log editor_before.log
           report editor_after '${{ steps.editor_after.outcome }}' editor_after.log
+          report lint_repair_before '${{ steps.lint_repair_before.outcome }}' lint_repair_before.log
+          report lint_repair_after '${{ steps.lint_repair_after.outcome }}' lint_repair_after.log
           report membership_batch_before '${{ steps.membership_batch_before.outcome }}' membership_batch_before.log
           report membership_batch_after '${{ steps.membership_batch_after.outcome }}' membership_batch_after.log
           report copies_before '${{ steps.copies_before.outcome }}' copies_before.log
