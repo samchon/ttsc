@@ -67,6 +67,8 @@ The report lists the CPU model of each runner. In each burst total and clean reb
 
 For each memory turn, `editPeaks` records the edit group active when the observed process tree first reached its maximum during edits. The launcher and descendant readings come from that same sample. The group includes the pause after the edit. Memory held from earlier work can contribute to the peak.
 
+Each descendant at the peak also shows its memory in the last sample before edits if its process ID and start time match. These rows reuse the two existing samples. Linux supplies a short command name that may be truncated. Other systems show `unknown`. The report omits process IDs and arguments. Shared pages count once per process.
+
 - The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
 - On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit.
 - On macOS, both variants must load the optional `fsevents` package, and the run stops without it. `ttsc --watch` would otherwise fall back to `fs.watch`, which hears an edit earlier and costs other memory. The installation runs no install script, because npm drops the package over one that its tarball does not have.

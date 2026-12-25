@@ -355,8 +355,8 @@ export class TtscBenchmarkPerformanceRelease {
         memory.reset();
         await edits(500);
         record(`${name}, peak of the edits`, "MiB", memory.peak);
-        if (memory.breakdown)
-          this.editPeaks.push({ kind, variant, ...memory.breakdown });
+        const peak = memory.breakdown;
+        if (peak) this.editPeaks.push({ kind, variant, ...peak });
         await session.settle(4_500);
         record(`${name}, 5 s after the edits`, "MiB", await memory.now());
         await sleep(55_000);

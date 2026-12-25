@@ -43,6 +43,21 @@ export namespace ITtscBenchmarkPerformanceRelease {
 
     /** Resident memory of all other tree members in the same sample in MiB. */
     descendants: number;
+
+    /** One row per descendant, absent for peaks without a pre-edit sample. */
+    processes?: IProcessMemory[];
+  }
+
+  /** A descendant present at the observed maximum of the whole tree. */
+  export interface IProcessMemory {
+    /** Sanitized command name, "unknown" if unavailable. */
+    command: string;
+
+    /** Resident memory at the tree maximum in MiB. */
+    resident: number;
+
+    /** Resident memory in MiB before edits, absent for a new process. */
+    before?: number;
   }
 
   /** Peak of one watch edit turn, tagged for the paired report. */

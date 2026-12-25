@@ -184,7 +184,16 @@ export class TtscBenchmarkPerformanceReleaseReport {
           `\n${peak.variant} ${peak.kind} edit peak during ${peak.phase} — ` +
           `${peak.total.toFixed(1)} MiB total, ` +
           `${peak.launcher.toFixed(1)} MiB launcher, ` +
-          `${peak.descendants.toFixed(1)} MiB descendants.\n`,
+          `${peak.descendants.toFixed(1)} MiB descendants.\n` +
+          (peak.processes ?? [])
+            .map((row) => {
+              const prior =
+                row.before === undefined
+                  ? "absent before edits"
+                  : `before edits ${row.before.toFixed(1)} MiB`;
+              return `\n- ${row.command} ${row.resident.toFixed(1)} MiB (${prior})\n`;
+            })
+            .join(""),
       ),
       "",
       "",

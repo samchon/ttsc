@@ -26,6 +26,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   private current: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
     [];
   private largest: Report.IPeak | undefined;
+  /** Last table before edits, absent until the first reset. */
+  private before?: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[];
+  /** First table at the edit maximum, empty until a positive reading. */
+  private atPeak: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
+    [];
   private loop: Promise<void> = Promise.resolve();
 
   /** Current edit group, empty when no group has been named. */
@@ -69,7 +74,36 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
   /** Breakdown at the first observation of the maximum since reset. */
   public get breakdown(): Report.IPeak | undefined {
-    return this.largest;
+    if (!this.largest || !this.before) return this.largest;
+    return {
+      ...this.largest,
+      processes: TtscBenchmarkPerformanceReleaseMemory.descendants(
+        this.root,
+        this.before,
+        this.atPeak,
+      ),
+    };
+  }
+
+  /** Match peak descendants to their last readings before edits. */
+  public static descendants(
+    root: number,
+    before: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
+    peak: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[],
+  ): Report.IProcessMemory[] {
+    const prior = new Map(before.map((row) => [row.pid, row]));
+    const processes: Report.IProcessMemory[] = [];
+    for (const row of peak) {
+      if (row.pid === root) continue;
+      const entry: Report.IProcessMemory = {
+        command: row.command?.replace(/[^a-zA-Z0-9_.+-]/g, "_") || "unknown",
+        resident: row.resident,
+      };
+      const old = prior.get(row.pid);
+      if (old && old.started === row.started) entry.before = old.resident;
+      processes.push(entry);
+    }
+    return processes;
   }
 
   /** Keep both readings from the first table with the largest sum. */
@@ -104,6 +138,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
   /** Forgets the peak, so that the next one belongs to what follows. */
   public reset(): void {
+    this.before = this.current;
+    this.atPeak = [];
     this.largest = undefined;
     this.phase = "";
   }
@@ -127,12 +163,14 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         this.members,
         table,
       );
-      this.largest = TtscBenchmarkPerformanceReleaseMemory.maximum(
+      const peak = TtscBenchmarkPerformanceReleaseMemory.maximum(
         this.largest,
         this.root,
         this.current,
         this.phase,
       );
+      if (this.before && peak !== this.largest) this.atPeak = this.current;
+      this.largest = peak;
       ++this.taken;
       await sleep(this.source.pause);
     }
@@ -221,18 +259,25 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         // The process ended after the directory was listed.
         continue;
       }
-      // The name in parentheses may hold spaces, so the fields start after it:
-      // the state, the parent, 18 fields later the start, and two fields later
-      // the resident pages.
-      const fields: string[] = text.slice(text.lastIndexOf(")") + 2).split(" ");
-      table.push({
-        pid: Number(name),
-        parent: Number(fields[1]),
-        started: Number(fields[19]),
-        resident: (Number(fields[21]) * 4096) / 1_048_576,
-      });
+      table.push(this.linuxRow(Number(name), text));
     }
     return table;
+  }
+
+  /** Read a Linux stat row even with spaces or parentheses in the name. */
+  public static linuxRow(
+    pid: number,
+    text: string,
+  ): TtscBenchmarkPerformanceReleaseMemory.IProcess {
+    const end = text.lastIndexOf(")");
+    const fields = text.slice(end + 2).split(" ");
+    return {
+      pid,
+      command: text.slice(text.indexOf("(") + 1, end),
+      parent: Number(fields[1]),
+      started: Number(fields[19]),
+      resident: (Number(fields[21]) * 4096) / 1_048_576,
+    };
   }
 
   /**
@@ -343,6 +388,9 @@ export namespace TtscBenchmarkPerformanceReleaseMemory {
   export interface IProcess {
     /** Process identifier. */
     pid: number;
+
+    /** Short kernel command name when available, absent outside Linux. */
+    command?: string;
 
     /** Identifier of the process that started it. */
     parent: number;
