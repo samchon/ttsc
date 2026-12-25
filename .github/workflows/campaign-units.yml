@@ -263,6 +263,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce full scans for deleted leaves
+        id: leaf_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/CompilerTrackedFilesIndex.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=89b54255479a654e38be852b80851a58d3e61689 --worktree -- "$file"
+          log="$RUNNER_TEMP/leaf_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_bounds_leaf_queries >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'scanned every sibling' "$log"
+      - name: Verify leaf queries and ambiguity across index revisions
+        id: leaf_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=compiler_tracked_files_index_bounds_leaf_queries 2>&1 | tee "$RUNNER_TEMP/leaf_after.log"
       - name: Reproduce stranded rewrite waits after worker shutdown
         id: rewrite_idle_before
         if: always()
@@ -1650,6 +1670,8 @@ jobs:
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report leaf_before '${{ steps.leaf_before.outcome }}' leaf_before.log
+          report leaf_after '${{ steps.leaf_after.outcome }}' leaf_after.log
           report rewrite_idle_before '${{ steps.rewrite_idle_before.outcome }}' rewrite_idle_before.log
           report rewrite_idle_after '${{ steps.rewrite_idle_after.outcome }}' rewrite_idle_after.log
           report debug_before '${{ steps.debug_before.outcome }}' debug_before.log
