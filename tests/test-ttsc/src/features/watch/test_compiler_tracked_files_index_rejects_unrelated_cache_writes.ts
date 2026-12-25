@@ -40,6 +40,16 @@ export function test_compiler_tracked_files_index_rejects_unrelated_cache_writes
     const cache = at("한글/cache");
     const inputs = ["A", "B"].map((name) => api.join(cache, name + ".ts"));
     const misses = () => {
+      const observed = {
+        ...index,
+        nonAscii: new Proxy(index.nonAscii, {
+          get(target, key) {
+            if (key === Symbol.iterator) ++walks;
+            const value = Reflect.get(target, key);
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+        }),
+      };
       const identities = createProjectInputPathIdentityContext({
         caseSensitive: () => false,
         platform,
@@ -58,7 +68,7 @@ export function test_compiler_tracked_files_index_rejects_unrelated_cache_writes
         for (let i = 0; i < 128; ++i)
           assert.equal(
             CompilerTrackedFilesIndex.holdsCompilerInput(
-              index,
+              observed,
               files,
               api.join(dir, `${i}.json`),
               measured,
@@ -74,6 +84,10 @@ export function test_compiler_tracked_files_index_rejects_unrelated_cache_writes
       if (removed !== undefined) {
         files.delete(removed);
         index = CompilerTrackedFilesIndex.revise(index, files, [], [removed]);
+        assert.deepEqual(
+          index,
+          CompilerTrackedFilesIndex.create(files, platform),
+        );
       }
       for (const sensitive of [true, false, undefined]) {
         const identities = createProjectInputPathIdentityContext({

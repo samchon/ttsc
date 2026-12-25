@@ -102,6 +102,7 @@ export namespace CompilerTrackedFilesIndex {
       extensionCounts: new Map(),
       extensions: new Set(),
       nonAscii: new Set(),
+      nonAsciiParents: new Map(),
       platform,
     };
     for (const file of trackedFiles.values()) admit(index, file);
@@ -146,7 +147,7 @@ export namespace CompilerTrackedFilesIndex {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A folded prefix alone never establishes membership.
    * @evidence contracts/common.md#meaningful-documentation The summary distinguishes containment from alias routing.
    * @evidence contracts/portability.md#os-neutral-implementation The identity context supplies the path grammar and case observations.
-   * @evidence contracts/performance.md#efficient-algorithms ASCII misses visit only non-ASCII entries. A possible hit can visit every member.
+   * @evidence contracts/performance.md#efficient-algorithms A miss outside the tracked directories needs at most three indexed lookups. A possible hit can visit every member.
    * @evidence contracts/performance.md#reuse-equivalent-work The query borrows the current tracked index.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The query keeps no result.
    */
@@ -158,16 +159,23 @@ export namespace CompilerTrackedFilesIndex {
   ): boolean {
     const resolved = resolveFilesystemPath(changed, identities.platform);
     const folded = resolved.toLowerCase();
+    let candidates: Iterable<string> | undefined;
     if (
       identities.platform === index.platform &&
-      isAscii(resolved) &&
       !index.ancestorLowers.has(folded)
     ) {
-      for (const file of index.nonAscii)
-        if (WatchPaths.isPathWithin(changed, file, identities)) return true;
-      return false;
+      if (index.nonAscii.size === 0) return false;
+      // A directory must be an ancestor. A file must have a tracked parent.
+      // Keep the complete fallback for an externally supplied index.
+      if ("nonAsciiParents" in index) {
+        const parents = (index as Owned).nonAsciiParents;
+        const api = index.platform === "win32" ? path.win32 : path.posix;
+        if (!parents.has(folded) && !parents.has(api.dirname(folded)))
+          return false;
+      }
+      candidates = index.nonAscii;
     }
-    for (const file of files.values())
+    for (const file of candidates ?? files.values())
       if (
         resolveFilesystemPath(file, identities.platform)
           .toLowerCase()
@@ -227,8 +235,28 @@ export namespace CompilerTrackedFilesIndex {
     extensionCounts: Map<string, number>;
     extensions: Set<string>;
     nonAscii: Set<string>;
+    /** Non-ASCII members and occupied subdirectories directly below each key. */
+    nonAsciiParents: Map<string, number>;
     platform: NodeJS.Platform;
   };
+
+  /** Only the first arrival or last departure changes the next parent. */
+  function countParents(index: Owned, resolved: string, delta: 1 | -1): void {
+    const { dirname } = index.platform === "win32" ? path.win32 : path.posix;
+    const parents = index.nonAsciiParents;
+    let current = dirname(resolved.toLowerCase());
+    for (;;) {
+      const count = (parents.get(current) ?? 0) + delta;
+      if (count === 0) parents.delete(current);
+      else {
+        parents.set(current, count);
+        if (delta < 0 || count > 1) return;
+      }
+      const parent = dirname(current);
+      if (parent === current) return;
+      current = parent;
+    }
+  }
 
   function admit(index: Owned, file: string): void {
     const pathApi = index.platform === "win32" ? path.win32 : path.posix;
@@ -243,6 +271,7 @@ export namespace CompilerTrackedFilesIndex {
     const resolved = resolveFilesystemPath(file, index.platform);
     if (!isAscii(resolved)) {
       index.nonAscii.add(file);
+      countParents(index, resolved, 1);
       return;
     }
     const lower = resolved.toLowerCase();
@@ -271,6 +300,7 @@ export namespace CompilerTrackedFilesIndex {
     const resolved = resolveFilesystemPath(file, index.platform);
     if (!isAscii(resolved)) {
       index.nonAscii.delete(file);
+      countParents(index, resolved, -1);
       return;
     }
     const lower = resolved.toLowerCase();
