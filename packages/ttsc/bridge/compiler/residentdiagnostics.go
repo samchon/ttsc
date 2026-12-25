@@ -1169,8 +1169,9 @@ func (s incrementalSnapshot) restart(program *Program) map[tspath.PathKey]struct
     return true
   })
   marked := make(map[tspath.PathKey]struct{})
+  kinds := incremental.GetFileEmitKind(program.Options())
   for _, file := range program.GetSourceFiles() {
-    s.markOutputs(file.PathKey(), incremental.GetFileEmitKind(program.Options()), marked)
+    s.markOutputs(file.PathKey(), kinds, marked)
   }
   return marked
 }
@@ -1203,8 +1204,16 @@ func (s incrementalSnapshot) markReachedScripts(program *Program, moved map[tspa
 // markOutputs has the outputs of kinds written for the file filed under path,
 // and adds it to marked if one of them was not to be written yet.
 func (s incrementalSnapshot) markOutputs(path tspath.PathKey, kinds incremental.FileEmitKind, marked map[tspath.PathKey]struct{}) {
-  if pending, _ := s.pendingEmit.Load(path); pending&kinds != kinds {
+  if pending, queued := s.pendingEmit.Load(path); pending&kinds != kinds {
     marked[path] = struct{}{}
+  } else if queued && s.buildInfoEmitPending.Load() {
+    // Even a repeated mark can withdraw declaration diagnostics (#3169).
+    if kinds&incremental.FileEmitKindDtsErrors == 0 {
+      return
+    }
+    if _, stored := s.emitDiagnostics.Load(path); !stored {
+      return
+    }
   }
   incrementalAddPendingEmit(s.pointer, path, kinds)
 }
