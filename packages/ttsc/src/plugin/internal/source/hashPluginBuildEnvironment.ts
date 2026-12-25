@@ -202,10 +202,9 @@ function resolveGoCompilerIdentity(
     cwd,
     witness,
   );
-  const resolved =
-    process.platform === "win32"
-      ? resolveRealPath(selected)
-      : resolveExecutableIdentityPath(selected, env, cwd);
+  // A failed bare lookup must not fall through to a file in the parent cwd.
+  if (!path.isAbsolute(selected)) return "missing";
+  const resolved = resolveRealPath(selected);
   // Bracket the byte reading; an executable that keeps changing refuses reuse.
   // A link made meanwhile moves the change time alone. The bytes then stand,
   // but no memo may name them by a state the file no longer has.
@@ -274,22 +273,24 @@ function hashExecutable(
   );
 }
 
-function resolveExecutableIdentityPath(
-  binary: string,
-  env: NodeJS.ProcessEnv = process.env,
-  cwd: string = process.cwd(),
-  witness?: PluginBuildEnvironmentWitness.Record,
-): string {
-  const resolved = findExecutablePath(binary, env, cwd, witness);
-  return resolved === null ? binary : resolveRealPath(resolved);
-}
-
-function findExecutablePath(
+function commandFile(
   binary: string,
   env: NodeJS.ProcessEnv,
   cwd: string,
-  witness?: PluginBuildEnvironmentWitness.Record,
+  witness: PluginBuildEnvironmentWitness.Record | undefined,
 ): string | null {
+  // Go skips a regular file that cannot execute when searching PATH. Use
+  // the same selection and ordered metadata observations as the launcher
+  // (samchon/ttsc#3090). Explicit files can also be inputs to a wrapper.
+  if (process.platform !== "win32" && !binary.includes("/")) {
+    const selected = GoToolResolution.resolveGoToolForBuild(
+      binary,
+      env,
+      cwd,
+      witness,
+    );
+    return path.isAbsolute(selected) ? selected : null;
+  }
   // An earlier miss can become the selected executable while the old target
   // stays unchanged. Keep the probes in order through the first match, before
   // resolving a link to its physical target (samchon/ttsc#3086).
@@ -497,36 +498,28 @@ function resolveCommandCacheIdentity(
   if (executable === undefined) {
     return "command:empty";
   }
-  const resolved = resolveExecutableIdentityPath(
-    executable,
-    env,
-    process.cwd(),
-    witness,
-  );
-  PluginBuildEnvironmentWitness.add(witness, resolved);
-  if (!fs.existsSync(resolved)) {
-    return `command:missing:${executable}`;
-  }
-  let identity: string;
-  try {
-    identity = `command:sha256:${hashExecutable(resolved, identities, witness)}`;
-  } catch {
-    return `command:unreadable:${resolved}`;
-  }
-  args.forEach((arg, index) => {
-    const operand = resolveExecutableIdentityPath(
-      arg,
-      env,
-      process.cwd(),
-      witness,
-    );
-    if (!GoToolResolution.isExecutableFile(operand)) return;
-    PluginBuildEnvironmentWitness.add(witness, operand);
+  const cwd = process.cwd();
+  const identify = (token: string): string | null => {
+    const candidate = commandFile(token, env, cwd, witness);
+    if (candidate === null) return null;
+    const file = resolveRealPath(candidate);
+    PluginBuildEnvironmentWitness.add(witness, file);
+    // A previously skipped program may have the same bytes as the old
+    // non-executable shadow. Separate its binary key from the earlier rule.
+    const searched = process.platform !== "win32" && !token.includes("/");
     try {
-      identity += `;${index + 1}:sha256:${hashExecutable(operand, identities, witness)}`;
+      const digest = hashExecutable(file, identities, witness);
+      return `${searched ? "path-" : ""}sha256:${digest}`;
     } catch {
-      identity += `;${index + 1}:unreadable:${operand}`;
+      return `unreadable:${file}`;
     }
+  };
+  const launcher = identify(executable);
+  if (launcher === null) return `command:missing:${executable}`;
+  let identity = `command:${launcher}`;
+  args.forEach((arg, index) => {
+    const operand = identify(arg);
+    if (operand !== null) identity += `;${index + 1}:${operand}`;
   });
   return identity;
 }

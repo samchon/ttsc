@@ -78,8 +78,12 @@ export function test_c_command_witness_follows_search_order(): void {
       assert.equal(selected.holds(), false);
       const replaced = read();
       assert.equal(replaced.digest, later.digest);
-      fs.chmodSync(earlier, 0o755);
+      fs.chmodSync(fallback, 0o644);
       assert.equal(replaced.holds(), false);
+      const blocked = read();
+      assert.equal(blocked.digest, missing.digest);
+      fs.chmodSync(earlier, 0o755);
+      assert.equal(blocked.holds(), false);
       assert.equal(read().digest, preferred.digest);
     }
   }

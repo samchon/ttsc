@@ -51,8 +51,8 @@ export function readPluginBuildEnvironment(
   projectRoot?: string,
 ): string {
   const identity = [
-    // Earlier answers could omit the parent PATH or a higher-priority tool.
-    9,
+    // Earlier answers could stop at a non-executable PATH entry.
+    10,
     goBinary ?? null,
     directory,
     path.isAbsolute(directory) ? null : process.cwd(),
