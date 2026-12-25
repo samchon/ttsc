@@ -270,6 +270,21 @@ jobs:
           fi
           cat "$log"
           grep -F 'unneeded Go location or version queries' "$log"
+      - name: Reproduce reads outside the verified plugin copy
+        id: replacements_before
+        if: always()
+        shell: bash
+        run: |
+          files=(packages/ttsc/src/plugin/internal/source/{buildSourcePlugin,computeCacheKey,pluginModuleReplaceDirectories,selectPluginModuleReplaceDirectories,IPluginModuleReplaceDirectory}.ts)
+          trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
+          git restore --source=ae8131d6080909ab4d6e0f2c2412fdaf7a48d539 --worktree -- "${files[@]}"
+          log="$RUNNER_TEMP/replacements_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=buildsourceplugin_publishes_only >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'replacement escaped the copied module' "$log"
       - name: Reproduce retention across inactive toolchains
         id: tool_roots_before
         if: always()
@@ -1275,6 +1290,7 @@ jobs:
           report variables_before '${{ steps.variables_before.outcome }}' go_mod_reader_reuses_a_recorded_parse.log native_source_selection_reuses_recorded_answers.log
           report variables_after '${{ steps.variables_after.outcome }}' variables_after.log
           report discovery_before '${{ steps.discovery_before.outcome }}' go_environment_readings_ask_only_for_what_moved.log
+          report replacements_before '${{ steps.replacements_before.outcome }}' replacements_before.log
           report tool_roots_before '${{ steps.tool_roots_before.outcome }}' tool_roots_before.log
           report discovery_after '${{ steps.discovery_after.outcome }}' discovery_after.log
           report hint_before '${{ steps.hint_before.outcome }}' go_environment_keeps_independent_evidence.log
