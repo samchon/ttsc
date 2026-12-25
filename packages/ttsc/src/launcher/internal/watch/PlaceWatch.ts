@@ -121,9 +121,9 @@ export class PlaceWatch<
         const watcher = this.watchers.get(directory);
         if (watcher !== undefined && directoryIdentity(directory) === identity)
           continue;
-        watcher?.close();
         this.watchers.delete(directory);
         this.identities.delete(directory);
+        watcher?.close();
       }
       this.opening = true;
       try {

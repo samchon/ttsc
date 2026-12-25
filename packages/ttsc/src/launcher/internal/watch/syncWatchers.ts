@@ -9,8 +9,9 @@ import { isWatchLimit } from "./isWatchLimit";
  * its own, which `covers` tells. Every other obsolete watcher is closed
  * whatever failed, or one directory that never opens would keep them all for
  * the session. This ordering alone does not prove native coverage during
- * backend failure. A watcher that later errors removes itself and reports
- * through `onError`.
+ * backend failure. Only the current registration can report through
+ * `onError`. An old handle can still report an error during close or after
+ * another handle has taken its place (#3130).
  *
  * Where the system grants no more watches, every obsolete watcher is closed at
  * once and the refused creation is tried again: they hold what it needs. A
@@ -47,9 +48,8 @@ export function syncWatchers<T extends SynchronizedWatcher>(
       watcher = create(location, key);
       const registered = watcher;
       watcher.on("error", (error) => {
-        if (watchers.get(key) === registered) {
-          watchers.delete(key);
-        }
+        if (watchers.get(key) !== registered) return;
+        watchers.delete(key);
         registered.close();
         onError(location, error);
       });
@@ -63,8 +63,8 @@ export function syncWatchers<T extends SynchronizedWatcher>(
     let closed = false;
     for (const [key, watcher] of watchers) {
       if (desired.has(key) || kept(key)) continue;
-      watcher.close();
       watchers.delete(key);
+      watcher.close();
       closed = true;
     }
     return closed;

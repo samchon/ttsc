@@ -11,22 +11,22 @@ import type { DirectoryWatcher } from "./DirectoryWatcher";
  * @evidenceExclude contracts/portability.md#os-neutral-implementation Backend handles own native release.
  * @evidence contracts/performance.md#efficient-algorithms Visit each handle and cleanup once, storing only thrown errors.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Shutdown computes no reusable result.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Every map clears after the attempted closes even on failure.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each handle leaves its map before close can report an error, even when close throws.
  */
 export function closeWatchers(
   groups: readonly Map<string, DirectoryWatcher>[],
   remaining: readonly (() => void)[] = [],
 ): void {
   const errors: unknown[] = [];
-  for (const group of groups) {
-    for (const watcher of group.values())
+  for (const group of groups)
+    for (const [key, watcher] of group) {
+      group.delete(key);
       try {
         watcher.close();
       } catch (error) {
         errors.push(error);
       }
-    group.clear();
-  }
+    }
   for (const finish of remaining)
     try {
       finish();

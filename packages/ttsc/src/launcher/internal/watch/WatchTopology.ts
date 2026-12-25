@@ -1178,8 +1178,9 @@ export class WatchTopology {
       kept.delete(key);
       this.observedDirectories.delete(key);
       if (this.directories.has(key)) continue;
-      this.directoryWatchers.get(key)?.close();
+      const watcher = this.directoryWatchers.get(key);
       this.directoryWatchers.delete(key);
+      watcher?.close();
     }
     this.includedDirectories = kept;
   }
@@ -2466,8 +2467,8 @@ export class WatchTopology {
       if (opened === undefined || !within(opened.location)) continue;
       const identity = directoryIdentity(opened.location);
       if (identity === undefined || identity === opened.identity) continue;
-      watcher.close();
       watchers.delete(key);
+      watcher.close();
       retired = true;
     }
     return retired;
@@ -4446,8 +4447,8 @@ export class WatchTopology {
       const key = this.pathKey(file);
       const watcher = this.fileWatchers.get(key);
       if (watcher !== undefined) {
-        watcher.close();
         this.fileWatchers.delete(key);
+        watcher.close();
       }
       const tracked = watched.get(key);
       if (tracked !== undefined && (!skipMissing || fs.existsSync(tracked)))
@@ -4930,8 +4931,8 @@ export class WatchTopology {
     ]) {
       const watcher = watchers.get(key);
       if (watcher === undefined) continue;
-      watcher.close();
       watchers.delete(key);
+      watcher.close();
     }
   }
 
