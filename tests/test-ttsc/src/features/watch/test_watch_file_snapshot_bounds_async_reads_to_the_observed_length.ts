@@ -10,8 +10,7 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies bounded async watch reads against observed lengths (#3189).
  *
  * 1. Interleave two large files with different bytes and short reads.
- * 2. Compare exactly the original prefix of a growing file, all bytes
- *    before an early EOF and a size-zero file with readable contents.
+ * 2. Check growth, early EOF and a size-zero file with readable contents.
  * 3. Check small, empty, nonregular and failed reads and every close.
  *
  * @evidence contracts/testing.md#behavioral-verification Authored handles expose actual read lengths, buffers and positions to the unit. The public result contains the digest and descriptor metadata.

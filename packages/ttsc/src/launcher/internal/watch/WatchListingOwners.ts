@@ -8,10 +8,10 @@ type Listings = ReadonlyMap<string, Listing>;
 type MemberKeys = ReadonlyMap<string, string>;
 
 /**
- * Route edits to the projects that list the registered member key (#3186).
- * A new report replaces the mutable listing records even if the membership
- * and its keys are unchanged. The index stores project paths so a hit
- * always marks a current record.
+ * Route edits by registered member key (#3186).
+ *
+ * Reports replace listing records even when membership stays the same. The
+ * index stores project paths so a hit always marks a current record.
  *
  * @evidence contracts/common.md#principled-implementation Every project naming the key is stale. A path outside the listings can affect every project.
  * @evidence contracts/common.md#clear-and-simple-design Publication updates the ownership relation. Invalidation marks only current records.
@@ -28,9 +28,8 @@ export class WatchListingOwners {
   private owners: Map<string, string | Set<string>> | undefined;
 
   /**
-   * Replace the records to mark. The topology supplies the same keys map
-   * only when every project kept its inputs. On a different map, surviving
-   * inputs keep their registered keys unless the directory policy changed.
+   * The same keys map means every project kept its inputs. Surviving inputs
+   * keep their registered keys unless the directory policy changed.
    */
   public publish(listings: Listings, keys: MemberKeys, rekeyed: boolean): void {
     if (rekeyed || listings.size <= 1) this.owners = undefined;

@@ -1,13 +1,12 @@
 /**
- * Return a query for the earliest read behind one published membership.
- * A pending root has no read yet. A registration that its first report will
- * answer can ask about the other projects alone (#2018).
+ * Query the earliest read behind one published membership (#3190).
  *
- * @param listings The published listings. Only their stale and ownership
- *   fields may change before the next publication.
- * @returns A query accepting whether to skip a pending root. The start is
- *   unknown when no included project exists or any included read is undated.
+ * A pending root has no read yet. Registration can skip that root because
+ * its first report will answer for it (#2018).
  *
+ * @param listings The current projects with stable read times.
+ * @returns A query that can skip a pending root. Empty or undated selections
+ *   have no known start.
  * @evidence contracts/common.md#principled-implementation An unknown start cannot certify a file as older than a listing.
  * @evidence contracts/common.md#clear-and-simple-design Each listing publication owns a query and both pending-root policies.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Every included project can set the earliest time or make it unknown.

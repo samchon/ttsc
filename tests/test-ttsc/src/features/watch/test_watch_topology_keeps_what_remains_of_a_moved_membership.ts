@@ -30,11 +30,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    command names gone from the members: it is still heard.
  * 4. Emit declarations alone: no JSON member is copied, so a file where its copy
  *    would lie is data.
- * 5. Two distinct sources emit one case-equivalent output. Remove either
- *    source, add it back, then remove both. Only the final departure releases
- *    the output to project inputs (#3187).
- * 6. Two projects map different source roots to the same JavaScript,
- *    declaration and map files. Keep them until the reference leaves too.
+ * 5. Remove and restore each producer of a case-equivalent output (#3187).
+ * 6. Keep shared outputs and maps until the last project releases them.
  *
  * @evidence contracts/testing.md#behavioral-verification The actual WatchTopology applies reports and decides recorded notifications over real files.
  * @evidence contracts/testing.md#independent-expectations Which source the authored project emits to which file fixes what is an output after each report.

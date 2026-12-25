@@ -188,9 +188,10 @@ export namespace WatchFileSnapshot {
   type OpenSnapshot = (file: string, flags: number) => Promise<SnapshotHandle>;
 
   /**
-   * {@link read} without holding the thread while the disk answers. A
-   * positive observed size bounds the digest even if the file grows. A
-   * zero size can still describe a readable stream, so read it to EOF.
+   * {@link read} without holding the thread while the disk answers.
+   *
+   * A positive size bounds the digest even if the file grows. A stream with
+   * size zero can still have data, so read it to EOF.
    *
    * @evidence contracts/common.md#principled-implementation One handle binds the metadata and the digest; non-files and failed reads yield an empty digest as the synchronous read does.
    * @evidence contracts/common.md#clear-and-simple-design The result has the synchronous read's shape, so one stamp serves both.
