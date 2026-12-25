@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
+import { windowsGoEnvironment } from "./windowsGoEnvironment";
 
 /**
  * Select the `go` executable spelling a source-plugin build shares across its
@@ -167,7 +168,8 @@ export namespace GoToolResolution {
    * The candidate paths a binary name resolves against, in search order: the
    * path itself when absolute or qualified, otherwise each `PATH` directory. On
    * Windows the current directory is searched first, as process creation does,
-   * unless `NoDefaultCurrentDirectoryInExePath` is set.
+   * unless `NoDefaultCurrentDirectoryInExePath` is set. When the supplied
+   * environment omits PATH, the parent's PATH also decides the search.
    *
    * @evidence contracts/common.md#principled-implementation Absolute and qualified paths bypass PATH search, while bare names use native ordered bases; Windows quoted entries and the parent-process cwd-search switch preserve libuv lookup distinctions.
    * @evidence contracts/common.md#clear-and-simple-design Base construction is independent of executable-extension probing, allowing Go and external-command identity readers to share it.
@@ -197,17 +199,19 @@ export namespace GoToolResolution {
           workingPath(workingPath(cwd, dir, platform), binary, platform),
         );
 
-    const search =
-      readWindowsEnvironmentValue(env, "PATH") ??
-      readWindowsEnvironmentValue(host.env, "PATH") ??
-      "";
-    const directories = splitWindowsSearchPath(search)
+    const parent = windowsGoEnvironment(host.env);
+    const child = env === host.env ? parent : windowsGoEnvironment(env);
+    let search = child("PATH");
+    if (search === undefined) {
+      if (child !== parent) search = parent("PATH");
+      PluginBuildEnvironmentWitness.addEnvironment(witness, "PATH", search);
+    }
+    const directories = splitWindowsSearchPath(search ?? "")
       // libuv skips only genuinely empty slices. A quoted-empty slice
       // survives that check, unquotes to "", and therefore names cwd.
       .filter((entry) => entry.length > 0)
       .map(unquoteWindowsSearchEntry);
-    const noDefaultCurrentDirectory = readWindowsEnvironmentValue(
-      host.env,
+    const noDefaultCurrentDirectory = parent(
       "NoDefaultCurrentDirectoryInExePath",
     );
     PluginBuildEnvironmentWitness.addEnvironment(
@@ -341,7 +345,7 @@ export namespace GoToolResolution {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The default extension list is Windows invocation vocabulary, not a test-specific compiler suffix list.
    * @evidence contracts/common.md#meaningful-documentation Native prose states lowercase/unquoted output and configured-versus-default precedence.
    * @evidence contracts/portability.md#os-neutral-implementation PATHEXT handling is isolated to the Windows lookup boundary rather than applied to POSIX filenames.
-   * @evidence contracts/performance.md#efficient-algorithms Configured extension text is split/unquoted/lowercased/filtered in linear text passes after environment lookup, which can enumerate/casefold/sort name matches. Intermediate and returned extension arrays scale with full text and caller-supplied population; no independent extension-count bound is enforced.
+   * @evidence contracts/performance.md#efficient-algorithms Linear passes over the extension text follow at most one enumeration of the supplied names.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work This reads current environment arguments; the owning resolver keeps any chosen executable.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned extension list has no external lifetime or handle ownership.
@@ -362,12 +366,12 @@ export namespace GoToolResolution {
    * key wins; otherwise the first matching key in sorted order, so the answer
    * is deterministic when a caller supplied several spellings.
    *
-   * @evidence contracts/common.md#principled-implementation Exact spelling is preferred; otherwise matching keys are sorted before selecting one, making case-insensitive aliases deterministic for injected environments.
+   * @evidence contracts/common.md#principled-implementation Exact spelling wins before the least matching alias, independently of insertion order.
    * @evidence contracts/common.md#clear-and-simple-design One helper centralizes the Windows variable-spelling policy used by PATH, PATHEXT and shell selection.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The helper reads the supplied environment and does not patch process.env or rename keys to accommodate a consumer.
    * @evidence contracts/common.md#meaningful-documentation The native paragraph records exact-key precedence and sorted fallback when several aliases exist.
    * @evidence contracts/portability.md#os-neutral-implementation Case-insensitive environment names are a Windows process convention, distinct from filesystem path case policy.
-   * @evidence contracts/performance.md#efficient-algorithms Exact property lookup processes the supplied key without enumeration. Fallback allocates all N key names, lowercases/compares their bytes and sorts K matching strings with text-sensitive comparisons; it avoids sorting unrelated keys but counts alone do not capture name bytes or array storage.
+   * @evidence contracts/performance.md#efficient-algorithms Exact property lookup skips enumeration. Fallback selects the first spelling per folded name in one pass.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The lookup uses the supplied current environment and retains no normalized map across calls.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No retained state or native handle is owned.
@@ -376,12 +380,6 @@ export namespace GoToolResolution {
     env: NodeJS.ProcessEnv,
     name: string,
   ): string | undefined {
-    const exact = env[name];
-    if (exact !== undefined) return exact;
-    const normalized = name.toLowerCase();
-    const key = Object.keys(env)
-      .filter((candidate) => candidate.toLowerCase() === normalized)
-      .sort()[0];
-    return key === undefined ? undefined : env[key];
+    return windowsGoEnvironment(env)(name);
   }
 }

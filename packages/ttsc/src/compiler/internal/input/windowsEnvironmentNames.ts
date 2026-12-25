@@ -1,8 +1,10 @@
 /**
- * Index the spelling each variable has in a Windows child environment.
+ * Index the spelling each variable has in a Windows environment.
  *
  * Node takes the lexically first spelling of a name within one layer. Index
  * names alone so a caller checking one variable reads no unrelated values.
+ * Child processes group names by uppercase spelling. A launcher with its own
+ * lookup rule can supply the same fold that it uses for a requested name.
  *
  * @evidence contracts/common.md#principled-implementation Each folded name selects the minimum original spelling regardless of insertion order.
  * @evidence contracts/common.md#clear-and-simple-design Merging layers and replaying recorded reads share the same selection rule.
@@ -15,10 +17,11 @@
  */
 export function windowsEnvironmentNames(
   layer: NodeJS.ProcessEnv,
+  fold: (key: string) => string = (key) => key.toUpperCase(),
 ): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const key of Object.keys(layer)) {
-    const identity = key.toUpperCase();
+    const identity = fold(key);
     const previous = names.get(identity);
     if (previous === undefined || key < previous) names.set(identity, key);
   }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import { PluginContentIdentities } from "./PluginContentIdentities";
+import { windowsGoEnvironment } from "./windowsGoEnvironment";
 
 /**
  * Native path metadata and ambient lookup variables actually observed while
@@ -404,7 +405,7 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every recorded dependency is inspected. Mutable SDK inputs are recorded individually; the packaged SDK reader explicitly relies on the installed package's versioned contents.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the universal unchanged-metadata condition and tags remain separated from it.
    * @evidence contracts/portability.md#os-neutral-implementation Validation reads actual Node metadata using the same link-following semantics as capture.
-   * @evidence contracts/performance.md#efficient-algorithms Validation iterates dependencies until mismatch and performs native stat/link queries or ambient-variable serialization. Windows environment matching enumerates names and lowercases text per witnessed variable, so P alone does not bound that work. Native path/link/name/value/numeric bytes contribute cost; unsettled executable keys add a byte read and digest per distinct path per batch. Unavailable native observations share the helper's missing marker. An enabled private trace serializes the first mismatch's already-computed text, or a held check's observation count, through its existing bounded sink; disabled tracing returns before serialization.
+   * @evidence contracts/performance.md#efficient-algorithms Validation stops on mismatch. Windows aliases share one lazy name index per validation. Native path and value bytes contribute cost, and unsettled executables require a byte read and digest per distinct path per batch.
    *
    * @evidence contracts/performance.md#reuse-equivalent-work A caller-owned synchronous batch may share current native observations, comparing each witness against its own expected state; ordinary calls and all later observation phases establish new validity.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Validation retains no handles or additional historical state.
@@ -416,6 +417,7 @@ export namespace PluginBuildEnvironmentWitness {
     references?: ReadonlyMap<bigint, bigint>,
     host: Pick<NodeJS.Process, "env" | "platform"> = process,
   ): boolean {
+    const read = environmentReader(host);
     let observed = 0;
     for (const [file, recorded] of witness) {
       if (file === TOOLCHAIN_PROBE) continue;
@@ -432,7 +434,7 @@ export namespace PluginBuildEnvironmentWitness {
         return false;
       let current = currentReadings?.get(file);
       if (current === undefined) {
-        current = currentSignature(file, host);
+        current = currentSignature(file, read);
         currentReadings?.set(file, current);
         ++observed;
         ++nativeObservations;
@@ -516,11 +518,12 @@ export namespace PluginBuildEnvironmentWitness {
     records: readonly Record[],
     reread: () => Record | undefined,
   ): boolean {
+    const read = environmentReader(process);
     const moved = new Set<string>();
     for (const record of records)
       for (const [key, recorded] of record) {
         if (key === TOOLCHAIN_PROBE || moved.has(key)) continue;
-        const current = currentSignature(key);
+        const current = currentSignature(key, read);
         if (current === recorded) continue;
         if (!differsInChangeTime(recorded, current)) return false;
         moved.add(key);
@@ -568,9 +571,10 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retains no observations or handles.
    */
   export function hasChanged(witness: Record): boolean {
+    const read = environmentReader(process);
     for (const [key, recorded] of witness) {
       if (key === TOOLCHAIN_PROBE || recorded === UNWITNESSABLE) continue;
-      const current = currentSignature(key);
+      const current = currentSignature(key, read);
       if (current !== recorded && !differsInChangeTime(recorded, current))
         return true;
     }
@@ -594,9 +598,10 @@ export namespace PluginBuildEnvironmentWitness {
     changed?: (key: string) => void,
   ): [string, string][] {
     const baseline: [string, string][] = [];
+    const read = environmentReader(process);
     for (const [key, previous] of entries) {
       if (key === TOOLCHAIN_PROBE) continue;
-      const current = currentSignature(key);
+      const current = currentSignature(key, read);
       baseline.push([key, current]);
       if (previous !== UNWITNESSABLE && previous !== current) changed?.(key);
     }
@@ -689,7 +694,7 @@ export namespace PluginBuildEnvironmentWitness {
 
   function currentSignature(
     file: string,
-    host: Pick<NodeJS.Process, "env" | "platform"> = process,
+    read?: (name: string) => string | undefined,
   ): string {
     if (file.startsWith(CONTENT_PREFIX)) {
       try {
@@ -698,8 +703,11 @@ export namespace PluginBuildEnvironmentWitness {
         return "missing";
       }
     }
-    if (file.startsWith(ENVIRONMENT_PREFIX))
-      return environmentSignature(file.slice(ENVIRONMENT_PREFIX.length), host);
+    if (file.startsWith(ENVIRONMENT_PREFIX)) {
+      const name = file.slice(ENVIRONMENT_PREFIX.length);
+      const value = (read ?? environmentReader(process))(name);
+      return JSON.stringify([value ?? null]);
+    }
     if (file.startsWith(LINK_PREFIX))
       return linkSignature(file.slice(LINK_PREFIX.length));
     if (file.startsWith(DIRECTORY_PREFIX))
@@ -716,19 +724,12 @@ export namespace PluginBuildEnvironmentWitness {
   const ENVIRONMENT_PREFIX = "\0environment:";
   const TOOLCHAIN_PROBE = "\0requires-toolchain-probe";
 
-  function environmentSignature(
-    name: string,
+  function environmentReader(
     host: Pick<NodeJS.Process, "env" | "platform">,
-  ): string {
-    const actualName =
-      host.platform === "win32"
-        ? Object.keys(host.env).find(
-            (key) => key.toLowerCase() === name.toLowerCase(),
-          )
-        : name;
-    return JSON.stringify([
-      actualName === undefined ? null : (host.env[actualName] ?? null),
-    ]);
+  ): (name: string) => string | undefined {
+    return host.platform === "win32"
+      ? windowsGoEnvironment(host.env)
+      : (name) => host.env[name];
   }
 
   /** Observe the link before its target, under the same metadata premise. */
