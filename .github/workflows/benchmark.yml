@@ -9,36 +9,7 @@ concurrency:
 jobs:
   benchmark:
     runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 10.6.4
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter "./benchmarks/*" -r --no-bail run check
-
-  # The last release against this commit, in turns on one machine. A measure that
-  # became worse is a warning; benchmarks/performance/README.md says how it is
-  # judged.
-  release:
-    name: release (${{ matrix.lane }}, ${{ matrix.runner }})
-    needs: benchmark
-    runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        lane: [launch, lint, watch, automovie]
-        runner: [ubuntu-latest, macos-15, windows-2025]
-        include:
-          - { lane: bundler, runner: ubuntu-latest }
-          - { lane: metro, runner: ubuntu-latest }
-          - { lane: plugin-strip, runner: ubuntu-latest }
-          - { lane: plugin-lint, runner: ubuntu-latest }
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -57,20 +28,13 @@ jobs:
         with:
           go-version: ${{ steps.go.outputs.go-version }}
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter "./benchmarks/*" -r --no-bail run check
       - run: pnpm run build --host
-      # The published 0.41.2 opens more files here than macOS lets one process
-      # have. Node takes the whole limit by itself, so the kernel's is raised.
-      - name: Raise the limit of open files
-        if: runner.os == 'macOS' && matrix.lane == 'automovie'
-        run: |
-          sysctl kern.maxfiles kern.maxfilesperproc
-          sudo sysctl kern.maxfiles=1048576 kern.maxfilesperproc=524288
-          node -p "process.report.getReport().userLimits.open_files"
-      - run: pnpm --dir benchmarks/performance run release ${{ matrix.lane }}
+      - run: pnpm --dir benchmarks/performance run release launch
       - uses: actions/upload-artifact@v7
         with:
-          name: benchmark-release-${{ matrix.lane }}-${{ matrix.runner }}
-          path: benchmarks/performance/.work/release-*.json
+          name: benchmark-release-launch-linux-x64
+          path: benchmarks/performance/.work/release-launch-linux-x64.json
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 30

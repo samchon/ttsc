@@ -1,8 +1,7 @@
 name: automovie
 
 # A scoped `ttsc --noEmit --watch` session over automovie, asserted against
-# watch regressions. The `automovie` lane of benchmark.yml compares its speed and
-# memory with the last release.
+# watch regressions. The optional `automovie` benchmark measures speed and memory.
 on:
   pull_request:
   workflow_dispatch:

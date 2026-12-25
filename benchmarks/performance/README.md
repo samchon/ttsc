@@ -42,7 +42,7 @@ The first run packs the local `ttsc` workspace into tarballs, clones each fixtur
 
 ## Comparison with the last release
 
-`release` measures the published `ttsc` and the checkout in turns on one machine, by time and by memory. Every pull request runs it in `.github/workflows/benchmark.yml`; the tables are in the job summaries and the samples in the artifacts. The job warns about a measure that became worse and does not fail.
+`release` measures the published `ttsc` and the checkout in turns on one machine, by time and by memory. Every pull request runs only the `launch` lane in one Linux x64 job in `.github/workflows/benchmark.yml`. The job summary shows the table and the artifact holds the samples. A regression triggers a warning. The other lanes below remain available by name.
 
 ```bash
 pnpm run build --host                                      # what the checkout variant packs
@@ -60,7 +60,7 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 | `plugin-strip`, `plugin-lint` | The first build of a Go plugin, with no Go object to start from |
 
 - The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
-- On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit. `benchmark.yml` raises `kern.maxfilesperproc` for both variants and prints the limit.
+- On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit.
 - On macOS, both variants must load the optional `fsevents` package, and the run stops without it. `ttsc --watch` would otherwise fall back to `fs.watch`, which hears an edit earlier and costs other memory. The installation runs no install script, because npm drops the package over one that its tarball does not have.
 - `TTSC_BENCH_RELEASE` names the published version, `latest` by default. `TTSC_BENCH_RUNS` replaces a lane's number of turns.
 - The variants alternate in the order A B B A. The first turn is discarded.
