@@ -1281,8 +1281,8 @@ export class WatchTopology {
    * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes delivered work from later mutations and explains the post-build queued-decision race.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The barrier observes owned JavaScript queues without a separate native operation.
    * @evidence contracts/performance.md#efficient-algorithms Each check turn joins a running metadata scan and membership question, then inspects the scheduling flags, one optional retry and two map sizes; notification processing retains its owning traversal and native-operation costs.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each call observes current work rather than reusing an earlier completion.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources One immediate callback and promise remain live per waiting call; continuous new work can prevent completion and no deadline is imposed.
+   * @evidence contracts/performance.md#reuse-equivalent-work Each turn takes current work from the queue owners. WatchIdle shares one subscription to each outstanding operation across callers.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Completed operations leave the idle map and close releases remaining waits. Continuous work can still prevent completion while open.
    */
   public async whenIdle(): Promise<void> {
     do {
