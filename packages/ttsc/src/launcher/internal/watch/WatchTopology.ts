@@ -3651,6 +3651,23 @@ export class WatchTopology {
     this.lostNamesScan = undefined;
   }
 
+  /** Finish in-flight work on close without starting the next item (#3170). */
+  private async scanEach<T>(
+    items: readonly T[],
+    lanes: number,
+    work: (item: T) => Promise<void>,
+  ): Promise<void> {
+    let cursor = 0;
+    const lane = async (): Promise<void> => {
+      while (!this.closed && cursor < items.length) {
+        await work(items[cursor++]!);
+      }
+    };
+    await Promise.all(
+      Array.from({ length: Math.min(lanes, items.length) }, lane),
+    );
+  }
+
   private async scanLocations(locations: readonly string[]): Promise<void> {
     const since = this.compilerMembershipReadSince();
     // A backend that lost its queue reports every directory it watched, so
@@ -3662,22 +3679,26 @@ export class WatchTopology {
       key: string;
     }[] = [];
     const names = new Set<string>();
-    await eachOf(
+    await this.scanEach(
       [...this.files].filter(([, file]) => below(path.dirname(file))),
       SCAN_LANES,
       async ([key, file]) => {
         const before = this.compilerFileSnapshots.get(key);
         const stats = await this.snapshots.statAsync(file);
+        if (this.closed) return;
         if (!stats?.isFile()) names.add(file);
         else if (!WatchFileSnapshot.holds(before, stats))
           suspects.push({ before, file, key });
       },
     );
+    if (this.closed) return;
     const moved: (CompilerFileMovement & { file: string })[] = [];
-    await eachOf(suspects, READ_LANES, async ({ before, file, key }) => {
+    await this.scanEach(suspects, READ_LANES, async (suspect) => {
+      const { before, file, key } = suspect;
       const read = await this.snapshots.readAsync(file);
       // A named event that arrived meanwhile decided newer bytes.
       if (
+        this.closed ||
         this.files.get(key) !== file ||
         this.compilerFileSnapshots.get(key) !== before
       )
@@ -3696,6 +3717,7 @@ export class WatchTopology {
         owner: before?.owner !== snapshot.owner,
       });
     });
+    if (this.closed) return;
     // Without the start of the read behind membership, nothing tells an entry
     // that read never saw.
     let named = since !== undefined;
@@ -3782,7 +3804,7 @@ export class WatchTopology {
     let level = [...locations];
     while (level.length !== 0 && !this.closed) {
       const next: string[] = [];
-      await eachOf(level, SCAN_LANES, async (directory) => {
+      await this.scanEach(level, SCAN_LANES, async (directory) => {
         let entries: fs.Dirent[];
         try {
           entries = await fs.promises.readdir(directory, {
@@ -3791,9 +3813,11 @@ export class WatchTopology {
         } catch {
           return;
         }
+        if (this.closed) return;
         const moved = await movedSince(directory);
         let manifest = false;
         for (const entry of entries) {
+          if (this.closed) return;
           const location = path.join(directory, entry.name);
           if (entry.isDirectory()) {
             if (
@@ -3833,6 +3857,7 @@ export class WatchTopology {
           if (this.files.has(key) || this.outputFiles.has(key)) continue;
           if (await movedSince(location)) found.push(location);
         }
+        if (this.closed) return;
         if (moved && !manifest && ancestors.has(this.pathKey(directory)))
           found.push(path.join(directory, "package.json"));
       });
@@ -6450,21 +6475,6 @@ const READ_LANES = 4;
 
 /** More names than this are one question about the whole Program. */
 const MAX_LOST_NAMES = 1_024;
-
-/** Run `work` over `items` with at most `lanes` of them in progress. */
-async function eachOf<T>(
-  items: readonly T[],
-  lanes: number,
-  work: (item: T) => Promise<void>,
-): Promise<void> {
-  let cursor = 0;
-  const lane = async (): Promise<void> => {
-    while (cursor < items.length) await work(items[cursor++]!);
-  };
-  await Promise.all(
-    Array.from({ length: Math.min(lanes, items.length) }, lane),
-  );
-}
 
 function isPackageManifest(location: string): boolean {
   return path.basename(location).toLowerCase() === "package.json";
