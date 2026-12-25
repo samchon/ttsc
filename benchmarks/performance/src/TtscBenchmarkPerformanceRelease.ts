@@ -55,7 +55,8 @@ export class TtscBenchmarkPerformanceRelease {
     private readonly turns: number,
     private readonly variant?: ITtscBenchmarkPerformanceRelease.Variant,
   ) {
-    this.installation = new TtscBenchmarkPerformanceReleaseInstallation(variant);
+    this.installation =
+      new TtscBenchmarkPerformanceReleaseInstallation(variant);
   }
 
   /** Run both versions, a single matrix entry, or join completed samples. */
@@ -310,17 +311,21 @@ export class TtscBenchmarkPerformanceRelease {
           index: number,
         ): TtscBenchmarkPerformanceRelease.IEdit[] =>
           TtscBenchmarkPerformanceRelease.round(kind, index);
+        const edits = async (pause: number): Promise<void> => {
+          const timing = (label: string, ms: number) =>
+            record(`${name}, ${label}`, "ms", ms);
+          for (let index = 0; index < 6; ++index) {
+            for (const edit of round(index)) {
+              timing(edit.name, await session.edit(edit.change));
+              await session.settle(pause);
+            }
+            if (index === 0 && kind !== "automovie")
+              await session.stress(timing);
+          }
+        };
         if (memory === undefined) {
           record(`${name}, launch to first report`, "ms", first);
-          for (let index: number = 0; index < 6; ++index)
-            for (const edit of round(index)) {
-              record(
-                `${name}, ${edit.name}`,
-                "ms",
-                await session.edit(edit.change),
-              );
-              await session.settle(150);
-            }
+          await edits(150);
           // Longer than a resident process waits before it gives memory back.
           await session.settle(3_000);
           record(
@@ -335,19 +340,18 @@ export class TtscBenchmarkPerformanceRelease {
         await session.settle(4_500);
         record(`${name}, 5 s after the first build`, "MiB", await memory.now());
         memory.reset();
-        for (let index: number = 0; index < 6; ++index)
-          for (const edit of round(index)) {
-            await session.edit(edit.change);
-            await session.settle(500);
-          }
+        await edits(500);
         record(`${name}, peak of the edits`, "MiB", memory.peak);
         await session.settle(4_500);
         record(`${name}, 5 s after the edits`, "MiB", await memory.now());
         await sleep(55_000);
         record(`${name}, a minute after the edits`, "MiB", await memory.now());
       } finally {
-        await memory?.stop();
-        await session.close();
+        try {
+          await memory?.stop();
+        } finally {
+          await session.close();
+        }
       }
     });
   }

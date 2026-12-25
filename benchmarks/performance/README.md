@@ -53,11 +53,15 @@ pnpm --dir benchmarks/performance run release launch       # one lane
 | --- | --- |
 | `launch` | `ttsc --noEmit`, `ttsc` and `ttsx`, without a plugin and with `@ttsc/strip`: empty cache, nothing changed, one file edited |
 | `lint` | `ttsc check` with the lint rules of the evidence template, and `ttsc format` |
-| `watch` | `ttsc --watch --noEmit`, without a plugin and with `@ttsc/lint`: first report, edits, and the memory at the peaks and at rest |
+| `watch` | `ttsc --watch --noEmit` with and without `@ttsc/lint`, from the first report through the edit sequence below, with peak and idle memory |
 | `automovie` | `ttsc --watch --noEmit` in `packages/human` of a clone of [samchon/automovie](https://github.com/samchon/automovie), with typia, `@ttsc/lint` and `@ttsc/evidence`: first report, edits of the entry file and of a shared type, a type error and its repair, and the memory |
 | `bundler` | A build and a watch session of Rollup, webpack and Rspack with `@ttsc/unplugin` |
 | `metro` | `withTtsc`, the cache key, and one transform worker |
 | `plugin-strip`, `plugin-lint` | The first build of a Go plugin, with no Go object to start from |
+
+The watch session first edits one file. It then writes ten different files at 250 ms intervals without waiting for a build between writes. The first write is at 0 ms and the tenth at 2250 ms. Next it writes 100 files, all source files once and all source files three times in succession, with no pauses within each group.
+
+Each group runs first with valid edits, then with a distinct type error per file and revision. The final diagnostic report must contain exactly the final revisions together. The benchmark restores the files after each group and requires a clean build. It reports time from the first write, time after the last write and the clean rebuild separately. For the ten timed writes it also records the delay from each write to its first diagnostic. The settlement count tells the reader how many build markers to drain. The reported duration ends at the last marker and excludes the wait for the settlement message.
 
 - The project is a copy of `packages/ttsc/src`, except in `automovie`. There, each variant has a clone of one fixed commit, and both have the same `typescript` and `typia`. Each variant has its own installation, temporary directory and Go caches below one temporary root, which is deleted at the end.
 - On macOS, `automovie` needs a higher limit of open files than the system's default. The published 0.41.2 keeps every watched file open, about 10,000 here, so it reaches the default one, reports `EMFILE` and then misses an edit.

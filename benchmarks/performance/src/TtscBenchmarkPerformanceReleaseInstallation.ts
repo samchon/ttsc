@@ -78,7 +78,7 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
 
   /** Creates a private root for one matrix entry or the paired comparison. */
   public constructor(variant?: ITtscBenchmarkPerformanceRelease.Variant) {
-    this.variants = variant === undefined ? ["release", "candidate"] : [variant];
+    this.variants = variant ? [variant] : ["release", "candidate"];
     this.root = fs.realpathSync.native(
       fs.mkdtempSync(
         path.join(process.env.RUNNER_TEMP ?? os.tmpdir(), "ttsc-release-"),

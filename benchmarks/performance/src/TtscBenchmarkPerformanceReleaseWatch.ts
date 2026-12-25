@@ -5,6 +5,8 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { TtscBenchmarkPerformanceReleaseInstallation } from "./TtscBenchmarkPerformanceReleaseInstallation.ts";
+import { TtscBenchmarkWatchBurst } from "./TtscBenchmarkWatchBurst.ts";
+import { TtscBenchmarkWatchReports } from "./TtscBenchmarkWatchReports.ts";
 import type { ITtscBenchmarkPerformanceRelease } from "./structures/ITtscBenchmarkPerformanceRelease.ts";
 
 /** One `ttsc --watch --noEmit` session over a project. */
@@ -15,11 +17,11 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   private readonly started: number;
   private readonly child: ChildProcess;
   private readonly exit: Promise<void>;
-  private readonly builds: number[] = [];
-  private readonly settled: Set<string> = new Set();
+  private readonly reports = new TtscBenchmarkWatchReports();
+  private readonly settled = new Map<string, number>();
   private readonly directory: string;
   private readonly originals: Map<string, string> = new Map();
-  private text: string = "";
+  private stderr = "";
   private ended: boolean = false;
   private edits: number = 0;
   private settles: number = 0;
@@ -28,7 +30,7 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   public constructor(
     installation: TtscBenchmarkPerformanceReleaseInstallation,
     variant: ITtscBenchmarkPerformanceRelease.Variant,
-    kind: ITtscBenchmarkPerformanceRelease.Kind,
+    private readonly kind: ITtscBenchmarkPerformanceRelease.Kind,
   ) {
     this.directory = installation.project(variant, kind);
     this.started = performance.now();
@@ -44,17 +46,23 @@ export class TtscBenchmarkPerformanceReleaseWatch {
       },
     );
     this.pid = this.child.pid!;
-    for (const stream of [this.child.stdout!, this.child.stderr!])
-      stream.setEncoding("utf8").on("data", (chunk: string) => {
-        this.text += chunk;
-        const count: number =
-          this.text.split(/watch build (?:complete|failed)/).length - 1;
-        while (this.builds.length < count) this.builds.push(performance.now());
-      });
-    this.child.on("message", (message: { id?: string; type?: string }) => {
-      if (message.type === "ttsc.watch.settled" && message.id !== undefined)
-        this.settled.add(message.id);
+    this.child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+      this.reports.receive(chunk, performance.now());
     });
+    this.child.stderr!.setEncoding("utf8").on("data", (chunk: string) => {
+      this.stderr = (this.stderr + chunk).slice(-3000);
+    });
+    this.child.on(
+      "message",
+      (message: { id?: string; type?: string; builds?: number }) => {
+        if (
+          message.type === "ttsc.watch.settled" &&
+          message.id !== undefined &&
+          message.builds !== undefined
+        )
+          this.settled.set(message.id, message.builds);
+      },
+    );
     this.exit = new Promise((resolve) => {
       this.child.once("exit", () => {
         this.ended = true;
@@ -69,15 +77,9 @@ export class TtscBenchmarkPerformanceReleaseWatch {
    * @param clean Whether the project must have no finding.
    */
   public async first(clean: boolean = true): Promise<number> {
-    await this.until("first build", () => this.builds.length > 0);
-    if (
-      clean &&
-      (this.text.includes("error TS") || this.text.includes("build failed"))
-    )
-      throw new Error(
-        `the first watch build failed\n${this.text.slice(-3000)}`,
-      );
-    return this.builds[0]! - this.started;
+    await this.until("first build", () => this.reports.count > 0);
+    if (clean) this.reports.verify([]);
+    return this.reports.first - this.started;
   }
 
   /**
@@ -99,17 +101,15 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     const original: string =
       this.originals.get(target) ?? fs.readFileSync(target, "utf8");
     this.originals.set(target, original);
-    const count: number = this.builds.length;
-    const said: number = this.text.length;
+    const count = this.reports.count;
     const from: number = performance.now();
     fs.writeFileSync(target, original + change.addition);
-    await this.until("report of an edit", () => this.builds.length > count);
-    const took: number = this.builds[count]! - from;
+    await this.until("report of an edit", () => this.reports.count > count);
     // A write can be heard before it is complete, and then has two reports.
     await this.settle(0);
+    if (this.kind !== "automovie") this.reports.verify([]);
     if (
-      this.text
-        .slice(said)
+      this.reports.output
         .split("\n")
         .some(
           (line) =>
@@ -119,16 +119,89 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     )
       throw new Error(
         `${change.file} was reported ${change.error ? "without" : "with"} ` +
-          `a type error\n${this.text.slice(said).slice(-3000)}`,
+          `a type error\n${this.reports.output.slice(-3000)}`,
       );
-    return took;
+    return this.reports.last - from;
+  }
+
+  /**
+   * After one ordinary edit, change ten files at 250 ms intervals and then
+   * flood the watcher. Repeat each clean wave with a distinct error per file.
+   * Restoring the originals must yield a clean build.
+   */
+  public async stress(
+    record: (name: string, ms: number) => void,
+  ): Promise<void> {
+    const src = path.join(this.directory, "src");
+    const files = fs
+      .readdirSync(src, { recursive: true, encoding: "utf8" })
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts"))
+      .sort()
+      .map((file) => path.join(src, file));
+    for (const target of files)
+      if (!this.originals.has(target))
+        this.originals.set(target, fs.readFileSync(target, "utf8"));
+    let revision = 0;
+    for (const wave of TtscBenchmarkWatchBurst.plan(files.length)) {
+      const name = wave.interval
+        ? "10 files at 250 ms"
+        : `${wave.files} files x ${wave.passes} without waits`;
+      const targets = files.slice(0, wave.files);
+      for (const errors of [false, true]) {
+        const label = errors ? `${name}, errors` : name;
+        const key = (i: number, pass: number) =>
+          `ttsc-burst-${revision + pass + 1}-${i}`;
+        const expected = errors
+          ? targets.map((_, i) => key(i, wave.passes - 1))
+          : [];
+        this.reports.seen.clear();
+        let count = this.reports.count;
+        const start = performance.now();
+        const times = await TtscBenchmarkWatchBurst.send(wave, (i, pass) => {
+          const target = targets[i]!;
+          const type = errors ? `: "${key(i, pass)}"` : "";
+          count = this.reports.count;
+          fs.writeFileSync(
+            target,
+            this.originals.get(target)! +
+              `\nexport const probeBurst${i}${type} = ${pass};\n`,
+          );
+        });
+        const written = performance.now();
+        revision += wave.passes;
+        await this.until(label, () => this.reports.count > count);
+        await this.settle(0);
+        this.reports.verify(expected);
+        record(`${label}, total`, this.reports.last - start);
+        record(`${label}, after last write`, this.reports.last - written);
+        if (wave.interval && errors)
+          expected.forEach((id, i) =>
+            record(
+              `${label}, per edit`,
+              this.reports.seen.get(id)! - times[i]!,
+            ),
+          );
+      }
+
+      const repair = performance.now();
+      const count = this.reports.count;
+      for (const file of targets)
+        fs.writeFileSync(file, this.originals.get(file)!);
+      await this.until("repair", () => this.reports.count > count);
+      await this.settle(0);
+      this.reports.verify([]);
+      record(`${name}, clean rebuild`, this.reports.last - repair);
+    }
   }
 
   /** Waits until the session has nothing left to do, then `pause` milliseconds. */
   public async settle(pause: number): Promise<void> {
     const id: string = `settle-${++this.settles}`;
     this.child.send({ id, type: "ttsc.watch.settle" });
-    await this.until("settlement", () => this.settled.has(id));
+    await this.until("settlement", () =>
+      this.reports.drained(this.settled.get(id)),
+    );
+    this.settled.delete(id);
     await sleep(pause);
   }
 
@@ -146,7 +219,9 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     const deadline: number = performance.now() + 600_000;
     while (!holds()) {
       if (this.ended || performance.now() > deadline)
-        throw new Error(`no ${what}\n${this.text.slice(-3000)}`);
+        throw new Error(
+          `no ${what}\n${this.reports.output.slice(-3000)}\n${this.stderr}`,
+        );
       await sleep(2);
     }
   }

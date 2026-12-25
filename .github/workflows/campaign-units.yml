@@ -733,6 +733,11 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=compiler_root_names,compilertraceobservations_move 2>&1 | tee "$RUNNER_TEMP/ancestor_after.log"
+      - name: Verify benchmark pairing, write timing and watch report boundaries
+        id: benchmark_units
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=benchmark_pairs_only,benchmark_watch_bursts 2>&1 | tee "$RUNNER_TEMP/benchmark_units.log"
       - name: Report individual campaign results
         if: always()
         run: |
@@ -812,6 +817,7 @@ jobs:
           report includes_after '${{ steps.includes_after.outcome }}' includes_after.log
           report ancestor_before '${{ steps.ancestor_before.outcome }}' ancestor_before.log
           report ancestor_after '${{ steps.ancestor_after.outcome }}' ancestor_after.log
+          report benchmark_units '${{ steps.benchmark_units.outcome }}' benchmark_units.log
       - name: Verify formatting
         if: always()
         shell: bash

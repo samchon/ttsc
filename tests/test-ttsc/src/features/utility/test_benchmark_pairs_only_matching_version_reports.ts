@@ -52,7 +52,8 @@ export function test_benchmark_pairs_only_matching_version_reports(): void {
   const edit = after.measures[1]!;
   const missing = Report.join(before, { ...after, measures: [edit] });
   assert.equal(Report.verdict(missing.measures[1]!), "incomplete");
-  assert.throws(() => Report.join(before, { ...after, measures: [edit, edit] }));
+  const repeated = { ...after, measures: [edit, edit] };
+  assert.throws(() => Report.join(before, repeated));
   assert.throws(() =>
     Report.join(before, { ...after, measures: [{ ...edit, unit: "MiB" }] }),
   );
