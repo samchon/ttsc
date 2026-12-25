@@ -187,6 +187,9 @@ export namespace RuntimeBuildInputs {
       listEmittedFiles: false,
     });
     const env = SidecarEnvironment.merge(process.env, options.env);
+    // Merge has already selected each Windows spelling and removed the prototype.
+    const environmentValue = (name: string): string | undefined =>
+      env[process.platform === "win32" ? name.toUpperCase() : name];
     // A custom executable can be a wrapper with undisclosed external inputs.
     if (execution.tsgo.packageJson === "")
       return refuse("custom-compiler-without-package-authority");
@@ -724,7 +727,7 @@ export namespace RuntimeBuildInputs {
       // A plugin's declared environment reads are not part of the identity,
       // which is taken before any build reports them; the store names its
       // document by their values instead (RuntimeBuildCache, #1870).
-      environmentValue: (name) => SidecarEnvironment.read(env, name),
+      environmentValue,
       // A checked build is kept only when it passed. An emit-only build that
       // completed normally is kept with its status and diagnostics, because
       // its JavaScript is served whatever they say (samchon/ttsc#2159).
@@ -777,7 +780,7 @@ export namespace RuntimeBuildInputs {
           result,
           execution.projectRoot,
           emitDir,
-          env,
+          environmentValue,
           // The replay that follows admission validates this population whole.
           result.compilerObservations !== undefined,
           hostObservations,

@@ -132,7 +132,15 @@ export function test_runtimeinputproof_replays_content_absence_and_membership():
       TTSC_TEST_TRACKED_ENV_MODE: "test",
       TTSC_TEST_UNRECORDED: "a",
     };
+    let scans = 0;
+    environment = new Proxy(environment, {
+      ownKeys(target) {
+        ++scans;
+        return Reflect.ownKeys(target);
+      },
+    });
     assert.equal(holds(), true, "the recorded environment still holds");
+    assert.ok(scans <= (process.platform === "win32" ? 1 : 0));
     environment = {
       TTSC_TEST_TRACKED_ENV_MODE: "test",
       TTSC_TEST_UNRECORDED: "b",

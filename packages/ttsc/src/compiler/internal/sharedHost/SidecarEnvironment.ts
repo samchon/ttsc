@@ -1,3 +1,5 @@
+import { windowsEnvironmentNames } from "../input/windowsEnvironmentNames";
+
 /**
  * Native environment-name identity for child and isolated-worker environments.
  * Construction and Windows scans use own enumerable string names; they do not
@@ -43,7 +45,7 @@ export namespace SidecarEnvironment {
     const selected = mergeOn(platform, snapshot);
     for (const key of Object.keys(target)) delete target[key];
     for (const [key, value] of Object.entries(selected))
-      if (value !== undefined) target[key] = value;
+      if (value !== undefined) assign(target, key, value);
   }
 
   /**
@@ -97,13 +99,8 @@ export namespace SidecarEnvironment {
         Object.assign(result, layer);
         continue;
       }
-      const names = new Map<string, string>();
-      for (const key of Object.keys(layer)) {
-        const identity = key.toUpperCase();
-        const previous = names.get(identity);
-        if (previous === undefined || key < previous) names.set(identity, key);
-      }
-      for (const [identity, key] of names) result[identity] = layer[key];
+      for (const [identity, key] of windowsEnvironmentNames(layer))
+        result[identity] = layer[key];
     }
     return result;
   }
@@ -129,7 +126,8 @@ export namespace SidecarEnvironment {
     platform: NodeJS.Platform = process.platform,
   ): string | undefined {
     if (env === undefined) return undefined;
-    if (platform !== "win32") return env[name];
+    if (platform !== "win32")
+      return Object.hasOwn(env, name) ? env[name] : undefined;
     const identity = name.toUpperCase();
     let selected: string | undefined;
     for (const key of Object.keys(env)) {
@@ -171,6 +169,18 @@ export namespace SidecarEnvironment {
     } else {
       delete env[name];
     }
-    if (value !== undefined) env[identity] = value;
+    if (value !== undefined) assign(env, identity, value);
+  }
+
+  /** Preserve a POSIX variable named `__proto__` on an ordinary object. */
+  function assign(env: NodeJS.ProcessEnv, name: string, value: string): void {
+    if (name === "__proto__")
+      Object.defineProperty(env, name, {
+        configurable: true,
+        enumerable: true,
+        value,
+        writable: true,
+      });
+    else env[name] = value;
   }
 }

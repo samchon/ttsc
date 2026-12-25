@@ -1,4 +1,4 @@
-import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
+import { windowsEnvironmentNames } from "../input/windowsEnvironmentNames";
 
 /**
  * Project an environment onto the variables a runtime build's own processes
@@ -44,7 +44,7 @@ import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
  * @evidence contracts/common.md#clear-and-simple-design One function owns which variables a runtime build is keyed by, so the snapshot builder and its test share a single rule.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No package manager, shell or CI variable is named to be skipped: variables are selected by their reader, and every other one is left out by the same rule.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state why the whole environment is not an input, the three readers, the declared-read contract and the opt-out.
- * @evidence contracts/portability.md#os-neutral-implementation The merged environment already carries one uppercase identity per Windows variable and exact POSIX names; lookups go through SidecarEnvironment.read, and the control namespace is matched case-insensitively only on Windows, where names are.
+ * @evidence contracts/portability.md#os-neutral-implementation Windows lookups use the first spelling per folded name. POSIX variables retain exact spelling.
  * @evidence contracts/performance.md#efficient-algorithms One pass over E variable names selects the namespace rows and a fixed number of lookups reads the rest; the rows are sorted once.
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work A pure projection of its argument coordinates no shared work.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned rows belong to the caller; nothing is retained.
@@ -55,19 +55,22 @@ export function runtimeBuildEnvironment(
 ): [string, string | boolean][] {
   const rows: [string, string | boolean][] = [];
   const control = platform === "win32" ? /^TTS[CX]_/i : /^TTS[CX]_/;
-  for (const [name, value] of Object.entries(env))
-    if (
-      value !== undefined &&
-      control.test(name) &&
-      !runtimeBuildEnvironment.unkeyed(name, platform)
-    )
-      rows.push([name, value]);
-  for (const name of ["NODE_OPTIONS", "NODE_PATH"]) {
-    const value = SidecarEnvironment.read(env, name, platform);
+  const names = platform === "win32" ? windowsEnvironmentNames(env) : undefined;
+  for (const name of names?.values() ?? Object.keys(env)) {
+    if (!control.test(name) || runtimeBuildEnvironment.unkeyed(name, platform))
+      continue;
+    const value = env[name];
     if (value !== undefined) rows.push([name, value]);
   }
-  const read = (name: string): string =>
-    SidecarEnvironment.read(env, name, platform) ?? "";
+  const lookup = (name: string): string | undefined => {
+    const key = names === undefined ? name : names.get(name);
+    return key !== undefined && Object.hasOwn(env, key) ? env[key] : undefined;
+  };
+  for (const name of ["NODE_OPTIONS", "NODE_PATH"]) {
+    const value = lookup(name);
+    if (value !== undefined) rows.push([name, value]);
+  }
+  const read = (name: string): string => lookup(name) ?? "";
   // Upstream `defaultIsPretty` and `createColors`, for an output that is not a
   // terminal: no color unless forced, and capabilities only under color.
   if (read("NO_COLOR") === "" && read("FORCE_COLOR") !== "") {

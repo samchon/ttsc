@@ -7,13 +7,13 @@ import { HostInputMetadataSignatures } from "../../../plugin/internal/load/HostI
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { compilerInputTextHash } from "../input/compilerInputTextHash";
+import { environmentInputMismatch } from "../input/environmentInputMismatch";
 import { listCompilerEntries } from "../input/listCompilerEntries";
 import { nativeCompilerInputFilesystem } from "../input/nativeCompilerInputFilesystem";
 import { nativeInputPredicateState } from "../input/nativeInputPredicateState";
 import { packageManifestProjectionHolds } from "../input/packageManifestProjection";
 import { isOutsideRelativePath } from "../isOutsideRelativePath";
 import { readProjectConfig } from "../project/readProjectConfig";
-import { SidecarEnvironment } from "../sharedHost/SidecarEnvironment";
 import { CompilerRootNames } from "./CompilerRootNames";
 import type { RuntimeInputContents } from "./RuntimeInputContents";
 
@@ -55,7 +55,7 @@ export namespace RuntimeInputProof {
    * @evidence contracts/common.md#clear-and-simple-design One admission pass delegates individual compiler observations and native codecs.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing witness fields never become an empty successful observation, a changed environment value is a changed input, and only the caller-owned private output subtree is excluded.
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies result admission and the caller's separate completeness obligations.
-   * @evidence contracts/portability.md#os-neutral-implementation Native path resolution anchors producer-relative graph keys, current physical paths come from native realpath, and SidecarEnvironment.read applies Windows' case-insensitive variable names.
+   * @evidence contracts/portability.md#os-neutral-implementation Native path resolution anchors producer-relative graph keys, current physical paths come from native realpath, and environmentInputMismatch applies Windows' case-insensitive variable names.
    * @evidence contracts/performance.md#efficient-algorithms Input and predicate populations drive replay; each read hashes its actual bytes and directories sort immediate entry records.
    * @evidence contracts/performance.md#reuse-equivalent-work Generation witnesses, rather than an identity-key match, decide whether a completed build remains reusable; a host input the caller's proof observed just before is compared with that one observation instead of a second one.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Temporary path and predicate records are invocation-owned without retained handles or history.
@@ -64,7 +64,7 @@ export namespace RuntimeInputProof {
     result: TtscBuildResult,
     projectRoot: string,
     emitDir: string,
-    environment: NodeJS.ProcessEnv,
+    environment: NodeJS.ProcessEnv | ((name: string) => string | undefined),
     compilerReplayed = false,
     observed?: ReadonlyMap<string, readonly [string | null, string | null]>,
   ): boolean {
@@ -73,11 +73,11 @@ export namespace RuntimeInputProof {
       Object.keys(result.graph?.inputProofFailures ?? {}).length !== 0
     )
       return false;
-    for (const [name, recorded] of Object.entries(
-      result.environmentInputs ?? {},
-    ))
-      if ((SidecarEnvironment.read(environment, name) ?? null) !== recorded)
-        return false;
+    if (
+      environmentInputMismatch(result.environmentInputs, environment) !==
+      undefined
+    )
+      return false;
     try {
       for (const file of result.hostInputs ?? []) {
         const [currentPhysical, hash] =

@@ -146,6 +146,15 @@ export function test_runtimebuildenvironment_keys_only_what_a_build_reads(): voi
     } catch (cause) {
       failures.push(new Error(`names on ${platform}`, { cause }));
     }
+  let scans = 0;
+  const counted = new Proxy(spelled, {
+    ownKeys(target) {
+      ++scans;
+      return Reflect.ownKeys(target);
+    },
+  });
+  runtimeBuildEnvironment(counted, "win32");
+  assert.equal(scans, 1, "control, Node and color names share one scan");
   if (failures.length)
     throw new AggregateError(failures, "runtime build environment projection");
 }
