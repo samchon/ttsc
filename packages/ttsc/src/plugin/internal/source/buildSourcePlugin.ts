@@ -918,64 +918,47 @@ function compileSourcePlugin(opts: {
               },
             );
           }
-          if (opts.packageOwnership !== undefined) {
-            const selected = opts.packageOwnership.map((input) =>
-              selectedPackage(opts, input.entry),
-            );
-            const observations = selected.every((input) => input !== undefined)
-              ? selected
-              : NativeSourcePackages.read({
-                  cwd: scratchDir,
-                  entries: opts.packageOwnership.map((input) => input.entry),
-                  env: GoSourceInputs.goBuildEnv(
-                    opts.goBinary,
-                    goBuildCacheRoot,
-                    opts.env,
-                  ),
-                  goBinary: opts.goBinary,
-                  pluginName: opts.pluginName,
-                  projectRoot: opts.projectRoot,
-                });
-            opts.packageOwnership.forEach((input, index) => {
-              NativeSourcePackages.kind(
-                observations[index]!,
-                `${opts.pluginName} ${input.entry}`,
-                input.kind,
-              );
-            });
-          }
-          const recording = SourcePackageArtifacts.record({
-            cwd: scratchDir,
-            entry: opts.entry,
-            env: GoSourceInputs.goBuildEnv(
-              opts.goBinary,
+          const { recording, artifacts, env } = SourcePackageArtifacts.forBuild(
+            {
+              artifactRoot: opts.artifactRoot,
+              cwd: scratchDir,
+              entry: opts.entry,
+              env: opts.env,
+              goBinary: opts.goBinary,
               goBuildCacheRoot,
-              opts.env,
-            ),
-            goBinary: opts.goBinary,
-            key: opts.key,
-            pluginName: opts.pluginName,
-            projectRoot: opts.projectRoot,
-            ttscVersion: opts.ttscVersion,
-          });
+              key: opts.key,
+              pluginName: opts.pluginName,
+              projectRoot: opts.projectRoot,
+              quiet: opts.quiet,
+              ttscVersion: opts.ttscVersion,
+            },
+            (env) => {
+              if (opts.packageOwnership === undefined) return;
+              const selected = opts.packageOwnership.map((input) =>
+                selectedPackage(opts, input.entry),
+              );
+              const observations = selected.every(
+                (input) => input !== undefined,
+              )
+                ? selected
+                : NativeSourcePackages.read({
+                    cwd: scratchDir,
+                    entries: opts.packageOwnership.map((input) => input.entry),
+                    env,
+                    goBinary: opts.goBinary,
+                    pluginName: opts.pluginName,
+                    projectRoot: opts.projectRoot,
+                  });
+              opts.packageOwnership.forEach((input, index) => {
+                NativeSourcePackages.kind(
+                  observations[index]!,
+                  `${opts.pluginName} ${input.entry}`,
+                  input.kind,
+                );
+              });
+            },
+          );
           publisherRecording = recording;
-          const artifacts =
-            recording === null
-              ? SourcePackageArtifacts.prepare({
-                  artifactRoot: opts.artifactRoot,
-                  cwd: scratchDir,
-                  entry: opts.entry,
-                  env: GoSourceInputs.goBuildEnv(
-                    opts.goBinary,
-                    goBuildCacheRoot,
-                    opts.env,
-                  ),
-                  goBinary: opts.goBinary,
-                  pluginName: opts.pluginName,
-                  quiet: opts.quiet,
-                  ttscVersion: opts.ttscVersion,
-                })
-              : null;
           try {
             runGoBuild(
               scratchDir,
@@ -983,8 +966,7 @@ function compileSourcePlugin(opts: {
               scratchBinaryName,
               opts.pluginName,
               opts.goBinary,
-              goBuildCacheRoot,
-              recording?.env ?? artifacts!.env,
+              env,
               opts.normalizeGoToolPermissions,
               opts.captureDirectory,
               opts.projectRoot,
@@ -1452,7 +1434,6 @@ function runGoBuild(
   binaryName: string,
   pluginName: string,
   goBinary: string,
-  goBuildCacheRoot: string,
   env: NodeJS.ProcessEnv,
   normalizeGoToolPermissions: boolean,
   captureDirectory: string,
@@ -1478,7 +1459,7 @@ function runGoBuild(
       cwd,
       projectRoot,
       encoding: "utf8",
-      env: GoSourceInputs.goBuildEnv(goBinary, goBuildCacheRoot, env),
+      env,
       windowsHide: true,
     },
     captureDirectory,

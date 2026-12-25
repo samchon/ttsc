@@ -35,6 +35,38 @@ import { spawnGoTool } from "./spawnGoTool";
  */
 export namespace SourcePackageArtifacts {
   /**
+   * Select the environment for a build after the lease supplies its cache.
+   * Verify package ownership before any artifact preparation or recording.
+   *
+   * @evidence contracts/common.md#principled-implementation The selected publisher or consumer overlay supplies the final build environment. Ownership is checked first.
+   * @evidence contracts/common.md#clear-and-simple-design One choice between recording and consuming provides the environment and the receipt for subsequent reporting.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A publisher failure propagates and never selects ordinary Go instead.
+   * @evidence contracts/common.md#meaningful-documentation The summary describes the lease boundary and order of the package checks.
+   * @evidence contracts/portability.md#os-neutral-implementation The Go input owner resolves the SDK root and the caller supplies the native cache directory.
+   * @evidence contracts/performance.md#efficient-algorithms The environment is copied once and the SDK layout is probed only when GOROOT is missing or empty.
+   * @evidence contracts/performance.md#reuse-equivalent-work The package check, artifact selection and final build share one base environment within the current lease.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The result belongs to one build. No environment or artifact selection is retained across leases.
+   */
+  export function forBuild(
+    opts: Parameters<typeof record>[0] &
+      Parameters<typeof prepare>[0] & { goBuildCacheRoot: string },
+    verifyPackages: (env: NodeJS.ProcessEnv) => void,
+  ) {
+    const env = GoSourceInputs.goBuildEnv(
+      opts.goBinary,
+      opts.goBuildCacheRoot,
+      opts.env,
+    );
+    verifyPackages(env);
+    const inputs = { ...opts, env };
+    const recording = record(inputs);
+    if (recording !== null)
+      return { recording, artifacts: null, env: recording.env };
+    const artifacts = prepare(inputs);
+    return { recording, artifacts, env: artifacts.env };
+  }
+
+  /**
    * Record a cold build's real materialized Go package population for sealing.
    * The operator owns the explicit output root and the records retain local
    * paths until a release publisher consumes and removes them.

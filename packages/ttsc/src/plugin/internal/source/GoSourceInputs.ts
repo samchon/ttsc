@@ -72,7 +72,7 @@ export namespace GoSourceInputs {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts The caller's environment is preserved rather than mutating process globals, and documented Go variables express supported invocation policy.
    * @evidence contracts/common.md#meaningful-documentation Native prose states override precedence and why only actual builds receive managed GOCACHE; tags have separate presentation.
    * @evidence contracts/portability.md#os-neutral-implementation Native SDK inference delegates to path APIs, and Go's environment variables carry process configuration across supported operating systems.
-   * @evidence contracts/performance.md#efficient-algorithms Environment enumeration copies E property references and processes key names; values are not deep-copied. SDK inference also performs native path-text construction and an existence query, whose filesystem/path costs are not bounded by E alone.
+   * @evidence contracts/performance.md#efficient-algorithms Environment enumeration copies E property references and processes key names; values are not deep-copied. When GOROOT is unset or empty, SDK inference performs native path-text construction and an existence query, whose filesystem/path costs are not bounded by E alone.
    *
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each invocation needs its effective environment copy; no retained computation is coordinated here.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only a call-local environment object is created.
@@ -91,9 +91,9 @@ export namespace GoSourceInputs {
     if (goBuildCacheRoot) {
       env.GOCACHE = goBuildCacheRoot;
     }
-    const goRoot = inferGoRoot(goBinary);
-    if (goRoot && !env.GOROOT) {
-      env.GOROOT = goRoot;
+    if (!env.GOROOT) {
+      const goRoot = inferGoRoot(goBinary);
+      if (goRoot !== null) env.GOROOT = goRoot;
     }
     return env;
   }
