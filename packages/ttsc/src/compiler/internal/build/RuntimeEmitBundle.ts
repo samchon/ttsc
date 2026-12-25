@@ -51,11 +51,11 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Can the walked outputs fit before their bytes are read (#3032)? A name
-   * is escaped once for its row and again for the metadata. Each UTF-16 unit
-   * costs at most seven bytes after both escapes. The fixed parts leave room
-   * for two nine-digit coordinates and a digest per row, plus the envelope.
-   * Only a close decision needs the exact spelling of the rows.
+   * Can the walked outputs fit before their bytes are read (#3032)? A name is
+   * escaped once for its row and again for the metadata. Each UTF-16 unit costs
+   * at most seven bytes after both escapes. The fixed parts leave room for two
+   * nine-digit coordinates and a digest per row, plus the envelope. Only a
+   * close decision needs the exact spelling of the rows.
    *
    * @param outputs Native names and lengths in archive order.
    * @param bodyBytes Total length of the walked files.
@@ -370,8 +370,8 @@ export class RuntimeEmitBundle {
 
   /**
    * Read and validate the prefix and metadata of an open artifact of `size`
-   * bytes. Even a checksummed index must describe one contiguous sequence
-   * of outputs. Each name has one range, including zero-length outputs.
+   * bytes. Even a checksummed index must describe one contiguous sequence of
+   * outputs. Each name has one range, including zero-length outputs.
    */
   private static readIndex(
     fd: number,
@@ -586,7 +586,10 @@ export class RuntimeEmitBundle {
   }
 
   /** Bind the index to the open file even if the name was replaced. */
-  private static checkedFile(fd: number, entry: fs.BigIntStats): fs.BigIntStats {
+  private static checkedFile(
+    fd: number,
+    entry: fs.BigIntStats,
+  ): fs.BigIntStats {
     const file = fs.fstatSync(fd, { bigint: true });
     if (!this.sameFile(entry, file))
       throw new Error("runtime output bundle changed");

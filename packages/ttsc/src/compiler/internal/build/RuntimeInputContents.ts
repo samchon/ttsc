@@ -670,8 +670,7 @@ export namespace RuntimeInputContents {
       if (ledger.reused) recordCacheFileUse(location);
       return;
     }
-    if (!complete)
-      for (const [file, row] of current) known.set(file, row);
+    if (!complete) for (const [file, row] of current) known.set(file, row);
     const rows = complete ? current : known;
     try {
       fs.mkdirSync(path.dirname(location), { recursive: true });

@@ -45,7 +45,10 @@ export function test_runtimeemitbundle_requires_exact_output_ranges(): void {
     const header = Buffer.alloc(12);
     header.write("TTSCBND2");
     header.writeUInt32LE(metadata.length, 8);
-    fs.writeFileSync(file, Buffer.concat([header, metadata, Buffer.from("xx")]));
+    fs.writeFileSync(
+      file,
+      Buffer.concat([header, metadata, Buffer.from("xx")]),
+    );
   };
   const ledger = new TestFailureLedger();
   write([

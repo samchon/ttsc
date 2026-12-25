@@ -134,7 +134,11 @@ export function test_runtimeinputcontents_reads_only_the_files_that_changed(): v
       const physical = name.replace(/^linked\//, "lib/");
       if (name === "linked/new.d.ts") write(physical, "after");
       assert.deepEqual(session.observe([file(name)]), [
-        [file(name), file(physical), digest(texts[physical] ?? `// ${physical}`)],
+        [
+          file(name),
+          file(physical),
+          digest(texts[physical] ?? `// ${physical}`),
+        ],
       ]);
     }
     session.close();
