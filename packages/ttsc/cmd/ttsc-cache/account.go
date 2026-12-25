@@ -97,7 +97,7 @@ func accountArtifactStore(store *artifactStore) (artifactAccounting, error) {
     }
   }
   for _, pinned := range store.pins {
-    info, err := pinned.Stat()
+    info, err := pinned.file.Stat()
     if err != nil || !info.Mode().IsRegular() || info.Size() < 0 || result.PinnedBytes > (1<<50)-info.Size() {
       return artifactAccounting{}, errors.New("artifact pinned body accounting failed")
     }

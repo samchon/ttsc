@@ -21,14 +21,17 @@ type mapping struct {
   Size     int64  `json:"size"`
 }
 
+type pinnedBody struct {
+  file *os.File
+  info os.FileInfo
+}
+
 type artifactStore struct {
   path        string
   root        *os.Root
   base        map[string]packageartifacts.Action
   packs       map[string]packageartifacts.Pack
-  pins        []*os.File
-  pinned      map[string]bool
-  verified    map[string]bool
+  pins        map[string]pinnedBody
   receiptName string
 
   // maxEntries is how many entries accounting accepts.
@@ -67,8 +70,7 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
     path: physical, root: root,
     base:       make(map[string]packageartifacts.Action),
     packs:      make(map[string]packageartifacts.Pack),
-    pinned:     make(map[string]bool),
-    verified:   make(map[string]bool),
+    pins:       make(map[string]pinnedBody),
     maxEntries: 100000,
     lookAgain:  func() <-chan time.Time { return time.After(50 * time.Millisecond) },
   }
@@ -96,8 +98,8 @@ func openArtifactStore(directory string, manifest *packageartifacts.Manifest) (*
 
 func (store *artifactStore) close() error {
   var first error
-  for _, file := range store.pins {
-    if err := file.Close(); err != nil && first == nil {
+  for _, pin := range store.pins {
+    if err := pin.file.Close(); err != nil && first == nil {
       first = err
     }
   }
@@ -105,6 +107,30 @@ func (store *artifactStore) close() error {
     first = err
   }
   return first
+}
+
+// checkMarker requires an ordinary file with exactly one digest line. Bound
+// the read even if the marker grows after the size check.
+func (store *artifactStore) checkMarker(owner string, pack packageartifacts.Pack) error {
+  name := owner + "/.complete"
+  info, err := store.root.Lstat(name)
+  if err != nil {
+    return err
+  }
+  expected := pack.SHA256 + "\n"
+  if !info.Mode().IsRegular() || info.Size() != int64(len(expected)) {
+    return fmt.Errorf("invalid admission marker for pack %s", pack.Name)
+  }
+  file, err := store.root.Open(name)
+  if err != nil {
+    return err
+  }
+  defer file.Close()
+  marker, err := io.ReadAll(io.LimitReader(file, int64(len(expected))+1))
+  if err != nil || string(marker) != expected {
+    return fmt.Errorf("invalid admission marker for pack %s", pack.Name)
+  }
+  return nil
 }
 
 func (store *artifactStore) get(actionID string) (mapping, string, bool, error) {
@@ -143,12 +169,12 @@ func (store *artifactStore) get(actionID string) (mapping, string, bool, error) 
   if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
     return mapping{}, "", false, fmt.Errorf("invalid admitted pack %s", pack.Name)
   }
-  marker, err := store.root.ReadFile(filepath.ToSlash(filepath.Join(owner, ".complete")))
+  err = store.checkMarker(owner, pack)
   if errors.Is(err, os.ErrNotExist) {
     return mapping{}, "", false, nil
   }
-  if err != nil || string(marker) != pack.SHA256+"\n" {
-    return mapping{}, "", false, fmt.Errorf("invalid admission marker for pack %s", pack.Name)
+  if err != nil {
+    return mapping{}, "", false, err
   }
   location, err := store.pinBody(owner, value)
   if errors.Is(err, os.ErrNotExist) {
@@ -215,6 +241,9 @@ func (store *artifactStore) put(actionID, outputID string, size int64, body io.R
   return location, nil
 }
 
+// pinBody reuses a verified immutable body while the path still names the
+// pinned file with the same size and modification time. This cannot detect
+// an in-place edit that also preserves both metadata values.
 func (store *artifactStore) pinBody(owner string, value mapping) (string, error) {
   relative := filepath.ToSlash(filepath.Join(owner, "bodies", value.OutputID))
   info, err := store.root.Lstat(relative)
@@ -224,27 +253,30 @@ func (store *artifactStore) pinBody(owner string, value mapping) (string, error)
   if !info.Mode().IsRegular() || info.Size() != value.Size {
     return "", fmt.Errorf("invalid artifact body %s", relative)
   }
+  location := filepath.Join(store.path, filepath.FromSlash(relative))
+  if pin, exists := store.pins[relative]; exists {
+    if pin.info.ModTime().Equal(info.ModTime()) && pin.info.Size() == info.Size() && os.SameFile(pin.info, info) {
+      return location, nil
+    }
+    delete(store.pins, relative)
+    if err := pin.file.Close(); err != nil {
+      return "", err
+    }
+  }
   file, err := store.root.Open(relative)
   if err != nil {
     return "", err
   }
-  key := owner + "/" + value.OutputID
-  if !store.verified[key] {
-    hash := sha256.New()
-    count, err := io.Copy(hash, file)
-    if err != nil || count != value.Size || hex.EncodeToString(hash.Sum(nil)) != value.OutputID {
-      file.Close()
-      return "", fmt.Errorf("artifact body failed validation: %s", relative)
-    }
-    store.verified[key] = true
-  }
-  if store.pinned[key] {
+  hash := sha256.New()
+  count, err := io.Copy(hash, io.LimitReader(file, value.Size+1))
+  after, statErr := file.Stat()
+  if err != nil || statErr != nil || count != value.Size || after.Size() != value.Size ||
+    !os.SameFile(info, after) || !info.ModTime().Equal(after.ModTime()) || hex.EncodeToString(hash.Sum(nil)) != value.OutputID {
     file.Close()
-  } else {
-    store.pins = append(store.pins, file)
-    store.pinned[key] = true
+    return "", fmt.Errorf("artifact body failed validation: %s", relative)
   }
-  return filepath.Join(store.path, filepath.FromSlash(relative)), nil
+  store.pins[relative] = pinnedBody{file: file, info: after}
+  return location, nil
 }
 
 func validID(value string) bool {

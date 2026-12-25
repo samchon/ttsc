@@ -149,8 +149,7 @@ func admittedPack(store *artifactStore, pack packageartifacts.Pack, actions []pa
   if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
     return false
   }
-  receipt, err := store.root.ReadFile(filepath.ToSlash(filepath.Join(name, ".complete")))
-  if err != nil || string(receipt) != pack.SHA256+"\n" {
+  if err := store.checkMarker(name, pack); err != nil {
     return false
   }
   seen := make(map[string]bool)
