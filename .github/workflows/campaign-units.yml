@@ -408,6 +408,25 @@ jobs:
         id: decode_after
         if: always()
         run: pnpm --filter @ttsc/test-ttsc start --include=ttsx_inline_source_map_
+      - name: Reproduce a truncated external map directive
+        id: map_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=569f1a1a04c733c1ca065de66f24c212add32dd0 --worktree -- "$file"
+          log="$RUNNER_TEMP/runtimeemitbundle_refuses_every_document_it_cannot_prove.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_refuses_every_document_it_cannot_prove >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'long external map' "$log"
+      - name: Verify runtimeemitbundle_refuses_every_document_it_cannot_prove
+        id: map_after
+        if: always()
+        run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_refuses_every_document_it_cannot_prove
       - name: Verify formatting
         id: formatting
         if: always()
@@ -488,4 +507,6 @@ jobs:
           echo 'replacement_after = ${{ steps.replacement_after.outcome }}'
           echo 'decode_before = ${{ steps.decode_before.outcome }}'
           echo 'decode_after = ${{ steps.decode_after.outcome }}'
+          echo 'map_before = ${{ steps.map_before.outcome }}'
+          echo 'map_after = ${{ steps.map_after.outcome }}'
           echo 'formatting = ${{ steps.formatting.outcome }}'
