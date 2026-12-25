@@ -194,6 +194,12 @@ func (s *Session) Apply(absPath, content string) bool {
   return loads == 0
 }
 
+// MaxBatchReplacements limits how often one batch can copy the whole Program's
+// file list and path index. Keep 64 body edits incremental even with
+// stripInternal, bounding the copied payload per project file to 64 pointers
+// and 64 index entries (about 2 KiB on a 64-bit host, samchon/ttsc#3076).
+const MaxBatchReplacements = 64
+
 // ApplyAll sets the in-memory content of every edited file and moves the
 // resident Program to them, replacing its generation-specific fields. The
 // driver facade itself remains stable.
@@ -204,7 +210,8 @@ func (s *Session) Apply(absPath, content string) bool {
 // nothing else meanwhile therefore reconstructs the Program at most once. The
 // checker is acquired once, over the last generation, and only when one was
 // built. Each edit whose path is no longer a member, because an earlier update
-// in the batch dropped it, is skipped.
+// in the batch dropped it, is skipped. After MaxBatchReplacements in-place
+// replacements, the next changed text reconstructs the Program.
 //
 // A reconstruction asks the disk again for every file, directory and link, so
 // it meets what was created, deleted or relinked meanwhile. The text of a file
@@ -216,10 +223,10 @@ func (s *Session) Apply(absPath, content string) bool {
 //
 // @evidence contracts/common.md#principled-implementation All overrides are installed before the first update runs, so no generation combines new and old texts of one batch; a reconstruction keeps no answer of an earlier generation, and the replacement checker and host belong to the last one.
 // @evidence contracts/common.md#clear-and-simple-design One operation owns buffer updates, incremental compiler updates and checker-lease replacement for any number of files.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler's update result determines reuse, and a file is skipped only when the text it was parsed from equals the text the host would read now.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Only compiler-approved replacements count as reuse of a changed member. Equal saves consume no replacements.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the install order, the single reconstruction and checker, the skipped members and both counts.
 // @evidence contracts/portability.md#os-neutral-implementation Resident member spelling, the Program's base directory and its case policy produce the native path key; these are lexical compiler keys, not independent physical-alias or directory capability proofs.
-// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, one indexed lookup and one text comparison. A changed text adds one native update, which re-parses the member and copies the file list, or reconstructs the Program, which resolves every import again and reads every member's text but parses only members whose text changed or that this generation lacked. One checker is built per batch.
+// @evidence contracts/performance.md#efficient-algorithms Each edit costs one override, indexed membership checks and a text comparison. A batch copies the file list and path index at most MaxBatchReplacements times. A reconstruction resolves imports again and borrows unchanged trees when the Program can lend them. Only the final generation acquires a checker.
 // @evidence contracts/performance.md#reuse-equivalent-work Native parse options, import/reference/augmentation/ambient-name compatibility and package-redirect checks determine data reuse; a member a reconstruction already read at its new text is not updated again.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The old checker lease is released before its Program is replaced. The overlay holds one text per edited member, and generations a later edit of the batch replaces become collectable at once.
 func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
@@ -233,6 +240,7 @@ func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
     members[index] = s.Contains(edit.Path)
   }
   replaced := false
+  copies := 0
   for index, edit := range edits {
     // The raw lookup runs no linked hook: Program.SourceFile would dispatch a
     // pending ProgramPlugin and mutate the very generation being updated.
@@ -248,9 +256,10 @@ func (s *Session) ApplyAll(edits []SessionEdit) (updates, loads int) {
     if file != nil {
       name = string(file.FileName())
     }
-    built, reused := s.update(name)
+    built, reused := s.update(name, copies >= MaxBatchReplacements)
     replaced = replaced || built
     if reused {
+      copies++
       updates++
     } else {
       loads++
@@ -317,10 +326,10 @@ func (s *Session) misses(absPaths ...string) bool {
 }
 
 // update replaces the resident generation after the file called name changed.
-// It reports whether a new generation was installed and whether it reused the
-// old one's data, and leaves the session without a checker lease.
-func (s *Session) update(name string) (built, reused bool) {
-  changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
+// With rebuild it skips the in-place attempt. It reports whether a generation
+// was installed and whether it reused the old one's data, and leaves the
+// session without a checker lease.
+func (s *Session) update(name string, rebuild bool) (built, reused bool) {
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
   newHost := projectHost(s.prog.hosts, s.cwd, s.prog.compilerFS())
@@ -328,7 +337,11 @@ func (s *Session) update(name string) (built, reused bool) {
   // this generation parsed that still reads the same, as tsc's watch does,
   // rather than parsing the whole Program again.
   updateHost, endLending := s.prog.lend(countSourceLoads(newHost, s.prog.parses))
-  newProg, reused := shimcompiler.ReuseProgram(s.prog.TSProgram, changed, updateHost)
+  var newProg *shimcompiler.Program
+  if !rebuild {
+    changed := shimcompiler.ProgramPathKey(s.prog.TSProgram, shimtspath.ToRootedFilePath(name, s.prog.TSProgram.GetCurrentDirectory()))
+    newProg, reused = shimcompiler.ReuseProgram(s.prog.TSProgram, changed, updateHost)
+  }
   if !reused {
     s.renew()
     newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(s.prog.ParsedConfig, updateHost, true))

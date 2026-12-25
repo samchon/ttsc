@@ -1012,8 +1012,9 @@ func (p *program) readsAsParsed(file *shimast.SourceFile) bool {
 // the changed sources, one update per distinct source. It reports false, having
 // changed nothing, when changedSourcePaths requires a reload. A source dropped
 // by an earlier update in the same call is no longer selected and is skipped.
-// The counts separate in-place updates from full reconstructions that tsgo
-// chose.
+// Equal saves count as updates but keep the same Program. After the last
+// allowed copy of the file list and path index, the next changed text loads
+// the whole batch from disk or the overlay (samchon/ttsc#3076).
 func (p *program) applyChangedSources(paths []string, external map[string]struct{}) (updates, loads int, ok bool) {
   changed, ok := p.changedSourcePaths(paths, external)
   if !ok {
@@ -1029,11 +1030,16 @@ func (p *program) applyChangedSources(paths []string, external map[string]struct
   }
   p.followPhysicalPaths(true, named)
   missed := p.misses(changed...)
+  copies := 0
   for _, path := range changed {
     if p.sourceFileByPath(path) == nil {
       continue
     }
-    if p.applySource(path, missed) {
+    before := p.tsProgram
+    if p.applySource(path, missed, copies >= driver.MaxBatchReplacements) {
+      if p.tsProgram != before {
+        copies++
+      }
       updates++
     } else {
       loads++
@@ -1151,13 +1157,13 @@ func (p *program) applyChange(absPath string) bool {
     }
     p.physicalPaths.forget(names...)
   }
-  return p.applySource(absPath, p.misses(absPath))
+  return p.applySource(absPath, p.misses(absPath), false)
 }
 
 // applySource is applyChange for a caller that asked misses and told the path
-// index already, for this change or for all it applies. With missed, the Program
-// is built again.
-func (p *program) applySource(absPath string, missed bool) bool {
+// index already. A newly satisfied lookup requires reconstruction even for an
+// equal save. The copy limit requires it only when the text changed.
+func (p *program) applySource(absPath string, missed, copyLimitReached bool) bool {
   if p == nil || p.tsProgram == nil {
     return false
   }
@@ -1167,7 +1173,6 @@ func (p *program) applySource(absPath string, missed bool) bool {
   }
   // A save that left the text as parsed changes nothing; a new generation
   // would only re-parse the file and withdraw diagnostic reuse (#2011).
-  key := shimcompiler.ProgramPathKey(p.tsProgram, name)
   if file := p.findSourceFile(absPath); file != nil && !missed && p.readsAsParsed(file) {
     return true
   }
@@ -1189,10 +1194,11 @@ func (p *program) applySource(absPath string, missed bool) bool {
   // cache can release it; the weak cache needs no release.
   var newProg *shimcompiler.Program
   reused := false
-  if shared := p.process.shareParsedFiles(p.parsedFiles, host); missed {
+  if shared := p.process.shareParsedFiles(p.parsedFiles, host); missed || copyLimitReached {
     // The context is never cancelled, the only error this call reports.
     newProg, _ = shimcompiler.NewProgram(context.Background(), shimcompiler.NewProgramOptions(p.parsed, shared, true))
   } else {
+    key := shimcompiler.ProgramPathKey(p.tsProgram, name)
     newProg, _, reused = shimcompiler.UpdateProgram(p.tsProgram, key, shared)
   }
   if newProg != nil {
