@@ -3,14 +3,14 @@ import fs from "node:fs";
 /**
  * Read one file selected below a plugin source root (#3193).
  *
- * A root can be a link. Its final file entry must be a regular file.
- * Without a no-follow open, compare the descriptor to the current entry
- * before reading. Neither check pins ancestor paths.
+ * A root can be a link. Its final file entry must be a regular file. Without a
+ * no-follow open, compare the descriptor to the current entry before reading.
+ * Neither check pins ancestor paths.
  *
  * @param file An entry already listed as a regular file.
  * @param open The native descriptor opener.
- * @returns Bytes and mode from one descriptor, or undefined for a departed
- *   or nonregular entry.
+ * @returns Bytes and mode from one descriptor, or undefined for a departed or
+ *   nonregular entry.
  * @throws When a regular file cannot be opened or read.
  * @evidence contracts/common.md#principled-implementation The opened descriptor supplies the content and mode together. The caller decides whether a lost file invalidates a digest or is omitted from a copy.
  * @evidence contracts/common.md#clear-and-simple-design One operation serves direct hashing and copying without a second content read.

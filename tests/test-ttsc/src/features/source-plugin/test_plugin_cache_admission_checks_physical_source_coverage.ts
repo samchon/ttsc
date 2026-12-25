@@ -32,7 +32,10 @@ export function test_plugin_cache_admission_checks_physical_source_coverage(): v
   const reject = (directory: string, target: string) =>
     assert.throws(
       () =>
-        SourcePluginAdmission.requireCachesOutsideSources([target], [directory]),
+        SourcePluginAdmission.requireCachesOutsideSources(
+          [target],
+          [directory],
+        ),
       /lies inside the plugin source/,
       "a cache alias entered a keyed source tree",
     );

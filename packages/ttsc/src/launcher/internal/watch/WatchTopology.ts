@@ -6264,8 +6264,8 @@ export class WatchTopology {
    * `.git` is not one, whatever watcher heard it.
    *
    * Windows can report writes inside a pruned directory at its own entry.
-   * Ignore those unless the directory replaced a selected file, is itself
-   * a selected root or has no usable baseline (#3192).
+   * Ignore those unless the directory replaced a selected file, is itself a
+   * selected root or has no usable baseline (#3192).
    */
   private isPluginInput(location: string): boolean {
     if (this.extraInputs.length === 0) return false;

@@ -6,8 +6,8 @@ import { pluginSourceCovers } from "./pluginSourceCovers";
 
 /**
  * Return the first cache inside a selected plugin tree by spelling or target.
- * Resolve the existing prefix before appending an uncreated cache suffix.
- * This observes aliases at admission only. It cannot pin later writes.
+ * Resolve the existing prefix before appending an uncreated cache suffix. This
+ * observes aliases at admission only. It cannot pin later writes.
  *
  * @evidence contracts/common.md#principled-implementation Both names and targets use the source selection rule, including its excluded directories.
  * @evidence contracts/common.md#clear-and-simple-design Store and build admission share one ordered search and preserve the caller's diagnostic paths.

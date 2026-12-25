@@ -1,8 +1,8 @@
 /**
  * Query the earliest read behind one published membership (#3190).
  *
- * A pending root has no read yet. Registration can skip that root because
- * its first report will answer for it (#2018).
+ * A pending root has no read yet. Registration can skip that root because its
+ * first report will answer for it (#2018).
  *
  * @param listings The current projects with stable read times.
  * @returns A query that can skip a pending root. Empty or undated selections
