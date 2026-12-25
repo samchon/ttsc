@@ -263,6 +263,26 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=runtimeemitbundle_,runtimebuildcache_serves_a_stored_build 2>&1 | tee "$RUNNER_TEMP/bundle_after.log"
+      - name: Reproduce the full output projection during ownership indexing
+        id: owner_array_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/compiler/internal/EmitOwnershipIndex.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=226f32962b6c89857504328b2ef2e6704854c835 --worktree -- "$file"
+          log="$RUNNER_TEMP/owner_array_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=emit_ownership_index_avoids_copying_the_output_list >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'copied the entire output list' "$log"
+      - name: Verify output ownership, alias conflicts and proof gaps
+        id: owner_array_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=emit_ownership_index_ 2>&1 | tee "$RUNNER_TEMP/owner_array_after.log"
       - name: Reproduce separate subscriptions for overlapping idle barriers
         id: idle_before
         if: always()
@@ -1690,6 +1710,8 @@ jobs:
           report owner_before '${{ steps.owner_before.outcome }}' owner-before.log
           report equal_time_before '${{ steps.equal_time_before.outcome }}' equal_time_before.log
           report bundle_after '${{ steps.bundle_after.outcome }}' bundle_after.log
+          report owner_array_before '${{ steps.owner_array_before.outcome }}' owner_array_before.log
+          report owner_array_after '${{ steps.owner_array_after.outcome }}' owner_array_after.log
           report idle_before '${{ steps.idle_before.outcome }}' idle_before.log
           report idle_after '${{ steps.idle_after.outcome }}' idle_after.log
           report leaf_before '${{ steps.leaf_before.outcome }}' leaf_before.log
