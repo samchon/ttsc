@@ -86,7 +86,8 @@ export class SilentImportScan {
     const asked = unchecked(file);
     const moved =
       source.plain === undefined ||
-      fingerprint === undefined ||
+      !fingerprint ||
+      source.imports?.missing === true ||
       source.fingerprint !== fingerprint;
     if (moved) {
       source.fingerprint = fingerprint;
