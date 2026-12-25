@@ -925,7 +925,8 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/src/launcher/internal/watch/{WatchTopology,EditedOutsideProgram}.ts)
+          # This topology filters the index's original array of non-ASCII names.
+          files=(packages/ttsc/src/launcher/internal/watch/{WatchTopology,CompilerTrackedFilesIndex,EditedOutsideProgram}.ts)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=53e33b7ceca7dbe6bfd611a23d29cd15cabd7c1b --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/watch_topology_distinguishes_creation_from_a_later_edit.log"
@@ -1604,7 +1605,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/src/compiler/internal/input/SourceImports.ts packages/ttsc/src/launcher/internal/watch/{SilentImportScan,WatchTopology}.ts)
+          files=(packages/ttsc/src/compiler/internal/input/SourceImports.ts packages/ttsc/src/launcher/internal/watch/{SilentImportScan,WatchTopology,CompilerTrackedFilesIndex}.ts)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=929e026ae58be2b21f3abae495109b4f1ff3a27d --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/answers_before.log"
@@ -1624,7 +1625,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          files=(packages/ttsc/src/compiler/internal/input/SourceImports.ts packages/ttsc/src/launcher/internal/watch/{SilentImportScan,WatchTopology}.ts)
+          files=(packages/ttsc/src/compiler/internal/input/SourceImports.ts packages/ttsc/src/launcher/internal/watch/{SilentImportScan,WatchTopology,CompilerTrackedFilesIndex}.ts)
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=0bec26df4be595ea3e663c1487d55df6bfd332be --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/importers_before.log"
