@@ -2143,7 +2143,7 @@ jobs:
           trap 'git restore --source=HEAD --worktree -- "${files[@]}"' EXIT
           git restore --source=804e6371eec0c69604545c04ec9d9697f9a6caf1 --worktree -- "${files[@]}"
           log="$RUNNER_TEMP/snapshot_metadata_before.log"
-          if go test -count=1 -v -run '^TestCompilationSnapshotComparesMetadata$' ./packages/ttsc/driver >"$log" 2>&1; then
+          if go test -count=1 -v -run '^TestCompilationSnapshot(ComparesMetadata|MovesOnlyBetweenAgreeingStages)$' ./packages/ttsc/driver >"$log" 2>&1; then
             cat "$log"
             exit 1
           fi
@@ -2152,6 +2152,8 @@ jobs:
           grep -F 'unknown links: link agreement should be false' "$log"
           grep -F 'provider changed the snapshot listing' "$log"
           grep -F 'size: stat agreement should be false' "$log"
+          grep -F 'stale snapshot stat for link.ts' "$log"
+          grep -F 'single edit revisited unrelated names' "$log"
       - name: Verify snapshot agreement and source reuse
         id: snapshot_metadata_after
         if: always()
