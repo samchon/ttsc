@@ -7,8 +7,8 @@ import { watchMembershipReadCovers } from "../../../../../packages/ttsc/src/laun
  * when it read after every event (#3178).
  *
  * 1. Check unknown, equal and strictly later read times out of order.
- * 2. Require a decision at the first uncovered event without reading ahead.
- * 3. Place a same-tick event last in a batch larger than a JS argument list.
+ * 2. Place a same-tick event last in a batch larger than a JS argument list.
+ * 3. Require a decision at the first uncovered event without reading ahead.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production coverage predicate with recorded timestamps and observes both its answer and the entries it reads.
  * @evidence contracts/testing.md#independent-expectations A timestamp of six covers events through five. It cannot cover an event at six regardless of the position in the batch.

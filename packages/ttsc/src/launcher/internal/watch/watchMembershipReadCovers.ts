@@ -19,5 +19,5 @@ export function watchMembershipReadCovers(
   since: number | undefined,
   events: readonly { at: number }[],
 ): boolean {
-  return since !== undefined && since > Math.max(...events.map(({ at }) => at));
+  return since !== undefined && events.every(({ at }) => since > at);
 }

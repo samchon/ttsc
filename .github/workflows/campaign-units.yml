@@ -799,6 +799,41 @@ jobs:
         if: always()
         shell: bash
         run: pnpm --filter @ttsc/test-ttsc start --include=project_input_match_holders_share_one_reverse_lookup,watch_topology_reloads_only_for_entries_a_reload_directory_counts,project_input_snapshots_unite_the_entries_of_one_reload_directory 2>&1 | tee "$RUNNER_TEMP/holders_after.log"
+      - name: Reproduce a stale listing error after an equal report
+        id: overtaken_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/WatchTopology.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=d149c53985f638a8a67cda34e623fb6b4295c0ee --worktree -- "$file"
+          log="$RUNNER_TEMP/overtaken_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_topology_keeps_newer_equal_membership_reports >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'accepted an obsolete listing error' "$log"
+      - name: Reproduce a membership batch exceeding the argument limit
+        id: coverage_before
+        if: always()
+        shell: bash
+        run: |
+          file=packages/ttsc/src/launcher/internal/watch/watchMembershipReadCovers.ts
+          trap 'git restore --source=HEAD --worktree -- "$file"' EXIT
+          git restore --source=0751e3f4336d457c1916f9b2b0aee4dfed7b6443 --worktree -- "$file"
+          log="$RUNNER_TEMP/coverage_before.log"
+          if pnpm --filter @ttsc/test-ttsc start --include=watch_membership_read_covers_all_events >"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          cat "$log"
+          grep -F 'Maximum call stack size exceeded' "$log"
+      - name: Verify report precedence and membership coverage at scale
+        id: overtaken_after
+        if: always()
+        shell: bash
+        run: pnpm --filter @ttsc/test-ttsc start --include=watch_topology_keeps_newer_equal_membership_reports,watch_membership_read_covers_all_events,watch_topology_settles_each_directory_event_with_its_host 2>&1 | tee "$RUNNER_TEMP/overtaken_after.log"
       - name: Verify compiler listing ownership across project selections
         id: sole_after
         if: always()
@@ -2428,6 +2463,9 @@ jobs:
           report gap_io_before '${{ steps.gap_io_before.outcome }}' gap_io_before.log
           report holders_before '${{ steps.holders_before.outcome }}' holders_before.log
           report holders_after '${{ steps.holders_after.outcome }}' holders_after.log
+          report overtaken_before '${{ steps.overtaken_before.outcome }}' overtaken_before.log
+          report coverage_before '${{ steps.coverage_before.outcome }}' coverage_before.log
+          report overtaken_after '${{ steps.overtaken_after.outcome }}' overtaken_after.log
           report sole_after '${{ steps.sole_after.outcome }}' sole_after.log
           report alias_member_before '${{ steps.alias_member_before.outcome }}' alias_member_before.log
           report alias_member_after '${{ steps.alias_member_after.outcome }}' alias_member_after.log
