@@ -3210,7 +3210,7 @@ jobs:
           unit|name|reason
           compiler|TestResidentCompilationReleasesRequestData|the command copied its report;held Program retained the command process;retained private checked paths;retained private moved declarations
           lint/linthost|TestCheckServeReusesProgramFileNames|compatible edit rebuilt the file list
-          test-ttsc|benchmark_memory_preserves_coalesced_peaks|coalesced tables lost the 90 MiB peak
+          test-ttsc|benchmark_memory_preserves_coalesced_peaks|coalesced tables lost the 90 MiB peak;15 !== 90
           test-ttsc|runtimebuildcache_validates_provenance_before_delivery|rejected provenance reached the run
           test-ttsc|watch_loop_answers_for_every_part_it_joins|started before the worker delivered the batch
           test-ttsc|compiler_project_selection_preserves_argument_order_and_cwd|direct project required 2 identity resolutions, expected 1
