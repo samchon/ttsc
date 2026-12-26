@@ -20,6 +20,26 @@ import (
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The answer is an observation of the present state, so an earlier one cannot replace it.
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No handle outlives the call and nothing is retained.
 func PhysicalPath(file string) *string {
+  return physicalPath(file, false)
+}
+
+// PhysicalLocation follows links even when the last target is absent. It
+// identifies where a creation or deletion can affect a read. Only PhysicalPath
+// can confirm an existing target.
+//
+// @evidence contracts/common.md#principled-implementation An absent read can change when the target appears at the end of a dangling link.
+// @evidence contracts/common.md#clear-and-simple-design Both questions share one walk and differ only at a missing target.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts A cycle or an inaccessible target cannot certify a location.
+// @evidence contracts/common.md#meaningful-documentation The comment distinguishes routing an edit from proving an existing file.
+// @evidence contracts/portability.md#os-neutral-implementation The walk follows native links and junctions and recognizes native missing errors.
+// @evidence contracts/performance.md#efficient-algorithms Each unresolved target searches its ancestors for a link with at most 255 hops.
+// @evidence contracts/performance.md#reuse-equivalent-work The last link search also decides when an absent location has no more links to follow.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only one path escapes the bounded walk.
+func PhysicalLocation(file string) *string {
+  return physicalPath(file, true)
+}
+
+func physicalPath(file string, includeMissing bool) *string {
   resolved, err := filepath.Abs(file)
   if err != nil {
     return nil
@@ -31,7 +51,8 @@ func PhysicalPath(file string) *string {
       return nil
     }
     seen[resolved] = struct{}{}
-    if evaluated, evalErr := filepath.EvalSymlinks(resolved); evalErr == nil {
+    evaluated, evalErr := filepath.EvalSymlinks(resolved)
+    if evalErr == nil {
       evaluated, evalErr = filepath.Abs(evaluated)
       if evalErr != nil {
         return nil
@@ -47,6 +68,10 @@ func PhysicalPath(file string) *string {
     }
     next, ok := followNearestLink(resolved)
     if !ok {
+      if includeMissing && os.IsNotExist(evalErr) {
+        location := resolved
+        return &location
+      }
       return nil
     }
     resolved = next

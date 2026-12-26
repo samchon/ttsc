@@ -52,6 +52,13 @@ func TestProjectInputTraceKeepsMissingLocations(t *testing.T) {
     if configevaluations.PhysicalPath(linked) != nil || absent.Touches(sibling) {
       t.Fatal("absence acquired a realpath or selected an unrelated sibling")
     }
+    direct := NewProjectInputTrace(nil)
+    if _, err := direct.ReadFile(target); !os.IsNotExist(err) {
+      t.Fatalf("missing direct read returned %v", err)
+    }
+    if !direct.Touches(linked) {
+      t.Error("missed the missing target reported through a link")
+    }
     if err := os.WriteFile(target, []byte("source"), 0o644); err != nil {
       t.Fatal(err)
     }

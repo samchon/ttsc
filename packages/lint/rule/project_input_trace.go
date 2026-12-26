@@ -178,7 +178,9 @@ func (t *ProjectInputTrace) Touches(path string) bool {
         continue
       }
       t.touched[name] = struct{}{}
-      if physical := configevaluations.PhysicalPath(name); physical != nil {
+      // This index can be built before creation or after deletion. A
+      // missing read still depends on the location behind a link (#3211).
+      if physical := configevaluations.PhysicalLocation(name); physical != nil {
         t.touched[*physical] = struct{}{}
       }
     }
@@ -193,7 +195,7 @@ func (t *ProjectInputTrace) Touches(path string) bool {
     return true
   }
   // A file link can point outside the directory that holds the link.
-  if file := configevaluations.PhysicalPath(path); file != nil {
+  if file := configevaluations.PhysicalLocation(path); file != nil {
     if *file == path {
       return false
     }
