@@ -57,12 +57,11 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *   `node_modules/@types`, and reads the manifest of each package there, so
  *   those listings and manifests, or their absence, are recorded. Any other
  *   `types` value names its packages, whose resolution the trace reports.
- * - Project references: a single-project compile (`-p`, never `--build`) does not
- *   build referenced projects, but reads their configs and file membership to
- *   map project-reference redirects. Every transitive referenced config chain,
- *   explicit `files` entry, and `include` directory listing is recorded, and
- *   absent targets record their missing predicate; an incomplete referenced
- *   chain returns undefined so caching stays conservative.
+ * - Project references: a single-project compile records transitive config
+ *   inputs, missing targets and the redirects it uses. In TypeScript 7.1
+ *   each config fixes the source root. Other compiler lines also retain a
+ *   derived root when the config does not explicitly fix one. An incomplete
+ *   chain prevents publication.
  *
  * Paths are witnessed after the compile too, so a link that moved, or a folder
  * renamed into place, after the clock reference leaves nothing recorded: the
@@ -76,7 +75,7 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No module resolution, glob matching or option evaluation is reimplemented: candidates come from the trace, directory listings are recorded whole, and a descent is skipped only where the compiler's matcher provably never enters.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs state what the compiler reports, what it does not, how each gap is covered, and why recording replaces the per-run query.
  * @evidence contracts/portability.md#os-neutral-implementation Reported paths are resolved to native spellings with path.resolve; directory kinds follow links as the compiler's enumeration does, and names are compared as returned.
- * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Literals already read need no extra lookup.
+ * @evidence contracts/performance.md#efficient-algorithms One pass over the output and one content witness per read file. Each include base needs a directory walk or a literal file check. Literals already read need no extra lookup. Only an unaudited compiler line can require an additional walk per reference.
  * @evidence contracts/performance.md#reuse-equivalent-work The returned population is stored with the emit and replayed by every later run in place of a compiler query.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The population grows with the Program's files, probes and include directories and transfers to the caller; no handle is retained.
  */
@@ -97,9 +96,9 @@ export namespace CompilerTraceObservations {
    * @param props.manifests Receives, by path, the projection of each
    *   `package.json` read as package metadata and not listed in the Program,
    *   taken from the bytes its recorded hash names.
-   * @param props.manifestLine The line of the pinned compiler whose decoder
-   *   read those manifests; without it no projection is taken, since only a
-   *   pinned decoder's members are known.
+   * @param props.manifestLine The audited compiler line that read the manifests
+   *   and project references. Without it, retain whole manifests and check
+   *   potentially inferred source roots.
    * @evidence contracts/common.md#principled-implementation The report supplies reads and resolution probes. Literal file kinds and directory listings cover root membership. Files the Program read carry their compiler-text hash and physical path.
    * @evidence contracts/common.md#clear-and-simple-design Parsing, listing and hashing are local steps of one projection whose result the replay consumes unchanged.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An empty file list, an unreadable listed file or an unrecognized output shape returns undefined, so the caller keeps its slower proof instead of storing a partial one.
@@ -158,8 +157,7 @@ export namespace CompilerTraceObservations {
      */
     manifests?: Record<string, string>;
     /**
-     * The line of the pinned compiler that read the manifests, without which
-     * none is projected.
+     * The audited compiler line for manifest projections and reference roots.
      */
     manifestLine?: CompilerTarget.Line;
   }): Generator<
@@ -238,10 +236,14 @@ export namespace CompilerTraceObservations {
       props.rootSelection,
     );
     if (project === undefined) return undefined;
+    // TypeScript 7.1 sets ConfigFilePath in tsoptions.parseJsonConfigFileContentWorker.
+    // outputpaths.GetCommonSourceDirectory then uses rootDir or the config
+    // directory without consulting any source names (#3291).
     const referenced = collectProjectReferences(
       props.configPaths[props.configPaths.length - 1]!,
       configs,
       configOf,
+      props.manifestLine !== "7.1",
     );
     if (referenced === undefined) return undefined;
     for (const missingDir of referenced.missingDirectories)
@@ -313,10 +315,7 @@ export namespace CompilerTraceObservations {
       }
     }
 
-    // Root membership is the derived root set of this project. A referenced
-    // project's tree is not listed: its config chain and the redirect facts of
-    // files this program resolves are already recorded, and its derived source
-    // root is recorded when the config does not fix it (samchon/ttsc#2154).
+    // Only this project's own root population belongs in the listing proof.
     const extensions = CompilerRootNames.extensions(
       props.configPaths,
       props.compilerArgs,
@@ -643,23 +642,21 @@ export namespace CompilerTraceObservations {
   }
 
   /**
-   * Collect transitive project `references` starting from `entryConfig` so
-   * plain `tsgo` builds witness every referenced config chain, explicit `files`
-   * entry, include directory listing, and missing reference target. Returns
-   * `undefined` when any referenced config chain is incomplete or unreadable,
-   * keeping caching conservative. The configs it parses are added to `configs`,
-   * which `configOf` answers from.
+   * Collect each transitive config chain and missing reference target.
+   * Keep the resolved declarations only for source root inference. Return
+   * `undefined` if any chain is incomplete or unreadable.
    */
   function collectProjectReferences(
     entryConfig: string,
     configs: Map<string, Readonly<Record<string, unknown>>>,
     configOf: (file: string) => Readonly<Record<string, unknown>>,
+    inferSourceRoots: boolean,
   ):
     | {
         readFiles: string[];
         missingFiles: string[];
         missingDirectories: string[];
-        /** Config chain of each referenced project, base configs first. */
+        /** Chains needed for source root inference, base configs first. */
         configChains: Pick<
           ITtscParsedProjectConfig,
           "configPaths" | "rootSelection"
@@ -739,12 +736,11 @@ export namespace CompilerTraceObservations {
         for (const file of refProject.configInputs ?? [])
           readFiles.add(path.resolve(file));
 
-        // The config chain is the proof. Unimported `files` entries and the
-        // include tree are not inputs of this program (samchon/ttsc#2154).
-        configChains.push({
-          configPaths: refProject.configPaths,
-          rootSelection: refProject.rootSelection,
-        });
+        if (inferSourceRoots)
+          configChains.push({
+            configPaths: refProject.configPaths,
+            rootSelection: refProject.rootSelection,
+          });
         queue.push(path.resolve(refProject.path));
       }
     }

@@ -382,7 +382,7 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
   link("src/turn", "copy");
   assert.equal(replay(looped), at("src/turn"));
 
-  // A reference without a fixed root depends on where its sources lie.
+  // An unknown compiler line can infer the root from its sources (#3291).
   write("lib/tsconfig.json", { include: ["src", "other"] });
   const inspector = new Session();
   inspector.connect();
@@ -404,7 +404,9 @@ export async function test_compilertraceobservations_move_with_every_answer_the_
           .reduce((sum, { ranges }) => sum + ranges[0]!.count, 0),
       ];
     };
-    const [derived, recordedConfigs] = await parsed(() => record());
+    const [derived, recordedConfigs] = await parsed(() =>
+      record([], undefined, report, null),
+    );
     assert.equal(recordedConfigs, 2, "the project's config and the reference");
     assert.deepEqual(await parsed(() => replay(derived)), [undefined, 1]);
     changed({ file: "lib/other/added.ts", text: source }, () =>
