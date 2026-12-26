@@ -1,7 +1,10 @@
+import path from "node:path";
+
 import { SidecarEnvironment } from "../../../compiler/internal/sharedHost/SidecarEnvironment";
 import { GoToolRuns } from "./GoToolRuns";
 import type { ITtscSourceBuildCachePaths } from "./ITtscSourceBuildCachePaths";
 import { SourceBuildCacheLayout } from "./SourceBuildCacheLayout";
+import { SourcePluginAdmission } from "./SourcePluginAdmission";
 import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
 
 /**
@@ -26,12 +29,16 @@ import { resolveSourceBuildCachePaths } from "./resolveSourceBuildCachePaths";
  * @evidenceExclude contracts/portability.md#os-neutral-implementation The layout and path owners keep native semantics.
  * @evidenceExclude contracts/performance.md#efficient-algorithms The members state their cost.
  * @evidence contracts/performance.md#reuse-equivalent-work Builds of one request that no long operation separates share one selection and one preparation.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One set of paths, released with the request that owns the instance.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One path selection and one digest per source of the current load, released with the request.
  */
 export class SourceBuildCachePreparation {
   private paths: ITtscSourceBuildCachePaths | undefined;
   private prepared: SourceBuildCachePreparation.IPrepared | undefined;
   private runs = GoToolRuns.count();
+  private admitted = false;
+
+  /** The source readings shared by the hosts of this load (#3248). */
+  public readonly sourceDigests: Map<string, string>;
 
   public constructor(
     private readonly request: {
@@ -39,7 +46,54 @@ export class SourceBuildCachePreparation {
       env: NodeJS.ProcessEnv;
       projectRoot: string;
     },
-  ) {}
+  ) {
+    const cache = this;
+    this.sourceDigests = new (class extends Map<string, string> {
+      public override set(directory: string, digest: string): this {
+        if (!this.has(directory)) cache.admitted = false;
+        return super.set(directory, digest);
+      }
+    })();
+  }
+
+  /**
+   * Check the destinations against all sources, including sibling modules.
+   * Reuse admission only for this load's own map between long operations.
+   *
+   * @evidence contracts/common.md#principled-implementation New source keys and a new selection both invalidate placement. Pending entries are checked before publication.
+   * @evidence contracts/common.md#clear-and-simple-design The owner of the paths knows when a wait or command ended their lifetime.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An external map is checked in full on each call.
+   * @evidence contracts/common.md#meaningful-documentation The summary states what invalidates admission.
+   * @evidence contracts/portability.md#os-neutral-implementation Native child paths pass through the same lexical and physical containment checks as the root.
+   * @evidence contracts/performance.md#efficient-algorithms One scan of the shared roots per unchanged selection and population, plus each attempt's new roots.
+   * @evidence contracts/performance.md#reuse-equivalent-work An unchanged host hit needs no new source checks. A wait, command or insertion ends reuse.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only a flag survives beside the load's digests. The search owns its temporary path list.
+   */
+  public admitSources(
+    shared: ReadonlyMap<string, string> | undefined,
+    pending: ReadonlyMap<string, string>,
+  ): ITtscSourceBuildCachePaths {
+    const paths = this.select();
+    const own = shared === this.sourceDigests;
+    const sources =
+      shared === undefined || (own && this.admitted) ? [] : [...shared.keys()];
+    for (const directory of pending.keys()) sources.push(directory);
+    if (sources.length !== 0)
+      SourcePluginAdmission.requireCachesOutsideSources(
+        [
+          paths.root,
+          paths.pluginRoot,
+          paths.goBuildRoot,
+          path.join(
+            paths.root,
+            SourceBuildCacheLayout.PACKAGE_ARTIFACTS_DIRNAME,
+          ),
+        ],
+        sources,
+      );
+    if (own) this.admitted = true;
+    return paths;
+  }
 
   /**
    * The selected directories. Nothing is created.
@@ -109,12 +163,13 @@ export class SourceBuildCachePreparation {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No part of an expired answer survives.
    * @evidence contracts/common.md#meaningful-documentation The comment names the operation that needs it.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation Assignments have no platform behavior.
-   * @evidenceExclude contracts/performance.md#efficient-algorithms Three assignments.
+   * @evidenceExclude contracts/performance.md#efficient-algorithms Resets fixed fields.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work The method ends reuse.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The held paths are released.
    */
   public forget(): void {
     this.paths = this.prepared = undefined;
+    this.admitted = false;
     this.runs = GoToolRuns.count();
   }
 }
