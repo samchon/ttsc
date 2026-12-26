@@ -1,5 +1,6 @@
 import type { InputCondition } from "./InputCondition";
 import type { WatchScope } from "./WatchScope";
+import type { inputAlias } from "./inputAlias";
 
 /**
  * One compiler-input path an input observer (`createInputObserver`) is
@@ -39,8 +40,14 @@ export interface InputEntry {
    */
   admittedAt: number;
 
+  /** Last component's coverage. An ordinary or absent leaf has no alias. */
+  alias?: ReturnType<typeof inputAlias>;
+
   /** Recorded states by serialized evidence, each with its owners. */
   conditions: Map<string, InputCondition>;
+
+  /** Lexical external scope that can report a change above a new link. */
+  externalRoot?: string;
 
   /**
    * Whether the bounded poll checks this entry: no native scope covers it, the
@@ -54,10 +61,9 @@ export interface InputEntry {
   file: string;
 
   /**
-   * The physical spelling of a project root registered for its membership, when
-   * the root is named through a link: a backend that reports the physical path
-   * of what changed can name the root this way, and the event is placed under
-   * the root's own name before its policy is asked (samchon/ttsc#1461).
+   * The target spelling used by tree policies and the own-write filter.
+   * A missing leaf below a link inherits its deepest resolved parent's
+   * target spelling until the leaf can be resolved itself.
    */
   physical?: string;
 

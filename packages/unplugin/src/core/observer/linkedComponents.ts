@@ -7,10 +7,11 @@ import path from "node:path";
  * Retargeting a symlink or junction moves every path beneath it without an
  * event on those paths, so each link along the way must be tracked in its own
  * right. Cache only the link classification. A null result stops the walk
- * after a failed observation without claiming the descendants are absent.
+ * at an absent component. An unreadable component returns undefined so
+ * the observer keeps fallback coverage.
  * The observer resolves each shared link's target separately.
  *
- * @evidence contracts/common.md#principled-implementation The component walk stays lexically inside the root and inspects ancestor links. Failed topology ends this attempt without proving absent descendants or returning a complete link inventory.
+ * @evidence contracts/common.md#principled-implementation The component walk stays lexically inside the root and inspects ancestor links. ENOENT and ENOTDIR end the reachable path. Any other failure leaves its topology unknown.
  * @evidence contracts/common.md#clear-and-simple-design The caller shares link classifications and owns target resolution.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Native lstat determines links. Failed observations stop the walk.
  * @evidence contracts/common.md#meaningful-documentation The prose explains link retargeting, memo ownership, and the stopping condition that keeps the walk bounded by path depth.
@@ -24,7 +25,7 @@ export function linkedComponents(
   root: string,
   cached: Map<string, boolean | null>,
   keyOf: (file: string) => string,
-): string[] {
+): string[] | undefined {
   const relative = path.relative(root, file);
   if (
     relative === "" ||
@@ -42,7 +43,9 @@ export function linkedComponents(
     if (linked === undefined) {
       try {
         linked = fs.lstatSync(current).isSymbolicLink();
-      } catch {
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code !== "ENOENT" && code !== "ENOTDIR") return undefined;
         linked = null;
       }
       cached.set(key, linked);

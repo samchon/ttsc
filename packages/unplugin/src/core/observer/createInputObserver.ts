@@ -35,7 +35,7 @@ import type { LinkedPath } from "./LinkedPath";
 import type { WatchScope } from "./WatchScope";
 import { createOwnWriteFilter } from "./createOwnWriteFilter";
 import { createPendingInputs } from "./createPendingInputs";
-import { hasMultipleLinks } from "./hasMultipleLinks";
+import { inputAlias } from "./inputAlias";
 import { linkedComponents } from "./linkedComponents";
 import { nearestExistingDirectory } from "./nearestExistingDirectory";
 import { openWatchPoller } from "./openWatchPoller";
@@ -68,9 +68,9 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  * for their nearest available scope. Inputs a native scope cannot safely cover
  * share one bounded fallback poll; linked files also share topology checks
  * because retargeting a junction need not emit events on its old descendants.
- * A rename or unnamed event can introduce a link above a still-missing
- * input. Its wave refreshes the path's directory links before checking the
- * condition so the new target can report a later creation.
+ * An event can introduce a link above a still-missing input or replace the
+ * input itself with an alias. The wave renews coverage before checking the
+ * condition so the new target can report a later change.
  * Every event is re-checked against the input's recorded condition before an
  * owner hears it, so an event that changed nothing the compile observed is
  * silent. Native event names can have aliases missing from lexical indexes.
@@ -151,10 +151,9 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   and at most 64 entries and 64 links. This bounds probes. Dependent fanout,
  *   native read bytes and proof duration vary. An input whose separable
  *   signature still holds costs one metadata read; content capture follows
- *   only a moved or unproven signature. An event slice also resolves each
- *   distinct link its signed inputs are reached through. A rename or unnamed
- *   event also costs the reporting scope's ancestor walks and distinct link
- *   resolutions in each slice. Only changed topology renews coverage.
+ *   only a moved or unproven signature. Each event slice walks the reporting
+ *   scopes' ancestors and resolves distinct links. A leaf without current
+ *   metadata needs a link check. Only changed topology renews coverage.
  *   Native event waves also bound entries per turn, retaining their fixed
  *   population and owner-result maps until completion or disposal. Poll scope
  *   and link fanout beyond the immediate slice joins that yielding queue.
@@ -180,7 +179,7 @@ import { wallClockMovedBack } from "./wallClockMovedBack";
  *   several conditions for one owner. Replacement releases
  *   every key that owner dropped. Rename, removal and reattachment retire
  *   stale path memos. Unnamed events also retire component observations.
- *   Siblings share one ancestor walk per rename slice. A content or
+ *   Siblings under one scope share an ancestor walk per slice. A content or
  *   plugin-tree check or a clock rollback needs one clock reference. A new
  *   condition, retargeted link, failed scope or reattachment clears the
  *   entry's signature.
@@ -232,7 +231,6 @@ export function createInputObserver(
   const scopes = new Map<string, WatchScope>();
   const scopesToPrune = new Set<WatchScope>();
   const componentLinks = new Map<string, boolean | null>();
-  let pendingRenames = new Set<WatchScope>();
   const changes = new Map<string, number>();
   // Whether the observer has opened: an owner registered before it is not
   // observed, since no root anchors its project scope yet.
@@ -412,7 +410,6 @@ export function createInputObserver(
       // The generation no longer trusts this scope, so cleanup is best effort.
     }
     scopesToPrune.delete(scope);
-    pendingRenames.delete(scope);
     pending.release(scope);
   };
 
@@ -436,10 +433,6 @@ export function createInputObserver(
     }
     if (!membership) memberships.delete(entry);
     if (!tree) trees.delete(entry);
-    if (!membership && !tree && entry.physical !== undefined) {
-      entry.physical = undefined;
-      ownWriteFilter.inputsChanged();
-    }
     if (!entry.fallback && !unresolvedTree) {
       polled.delete(entry);
       if (polled.size === 0) pollIterator = undefined;
@@ -475,7 +468,7 @@ export function createInputObserver(
     }
   };
 
-  const remove = (entry: InputEntry): void => {
+  const remove = (entry: InputEntry, renewing = false): void => {
     entries.delete(entry.file);
     ownWriteFilter.inputsChanged();
     pending.remove(entry);
@@ -491,7 +484,14 @@ export function createInputObserver(
         else scope.directories.set(key, contributors);
       }
       scope.entries.delete(entry);
-      if (scope.entries.size === 0 && !scope.pinned) closeScope(scope);
+      // A renewed external spelling still needs the same lexical parent.
+      // Release its former target first so the scope limit admits a new one.
+      if (
+        scope.entries.size === 0 &&
+        !scope.pinned &&
+        !(renewing && scope.root === entry.externalRoot && !scope.failed)
+      )
+        closeScope(scope);
       else scopesToPrune.add(scope);
     }
     entry.scopeDirectories.clear();
@@ -552,24 +552,11 @@ export function createInputObserver(
 
   const check = (
     selected: Iterable<InputEntry>,
-    report: (change: InputObserverChange) => void = onChanged,
+    waveReport?: (change: InputObserverChange) => void,
   ): void => {
     const current = [...selected].filter(
       (entry) => entries.get(entry.file) === entry,
     );
-    // A missing file can stay missing across a retarget. Its proof still
-    // holds, but only the new target can report its creation (#3251).
-    // Release this slice's old scopes before claiming new ones. Rebind
-    // outside the link poll so its cursor never sees a new subscription
-    // in the same pass (#3254).
-    if (retargeted.size !== 0) {
-      const moved = current.filter((entry) => retargeted.has(entry));
-      if (moved.length !== 0) {
-        for (const entry of moved) remove(entry);
-        resetPathIdentityMemos();
-        for (const entry of moved) reattach(entry);
-      }
-    }
     const contentEntries = new Set(
       current.filter((entry) =>
         [...entry.conditions.values()].some(provesContent),
@@ -616,6 +603,33 @@ export function createInputObserver(
       }
     };
     observeMetadata();
+    // A file can acquire a hard link on a change event. A leaf can also
+    // become a symlink without changing a recorded predicate (#3350).
+    if (waveReport !== undefined) {
+      for (const entry of current) {
+        if (quiet.has(entry) || retargeted.has(entry)) continue;
+        const alias = metadata.get(entry)?.notificationAuthoritative
+          ? undefined
+          : inputAlias(entry.file);
+        if (alias !== entry.alias) retargeted.add(entry);
+      }
+    }
+    // A missing file can stay missing across a retarget. Only the new target
+    // can report its creation (#3251). Release the old scopes before claiming
+    // new ones, outside the link poll's cursor (#3254). A stamp taken before
+    // the new subscription cannot certify a subsequent read.
+    if (retargeted.size !== 0) {
+      const moved = current.filter((entry) => retargeted.has(entry));
+      if (moved.length !== 0) {
+        for (const entry of moved) {
+          quiet.delete(entry);
+          metadata.delete(entry);
+          remove(entry, true);
+        }
+        resetPathIdentityMemos();
+        for (const entry of moved) reattach(entry);
+      }
+    }
     // Every other entry is read below, so its stamp needs a newer reference.
     if (quiet.size !== contentEntries.size && !contentMinted) {
       mintContentReference();
@@ -730,7 +744,7 @@ export function createInputObserver(
     updatePoller();
     for (const owner of reloaded) invalidated.delete(owner);
     if (reloaded.size !== 0 || invalidated.size !== 0) {
-      report({
+      (waveReport ?? onChanged)({
         invalidate: invalidated,
         reload: reloaded,
         ...(reloadInputs === undefined ? {} : { reloadInputs }),
@@ -754,7 +768,6 @@ export function createInputObserver(
   ): void => {
     if (isClockProbePath(file) || passesOver(path.resolve(file))) return;
     recordChange(eventType, path.resolve(file));
-    if (eventType === "rename") pendingRenames.add(scope);
     scope.lastEventAt = changeSequence;
     // Native event names can be aliases absent from the lexical indexes, even
     // after the named entry has been deleted. Owe a recheck to this watch's
@@ -871,7 +884,6 @@ export function createInputObserver(
             if (file === null) {
               resetPathIdentityMemos();
               componentLinks.clear();
-              pendingRenames.add(owned);
               changeSequence += 1;
               owned.lastEventAt = changeSequence;
               historyFloor = changeSequence;
@@ -941,6 +953,7 @@ export function createInputObserver(
     }
     const scope = ensureScope(root, external, !external);
     if (scope === undefined) return false;
+    if (external && file === entry.file) entry.externalRoot = scope.root;
     if (external && scope.root !== path.resolve(root)) {
       // Admission is new even though the ancestor handle predates the
       // compilation. Replay this entry's condition over that subscription
@@ -1045,14 +1058,13 @@ export function createInputObserver(
   };
 
   // The compiler can spell an input under either root of a linked project.
-  const directoryLinks = (file: string, cache = componentLinks): string[] => {
-    if (project === undefined) return [];
-    const root =
-      project.spelling !== project.physical &&
-      !pathIsWithin(file, project.spelling)
-        ? project.physical
-        : project.spelling;
-    return linkedComponents(file, root, cache, watchPathKey);
+  const componentRoot = (entry: InputEntry): string | undefined => {
+    if (entry.externalRoot !== undefined) return entry.externalRoot;
+    if (project === undefined) return undefined;
+    return project.spelling !== project.physical &&
+      !pathIsWithin(entry.file, project.spelling)
+      ? project.physical
+      : project.spelling;
   };
 
   const scheduleFlush = (): void => {
@@ -1065,42 +1077,37 @@ export function createInputObserver(
       ? new Map<string, Set<string>>()
       : undefined;
     let offset = 0;
-    let renamed = pendingRenames;
     const flush = (): void => {
       if (wave === undefined) {
         wave = pending.take();
-        renamed = pendingRenames;
-        pendingRenames = new Set();
         offset = 0;
       }
       const chunk = wave.slice(offset, offset + MAX_EVENT_PROBES_PER_TURN);
       offset += chunk.length;
       const linked = new Set<string>();
-      const topology =
-        renamed.size === 0
-          ? undefined
-          : {
-              components: new Map<string, boolean | null>(),
-              siblings: new Map<string, string[]>(),
-            };
+      const components = new Map<string, boolean | null>();
+      const siblings = new Map<string, string[] | undefined>();
       for (const entry of chunk) {
         if (entries.get(entry.file) !== entry) continue;
-        // A signed input must also prove its target on a content event.
-        if (entry.signature !== undefined)
-          for (const file of entry.links) linked.add(file);
-        if (
-          topology === undefined ||
-          !someSet(entry.scopes, (scope) => renamed.has(scope))
-        )
-          continue;
-        // Polling known links cannot discover a new one (#3316). The file
-        // itself may also have a target, separate from its directory links.
-        const parent = path.dirname(entry.file);
-        let current = topology.siblings.get(parent);
+        for (const file of entry.links) linked.add(file);
+        // A Linux subscription replays its opening window as a change,
+        // even if a rename introduced a new link (#3316, #3350).
+        const root = componentRoot(entry);
+        if (root === undefined) continue;
+        const key = root + "\0" + path.dirname(entry.file);
+        if (!siblings.has(key)) {
+          const files = linkedComponents(
+            entry.file,
+            root,
+            components,
+            watchPathKey,
+          );
+          siblings.set(key, files);
+        }
+        const current = siblings.get(key);
         if (current === undefined) {
-          current = directoryLinks(entry.file, topology.components);
-          topology.siblings.set(parent, current);
-          for (const file of current) linked.add(file);
+          requirePolling(entry);
+          continue;
         }
         const count = entry.links.size - Number(entry.links.has(entry.file));
         if (
@@ -1272,7 +1279,10 @@ export function createInputObserver(
       bindRenameAncestors(entry, named);
       if (!bindScope(root, entry, false, named)) requirePolling(entry);
     } else {
-      const external = nearestExistingDirectory(entry.file);
+      // Keep hearing the name that introduced a link. Moving the lexical
+      // watch down to that link would lose its parent's next rename.
+      const external =
+        entry.externalRoot ?? nearestExistingDirectory(entry.file);
       if (
         external === undefined ||
         !bindScope(external, entry, true, entry.file)
@@ -1281,8 +1291,14 @@ export function createInputObserver(
     }
 
     const target = realpath(entry.file);
-    if (hasMultipleLinks(entry.file)) requirePolling(entry);
+    entry.alias = inputAlias(entry.file);
+    if (
+      entry.alias === "poll" ||
+      (entry.alias === "symbolic" && target === undefined)
+    )
+      requirePolling(entry);
     if (target !== undefined) {
+      if (target !== entry.file) entry.physical = target;
       bindAlias(entry, target);
       bindRenameAncestors(entry, target);
       if (watchPathKey(entry.file) !== watchPathKey(target)) {
@@ -1312,8 +1328,16 @@ export function createInputObserver(
         }
       }
     }
-    if (root !== undefined) {
-      for (const linkedFile of directoryLinks(entry.file)) {
+    const anchor = componentRoot(entry);
+    if (root !== undefined && anchor !== undefined) {
+      const directories = linkedComponents(
+        entry.file,
+        anchor,
+        componentLinks,
+        watchPathKey,
+      );
+      if (directories === undefined) return requirePolling(entry);
+      for (const linkedFile of directories) {
         bindAlias(entry, linkedFile);
         let link = links.get(linkedFile);
         if (link === undefined) {
@@ -1333,6 +1357,7 @@ export function createInputObserver(
           link.target,
           path.relative(linkedFile, entry.file),
         );
+        if (target === undefined) entry.physical = targetFile;
         bindAlias(entry, targetFile);
         bindRenameAncestors(entry, targetFile);
         const namedTargetFile = namedInProject(targetFile);
@@ -1427,7 +1452,10 @@ export function createInputObserver(
       };
       polling = declaredPolling;
       if (!polling) ensureScope(projectRoot, false, true);
-      for (const entry of retained) reattach(entry);
+      for (const entry of retained) {
+        entry.externalRoot = undefined;
+        reattach(entry);
+      }
       ownWriteFilter.inputsChanged();
       updatePoller();
       // A reattachment can replace physical coverage without producing a
