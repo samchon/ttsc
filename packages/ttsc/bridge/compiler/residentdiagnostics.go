@@ -872,7 +872,9 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
   var unsettled map[tspath.PathKey]struct{}
   settled := s.globals == nil && !s.restart
   var pending []pendingSignature
+  replacements := 0
   for replaced := range replacedSources(program, prior, edits) {
+    replacements++
     if !usesDeclarationSignature(replaced) {
       continue
     }
@@ -892,7 +894,10 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
     }
     pending = append(pending, pendingSignature{replaced, info})
   }
-  if s.fixedCheckOnly && len(pending) > maxFileReplacements {
+  // The reload boundary counts changed texts. Declaration files and
+  // already computed signatures can leave just one old emit that would
+  // wake the previous checkers for the entire batch (#3434).
+  if s.fixedCheckOnly && replacements > maxFileReplacements && len(pending) != 0 {
     pending = old.withReaders(program, pending)
   }
   storeDeclarationSignatures(ctx, prior, old, pending)

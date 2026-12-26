@@ -3501,6 +3501,7 @@ jobs:
           unit|name|reason
           compiler|TestResidentCompilationRetiresDisabledDeclarations|retained disabled declaration work
           compiler|TestResidentCompilationRetiresDisabledMaps|expected three full script writes after external off;expected three full script writes after inline to external
+          compiler|TestResidentCompilationSkipsUnreadMixedReloads|unread: old declaration compared=true
           '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain|FollowsNestedFileLinks|KeepsEachMissedSpelling|RestsAcrossEditWaves|RestartsSemanticDiagnostics|FollowsPathSpelling)'
@@ -3813,6 +3814,8 @@ jobs:
             if ($LASTEXITCODE) { throw 'Cannot install the declaration transition unit and snapshot observer' }
             git restore --source=HEAD --staged --worktree -- packages/ttsc/bridge/compiler/resident_compilation_retires_disabled_maps_test.go
             if ($LASTEXITCODE) { throw 'Cannot install the output map transition unit' }
+            git restore --source=HEAD --staged --worktree -- packages/ttsc/bridge/compiler/resident_compilation_skips_unread_mixed_reloads_test.go
+            if ($LASTEXITCODE) { throw 'Cannot install the mixed declaration reload unit' }
             Invoke-AuditedUnits 'declarations' $declarations
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees
