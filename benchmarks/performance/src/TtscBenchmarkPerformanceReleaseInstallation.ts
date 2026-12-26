@@ -275,24 +275,88 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
     });
   }
 
-  /** Builds the plugin of a project, so that no later measure contains it. */
+  /**
+   * Build the plugin before measuring the project. The two Linux jobs each
+   * observe their one lint preparation with empty plugin and Go caches (#3012).
+   * The trace adds work, so these call bounds stay outside the scored samples.
+   */
   public async prepare(
     kind: ITtscBenchmarkPerformanceRelease.Kind,
+    log: (line: string) => void = (line) => process.stdout.write(line),
   ): Promise<void> {
     for (const variant of this.variants) {
-      const run = await this.run(variant, kind, [
-        this.file(variant, "ttsc", "lib/launcher/ttsc.js"),
-        "prepare",
-        "-p",
-        "tsconfig.json",
-      ]);
-      // One installation's preparation can reuse objects from earlier work.
-      // The separate cold plugin lane empties those caches (#3012).
-      if (kind === "lint")
-        process.stdout.write(
-          `${variant} lint preparation ${run.wall.toFixed(1)} ms\n`,
+      let trace: string | undefined;
+      if (kind === "lint" && this.variants.length === 1) {
+        this.empty(variant, true);
+        trace = fs.mkdtempSync(path.join(this.state(variant), "tmp/prepare-"));
+      }
+      const run = await this.run(
+        variant,
+        kind,
+        [
+          this.file(variant, "ttsc", "lib/launcher/ttsc.js"),
+          "prepare",
+          "-p",
+          "tsconfig.json",
+        ],
+        false,
+        trace,
+      );
+      if (trace) {
+        if (!/^ttsc: prepared .+/m.test(run.stdout))
+          throw new Error(`${variant} prepared no lint plugin`);
+        const builds =
+          TtscBenchmarkPerformanceReleaseInstallation.builds(trace);
+        log(
+          `${variant} cold lint preparation ${run.wall.toFixed(1)} ms, ` +
+            `traced go build calls (ms) ${JSON.stringify(builds)}\n`,
         );
+      } else if (kind === "lint")
+        log(`${variant} lint preparation ${run.wall.toFixed(1)} ms\n`);
     }
+  }
+
+  /** Read Go build call bounds in ms without logging paths. */
+  private static builds(directory: string): number[] {
+    const builds: number[] = [];
+    for (const file of fs.readdirSync(directory)) {
+      if (!file.endsWith(".jsonl")) continue;
+      const pending = new Map<string, number>();
+      const text = fs.readFileSync(path.join(directory, file), "utf8");
+      for (const line of text.trimEnd().split("\n")) {
+        const event = JSON.parse(line);
+        const kind = event.event;
+        if (event.schema !== 1 || kind === "integrity-failure")
+          throw new Error("Invalid lint preparation trace");
+        if (
+          (kind !== "process-attempt" && kind !== "process-result") ||
+          event.argv[1] !== "build" ||
+          !/^go(?:\.exe)?$/i.test(path.basename(event.argv[0]))
+        )
+          continue;
+        const id = event.invocation;
+        if (kind === "process-attempt") {
+          if (pending.has(id)) throw new Error("Duplicate lint build attempt");
+          pending.set(id, Date.parse(event.startLowerBound));
+        } else {
+          const start = pending.get(id);
+          if (start === undefined) throw new Error("Unmatched lint build");
+          pending.delete(id);
+          const ms = Date.parse(event.startUpperBound) - start;
+          if (
+            event.data.started !== true ||
+            event.data.status !== 0 ||
+            !Number.isFinite(ms) ||
+            ms < 0
+          )
+            throw new Error("Invalid lint preparation build result");
+          builds.push(ms);
+        }
+      }
+      if (pending.size) throw new Error("Incomplete lint preparation trace");
+    }
+    if (!builds.length) throw new Error("No cold lint build observed");
+    return builds;
   }
 
   /**
@@ -356,16 +420,19 @@ export class TtscBenchmarkPerformanceReleaseInstallation {
    *
    * @param observed Whether its memory is followed. A time that is reported
    *   comes from a run without it.
+   * @param trace Private directory for the lint setup only, absent by default.
    */
   public async run(
     variant: ITtscBenchmarkPerformanceRelease.Variant,
     kind: ITtscBenchmarkPerformanceRelease.Kind,
     arguments_: readonly string[],
     observed: boolean = false,
+    trace?: string,
   ): Promise<ITtscBenchmarkPerformanceRelease.IRun> {
     type Idle = Pick<ITtscBenchmarkPerformanceRelease.IRun, "native" | "peak">;
     const cwd: string = this.project(variant, kind);
     const env: NodeJS.ProcessEnv = this.environment(variant);
+    if (trace) env.TTSC_E2E_TRACE = trace;
     const memory: TtscBenchmarkPerformanceReleaseMemory | undefined = observed
       ? await TtscBenchmarkPerformanceReleaseMemory.ready()
       : undefined;

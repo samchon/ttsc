@@ -27,9 +27,14 @@ export function loadBenchmarkInstallation() {
   const load = compileFunction(javascript, ["exports", "require", "process"]);
   const root = TestProject.tmpdir("release-");
   return (options: {
-    spawn?: () => unknown;
+    spawn?: (
+      command: string,
+      args: readonly string[],
+      options: { env: NodeJS.ProcessEnv; cwd: string },
+    ) => unknown;
     ready?: () => Promise<unknown>;
     env?: NodeJS.ProcessEnv;
+    variants?: Installation["variants"];
   }): Installation => {
     const entry = {} as {
       TtscBenchmarkPerformanceReleaseInstallation: typeof Installation;
@@ -52,7 +57,7 @@ export function loadBenchmarkInstallation() {
       Object.create(
         entry.TtscBenchmarkPerformanceReleaseInstallation.prototype,
       ),
-      { root },
+      { root, variants: options.variants },
     );
   };
 }

@@ -69,7 +69,9 @@ The report lists the CPU model of each runner. In each burst total and clean reb
 
 Each timing turn logs completed builds, marker arrival times and the final write time in milliseconds from the start of each group. A missing start appears as `?`. Markers arriving in one stdout chunk share a timestamp. Synchronous bursts delay stdout processing until the last write. A build reported then may have begun or finished earlier.
 
-The log includes the duration of the installation's existing lint preparation. It can reuse Go objects and does not replace the cold `plugin-lint` measurement. Watch memory logs split the five-second and one-minute readings after edits by process in MiB. These details do not affect verdicts.
+Each Linux job clears its private Go objects and plugin cache before the one lint preparation between the two watch workloads. The log shows elapsed milliseconds for that preparation and each synchronous `go build` call. The call bounds include process startup and waiting. Other work includes Go metadata queries and trace collection. Module downloads can be cached. This single observation has no verdict. Use `plugin-lint` for repeated measurements without tracing.
+
+Watch memory logs split the five-second and one-minute readings after edits by process in MiB. These details do not affect verdicts.
 
 An idle table without the original launcher's memory contributes no watch sample. If the watch exits before the harness asks it to stop, the comparison fails.
 
