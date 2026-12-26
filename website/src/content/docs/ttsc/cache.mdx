@@ -123,7 +123,7 @@ Use a directory dedicated to ttsc whose basename is `ttsc`. That basename lets `
 
 The compiled plugin cache is content-addressed, so worktrees with identical build inputs reuse one binary, while a branch that changes an input receives another entry. Builds of the same key are coordinated across processes.
 
-Keep the cache in place during a build. If the plugin directory or its lock changes while Go runs, the builder refuses publication. Retry after the cache stops moving.
+Keep the cache in place during a build. If the plugin directory or its lock changes while Go runs, the builder refuses publication. Retry after the cache stops moving. If cleanup reports an unreadable lock generation, restore access. A process that still appears to hold the lock may need to exit first.
 
 `TTSC_GO_CACHE_DIR` redirects only the Go object cache. `TTSC_CACHE_DIR` redirects the compiled plugin cache, the descriptor, capability, identity, answer, and orphan-lowering caches, temporary ttsx output, and, unless `TTSC_GO_CACHE_DIR` or `GOCACHE` overrides it, the Go object cache under `go-build/` as well. It leaves the [kept compiler configs](/docs/ttsc/compile#kept-compiler-configs) below each project's config.
 

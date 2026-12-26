@@ -87,6 +87,9 @@ export namespace PluginBuildLockProtocol {
 
   const PLUGIN_BUILD_LOCK_V3_SUFFIX = ".v3";
 
+  /** The existing observation budget also applies at release (#3387). */
+  const UNREADABLE_LOOKS = 20;
+
   /** Exact content of the protocol marker file. */
   export const PLUGIN_BUILD_LOCK_PROTOCOL = "ttsc-plugin-build-lock-v3\n";
 
@@ -140,10 +143,46 @@ export namespace PluginBuildLockProtocol {
   }
 
   /**
+   * Read the generation of `current`. Return null only when the directory went
+   * away. A read can straddle retirement and replacement, so look again at
+   * once, then allow the usual short contention window before reporting an
+   * unreadable record (#3387).
+   *
+   * @evidence contracts/common.md#principled-implementation A failed read proves neither absence nor ownership. Only a missing directory or a usable generation settles the question.
+   * @evidence contracts/common.md#clear-and-simple-design Inspection and retirement use the same reader and budget. Their callers compare the returned id to their own observations.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts No elapsed time or missing id authorizes a rename.
+   * @evidence contracts/common.md#meaningful-documentation The summary explains absence, contention and persistent failure.
+   * @evidence contracts/portability.md#os-neutral-implementation Node reports a missing path or ancestor. Other failures leave the generation undecided.
+   * @evidence contracts/performance.md#efficient-algorithms A readable id costs one read. The inspection policy permits twenty more reads, the first immediate and the rest five milliseconds apart. Native calls can take longer.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each observation concerns a replaceable directory.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Each read closes its descriptor. No asynchronous work survives the call.
+   */
+  export function readCurrentGeneration(
+    directory: string,
+    look: (directory: string) => string | null = LockRecord.generation,
+  ): string | null {
+    for (let attempt = 0; ; ++attempt) {
+      const generation = look(directory);
+      if (generation !== null) return generation;
+      try {
+        fs.statSync(directory);
+      } catch (error) {
+        if (isMissingPathError(error)) return null;
+      }
+      if (attempt === UNREADABLE_LOOKS)
+        throw new Error(
+          `ttsc plugin build lock has no valid ${PLUGIN_BUILD_LOCK_GENERATION_FILE}: ${directory}`,
+        );
+      if (attempt !== 0) sleepSync(5);
+    }
+  }
+
+  /**
    * Retire `generation` if it is still the held v3 one, by renaming `current/`
-   * onto its tombstone. Returns `false` when the lock is already free or held
-   * by another or unconfirmed generation. Unexpected filesystem errors throw.
-   * Either answer ends the generation's signs of life; an error keeps them.
+   * onto its tombstone. Returns `false` for an invalid token, a free lock or a
+   * different generation. A persistently unreadable generation throws.
+   * Either answer ends the generation's signs of life. On error only the
+   * holder that finished its work can stop them.
    *
    * Its nonempty destination must remain while the recorded holder or any
    * registered observer can still act. A pre-rename identity read alone would
@@ -169,11 +208,12 @@ export namespace PluginBuildLockProtocol {
   export function retireV3PluginBuildLock(
     lockDir: string,
     generation: string,
+    look?: (directory: string) => string | null,
   ): boolean {
     if (!isPluginBuildLockGeneration(generation)) return false;
     const currentDir = path.join(lockDir, PLUGIN_BUILD_LOCK_CURRENT_DIR);
     const retiredDir = path.join(lockDir, PLUGIN_BUILD_LOCK_RETIRED_DIR);
-    const held = LockRecord.generation(currentDir);
+    const held = readCurrentGeneration(currentDir, look);
     // An unreadable generation can belong to a replacement namespace (#3365).
     let movable = held === generation;
     if (movable)
@@ -192,6 +232,12 @@ export namespace PluginBuildLockProtocol {
         path.join(retiredDir, generation),
         createLockPause(),
       );
+    if (
+      !retired &&
+      held === generation &&
+      readCurrentGeneration(currentDir, look) === generation
+    )
+      throw new Error(`ttsc plugin build lock remains held: ${currentDir}`);
     LockHolder.drop(lockDir, generation);
     return retired;
   }

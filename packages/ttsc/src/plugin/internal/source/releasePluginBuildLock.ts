@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+import { LockHolder } from "../../../internal/LockHolder";
 import { SourceNativeRetirement } from "../../../internal/SourceNativeRetirement";
 import type { PluginBuildLockLease } from "./PluginBuildLockLease";
 import { PluginBuildLockOwner } from "./PluginBuildLockOwner";
@@ -10,8 +11,10 @@ import { PluginBuildLockProtocol } from "./PluginBuildLockProtocol";
 
 /**
  * Retire a held v3 generation during the holder's finally. False means the
- * generation already retired or disappeared; unexpected filesystem errors
- * propagate to the caller's release reporting boundary. Ordinary synchronous
+ * generation already retired or disappeared. An unreadable generation that
+ * outlasts the inspection budget reaches the caller's cleanup report. The
+ * holder stops renewing its file without removing it. A system that can only
+ * observe the pid may still have to wait for the process to exit. Ordinary
  * contention retains its existing retries. Scoped cancellation uses the shared
  * retirement helper's cleanup grace and reports a continuing refusal as
  * ownership failure to the opted-in request owner.
@@ -45,10 +48,16 @@ export function releasePluginBuildLock(
   if (!SourceNativeRetirement.canRelease()) return false;
   const protocolDir =
     PluginBuildLockProtocol.pluginBuildLockProtocolDir(lockDir);
-  const retired = PluginBuildLockProtocol.retireV3PluginBuildLock(
-    protocolDir,
-    lease.generation,
-  );
+  let retired: boolean;
+  try {
+    retired = PluginBuildLockProtocol.retireV3PluginBuildLock(
+      protocolDir,
+      lease.generation,
+    );
+  } catch (error) {
+    LockHolder.stop(lease.generation);
+    throw error;
+  }
   recordPluginBuildLockTaskCompletion(protocolDir, lease);
   return retired;
 }
