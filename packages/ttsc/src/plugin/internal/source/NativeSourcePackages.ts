@@ -606,6 +606,8 @@ export namespace NativeSourcePackages {
 
   /**
    * Read metadata in an already prepared workspace, including cold builds.
+   * The optional realpath reader must resolve directories synchronously like
+   * the default `fs.realpathSync.native` and propagate filesystem errors.
    *
    * @evidence contracts/common.md#principled-implementation Actual Go list uses the supplied pinned tool, effective build environment and builder flags; results are matched to requested physical directories.
    * @evidence contracts/common.md#clear-and-simple-design One command handles distinct entries, framing delegates to parse, and physical lookup restores requested order.
@@ -624,6 +626,7 @@ export namespace NativeSourcePackages {
     pluginName: string;
     projectRoot?: string;
     additionalProjectRoots?: readonly string[];
+    realpath?: (directory: string) => string;
   }): Package[] {
     const entries = [...new Set(opts.entries)];
     if (entries.length === 0) return [];
@@ -663,14 +666,15 @@ export namespace NativeSourcePackages {
         `ttsc: selecting Go packages for plugin "${opts.pluginName}" failed:\n${goCommandFailure(result)}`,
       );
     const packages = parse(result.stdout);
+    const realpath = opts.realpath ?? fs.realpathSync.native;
     const selected = new Map(
       packages.map((input) => [
-        input.Dir === undefined ? undefined : fs.realpathSync.native(input.Dir),
+        input.Dir === undefined ? undefined : realpath(input.Dir),
         input,
       ]),
     );
     return opts.entries.map((entry) => {
-      const dir = fs.realpathSync.native(path.resolve(opts.cwd, entry));
+      const dir = realpath(path.resolve(opts.cwd, entry));
       const input = selected.get(dir);
       if (input === undefined)
         throw new Error(`ttsc: Go returned no package metadata for ${dir}`);
