@@ -9,6 +9,7 @@ import { envelopeGraphIndexes } from "../envelope/envelopeGraphIndexes";
 import type { TtscGenerationProofFailures } from "../generation/TtscGenerationProofFailures";
 import { createGenerationProofFailures } from "../generation/createGenerationProofFailures";
 import { recordGenerationProofFailure } from "../generation/recordGenerationProofFailure";
+import { InputStateHash } from "../inputs/InputStateHash";
 import type { TtscInputMetadataEvidence } from "../inputs/TtscInputMetadataEvidence";
 import { graphInputObservationFailures } from "../inputs/graphInputObservationFailures";
 import { graphInputStateHash } from "../inputs/graphInputStateHash";
@@ -68,7 +69,7 @@ import { inheritedGraphTextHash } from "./inheritedGraphTextHash";
  *   failure witnesses do not bound examined inputs or their byte/path sizes.
  * @evidence contracts/performance.md#reuse-equivalent-work
  *   The capture shares its generation derivation/identity context and graph
- *   indexes. An unchanged input of the last accepted generation lends its hash,
+ *   indexes. An unchanged file of the last accepted generation lends its hash,
  *   so an edit costs no read of the libraries and packages it did not touch. A
  *   successful predicate replay or matching graph/witnessed content
  *   can earn a separable metadata signature; ordinary host/resolver/config paths
@@ -176,8 +177,13 @@ export function captureExternalInputSnapshot(
     const spelling = path.resolve(input);
     const predicateObservation = graph.inputObservations.get(spelling);
     const predicateConflict = graph.inputObservationConflicts.has(spelling);
+    // A typed read can distinguish a file with the marker digest from a
+    // directory. Keep that predicate even for a realized source (#3343).
+    const typedMarker =
+      predicateObservation?.readFile?.ok === true &&
+      predicateObservation.readFile.hash === InputStateHash.directory;
     if (
-      graph.speculative.has(spelling) &&
+      (graph.speculative.has(spelling) || typedMarker) &&
       (predicateObservation !== undefined || predicateConflict)
     ) {
       if (predicateConflict || predicateObservation === undefined) {
@@ -255,6 +261,7 @@ export function captureExternalInputSnapshot(
       const before = inputMetadataEvidence(input, filesystem);
       const currentHash =
         proof.hash !== null &&
+        proof.hash !== InputStateHash.directory &&
         inheritedGraphTextHash(predecessor, input, before) === proof.hash
           ? proof.hash
           : graphInputStateHash(input, filesystem);
@@ -288,7 +295,8 @@ export function captureExternalInputSnapshot(
         // A path with no readable content has no bytes to stand for: it can
         // hold stable metadata while becoming readable, so it keeps the read.
         record(input, before, after);
-        textHashes.set(spelling, currentHash);
+        if (currentHash !== InputStateHash.directory)
+          textHashes.set(spelling, currentHash);
       }
       hashes[identity] = proof.hash ?? MISSING_INPUT_STATE;
       realpaths[identity] = proof.realpath;

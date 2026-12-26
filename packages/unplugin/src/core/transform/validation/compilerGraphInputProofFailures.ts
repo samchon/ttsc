@@ -6,7 +6,9 @@ import { legacyProjectionOfGraphInputObservation } from "../envelope/legacyProje
 import type { TtscGenerationProofFailures } from "../generation/TtscGenerationProofFailures";
 import { createGenerationProofFailures } from "../generation/createGenerationProofFailures";
 import { recordGenerationProofFailure } from "../generation/recordGenerationProofFailure";
+import { InputStateHash } from "../inputs/InputStateHash";
 import type { TtscProvenReadHash } from "../inputs/TtscProvenReadHash";
+import { compilerStatKind } from "../inputs/compilerStatKind";
 import { graphInputObservationFailures } from "../inputs/graphInputObservationFailures";
 import { graphInputReadProof } from "../inputs/graphInputReadProof";
 import { graphInputStateHash } from "../inputs/graphInputStateHash";
@@ -21,8 +23,8 @@ import { isTransformScratchInput } from "../tsconfig/isTransformScratchInput";
  * also supplied, checks producer consistency. Adapter-owned scratch inputs are
  * excluded from every proof population: a published envelope retains its
  * publisher's scratch address after that temporary tree has been disposed.
- * Legacy envelopes without sidecar populations keep the existing snapshot
- * policy.
+ * A legacy directory fingerprint requires a current directory and cannot
+ * agree with a borrowed file read.
  *
  * @evidence contracts/common.md#principled-implementation Persistent predicate replay and legacy projection consistency distinguish a changed environment from conflicting or missing producer authority. Every proof population excludes the actual adapter-owned scratch tree retained by the generation, so disposing the publisher's wrapper does not refute its adopted output.
  * @evidence contracts/common.md#clear-and-simple-design One validator accumulates classified failures while envelope indexing and native codecs own normalization and observation semantics.
@@ -170,12 +172,22 @@ export function compilerGraphInputProofFailures(
       });
       continue;
     }
-    const replay = graphInputReadProof(
-      proof.path,
-      filesystem,
-      proof.hash,
-      proven?.(proof.path),
-    );
+    // A borrowed file read cannot prove a legacy directory. Rich file
+    // predicates above still compare their actual text digest (#3343).
+    const replay =
+      proof.hash === InputStateHash.directory
+        ? {
+            contradicted:
+              proven?.(proof.path) !== undefined ||
+              compilerStatKind(proof.path, filesystem) !== "directory",
+            hash: proof.hash,
+          }
+        : graphInputReadProof(
+            proof.path,
+            filesystem,
+            proof.hash,
+            proven?.(proof.path),
+          );
     if (
       replay.contradicted ||
       (replay.hash ?? graphInputStateHash(proof.path, filesystem)) !==

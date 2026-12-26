@@ -1,5 +1,6 @@
 import path from "node:path";
 
+import { InputStateHash } from "../inputs/InputStateHash";
 import { stableStringify } from "../utils/stableStringify";
 import { MISSING_INPUT_STATE } from "../validation/MISSING_INPUT_STATE";
 import type { TtscWatchInputBaseline } from "./TtscWatchInputBaseline";
@@ -82,11 +83,11 @@ export function isWatchInputKeyBaseline(
   }
   if (
     typeof baseline.directoryExists !== "boolean" ||
-    !isWatchInputStateHash(baseline.graphHash) ||
+    !isWatchInputStateHash(baseline.graphHash, baseline.stat) ||
     !(
       baseline.graphReadHash === null || isContentHash(baseline.graphReadHash)
     ) ||
-    !isWatchInputStateHash(baseline.hostHash) ||
+    !isWatchInputStateHash(baseline.hostHash, baseline.stat) ||
     !isWatchInputRealpathBaseline(baseline.realpath) ||
     (baseline.stat !== "directory" &&
       baseline.stat !== "file" &&
@@ -171,8 +172,10 @@ function isContentHash(value: unknown): value is string {
   return typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
 }
 
-/** Whether a baseline state is either a digest or the missing marker. */
-function isWatchInputStateHash(value: unknown): value is string {
+/** Reject earlier baselines that let a file claim the directory marker. */
+function isWatchInputStateHash(value: unknown, stat: unknown): value is string {
+  if (value === InputStateHash.directory) return stat === "directory";
+  if (value === InputStateHash.markerFile) return stat === "file";
   return value === MISSING_INPUT_STATE || isContentHash(value);
 }
 

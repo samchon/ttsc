@@ -1,6 +1,6 @@
 import type { ITtscCompilerTransformation } from "ttsc";
 
-import { hashText } from "../utils/hashText";
+import { InputStateHash } from "../inputs/InputStateHash";
 
 /**
  * Reproduce the compiler producer's legacy hash/realpath projection.
@@ -43,7 +43,7 @@ export function legacyProjectionOfGraphInputObservation(
   if (directory) {
     return observation.realpath?.ok === true
       ? {
-          hash: hashText("ttsc:host-input:directory\0"),
+          hash: InputStateHash.directory,
           realpath: observation.realpath.path,
         }
       : { failure: "realpath-unavailable" };

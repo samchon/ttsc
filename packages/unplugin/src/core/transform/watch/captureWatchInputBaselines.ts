@@ -10,14 +10,13 @@ import { DEFAULT_FILESYSTEM_OPERATIONS } from "../filesystem/DEFAULT_FILESYSTEM_
 import type { TtscTransformFilesystemOperations } from "../filesystem/TtscTransformFilesystemOperations";
 import { createHostPathIdentityContext } from "../filesystem/createHostPathIdentityContext";
 import { pathIdentityKey } from "../filesystem/pathIdentityKey";
+import { InputStateHash } from "../inputs/InputStateHash";
 import { compilerInputRealpathObservation } from "../inputs/compilerInputRealpathObservation";
 import { compilerStatKind } from "../inputs/compilerStatKind";
 import { pluginSourceState } from "../inputs/pluginSourceState";
 import { hashText } from "../utils/hashText";
 import { MISSING_INPUT_STATE } from "../validation/MISSING_INPUT_STATE";
 import type { TtscWatchInputBaseline } from "./TtscWatchInputBaseline";
-
-const directoryHash = hashText("ttsc:host-input:directory\0");
 
 /**
  * Capture a batch through two independently fresh native observation phases. A
@@ -145,12 +144,13 @@ function capture(
   if (bytes === undefined) {
     hostHash =
       compilerStatKind(file, filesystem) === "directory"
-        ? directoryHash
+        ? InputStateHash.directory
         : MISSING_INPUT_STATE;
-  } else if (stat === "directory") hostHash = hashText(bytes);
+  } else if (stat === "directory")
+    hostHash = InputStateHash.file(hashText(bytes));
   else {
     const hashes = compilerInputHashes(bytes);
-    hostHash = hashes.raw;
+    hostHash = InputStateHash.file(hashes.raw);
     graphReadHash = hashes.text;
   }
   const nativePredicates: NonNullable<
@@ -181,8 +181,11 @@ function capture(
     directoryExists: stat === "directory",
     fileExists: stat === "file",
     graphHash:
-      graphReadHash ??
-      (stat === "directory" ? directoryHash : MISSING_INPUT_STATE),
+      graphReadHash !== null
+        ? InputStateHash.file(graphReadHash)
+        : stat === "directory"
+          ? InputStateHash.directory
+          : MISSING_INPUT_STATE,
     graphReadHash,
     hostHash,
     identity: pathIdentityKey(file, identities),
