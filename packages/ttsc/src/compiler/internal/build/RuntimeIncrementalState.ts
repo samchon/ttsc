@@ -255,8 +255,8 @@ export namespace RuntimeIncrementalState {
   /**
    * Persist a standalone check `.tsbuildinfo` written by a failed plain-tsgo
    * build into `<directory>/<key>.incremental-tsgo-check.json` so a later run
-   * can reuse upstream check diagnostics without combining any outputs.
-   * Return true only after installing the file.
+   * can reuse upstream check diagnostics without combining any outputs. Return
+   * true only after installing the file.
    *
    * @evidence contracts/common.md#principled-implementation Reads one standalone check build-info file and persists a checksummed identity-bound envelope for later check reuse without claiming that any outputs travel.
    * @evidence contracts/common.md#clear-and-simple-design One function serializes the source build-info and its directory into one bounded checksummed document.

@@ -36,8 +36,8 @@ import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
  * Each incoming extends edge still selects and observes its lexical candidates
  * before reuse. A project launch shares canonical declaring paths. A project
  * reference uses each selected filename instead, as TypeScript-Go's
- * GetParsedCommandLineOfConfigFilePath does (#3357). Another read performs fresh
- * discovery and evaluation. The parsed files leave with the result
+ * GetParsedCommandLineOfConfigFilePath does (#3357). Another read performs
+ * fresh discovery and evaluation. The parsed files leave with the result
  * (`configFiles`), so its consumer reads a member such as `references` from the
  * same bytes instead of the disk again (samchon/ttsc#2456).
  *
@@ -46,8 +46,8 @@ import { resolveTsconfigExtends } from "./resolveTsconfigExtends";
  * whose resets depend on the edges between those files (#3288).
  *
  * @param opts Config selection, invocation directory and optional project root.
- * @param opts.reference Preserve selected filenames for a referenced config
- *   and its relative bases, including the implicit defaults of jsconfig.json.
+ * @param opts.reference Preserve selected filenames for a referenced config and
+ *   its relative bases, including the implicit defaults of jsconfig.json.
  * @param overlayTemplateOptions Receives the options an overlay must restate.
  * @param texts The files a caller that reads the chain more than once reads
  *   once. Every read still selects each file.
@@ -303,8 +303,8 @@ function isProjectPluginConfig(
  * in its `extends` chain. Active canonical paths reject circular references
  * before completed results are considered. Incoming selection observations
  * happen before this call. Each completed merge has already observed its
- * outgoing edges under the same declaring path and final configDir.
- * Parent merges copy records and never mutate the shared completed result.
+ * outgoing edges under the same declaring path and final configDir. Parent
+ * merges copy records and never mutate the shared completed result.
  */
 function readResolvedCompilerOptions(
   tsconfig: string,

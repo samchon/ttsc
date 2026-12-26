@@ -11,8 +11,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
 import { answerCommands } from "../../internal/answerCommands";
 
 /**
- * Verifies that both TypeScript separators reach the same nested projects.
- * A literal backslash on POSIX used to hide a project from all three readers
+ * Verifies that both TypeScript separators reach the same nested projects. A
+ * literal backslash on POSIX used to hide a project from all three readers
  * (#3323).
  *
  * 1. Reference a directory and then a custom JSON config with each separator.

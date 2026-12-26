@@ -3,8 +3,8 @@ import path from "node:path";
 /**
  * Name the config a TypeScript project reference requests, even when missing.
  * TypeScript-Go's ToRootedPath accepts both separators and its
- * ResolveConfigFileNameOfProjectReference recognizes only a JSON suffix as
- * a file. A config reference does not expand compiler option templates.
+ * ResolveConfigFileNameOfProjectReference recognizes only a JSON suffix as a
+ * file. A config reference does not expand compiler option templates.
  *
  * @param directory Native directory of the config declaring this reference.
  * @param reference One entry of the config's own references array.

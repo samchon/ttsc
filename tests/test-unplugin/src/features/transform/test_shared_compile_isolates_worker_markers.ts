@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
-import { parentPort, Worker, workerData } from "node:worker_threads";
+import { Worker, parentPort, workerData } from "node:worker_threads";
 
 import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/transform/session/claimSharedCompile";
 import { TestProject } from "../../../../utils/src/TestProject";

@@ -15,8 +15,8 @@ import { SourceImports } from "../input/SourceImports";
  *
  * An import the source had at the last emit brings in nothing new. The same
  * text in a comment can turn into a real import, so a speculative match also
- * needs the same prefix through the last candidate (#3360). Of a source
- * that was not read yet, one that a member plainly answers does not either. Any
+ * needs the same prefix through the last candidate (#3360). Of a source that
+ * was not read yet, one that a member plainly answers does not either. Any
  * other import makes the caller list the Program, and is known from then on, as
  * long as the source stays a member and every emit reads its changes here. A
  * change that does not certify it names every edit makes all of them unknown,

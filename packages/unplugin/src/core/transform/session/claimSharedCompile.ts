@@ -622,8 +622,8 @@ function readerGeneration(marker: string): string | undefined {
 
 /**
  * A worker can terminate without running its exit listeners (#3332). Node
- * closes its tracked descriptors even then. While the worker is suspended,
- * the descriptor still names the same private file, however old its markers.
+ * closes its tracked descriptors even then. While the worker is suspended, the
+ * descriptor still names the same private file, however old its markers.
  * Include the file identity because another thread can reuse the number.
  */
 function descriptorIdentity(fd: number): string {
@@ -637,8 +637,8 @@ function descriptorIdentity(fd: number): string {
 
 /**
  * CommonJS and ESM loads can select different states in one thread (#3363).
- * Give their independent maps distinct names with the same process suffix.
- * Only workers can end before their process and need a liveness descriptor.
+ * Give their independent maps distinct names with the same process suffix. Only
+ * workers can end before their process and need a liveness descriptor.
  */
 function markerOwner(store: string): string {
   if (moduleOwner !== undefined) return moduleOwner;

@@ -6,10 +6,10 @@ import path from "node:path";
  *
  * Retargeting a symlink or junction moves every path beneath it without an
  * event on those paths, so each link along the way must be tracked in its own
- * right. Cache only the link classification. A null result stops the walk
- * at an absent component. An unreadable component returns undefined so
- * the observer keeps fallback coverage.
- * The observer resolves each shared link's target separately.
+ * right. Cache only the link classification. A null result stops the walk at an
+ * absent component. An unreadable component returns undefined so the observer
+ * keeps fallback coverage. The observer resolves each shared link's target
+ * separately.
  *
  * @evidence contracts/common.md#principled-implementation The component walk stays lexically inside the root and inspects ancestor links. ENOENT and ENOTDIR end the reachable path. Any other failure leaves its topology unknown.
  * @evidence contracts/common.md#clear-and-simple-design The caller shares link classifications and owns target resolution.

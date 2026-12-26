@@ -11,8 +11,8 @@ import { referenceLinuxWatchHelper } from "./referenceLinuxWatchHelper";
  *
  * - Invalid JSON or a non-object value is ignored. Parsed objects mark output
  *   receipt for startup policy; an unknown id invokes no owner callback.
- * - `overflow` refuses pending syncs and tells every subscription about the
- *   loss. A later sync cannot recover a dropped event (#3351).
+ * - `overflow` refuses pending syncs and tells every subscription about the loss.
+ *   A later sync cannot recover a dropped event (#3351).
  * - `synced` releases the sync waiting on that id.
  * - `ready` makes a subscription live, and `error` refuses it.
  * - `gone` ends a subscription whose directory went away.

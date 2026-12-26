@@ -39,9 +39,7 @@ export function skipComments(
       if (scan) scan.line = at;
     } else if (text.startsWith("/*", at)) {
       const end =
-        scan && scan.block >= at + 2
-          ? scan.block
-          : text.indexOf("*/", at + 2);
+        scan && scan.block >= at + 2 ? scan.block : text.indexOf("*/", at + 2);
       if (scan) scan.block = end < 0 ? Infinity : end;
       if (end < 0 || end === Infinity) return at;
       at = end + 2;

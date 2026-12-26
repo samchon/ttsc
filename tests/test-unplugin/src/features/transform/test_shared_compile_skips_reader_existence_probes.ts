@@ -6,7 +6,8 @@ import { claimSharedCompile } from "../../../../../packages/unplugin/src/core/tr
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that a reader protects its content independently of the path (#3332).
+ * Verifies that a reader protects its content independently of the path
+ * (#3332).
  *
  * 1. Publish and adopt one module, then publish another identity.
  * 2. Count manifest existence checks before and after removing the first path.

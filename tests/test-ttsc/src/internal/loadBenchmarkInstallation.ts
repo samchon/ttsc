@@ -49,7 +49,9 @@ export function loadBenchmarkInstallation() {
       env: options.env ?? process.env,
     });
     return Object.assign(
-      Object.create(entry.TtscBenchmarkPerformanceReleaseInstallation.prototype),
+      Object.create(
+        entry.TtscBenchmarkPerformanceReleaseInstallation.prototype,
+      ),
       { root },
     );
   };

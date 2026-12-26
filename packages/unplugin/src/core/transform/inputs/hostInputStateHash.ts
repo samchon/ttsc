@@ -6,8 +6,8 @@ import { InputStateHash } from "./InputStateHash";
 /**
  * Hash host-input raw bytes. If reading fails, an observed directory receives
  * the shared directory marker and any other state returns null. Unlike graph
- * reads, successful host bytes retain their BOM and original encoding.
- * A file with the directory digest receives a private file tag.
+ * reads, successful host bytes retain their BOM and original encoding. A file
+ * with the directory digest receives a private file tag.
  *
  * @evidence contracts/common.md#principled-implementation Byte hashing preserves the host-input contract independently of compiler text normalization, with following stat used only to classify a failed read.
  * @evidence contracts/common.md#clear-and-simple-design The read-first path and directory fallback produce one optional fingerprint without mixing graph decoding into host state.

@@ -16,8 +16,8 @@ import { SourceBuildFixture } from "../../internal/SourceBuildFixture";
  * 1. Redirect answer writes and usage refreshes into a module.
  * 2. Redirect the binary folder first into the module, then into node_modules.
  * 3. Put a source at a record directory and redirect the capability store.
- * 4. Replace a key during a wait or build, then redirect Go's object cache
- *    while selecting packages. Restore the cache and retry.
+ * 4. Replace a key during a wait or build, then redirect Go's object cache while
+ *    selecting packages. Restore the cache and retry.
  *
  * @evidence contracts/testing.md#behavioral-verification The record writer, usage refresh and actual build admission see linked children of a real cache.
  * @evidence contracts/testing.md#independent-expectations The selected module keeps its entries and timestamps. Its excluded installation directory can hold an explicit binary cache. A compiler with an unsafe object cache must never start.

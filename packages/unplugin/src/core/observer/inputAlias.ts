@@ -3,9 +3,9 @@ import fs from "node:fs";
 /**
  * Choose coverage for the last component of an input (#3350).
  *
- * A symbolic link needs a target watch. A dangling link, a multiply linked
- * file or unavailable metadata needs the bounded poll. An ordinary name or
- * an absent leaf relies on its directory.
+ * A symbolic link needs a target watch. A dangling link, a multiply linked file
+ * or unavailable metadata needs the bounded poll. An ordinary name or an absent
+ * leaf relies on its directory.
  *
  * @evidence contracts/common.md#principled-implementation A target watch hears edits through a symbolic link. Other hard links can write the same inode outside that watch. Failed target lookup cannot establish coverage.
  * @evidence contracts/common.md#clear-and-simple-design The observer owns subscriptions and compares this classification when an event can change coverage.

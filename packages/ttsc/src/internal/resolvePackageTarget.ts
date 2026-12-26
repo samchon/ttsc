@@ -3,18 +3,18 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { isPathWithin } from "../plugin/internal/source/isPathWithin";
 
 /**
- * Apply Node's `PACKAGE_TARGET_RESOLVE` to one `exports` target.
- * A specific request substitutes its pattern first. A prebuild hint
- * can retain the pattern to inspect its extension.
+ * Apply Node's `PACKAGE_TARGET_RESOLVE` to one `exports` target. A specific
+ * request substitutes its pattern first. A prebuild hint can retain the pattern
+ * to inspect its extension.
  *
  * A string must be a `./` URL target whose segments name no `.`, `..`, or
  * `node_modules`, and must stay inside the package after URL resolution and
- * native filename decoding. Anything else is an invalid target. An object
- * tries its keys in package order and returns the first branch that matches,
- * so a matched `null` ends the search instead of falling through to
- * `default`. An array returns its first matching entry, passing over entries
- * that are invalid or `null`, and ends with the last of those outcomes.
- * Neither a selected path nor a missing file triggers another alternative.
+ * native filename decoding. Anything else is an invalid target. An object tries
+ * its keys in package order and returns the first branch that matches, so a
+ * matched `null` ends the search instead of falling through to `default`. An
+ * array returns its first matching entry, passing over entries that are invalid
+ * or `null`, and ends with the last of those outcomes. Neither a selected path
+ * nor a missing file triggers another alternative.
  *
  * @param target The selected package export branch, before URL decoding.
  * @param conditions Active names, including the always available default.
@@ -110,8 +110,7 @@ export function resolvePackageTarget(
 
 /**
  * A path segment an `exports` target may not name: `.`, `..`, or
- * `node_modules`, each also percent-encoded, as Node's resolver rejects
- * them.
+ * `node_modules`, each also percent-encoded, as Node's resolver rejects them.
  */
 const INVALID_TARGET_SEGMENT =
   /(^|\\|\/)((\.|%2e)(\.|%2e)?|(n|%6e|%4e)(o|%6f|%4f)(d|%64|%44)(e|%65|%45)(_|%5f)(m|%6d|%4d)(o|%6f|%4f)(d|%64|%44)(u|%75|%55)(l|%6c|%4c)(e|%65|%45)(s|%73|%53))(\\|\/|$)/i;

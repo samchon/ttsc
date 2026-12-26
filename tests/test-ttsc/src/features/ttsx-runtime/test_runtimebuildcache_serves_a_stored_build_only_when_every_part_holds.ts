@@ -27,8 +27,8 @@ interface Entry {
  *    and as one bundle: the request builds and keeps no restored file.
  * 3. Park a build and serve it. Damage one part at a time and require a fresh
  *    build, including when incremental seeding is enabled.
- * 4. Refuse malformed verdicts and diagnostics in both forms. Ask a publisher
- *    to store a park that lost a listed map.
+ * 4. Refuse malformed verdicts and diagnostics in both forms. Ask a publisher to
+ *    store a park that lost a listed map.
  *
  * @evidence contracts/testing.md#behavioral-verification The production store reads real records, bundles and parked jobs; the count of builds and the text in the run's folder show what was served.
  * @evidence contracts/testing.md#independent-expectations The test writes each forgery with its own SHA-256 and the store's archive writer, and a build creates its files exclusively, so a leftover fails it.
@@ -281,12 +281,10 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
       { length: 1.5 },
       { line: 0 },
       { character: "1" },
-    ].map(
-      (part): [string, object] => [
-        `invalid diagnostic ${Object.keys(part)[0]}`,
-        { diagnostics: [{ ...diagnostic, ...part }] },
-      ],
-    ),
+    ].map((part): [string, object] => [
+      `invalid diagnostic ${Object.keys(part)[0]}`,
+      { diagnostics: [{ ...diagnostic, ...part }] },
+    ]),
   ];
   const parkedRows: [name: string, damage: (parked: string) => void][] = [
     ["an intact job", job((entry) => entry)],
@@ -329,12 +327,10 @@ export function test_runtimebuildcache_serves_a_stored_build_only_when_every_par
     ["a relative folder", job(relative)],
     ["a failed build", job(withResult({ status: 1 }))],
     ["a parked check claimed outputs", job(withResult({ checkFailed: true }))],
-    ...malformed.map(
-      ([name, part]): [string, (parked: string) => void] => [
-        name,
-        job(withResult(part)),
-      ],
-    ),
+    ...malformed.map(([name, part]): [string, (parked: string) => void] => [
+      name,
+      job(withResult(part)),
+    ]),
     [
       "an output outside its folder",
       job(

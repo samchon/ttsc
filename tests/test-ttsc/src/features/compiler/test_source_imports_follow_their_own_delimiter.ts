@@ -32,7 +32,7 @@ export function test_source_imports_follow_their_own_delimiter(): void {
     [`import 'dep/a"b';`, 'dep/a"b', true],
     ['import "dep/a\\"b";', 'dep/a"b', true],
     ["import('dep/a\\'b');", "dep/a'b", false],
-    ['require(`dep/\\u0061`);', "dep/a", false],
+    ["require(`dep/\\u0061`);", "dep/a", false],
     ["import(`dep/a\r\nb`);", "dep/a\nb", false],
     ['import "dep/\\\r\nx";', "dep/x", true],
     ['export * from "dep/a\u2028b";', "dep/a\u2028b", false],

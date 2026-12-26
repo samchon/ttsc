@@ -33,14 +33,14 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    cycle request, no publication to the refused watch and a reload next
  *    cycle, after which the watch lists and the next edit's check publishes
  *    through it directly.
- * 4. Fail creation twice, then deliver a sibling edit and allow creation.
- *    Require just one automatic retry, reloads until registration, and a
- *    working watch after recovery. Repeat a creation failure on a returning
- *    project and require a separate retry for a refused refresh (#3313).
- * 5. Throw from a first check and require settle to hand the waiting watch
- *    the failed report (#2016), even if the membership revision moved during
- *    that check. Close while a registration lists and require no check, a
- *    closed watch and no registration of the queued sibling.
+ * 4. Fail creation twice, then deliver a sibling edit and allow creation. Require
+ *    just one automatic retry, reloads until registration, and a working watch
+ *    after recovery. Repeat a creation failure on a returning project and
+ *    require a separate retry for a refused refresh (#3313).
+ * 5. Throw from a first check and require settle to hand the waiting watch the
+ *    failed report (#2016), even if the membership revision moved during that
+ *    check. Close while a registration lists and require no check, a closed
+ *    watch and no registration of the queued sibling.
  *
  * @evidence contracts/testing.md#behavioral-verification Drives the production owner through `checksAsync`, `settle` and `close` with scripted session and topology operations whose calls land in one ordered log per project.
  * @evidence contracts/testing.md#independent-expectations The registration contract supplies the listing, publication before reading, single check and refresh with the check's Program files. The one allowed automatic retry and two explicit edits determine the recovery request count independently of the check log.

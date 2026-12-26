@@ -24,8 +24,8 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * 3. Answer with a request for a typed base. Require its evaluation under its own
  *    chain, the native record of the base alone, and one record of a directory
  *    both evaluations read.
- * 4. Withhold the directory marker for raw files and require the exact
- *    refusal for each malformed answer.
+ * 4. Withhold the directory marker for raw files and require the exact refusal for
+ *    each malformed answer.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the factory's validation, merge, cache and freshness checks over real files and counts the evaluations it asks for.
  * @evidence contracts/testing.md#independent-expectations SHA-256 of the authored bytes proves the inputs. The documented version, kind, path and content key locates a cache record, and literal messages define each refusal.

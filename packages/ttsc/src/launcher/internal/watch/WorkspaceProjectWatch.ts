@@ -496,8 +496,8 @@ export class WorkspaceProjectWatch {
    * Create a new project's watch and register it before its first check, whose
    * report answers the project's first membership.
    *
-   * @returns Whether the watch registered. After a failed creation there is
-   *   no watch. After a refused refresh the watch stays attached.
+   * @returns Whether the watch registered. After a failed creation there is no
+   *   watch. After a refused refresh the watch stays attached.
    */
   private async register(
     config: string,

@@ -187,8 +187,8 @@ export namespace HostInputObservationPhase {
   }
 
   /**
-   * Observe and memoize the content hash of a resolved path within `phase`.
-   * A file with the directory marker returns undefined to withhold proof.
+   * Observe and memoize the content hash of a resolved path within `phase`. A
+   * file with the directory marker returns undefined to withhold proof.
    *
    * @evidence contracts/common.md#principled-implementation Reuses one lstat per path: missing paths record null for both hash and realpath, non-symlink directories return the fixed directory digest, non-symlink files hash their bytes without an extra statSync, and symlinks follow statSync as before.
    * @evidence contracts/common.md#clear-and-simple-design Shares lstat classification and absent-parent short-circuiting with realpath observation.

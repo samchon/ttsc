@@ -11,8 +11,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * Verifies that a fixed source root does not hide changes in the files a
  * referenced project selects (#3338).
  *
- * 1. Give an empty parent a child with inherited composite or emit settings.
- *    Add a parent file that can enable a reference diagnostic.
+ * 1. Give an empty parent a child with inherited composite or emit settings. Add a
+ *    parent file that can enable a reference diagnostic.
  * 2. Add and remove the source of a listed declaration with a relative import.
  * 3. Keep unrelated siblings and ordinary fixed references reusable. Check
  *    overlapping includes with different extension sets and a shared child.

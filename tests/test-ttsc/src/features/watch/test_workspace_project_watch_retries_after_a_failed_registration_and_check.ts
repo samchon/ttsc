@@ -5,14 +5,14 @@ import { WorkspaceProjectWatch } from "../../../../../packages/ttsc/src/launcher
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a thrown delegated check cannot consume a refused watch's retry.
- * A project without a watch may never hear the edit that repairs the check.
+ * Verifies a thrown delegated check cannot consume a refused watch's retry. A
+ * project without a watch may never hear the edit that repairs the check.
  *
- * 1. Refuse creation or the first refresh, then throw while opening or running
- *    the session. Require both errors and one recovery request.
+ * 1. Refuse creation or the first refresh, then throw while opening or running the
+ *    session. Require both errors and one recovery request.
  * 2. Fail again. Only an attached watch should receive a failed report.
- * 3. Deliver a sibling edit and require a full reload. Separately, close
- *    during the failed check and require no further requests.
+ * 3. Deliver a sibling edit and require a full reload. Separately, close during
+ *    the failed check and require no further requests.
  *
  * @evidence contracts/testing.md#behavioral-verification The workspace owner runs the real delegated queue and settlement. The test counts change requests and checks the delivered errors, refresh modes, reloads and session releases.
  * @evidence contracts/testing.md#independent-expectations A missing watcher needs one automatic recovery opportunity. A second failure must wait for an independent event. Only an attached watcher can consume a failed report.

@@ -13,16 +13,16 @@ import { syncLinuxWatchHelper } from "../../../../../packages/unplugin/src/core/
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies Linux queue loss withdraws coverage even when a missing input
- * stays absent through the first recheck (#3351).
+ * Verifies Linux queue loss withdraws coverage even when a missing input stays
+ * absent through the first recheck (#3351).
  *
  * 1. Acknowledge the root and distinguish its readiness recheck from loss.
- * 2. Lose a directory creation during a join, an opening and a drain.
- *    Require one terminal error per owner and reject late replies.
- * 3. Reopen in the same turn and receive a nested edit. Lose coverage again
- *    after a sync reply and check every removal and helper reference.
- * 4. Replace a watch inside a loss callback. Exclude both a detached
- *    listener and the new watch from the old delivery.
+ * 2. Lose a directory creation during a join, an opening and a drain. Require one
+ *    terminal error per owner and reject late replies.
+ * 3. Reopen in the same turn and receive a nested edit. Lose coverage again after
+ *    a sync reply and check every removal and helper reference.
+ * 4. Replace a watch inside a loss callback. Exclude both a detached listener and
+ *    the new watch from the old delivery.
  *
  * @evidence contracts/testing.md#behavioral-verification Routes helper lines through shared subscriptions and the recursive observer. Checks callbacks, readiness, drains and actual add and remove requests.
  * @evidence contracts/testing.md#independent-expectations The root watch cannot observe a file inside an unwatched child. Only a fresh enumeration finds it. The scripted order specifies which consumers were live and which requests could not prove coverage.

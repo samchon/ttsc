@@ -23,8 +23,8 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * second refusal ends the pass, since every later creation would fail the same
  * way and report it again (samchon/ttsc#2268). The report names the limit to
  * raise. Only this report supplies a query for all desired keys still missing.
- * Use it during the callback to account for skipped registrations (#3325).
- * If cleanup fails too, report both failures without retrying (#3356).
+ * Use it during the callback to account for skipped registrations (#3325). If
+ * cleanup fails too, report both failures without retrying (#3356).
  *
  * The opener can accept synchronous notifications through `current`. Once
  * setup ends, only its published handle can deliver them. A later error

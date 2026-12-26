@@ -21,19 +21,19 @@ import { subscribeLinuxDirectoryWatch } from "./subscribeLinuxDirectoryWatch";
  * each one asynchronously. A directory is read only once its watch is live, so
  * the opening interval can be covered by enumeration or delivered events.
  * Successful initial readiness requires admitted directories to be watched and
- * enumerated. A queue overflow can hide both new directories and the removal
- * of existing watches. Live observers forward one unnamed event before the
- * shared subscription withdraws coverage (#3351). Failure resolves pending
- * readiness to false. A later failure reaches the owner through `onError`.
+ * enumerated. A queue overflow can hide both new directories and the removal of
+ * existing watches. Live observers forward one unnamed event before the shared
+ * subscription withdraws coverage (#3351). Failure resolves pending readiness
+ * to false. A later failure reaches the owner through `onError`.
  *
  * Events reach `listener` as a recursive watch reports them: the event type and
  * the changed path relative to `root`, or `null` when the backend could not
- * name the entry, which may then be anything below the root.
- * A root that cannot be watched throws, exactly as `fs.watch` does,
- * or resolves `ready` to `false`. Any other watch that cannot be opened or that
- * fails while its directory still exists, the per-user limit among the causes,
- * reaches `onError`, since the observer can no longer claim to cover what it
- * was asked to.
+ * name the entry, which may then be anything below the root. A root that cannot
+ * be watched throws, exactly as `fs.watch` does, or resolves `ready` to
+ * `false`. Any other watch that cannot be opened or that fails while its
+ * directory still exists, the per-user limit among the causes, reaches
+ * `onError`, since the observer can no longer claim to cover what it was asked
+ * to.
  *
  * @returns The handle, with `track` to watch the directories leading to a path
  *   registered after the observer opened, and the path itself while it is a

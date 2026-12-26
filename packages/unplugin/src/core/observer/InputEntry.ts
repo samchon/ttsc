@@ -61,9 +61,9 @@ export interface InputEntry {
   file: string;
 
   /**
-   * The target spelling used by tree policies and the own-write filter.
-   * A missing leaf below a link inherits its deepest resolved parent's
-   * target spelling until the leaf can be resolved itself.
+   * The target spelling used by tree policies and the own-write filter. A
+   * missing leaf below a link inherits its deepest resolved parent's target
+   * spelling until the leaf can be resolved itself.
    */
   physical?: string;
 

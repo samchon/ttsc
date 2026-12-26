@@ -26,8 +26,8 @@ import { SourceImports } from "../../../compiler/internal/input/SourceImports";
  *
  * Moving the same name to another source can change where the compiler looks.
  * The scan keeps a key grouping unanswered names by importing file alongside
- * the list of names (samchon/ttsc#3072). Where a match could be prose, the
- * key also keeps the prefix digest from `SourceImports` (#3360).
+ * the list of names (samchon/ttsc#3072). Where a match could be prose, the key
+ * also keeps the prefix digest from `SourceImports` (#3360).
  *
  * @evidence contracts/common.md#principled-implementation Every unanswered name stays associated with its importing file and the context that can turn a speculative name into a real import.
  * @evidence contracts/common.md#clear-and-simple-design One pass produces the list of names and the lookup key. `UnresolvedImportWatch` owns the question and the places.

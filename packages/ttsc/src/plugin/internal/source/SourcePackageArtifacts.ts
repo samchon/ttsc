@@ -37,7 +37,8 @@ export namespace SourcePackageArtifacts {
   /**
    * Select the environment for a build after the lease supplies its cache.
    * Verify package ownership before any artifact preparation or recording.
-   * Recheck the build's cache paths after each command before using them again.
+   * Recheck the build's cache paths after each command before using them
+   * again.
    *
    * @evidence contracts/common.md#principled-implementation The selected publisher or consumer overlay supplies the final build environment. Ownership is checked first.
    * @evidence contracts/common.md#clear-and-simple-design One choice between recording and consuming provides the environment and the receipt for subsequent reporting.

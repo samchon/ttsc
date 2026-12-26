@@ -5,9 +5,8 @@ import { HostInputObservationPhase } from "./HostInputObservationPhase";
 /**
  * Content hash of each host input, keyed by its resolved path; `null` for an
  * input that cannot be read. Omit a file whose digest is the directory marker.
- * A persistent plugin cache compares these against
- * the hashes it recorded to decide whether a descriptor must be evaluated
- * again.
+ * A persistent plugin cache compares these against the hashes it recorded to
+ * decide whether a descriptor must be evaluated again.
  *
  * When a caller supplies a {@link HostInputObservationPhase.Phase}, hashing and
  * physical-path resolution share candidate metadata, skip descendants of

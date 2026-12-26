@@ -6,8 +6,8 @@ import { RuntimeBuildCache } from "../../../../../packages/ttsc/src/compiler/int
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies a check can find its previous state without a published emit.
- * A failed build used to save that state under an unreachable key (#3362).
+ * Verifies a check can find its previous state without a published emit. A
+ * failed build used to save that state under an unreachable key (#3362).
  *
  * 1. Write check state on failure or abandon a deferred publication.
  * 2. Repeat the request, change MODE, then restore its original value.

@@ -19,8 +19,8 @@ import { ProcessOwner } from "../utils/ProcessOwner";
  * The prune moves payloads aside first and lists the manifests afterwards. One
  * of the two sees the other, so the publisher writes a moved payload again or
  * the prune puts it back. A failed return leaves a complete file for the next
- * prune. An admitted reader can still verify a moved file by its content
- * key during that interval.
+ * prune. An admitted reader can still verify a moved file by its content key
+ * during that interval.
  *
  * @evidence contracts/common.md#principled-implementation Opposite write-then-list orders make a concurrent publication or removal visible to at least one side without comparing file times.
  * @evidence contracts/common.md#clear-and-simple-design One owner writes, restores, reads and retires payloads; manifests, locks and budgets stay with the claim.
@@ -185,8 +185,8 @@ export namespace SharedCompilePayloads {
 
   /**
    * A record whose entries read and verify their payload each time they are
-   * used. A prune can move a file between adoption and delivery. Until it
-   * puts the file back, the complete saved copy can answer the same read.
+   * used. A prune can move a file between adoption and delivery. Until it puts
+   * the file back, the complete saved copy can answer the same read.
    *
    * @param keys Content key of each entry.
    * @param decode Turns the verified text into the entry, or throws.

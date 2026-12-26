@@ -19,8 +19,8 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * closed and told as failed once, which every owner answers by looking at the
  * place again.
  *
- * Every other event names an entry relative to the watched directory. A
- * failure before the caller can subscribe rejects the open itself (#3333).
+ * Every other event names an entry relative to the watched directory. A failure
+ * before the caller can subscribe rejects the open itself (#3333).
  *
  * @param native The system's own watch.
  * @evidence contracts/common.md#principled-implementation A handle whose directory left its place can tell nothing more of that place, which is what the end of a watch means to its owner.

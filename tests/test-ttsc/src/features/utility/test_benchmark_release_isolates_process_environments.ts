@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import path from "node:path";
-import { parentPort, Worker, workerData } from "node:worker_threads";
+import { Worker, parentPort, workerData } from "node:worker_threads";
 
 import { TtscBenchmarkPerformanceReleaseInstallation as Installation } from "../../../../../benchmarks/performance/src/TtscBenchmarkPerformanceReleaseInstallation.ts";
 import { TestProject } from "../../../../utils/src/TestProject";

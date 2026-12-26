@@ -103,7 +103,13 @@ export function test_goroot_requires_settled_directory_stamps(): void {
   const unproved = { ...settled, listings: new Set<bigint>() };
   const pending = read(unproved);
   const key = "sdk-listing";
-  WitnessedLoadAnswers.write(unproved, key, sdk, pending.value, pending.witness);
+  WitnessedLoadAnswers.write(
+    unproved,
+    key,
+    sdk,
+    pending.value,
+    pending.witness,
+  );
   const replay = (owner: PluginContentIdentities.Store) =>
     WitnessedLoadAnswers.read(
       owner,

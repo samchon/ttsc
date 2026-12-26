@@ -2213,8 +2213,8 @@ export class WatchTopology {
 
   /**
    * Reconcile project-rule dependencies, retaining absent files and empty glob
-   * populations as live topology. Reuse recursive root choices only while
-   * the project's physical root stays the same.
+   * populations as live topology. Reuse recursive root choices only while the
+   * project's physical root stays the same.
    *
    * @evidence contracts/common.md#principled-implementation Both lexical declarations and current physical identities remain observable, including missing members and empty globs; republication can update aliased watcher ownership without requiring population movement.
    * @evidence contracts/common.md#clear-and-simple-design Publication and registration handoff share one snapshot comparison. It retires the declaration-owner map when the normalized project root changes.
@@ -5332,8 +5332,8 @@ export class WatchTopology {
    * A missing path can become a symlink before the handoff scan. The retained
    * normalized snapshot still names the pre-link spelling in that case, so a
    * scan can find the first target file without installing the physical owner
-   * that must observe later target changes. A moved project root requires
-   * fresh admission even for a still-active recursive ancestor.
+   * that must observe later target changes. A moved project root requires fresh
+   * admission even for a still-active recursive ancestor.
    *
    * @returns Whether the project root moved.
    */

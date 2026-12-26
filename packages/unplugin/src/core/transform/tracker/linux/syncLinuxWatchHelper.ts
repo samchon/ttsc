@@ -8,9 +8,9 @@ import { sendLinuxWatchHelper } from "./sendLinuxWatchHelper";
  *
  * The kernel queues an event before the write that caused it returns, and the
  * helper answers only after reading its queue empty and writing every event
- * ahead of the answer. A queue overflow refuses every pending sync because
- * the helper cannot deliver the dropped events (#3351). A sync without an
- * answer gives up after a second so a stalled helper cannot hold delivery
+ * ahead of the answer. A queue overflow refuses every pending sync because the
+ * helper cannot deliver the dropped events (#3351). A sync without an answer
+ * gives up after a second so a stalled helper cannot hold delivery
  * (samchon/ttsc#1428).
  *
  * @param helper The helper to sync.

@@ -14,8 +14,8 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Refuse the separate directories of a config, response and source file.
  * 2. Refuse recursive project coverage for each kind of declaration.
  * 3. Compare ordinary losses with those that could conceal a cold change.
- * 4. Exhaust registrations before a second response file or a project
- *    declaration and check the scope of the single report (#3325).
+ * 4. Exhaust registrations before a second response file or a project declaration
+ *    and check the scope of the single report (#3325).
  *
  * @evidence contracts/testing.md#behavioral-verification The real topology classifies failed subscriptions for both compiler and project declarations.
  * @evidence contracts/testing.md#independent-expectations Config, response and reload declarations affect execution selection. Ordinary inputs require a fresh program only.

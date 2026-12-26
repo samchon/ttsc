@@ -87,9 +87,9 @@ function containsNodeModulesSegment(filePath: string): boolean {
 }
 
 /**
- * Both built-ins are enabled on supported Node releases. Startup switches
- * apply in order. An explicit custom condition of the same name survives
- * disabling the built-in (#3372).
+ * Both built-ins are enabled on supported Node releases. Startup switches apply
+ * in order. An explicit custom condition of the same name survives disabling
+ * the built-in (#3372).
  */
 function activeNodeConditions(
   execArgv: readonly string[],
@@ -158,8 +158,8 @@ function findNearestPackageJson(directory: string): string | undefined {
 
 /**
  * Try each declared subpath under import and require conditions. A rejected
- * request gives no prebuild hint, but another subpath can still load source.
- * As the request is unknown, patterns can only suggest a file by their suffix.
+ * request gives no prebuild hint, but another subpath can still load source. As
+ * the request is unknown, patterns can only suggest a file by their suffix.
  */
 function exportsReachTypeScript(
   value: unknown,

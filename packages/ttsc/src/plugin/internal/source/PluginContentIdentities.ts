@@ -141,11 +141,11 @@ export namespace PluginContentIdentities {
    *
    * The first store of a root creates its folders, up to `node_modules` of the
    * project. Only a recorded `ttsx` build asks whether the project's own folder
-   * is older than the reference (samchon/ttsc#2897). An ordered store waits
-   * up to 50 ms for the tick to end when it creates the folders or finds a
-   * recent creation hint. Plain stores never wait. Evicting a hint can cost
-   * reuse on a coarse clock. Every store still checks the stamps against a
-   * fresh reference on their device.
+   * is older than the reference (samchon/ttsc#2897). An ordered store waits up
+   * to 50 ms for the tick to end when it creates the folders or finds a recent
+   * creation hint. Plain stores never wait. Evicting a hint can cost reuse on a
+   * coarse clock. Every store still checks the stamps against a fresh reference
+   * on their device.
    *
    * @param props.projectRoot Project whose cache root is selected.
    * @param props.cache The load's shared selection for the same project,

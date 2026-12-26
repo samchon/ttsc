@@ -582,7 +582,10 @@ export namespace PluginDescriptorEvaluationCache {
    * Return `null` for an empty proof, an incomplete evaluation input, an
    * invalid declaration or a conflict under any resolved path.
    */
-  function proofOf(evaluation: IEvaluation, publishing = false): {
+  function proofOf(
+    evaluation: IEvaluation,
+    publishing = false,
+  ): {
     hashes: Record<string, string | null>;
     realpaths: Record<string, string | null>;
   } | null {

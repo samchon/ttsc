@@ -9,13 +9,13 @@ import { SilentImportScan } from "../../../../../packages/ttsc/src/launcher/inte
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that a word in prose cannot hide a later import from either
- * scan. Its apparent comment or name can extend past the real word (#3318).
+ * Verifies that a word in prose cannot hide a later import from either scan.
+ * Its apparent comment or name can extend past the real word (#3318).
  *
  * 1. Put a comment marker before a new side effect and check both scans.
  * 2. Read past an apparent quoted name and into a template substitution.
- * 3. Overlap many candidates at one terminator, at successive terminators
- *    and at the end of a source with no terminator.
+ * 3. Overlap many candidates at one terminator, at successive terminators and at
+ *    the end of a source with no terminator.
  * 4. Count the work when each comment could start another scan of the rest.
  *
  * @evidence contracts/testing.md#behavioral-verification Both consumers read the edited member and repeat the scan with unchanged inputs.

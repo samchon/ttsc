@@ -18,11 +18,11 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * (samchon/ttsc#1426). The helper reports that notice to every watch as an
  * event without a name. The loss can hide watch removal or directory creation
  * (#3351). Retire the directory before notifying live listeners so they can
- * reopen it. Report failure through `onError` to every attached observer,
- * even one still joining.
+ * reopen it. Report failure through `onError` to every attached observer, even
+ * one still joining.
  *
- * Opening is asynchronous. A caller that needs coverage waits for `ready`
- * to resolve `true`. A failed opening resolves `false` and calls `onError`.
+ * Opening is asynchronous. A caller that needs coverage waits for `ready` to
+ * resolve `true`. A failed opening resolves `false` and calls `onError`.
  *
  * Each subscriber admits protocol lines after its opening frontier
  * (samchon/ttsc#1486); this is not atomic timestamp classification of writes.
@@ -35,9 +35,9 @@ import { syncLinuxWatchHelper } from "./syncLinuxWatchHelper";
  * a joining subscriber hears nothing until the helper answers a sync sent when
  * it joined, which the helper writes only after every event queued before the
  * request, and hears every line after it. Subscribers joining in the same turn
- * before that answer share the sync. Its `ready` resolves at that answer. A sync
- * the helper does not answer leaves it not live, reported through `onError`,
- * since it cannot know what it missed.
+ * before that answer share the sync. Its `ready` resolves at that answer. A
+ * sync the helper does not answer leaves it not live, reported through
+ * `onError`, since it cannot know what it missed.
  *
  * Throws when there is no helper to serve the watch, which the caller treats as
  * a failed tracker, falling back to snapshot validation. Readiness is not a

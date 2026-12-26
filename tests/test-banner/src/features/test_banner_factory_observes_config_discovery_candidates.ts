@@ -27,8 +27,8 @@ import type createBanner from "../../../../packages/banner/src/index";
  * 3. Re-anchor through `pluginConfigDir` and an absolute `configFile`, and assert
  *    the walk then starts at, or stops on, the named location.
  * 4. Create a nearer config, change its bytes without changing their length, and
- *    add a sibling candidate. Keep a file containing the directory marker
- *    in both discovery and explicit inputs without assigning it a digest.
+ *    add a sibling candidate. Keep a file containing the directory marker in
+ *    both discovery and explicit inputs without assigning it a digest.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createBanner without configFile and asserts hostInputs, hostInputHashes and hostInputRealpaths for a two-level walk; the descriptor must stop at the first directory that holds a real config file and must treat the directory-shaped candidate as unread bytes with a marker digest. Repeated calls after creating and editing a nearer config and adding a sibling must observe the new bytes and retain every sibling candidate.
  * @evidence contracts/testing.md#independent-expectations Digests are computed with node:crypto over literal bytes and the documented marker string, the candidate order is the authored seven-name list, and the physical target of the directory candidate is the junction target the test created, none of it read back from the factory.

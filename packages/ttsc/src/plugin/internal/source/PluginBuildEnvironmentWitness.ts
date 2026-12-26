@@ -24,13 +24,13 @@ import { windowsGoEnvironment } from "./windowsGoEnvironment";
  * Executables and mutable SDK files without a settled device clock carry a
  * digest that validation reads again (#2197, #3337). A mutable SDK directory
  * needs a proven listing clock and settled stamps to omit its entries (#3371).
- * Other inputs assume the filesystem distinguishes contributing edits in
- * the captured identity and timestamps. A rewrite preserving all metadata
- * on those inputs is outside this proof.
+ * Other inputs assume the filesystem distinguishes contributing edits in the
+ * captured identity and timestamps. A rewrite preserving all metadata on those
+ * inputs is outside this proof.
  *
- * Native executable lookup variables are recorded at the
- * lookup, because a shared worker can observe a transient parent value between
- * the request and final snapshots.
+ * Native executable lookup variables are recorded at the lookup, because a
+ * shared worker can observe a transient parent value between the request and
+ * final snapshots.
  *
  * @evidence contracts/common.md#principled-implementation Pre-read identity and write metadata witness external dependencies not carried by variables under the documented metadata-distinguishability premise; a refused dependency makes the complete reading unusable.
  * @evidence contracts/common.md#clear-and-simple-design Record construction, refusal and validation share one metadata representation; the caller owns the reading and its lifetime.
@@ -210,9 +210,9 @@ export namespace PluginBuildEnvironmentWitness {
   }
 
   /**
-   * Read the mutable SDK directory once for the walk and its witness.
-   * Without a settled directory stamp on a device that proved membership
-   * changes, compare the entry names and kinds again at validation (#3371).
+   * Read the mutable SDK directory once for the walk and its witness. Without a
+   * settled directory stamp on a device that proved membership changes, compare
+   * the entry names and kinds again at validation (#3371).
    *
    * @evidence contracts/common.md#principled-implementation The pre-read stat protects the directory identity. A probe must have moved both directory clocks on this device before older stamps can stand for the listing.
    * @evidence contracts/common.md#clear-and-simple-design The walk and the validator use one ordered directory reader and one representation of names and kinds.
@@ -324,8 +324,8 @@ export namespace PluginBuildEnvironmentWitness {
   }
 
   /**
-   * Replace verified fallback listings with their now settled stamps.
-   * Call only after validating the record under this store's clock.
+   * Replace verified fallback listings with their now settled stamps. Call only
+   * after validating the record under this store's clock.
    *
    * @evidence contracts/common.md#principled-implementation Validation checked the entries after a stat that matches the recorded stamp. The same stamp must still hold and precede the current device reference.
    * @evidence contracts/common.md#clear-and-simple-design The record owner can persist an upgrade without running the Go command again. The return value reports whether any row changed.

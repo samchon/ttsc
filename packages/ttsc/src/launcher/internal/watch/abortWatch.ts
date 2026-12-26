@@ -2,8 +2,8 @@ import { WatchSetupFailure } from "./WatchSetupFailure";
 
 /**
  * Release a registration that failed to open and rethrow the opening error. A
- * failed release leaves both errors visible in order and preserves an
- * opening limit.
+ * failed release leaves both errors visible in order and preserves an opening
+ * limit.
  *
  * @evidence contracts/common.md#principled-implementation Failure during setup still transfers cleanup to the opener.
  * @evidence contracts/common.md#clear-and-simple-design One release attempt precedes the rethrow.

@@ -25,14 +25,14 @@ func TestChangedSourcesTrackConfigManifests(t *testing.T) {
   const after = `{"tsconfig":"./strict.json"}`
   const code = `import "./settings.json"; import "./copy.json";`
   files := map[string]string{
-    "tsconfig.json":                   `{"extends":"preset","compilerOptions":{"noLib":true,"types":[],"module":"esnext","moduleResolution":"bundler","resolveJsonModule":true},"files":["src/main.ts"]}`,
+    "tsconfig.json":                    `{"extends":"preset","compilerOptions":{"noLib":true,"types":[],"module":"esnext","moduleResolution":"bundler","resolveJsonModule":true},"files":["src/main.ts"]}`,
     "node_modules/preset/package.json": before,
     "node_modules/preset/loose.json":   `{"compilerOptions":{"strictNullChecks":false}}`,
     "node_modules/preset/strict.json":  `{"compilerOptions":{"strictNullChecks":true}}`,
-    "src/settings.json":               before,
-    "src/copy.json":                   before,
-    "src/main.ts":                     code,
-    "src/extra.ts":                    "export {};",
+    "src/settings.json":                before,
+    "src/copy.json":                    before,
+    "src/main.ts":                      code,
+    "src/extra.ts":                     "export {};",
   }
   load := func() *program {
     t.Helper()

@@ -48,10 +48,10 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *   text of each manifest read as package metadata, the members the compiler
  *   reads are hashed (`packageManifestProjection`), so an edit to any other
  *   member, such as `scripts`, is not a changed answer. A `package.json` the
- *   Program lists as a JSON module or reads as a project config keeps its
- *   whole text, so any edit to it is a changed answer. No trace line tells
- *   that a manifest was read, so one that may have left since the compile
- *   began leaves nothing recorded ({@link absentManifests}).
+ *   Program lists as a JSON module or reads as a project config keeps its whole
+ *   text, so any edit to it is a changed answer. No trace line tells that a
+ *   manifest was read, so one that may have left since the compile began leaves
+ *   nothing recorded ({@link absentManifests}).
  * - Automatic type inclusion: when `types` holds `"*"`, the compiler lists each
  *   type root, the declared `typeRoots` or else every ancestor
  *   `node_modules/@types`, and reads the manifest of each package there, so
@@ -60,12 +60,12 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  * - Project references: a single-project compile records transitive config
  *   inputs, missing targets and the redirects it uses. In TypeScript 7.1 each
  *   config fixes the source root. Other compiler lines also retain a derived
- *   root when the config does not explicitly fix one. A parent whose file
- *   count gates a reference diagnostic keeps its includes. Listed declaration
- *   outputs keep the possible source names that can redirect their imports,
- *   including those reached through preserved package links.
- *   Each reference keeps the selected config path for relative lookups.
- *   An incomplete chain or an expanding link cycle prevents publication.
+ *   root when the config does not explicitly fix one. A parent whose file count
+ *   gates a reference diagnostic keeps its includes. Listed declaration outputs
+ *   keep the possible source names that can redirect their imports, including
+ *   those reached through preserved package links. Each reference keeps the
+ *   selected config path for relative lookups. An incomplete chain or an
+ *   expanding link cycle prevents publication.
  *
  * Paths are witnessed after the compile too, so a link that moved, or a folder
  * renamed into place, after the clock reference leaves nothing recorded: the
@@ -760,10 +760,10 @@ export namespace CompilerTraceObservations {
   }
 
   /**
-   * getRedirectForResolution can resolve imports from the selected source
-   * of a listed declaration. Index include bases by their output directory
-   * so only matching ancestors supply candidates. An unrelated new sibling
-   * cannot produce this declaration (#2154, #3338).
+   * GetRedirectForResolution can resolve imports from the selected source of a
+   * listed declaration. Index include bases by their output directory so only
+   * matching ancestors supply candidates. An unrelated new sibling cannot
+   * produce this declaration (#2154, #3338).
    */
   function addRedirectSources(
     file: string,
@@ -801,8 +801,8 @@ export namespace CompilerTraceObservations {
   }
 
   /**
-   * Collect each transitive config chain and missing reference target.
-   * Return `undefined` if any chain is incomplete or unreadable.
+   * Collect each transitive config chain and missing reference target. Return
+   * `undefined` if any chain is incomplete or unreadable.
    */
   function collectProjectReferences(
     entryConfig: string,

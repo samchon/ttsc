@@ -135,8 +135,8 @@ const FRAMEWORK_KEYS = new Set<string>(["enabled", "transform"]);
  * its bases and forwards contributor Go sources to the descriptor's
  * `contributors` field. Its dependency envelope owns config observations; the
  * child's bootstrap does not inherit the parent descriptor's observation
- * channel. A file whose digest is the directory marker stays watched without
- * a host hash.
+ * channel. A file whose digest is the directory marker stays watched without a
+ * host hash.
  *
  * @evidence contracts/common.md#principled-implementation Entry validation and config-origin discovery resolve registered contributor sources and observed inputs before constructing the check-stage descriptor with supported capabilities.
  * @evidence contracts/common.md#clear-and-simple-design The exported factory composes validation, discovery and descriptor construction; helpers own module loading and dependency fingerprints separately.
