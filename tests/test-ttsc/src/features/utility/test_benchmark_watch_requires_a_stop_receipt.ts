@@ -16,7 +16,7 @@ import { expireTimer } from "../../../../utils/src/internal/expireTimer";
  *
  * @evidence contracts/testing.md#behavioral-verification The session observes stdout, sends its own IPC requests and joins the launcher through its public methods.
  * @evidence contracts/testing.md#independent-expectations Literal markers, request IDs, statuses and exit events describe each launch. AutoMovie alone may end on a failed build.
- * @evidence contracts/testing.md#distinguishing-cases The same exit code can accompany a missing receipt, a valid shutdown or a contradictory build. An accepted send may still fail through its callback.
+ * @evidence contracts/testing.md#distinguishing-cases The same exit code can accompany a missing receipt, a valid shutdown or a contradictory build. A send returning false can complete successfully under backpressure. A send returning true can still fail through its callback.
  * @evidence contracts/testing.md#execution-ownership The injected launcher owns local streams and events. The case advances the session's own poll and shutdown timers.
  */
 export async function test_benchmark_watch_requires_a_stop_receipt(): Promise<void> {
@@ -179,7 +179,7 @@ function launch(kind: "plain" | "automovie" = "plain", failed = false) {
     stderr: new PassThrough(),
     exitCode: null,
     signalCode: null,
-    send(message: unknown, done?: (error: Error | null) => void) {
+    send(message: unknown, done?: (error: Error | null) => void): boolean {
       requests.push(message);
       done?.(null);
       return false;
