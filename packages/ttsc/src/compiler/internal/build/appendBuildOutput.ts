@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+
 import type { TtscBuildResult } from "../../../structures/internal/TtscBuildResult";
 import { mergeHostInputs } from "../mergeHostInputs";
 import { CompilerDiagnosticReports } from "./CompilerDiagnosticReports";
@@ -18,6 +20,8 @@ import { normalizeBuildOutput } from "./normalizeBuildOutput";
  * - Check inputs are unioned; independently compatible content and physical
  *   witnesses survive. A lost witness cannot be restored by a later phase.
  *   Explicit observation incompleteness is sticky.
+ * - A complete compiler record covers every contributing check and the last
+ *   phase. Missing or conflicting answers withdraw the record (#3290).
  * - `environmentInputs`: unioned; two phases that recorded different values for
  *   one name withdraw reuse through `observationsComplete: false`.
  * - `programFiles`: the right phase's report wins, otherwise the left's.
@@ -32,7 +36,7 @@ import { normalizeBuildOutput } from "./normalizeBuildOutput";
  * @evidence contracts/common.md#clear-and-simple-design Field selection is explicit in one result literal. A shared collector compares duplicate reports, the shared host input merger applies the same rule to content and physical identity, and the shared normalizer owns output visibility.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Status and emitted-file selection follow phase-result semantics without special cases for particular plugins or errors.
  * @evidence contracts/common.md#meaningful-documentation The native list describes each field's precedence, including why provenance differs from emitted-file listing; prose and tags are separated.
- * @evidence contracts/performance.md#efficient-algorithms Without diagnostic candidates in both phases the arrays and text are concatenated directly. Otherwise one temporary collector indexes the reports and resolves file identities before concatenation. Each declared input list is indexed once for both witness kinds in linear time; supplied diagnostics prevent the normalizer from reparsing them.
+ * @evidence contracts/performance.md#efficient-algorithms The collector compares diagnostics only when both phases report some. Host witnesses share one input index. Two compiler records require a pass over earlier predicates and overlapping answer bytes. Only additions require a copy of the later map.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work Combining two supplied results does not coordinate shared production or cross-request work.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned result transfers combined data to the caller and no history or handle is retained.
@@ -63,11 +67,7 @@ export function appendBuildOutput(
       right.emittedFiles !== undefined ? right.emittedFiles : left.emittedFiles,
     emittedSources: right.emittedSources,
     emittedSourceProofFailures: right.emittedSourceProofFailures,
-    // The emitting phase's own complete proof; an earlier phase's inputs stay
-    // in its host witnesses and never extend this population.
-    ...(right.compilerObservations === undefined
-      ? {}
-      : { compilerObservations: right.compilerObservations }),
+    ...compilerInputs(left, right),
     processCompletedNormally: right.processCompletedNormally,
     typeScriptDiagnosticsReported: right.typeScriptDiagnosticsReported,
     // Every phase of one build loads the same selected project, so either
@@ -99,6 +99,41 @@ export function appendBuildOutput(
     stdout: left.stdout + right.stdout,
     stderr: left.stderr + right.stderr,
   });
+}
+
+/**
+ * A check can ask questions the emitting compiler never asks. Keep each
+ * answer once. A graph without its compiler record also identifies a prior
+ * check that lost its proof. The initial empty result contributes neither.
+ */
+function compilerInputs(
+  left: TtscBuildResult,
+  right: TtscBuildResult,
+): Pick<TtscBuildResult, "compilerObservations" | "observationsComplete"> {
+  const earlier = left.compilerObservations;
+  const later = right.compilerObservations;
+  if (later === undefined) return {};
+  if (earlier === undefined)
+    return left.graph === undefined
+      ? { compilerObservations: later }
+      : { observationsComplete: false };
+  let combined = later;
+  for (const file of Object.keys(earlier)) {
+    const a = earlier[file]!;
+    const b = later[file];
+    if (b !== undefined) {
+      let extra = false;
+      for (const key of Object.keys(a) as (keyof typeof a)[]) {
+        if (b[key] === undefined) extra = true;
+        else if (!isDeepStrictEqual(a[key], b[key]))
+          return { observationsComplete: false };
+      }
+      if (!extra) continue;
+    }
+    if (combined === later) combined = { ...later };
+    combined[file] = b === undefined ? a : { ...b, ...a };
+  }
+  return { compilerObservations: combined };
 }
 
 /**
