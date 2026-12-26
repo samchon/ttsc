@@ -56,9 +56,11 @@ import (
   "go/parser"
   "go/token"
   "go/types"
+  "maps"
   "os"
   "path/filepath"
   "regexp"
+  "slices"
   "sort"
   "strings"
 
@@ -220,6 +222,7 @@ type shimSurface struct {
   reachable
   functions  reachable
   forwarders map[forwarder]bool
+  producers  *producerSurface
 }
 
 // A wrapper must preserve all arguments and results, even when Go permits a
@@ -1114,8 +1117,8 @@ func main() {
     fmt.Fprintln(os.Stderr, "shim_audit:", err)
     os.Exit(1)
   }
+  r.producers = &producerSurface
   findings, pool := analyze(r, inner, enumExports, familyExports)
-  addExposedMethodFlow(r.reachable, inner, &producerSurface)
   producerSurface = canonicalizeProducerSurface(producerSurface, typeGraph)
 
   switch {
@@ -1304,40 +1307,52 @@ func canonicalFlowType(typ flowType, inner map[string]*packages.Package) flowTyp
   if !ok {
     return typ
   }
-  // A caller can store a returned handle (Table = *Data) in a variable
-  // and pass &handle to a *Table parameter. Both need the Data producer.
-  // Stop at a defined type even if its underlying type is a pointer (#3378).
-  target := types.Unalias(named.Type())
-  for {
-    pointer, ok := target.(*types.Pointer)
-    if !ok {
-      break
-    }
-    target = types.Unalias(pointer.Elem())
-  }
-  if pkgSuffix, name, ok := namedInfo(target); ok {
+  if pkgSuffix, name, ok := namedInfo(compilerObject(named.Type())); ok {
     return flowType{pkg: pkgSuffix, name: name}
   }
   return typ
 }
 
-// addExposedMethodFlow includes the methods and public pointer fields that
-// callers can select on an exposed type without a separate bridge function.
-func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surface *producerSurface) {
-  for suffix, pkg := range inner {
-    scope := pkg.Types.Scope()
+// A caller can store a returned handle (Table = *Data) in a variable
+// and pass &handle to a *Table parameter. Both need the Data producer.
+// Stop at a defined type even if its underlying type is a pointer (#3378).
+func compilerObject(t types.Type) types.Type {
+  target := types.Unalias(t)
+  for {
+    pointer, ok := target.(*types.Pointer)
+    if !ok {
+      return target
+    }
+    target = types.Unalias(pointer.Elem())
+  }
+}
+
+// addExposedMethodFlow checks the full method set, including promoted methods,
+// and records producer edges when the caller supplies a surface. Resolve each
+// receiver once across aliases such as Expression and Node. Prefer the exposed
+// definition, then the first exposed alias in package and name order (#3378).
+func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surface *producerSurface) (findings, pool []finding) {
+  seen := map[*types.Named]bool{}
+  for _, suffix := range slices.Sorted(maps.Keys(inner)) {
+    scope := inner[suffix].Types.Scope()
     for _, name := range scope.Names() {
       typeName, ok := scope.Lookup(name).(*types.TypeName)
       if !ok || !r.has(suffix, name) {
         continue
       }
-      exposed := types.Unalias(typeName.Type())
-      named, ok := exposed.(*types.Named)
+      named, ok := compilerObject(typeName.Type()).(*types.Named)
       if !ok {
         continue
       }
+      // Only internal objects share a canonical receiver in the flow graph.
+      if owner, target, internal := namedInfo(named); internal {
+        if seen[named] || (typeName != named.Obj() && named.TypeArgs().Len() == 0 && inner[owner] != nil && r.has(owner, target)) {
+          continue
+        }
+        seen[named] = true
+      }
       receiverType := flowType{pkg: suffix, name: name}
-      if record, ok := named.Underlying().(*types.Struct); ok {
+      if record, ok := named.Underlying().(*types.Struct); ok && surface != nil {
         // Node.FlowNodeData exposes FlowNodeBase.FlowNode, which in turn
         // exposes FlowNode.Antecedents. A field requires its owner, so
         // cycles among fields cannot introduce a new root (#3378).
@@ -1351,7 +1366,7 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
           if !ok {
             continue
           }
-          owner, target, ok := namedInfo(types.Unalias(pointer.Elem()))
+          owner, target, ok := namedInfo(compilerObject(pointer.Elem()))
           if !ok {
             continue
           }
@@ -1371,11 +1386,25 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
       methods := types.NewMethodSet(receiver)
       for i := 0; i < methods.Len(); i++ {
         method, ok := methods.At(i).Obj().(*types.Func)
-        if !ok || !method.Exported() {
+        if !ok {
+          continue
+        }
+        if !method.Exported() {
+          if isUsefulUnexported(method, r) {
+            pool = append(pool, finding{"UNEXPORTED", suffix,
+              name + "." + method.Name(), sigString(method.Signature())})
+          }
           continue
         }
         signature := method.Signature()
         operation := suffix + "." + name + "." + method.Name()
+        for _, esc := range escapingTypes(signature, r) {
+          findings = append(findings, finding{"ESCAPE", esc[0], esc[1],
+            "appears in exposed " + operation + " but is not aliased"})
+        }
+        if surface == nil {
+          continue
+        }
         methodSurface := newProducerSurface()
         collectGoTupleFlow(signature.Params(), flowConsume, operation, methodSurface)
         collectGoTupleFlow(signature.Results(), flowProduce, operation, methodSurface)
@@ -1394,6 +1423,7 @@ func addExposedMethodFlow(r reachable, inner map[string]*packages.Package, surfa
       }
     }
   }
+  return findings, pool
 }
 
 func collectGoTupleFlow(tuple *types.Tuple, direction flowDirection, operation string, surface producerSurface) {
@@ -1474,6 +1504,7 @@ func collectGoTypeFlowSeen(typ types.Type, direction flowDirection, pointerLike 
 // returns the deduped findings and pool.
 func analyze(surface shimSurface, inner map[string]*packages.Package, enumExports, familyExports reachable) (findings, unexportedPool []finding) {
   r := surface.reachable
+  findings, unexportedPool = addExposedMethodFlow(r, inner, surface.producers)
   for suffix, pkg := range inner {
     scope := pkg.Types.Scope()
     for name := range familyExports[suffix] {
@@ -1608,40 +1639,6 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
       if tupleReachable(sig.Params(), r) && tupleReachable(sig.Results(), r) {
         findings = append(findings, finding{"FUNC", suffix, name,
           "all params/results already reachable — usable but not exposed"})
-      }
-    }
-
-    // CHECK 3 (ESCAPE) + unexported pool, over the FULL method set of each
-    // EXPOSED named type — including methods promoted from embedded types, which
-    // named.Method(i) would miss (e.g. printer.NodeFactory embeds ast.NodeFactory).
-    for _, name := range scope.Names() {
-      tn, ok := scope.Lookup(name).(*types.TypeName)
-      if !ok || !r.has(suffix, name) {
-        continue // only types the shim already exposes
-      }
-      named, ok := tn.Type().(*types.Named)
-      if !ok {
-        continue
-      }
-      mset := types.NewMethodSet(types.NewPointer(named))
-      for i := 0; i < mset.Len(); i++ {
-        m, ok := mset.At(i).Obj().(*types.Func)
-        if !ok {
-          continue
-        }
-        if !m.Exported() {
-          if isUsefulUnexported(m, r) {
-            unexportedPool = append(unexportedPool, finding{"UNEXPORTED", suffix,
-              name + "." + m.Name(), sigString(m.Signature())})
-          }
-          continue
-        }
-        // Exported methods of an exposed type are directly callable;
-        // the gap is any escaping result/param type that isn't exposed.
-        for _, esc := range escapingTypes(m.Signature(), r) {
-          findings = append(findings, finding{"ESCAPE", esc[0], esc[1],
-            "appears in exposed " + name + "." + m.Name() + " but is not aliased"})
-        }
       }
     }
   }
