@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { EmitOwnershipIndex } from "../../compiler/internal/EmitOwnershipIndex";
 import { RuntimeBuildCache } from "../../compiler/internal/build/RuntimeBuildCache";
+import { RuntimeEmitBundle } from "../../compiler/internal/build/RuntimeEmitBundle";
 import { privateRuntimeRootDir } from "../../compiler/internal/build/privateRuntimeRootDir";
 import { runBuild } from "../../compiler/internal/build/runBuild";
 import { projectConsumerRoots } from "../../compiler/internal/project/projectConsumerRoots";
@@ -62,7 +63,7 @@ import { runtimeEmitProfile } from "./runtimeEmitProfile";
  * @evidence contracts/portability.md#os-neutral-implementation Native path/identity helpers preserve lexical discovery separately from best-effort native source/cache coordinates. Cooperating directory locks serialize ownership mutations without pinning filesystem objects; the private output layout encodes distinct volume roots through native path operations rather than shell commands, and creates no link to or copy of a user file.
  * @evidence contracts/performance.md#efficient-algorithms Delegated config discovery, effective-options preparation and compilation precede native output inventory and provenance-shape inspection. Each nonempty entry lookup builds an EmitOwnershipIndex with record/path/identity costs; an empty inventory or unowned entry selects the additional checked build. No user file is linked or copied into the private layout, so preparation adds no per-entry work over the project's own directories.
  * @evidence contracts/performance.md#reuse-equivalent-work A context retains the accepted producer record and output inventory for lookup and transfer, without synthesizing ownership or re-reading producer observations. Lookup indexes are constructed per lookup. One original-request reader serves source-root selection, the profile and argument lowering within this context; changed lowered arguments and completed-emit provenance keep their separate observations. Checked fallback shares its own overlay reader within that build and then replaces the generation; the context keeps the profile of its first reader.
- * @evidence contracts/performance.md#bound-retention-and-release-resources At most two deferred publications transfer with the claimed run directory. Failure abandons both before attempting directory removal under the cooperative lock. Native cleanup failures can retain storage.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources At most two deferred publications and the selected emit transfer with the run. An excluded entry releases the project bundle first. Failure releases the active bundle and publications before guarded directory removal. Native cleanup failures can retain storage.
  */
 export function prepareExecution(
   entryFile: string,
@@ -255,14 +256,63 @@ export function prepareExecution(
   } catch (error) {
     // A project build can already hold admission when the entry build or
     // ownership check fails. No caller will receive these handles (#3239).
-    for (const publication of context.publications) publication.abandon();
-    removeRuntimeOutput(
-      context.processDir,
-      context.cacheDir,
-      context.canChangeRuntimeRun,
-      context.systemProjectRoots,
-    );
+    prepareExecution.abandon({
+      cleanupDir: context.processDir,
+      emitDir: context.emitDir,
+      publications: context.publications,
+      runtimeCacheDir: context.cacheDir,
+      canChangeRuntimeRun: context.canChangeRuntimeRun,
+      systemProjectRoots: context.systemProjectRoots,
+    });
     throw error;
+  }
+}
+
+/**
+ * Cleanup for a run its host cannot hand to a program.
+ *
+ * @evidence contracts/common.md#principled-implementation Failure before return and failure publishing a registered root both leave an unpublished preparation.
+ * @evidence contracts/common.md#clear-and-simple-design The operation that acquires the run also owns the rollback protocol.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Both cases use the same ownership checks.
+ * @evidence contracts/common.md#meaningful-documentation The caller hands off either a usable preparation or its cleanup.
+ * @evidence contracts/portability.md#os-neutral-implementation Disposal uses the directory pinned at acquisition.
+ * @evidence contracts/performance.md#efficient-algorithms Cleanup visits the run being discarded.
+ * @evidenceExclude contracts/performance.md#reuse-equivalent-work Cleanup is an effect on a private run.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources No directory or worker is stored by the namespace.
+ */
+export namespace prepareExecution {
+  /**
+   * Give up an unpublished preparation, including a failed manifest write.
+   * The caller retains the error and owns any workers it started.
+   *
+   * @evidence contracts/common.md#principled-implementation No consumer received the emit. Its index and admissions can go even if a worker still holds the directory.
+   * @evidence contracts/common.md#clear-and-simple-design Preparation and registration use the same rollback before transferring ownership to a program.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts Directory removal still checks ownership, the system cache boundary and the protected tree.
+   * @evidence contracts/common.md#meaningful-documentation The summary states when rollback applies and who owns workers.
+   * @evidence contracts/portability.md#os-neutral-implementation Release the pinned physical emit before attempting native moves or deletion.
+   * @evidence contracts/performance.md#efficient-algorithms Release only this emit's readers and at most two publications. The guarded cleanup can inspect the whole run.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each failed run owns a different directory.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources No abandoned index survives. A protected or busy directory can remain for a later sweep.
+   */
+  export function abandon(
+    run: Pick<
+      ReturnType<typeof prepareExecution>,
+      | "cleanupDir"
+      | "emitDir"
+      | "publications"
+      | "runtimeCacheDir"
+      | "canChangeRuntimeRun"
+      | "systemProjectRoots"
+    >,
+  ): void {
+    RuntimeEmitBundle.release(run.emitDir);
+    for (const publication of run.publications) publication.abandon();
+    removeRuntimeOutput(
+      run.cleanupDir,
+      run.runtimeCacheDir,
+      run.canChangeRuntimeRun,
+      run.systemProjectRoots,
+    );
   }
 }
 
@@ -320,6 +370,7 @@ function buildForEntry(
   if (emitted !== null) return emitted;
   // Only the entry-alone manifest survives. Release the unused project now
   // so the next registered root can adopt it after replaying its inputs.
+  RuntimeEmitBundle.release(context.emitDir);
   if (options.parkRuntimeBuilds && context.runtimeBuildCacheDir !== undefined) {
     const release = () =>
       RuntimeBuildCache.parkRequested(
@@ -355,7 +406,9 @@ function buildEntryProject(
   entry: string,
 ): void {
   const request = entryProjectRequest(context, options, entry);
-  useEntryBuild(context, request.emitDir, buildSingleRootProject(request));
+  // A restore can acquire the entry's index before the build returns (#3309).
+  context.emitDir = request.emitDir;
+  useEntryBuild(context, buildSingleRootProject(request));
 }
 
 /** The entry-alone request of this run, stored when the run has a store. */
@@ -400,14 +453,12 @@ function entryProjectRequest(
 /** Point the context at an entry-alone build. */
 function useEntryBuild(
   context: ReturnType<typeof createProjectContext>,
-  emitDir: string,
   built: ReturnType<typeof buildSingleRootProject>,
 ): void {
-  context.emitDir = emitDir;
   context.bundledOutputs = built.bundledOutputs;
   context.emittedSourceProofFailures = built.emittedSourceProofFailures;
   context.outputs = EmitOwnershipIndex.listOutputs(
-    emitDir,
+    context.emitDir,
     built.bundledOutputs === true,
   );
   context.emittedSources = requireEmitProvenance(
@@ -826,12 +877,6 @@ function buildProject(
     return;
   }
 
-  removeRuntimeOutput(
-    context.processDir,
-    context.cacheDir,
-    context.canChangeRuntimeRun,
-    context.systemProjectRoots,
-  );
   const detail = [
     `ttsx: project check failed for ${context.tsconfig}`,
     result.stderr || result.stdout,

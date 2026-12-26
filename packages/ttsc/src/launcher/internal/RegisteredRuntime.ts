@@ -87,7 +87,7 @@ export class RegisteredRuntime {
    * @evidence contracts/portability.md#os-neutral-implementation Paths are joined natively, and workers start through `ProcessTree`.
    * @evidence contracts/performance.md#efficient-algorithms One preparation per call and one lookup of its selection.
    * @evidence contracts/performance.md#reuse-equivalent-work Roots of one store, project and build environment share the workers the first of them started.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Each prepared directory is recorded for `finish`, which removes it.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only accepted roots enter the two maps for finish. A failed manifest releases its emit and stops workers started for that root alone.
    */
   public prepareEntry(filename: string): RuntimeManifest {
     let prebuild: RuntimeDependencyPrebuild.Deferred | undefined;
@@ -95,6 +95,15 @@ export class RegisteredRuntime {
     let rememberDependencies: ((completed: boolean) => void) | undefined;
     let selection: string | undefined;
     let execution: ReturnType<typeof prepareExecution>;
+    const stopOwned = (): void => {
+      if (!owned) return;
+      try {
+        prebuild?.sync();
+      } catch {
+        // A refused signal cannot replace the original error or prevent
+        // cleanup. The worker's own claim still protects its run (#3309).
+      }
+    };
     try {
       execution = prepareExecution(filename, {
         runtimeCacheKey: `register-${runtimeRunKey()}-${++this.sequence}`,
@@ -145,17 +154,8 @@ export class RegisteredRuntime {
         },
       });
     } catch (error) {
-      if (owned) prebuild?.sync();
+      stopOwned();
       throw error;
-    }
-    if (selection !== undefined && prebuild !== undefined) {
-      if (owned)
-        this.prebuilds.set(selection, {
-          directories: [execution.cleanupDir],
-          prebuild,
-        });
-      else
-        this.prebuilds.get(selection)?.directories.push(execution.cleanupDir);
     }
     const manifest: RuntimeManifest = {
       depCacheDir: path.join(execution.cleanupDir, "deps"),
@@ -174,6 +174,30 @@ export class RegisteredRuntime {
       systemProjectRoots: execution.systemProjectRoots,
       rootDir: execution.rootDir,
     };
+    // A failed write leaves no reader. Commit the selection and cleanup
+    // records only once the run can be handed to the hooks (#3309).
+    if (execution.canChangeRuntimeRun !== undefined) {
+      try {
+        writeRuntimeManifest(
+          path.join(execution.cleanupDir, "runtime-manifest.json"),
+          manifest,
+          execution.canChangeRuntimeRun,
+        );
+      } catch (error) {
+        stopOwned();
+        prepareExecution.abandon(execution);
+        throw error;
+      }
+    }
+    if (selection !== undefined && prebuild !== undefined) {
+      if (owned)
+        this.prebuilds.set(selection, {
+          directories: [execution.cleanupDir],
+          prebuild,
+        });
+      else
+        this.prebuilds.get(selection)?.directories.push(execution.cleanupDir);
+    }
     this.directories.set(execution.cleanupDir, {
       canChange: execution.canChangeRuntimeRun,
       runtimeRoot: execution.runtimeCacheDir,
@@ -182,12 +206,6 @@ export class RegisteredRuntime {
       prebuild: owned ? prebuild : undefined,
       rememberDependencies,
     });
-    if (execution.canChangeRuntimeRun !== undefined)
-      writeRuntimeManifest(
-        path.join(execution.cleanupDir, "runtime-manifest.json"),
-        manifest,
-        execution.canChangeRuntimeRun,
-      );
     return manifest;
   }
 

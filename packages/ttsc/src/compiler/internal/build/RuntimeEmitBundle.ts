@@ -35,8 +35,8 @@ export class RuntimeEmitBundle {
   /** Descriptor serving reads, opened by the first one and kept for the rest. */
   private descriptor: number | undefined;
 
-  /** Artifacts holding an open descriptor, for {@link release}. */
-  private static readonly reading = new Set<RuntimeEmitBundle>();
+  /** Every open reader of a physical emit, including earlier index objects. */
+  private static readonly reading = new Map<string, Set<RuntimeEmitBundle>>();
 
   /** Retain only the validated index and immutable artifact boundaries. */
   private constructor(
@@ -804,7 +804,10 @@ export class RuntimeEmitBundle {
         path.join(this.root, RuntimeEmitBundle.filename),
         "r",
       );
-      RuntimeEmitBundle.reading.add(this);
+      let readers = RuntimeEmitBundle.reading.get(this.root);
+      if (readers === undefined)
+        RuntimeEmitBundle.reading.set(this.root, (readers = new Set()));
+      readers.add(this);
     }
     // The range's own hash decides: a truncated artifact fails the read and
     // changed bytes fail the hash, so the descriptor's metadata is not asked
@@ -819,23 +822,32 @@ export class RuntimeEmitBundle {
   }
 
   /**
-   * Drop shared indexes and close all retained artifact descriptors. An owner
-   * that removes run storage inside the reading process calls it first, since
-   * an open file can keep its directory from being removed; a later read opens
-   * its artifact again. Close failures are ignored: the process is giving the
-   * storage up.
+   * Drop the shared index and close every reader before giving up an emit.
+   * A later read reopens the artifact. Close errors are ignored.
    *
-   * @evidence contracts/common.md#principled-implementation Every retained descriptor is registered when it is opened, so one call releases exactly the open population.
-   * @evidence contracts/common.md#clear-and-simple-design One release point serves each owner that removes storage in-process; readers reopen on demand and need no state of their own.
+   * @param root The run's pinned physical emit directory. Omit only when the
+   *   whole process gives up its bundles. Resolving a link again at retirement
+   *   could select an unrelated reader (#3309).
+   * @evidence contracts/common.md#principled-implementation Each descriptor joins its root on first read. A replacement index under that root cannot hide older readers.
+   * @evidence contracts/common.md#clear-and-simple-design One operation handles retirement of an individual emit and process shutdown.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is closed that this class did not open, and no removal is attempted here.
    * @evidence contracts/common.md#meaningful-documentation The prose states who calls it, why, and what a later read does.
    * @evidence contracts/portability.md#os-neutral-implementation Closing before removal satisfies hosts that refuse to remove a directory holding an open file and is harmless elsewhere.
-   * @evidence contracts/performance.md#efficient-algorithms One close per artifact that served a read.
+   * @evidence contracts/performance.md#efficient-algorithms Two keyed lookups and one close per open reader of this emit. Shutdown visits all readers and drops all indexes.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Releasing handles shares no computation.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Both the descriptor registry and shared indexes are emptied here; process exit releases whatever no owner released.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The selected index and reader group leave both maps. Other runs retain their readers until their own release or exit.
    */
-  public static release(): void {
-    for (const bundle of RuntimeEmitBundle.reading) {
+  public static release(root?: string): void {
+    if (root === undefined) {
+      for (const directory of this.reading.keys()) this.release(directory);
+      this.validated.clear();
+      return;
+    }
+    this.validated.delete(root);
+    const readers = this.reading.get(root);
+    if (readers === undefined) return;
+    this.reading.delete(root);
+    for (const bundle of readers) {
       try {
         if (bundle.descriptor !== undefined) fs.closeSync(bundle.descriptor);
       } catch {
@@ -843,8 +855,6 @@ export class RuntimeEmitBundle {
       }
       bundle.descriptor = undefined;
     }
-    RuntimeEmitBundle.reading.clear();
-    RuntimeEmitBundle.validated.clear();
   }
 
   /** Read an entire bounded range or reject truncated storage. */

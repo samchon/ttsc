@@ -420,6 +420,10 @@ async function runPreparedEntry(
     remember?: (completed: boolean) => void;
   },
 ): Promise<number> {
+  // The child opens the selected emit in its own process. The launcher has
+  // finished with this index even if launch fails or another owner keeps
+  // the run directory alive (#3309).
+  RuntimeEmitBundle.release(execution.emitDir);
   let finished = false;
   let published: Promise<void> | undefined;
   // Earlier runs' retired directories are deleted while this program runs,
@@ -641,7 +645,6 @@ function removeRuntimeOutput(
         );
         // Retired by one rename, its files are deleted while a later run's
         // program executes, instead of holding this exit (samchon/ttsc#1859).
-        RuntimeEmitBundle.release();
         if (
           tree === "emitted-marker" ||
           !RuntimeTrash.retire(directory, runtimeCacheDir, canChange)
