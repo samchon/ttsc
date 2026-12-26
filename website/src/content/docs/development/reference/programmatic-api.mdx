@@ -253,6 +253,8 @@ A caller that already holds a normalized physical path gets the same key from `f
 
 For observation routing, `lexicalKey`, `lexicalMatches` and `lexicalIsWithin` retain link and short-name components. Matching admits possible ASCII case aliases under unknown policy and conservatively retains non-ASCII component pairs as candidates. These methods select observations to examine; they do not establish physical equality or authorize cache reuse.
 
+Report a restored link under its original name if its destination was unavailable during the build. When a directory link leads to a source file that is itself a link, the compiler can hold the intermediate name as a project root.
+
 Realpath errors other than a missing entry throw by default. A bundler or editor that deliberately tolerates files moving during a scan can construct the context with `{ throwOnRealpathError: false }`; unreadable locations are then treated as missing for that transaction. The optional `platform`, `realpath`, and `caseSensitive` operations are for controlled host integration and tests. Most callers should use the defaults.
 
 ## Platform binary

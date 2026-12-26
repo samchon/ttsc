@@ -222,13 +222,13 @@ func indexMissedParents(above map[tspath.PathKey]struct{}, file tspath.PathKey) 
 // were missed for. The disk follows directory links (#3229) and file links
 // whose targets are visible when the load settles (#3373).
 //
-// @evidence contracts/common.md#principled-implementation A directory link preserves a basename. A file link can change it. Index each visible target under the Program's key and keep the original spelling for Has.
+// @evidence contracts/common.md#principled-implementation A directory link preserves a basename. A file link can change it. Keep the Program key of a linked source when the directory and file routes reach the same target.
 // @evidence contracts/common.md#clear-and-simple-design Both kinds of link use the same member index. A spelling that the disk still cannot identify needs a report of that spelling if it appears independently.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A missing directory can return its own spelling from Realpath. Only the disk after restoration can identify that target.
 // @evidence contracts/common.md#meaningful-documentation The prose names both inputs.
 // @evidence contracts/portability.md#os-neutral-implementation The Program's case policy makes the keys and the disk resolves the links.
-// @evidence contracts/performance.md#efficient-algorithms Visit each member, distinct ancestor and lookup. Each distinct file miss costs at most one Stat. A lone unrelated name needs no parent probe. Multiple names share a root check that skips all leaves of an absent package.
-// @evidence contracts/performance.md#reuse-equivalent-work Repeated spellings share the leaf probe. Files and directories share one existence answer per package spelling for this load only.
+// @evidence contracts/performance.md#efficient-algorithms Visit each member, distinct ancestor and lookup. Each distinct file miss costs at most one Stat. Resolve a member's own spelling only when a linked parent selects it and the leaf points elsewhere. Multiple names share a root check that skips all leaves of an absent package.
+// @evidence contracts/performance.md#reuse-equivalent-work Repeated spellings share the leaf probe. Aliases of a linked member share its target. Files and directories share one existence answer per package spelling within this index.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The distinct spelling set and one deferred file per package end with this call. Retain matching lookups and unresolved candidates until the next load.
 func (m MissedLookups) Members(program *Program, disk innervfs.FS) MissedMembers {
   members, _ := m.MembersWithConfig(program, disk, MissedLookups{})
@@ -315,11 +315,27 @@ func (m MissedLookups) indexMembers(program *Program, disk innervfs.FS, above ma
     links[directory] = target
     return target, found.unresolved
   }
+  targets := map[tspath.PathKey]tspath.PathKey{}
   // A file link can redirect even the name inferred from a linked parent
   // (#3373). Stat avoids walking every missing component with Realpath.
   probe := func(file tspath.RootedFilePath, original, member tspath.PathKey) {
     if info := disk.Stat(file.AsPath()); info != nil && !info.IsDir() {
-      member = key(disk.Realpath(file.AsPath()))
+      target := key(disk.Realpath(file.AsPath()))
+      // A root reached through a directory link can itself be a file
+      // link (#3398). The Program may know just the intermediate name.
+      if member != original && member != target {
+        if source := program.GetSourceFileByPath(member); source != nil {
+          physical, known := targets[member]
+          if !known {
+            physical = key(disk.Realpath(source.FileName().AsPath()))
+            targets[member] = physical
+          }
+          if physical == target {
+            rememberMiss(found.files, member, file)
+          }
+        }
+      }
+      member = target
     }
     if member != original && program.GetSourceFileByPath(member) != nil {
       rememberMiss(found.files, member, file)
