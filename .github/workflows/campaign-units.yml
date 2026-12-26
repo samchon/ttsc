@@ -3472,6 +3472,14 @@ jobs:
           unit|name|reason
           ttsc/internal/lspserver|TestLSPWatchedBatchOrder|published a disk edit during save comparison
           '@ | ConvertFrom-Csv -Delimiter '|'
+          $revision = @'
+          unit|name|reason
+          compiler|TestResidentCompilationSkipsSpentComparisons|FAIL: TestResidentCompilationSkipsSpentComparisons/in_place (;compared declarations with no checked source to reuse
+          ttsc/tools/shim_audit|TestPointerAliasesExposeCompilerMembers|missing pointer alias method result in escape audit;missing pointer alias method result or repeated member scan: 0 operations
+          ttsc/tools/gen_facade|TestFacadeNamesPrivateTargetsThroughPublicAliases|lost the public spelling of a private alias
+          test-ttsc|benchmark_release_prepares_cold_lint|lint preparation reused a prior cache
+          test-ttsc|watch_asks_a_resident_compiler_instead_of_starting_one|a replacement started before the compiler exited
+          '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentManifestEditResolvesModulesAgain|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
@@ -3694,7 +3702,9 @@ jobs:
             # publication tests with the implementations they exercise below.
             $phases = 'packages/ttsc/bridge/compiler/resident_compilation_shares_phase_probes_test.go'
             $orderTest = 'packages/ttsc/internal/lspserver/lsp_watched_batch_order_test.go'
-            git restore --source=HEAD --staged --worktree -- @tests ":!$phases" ":!$orderTest"
+            # The earlier facades predate NewNodeBuilderEx (#3378).
+            $builderTest = 'packages/lint/linthost/new_node_builder_keeps_its_emit_context_test.go'
+            git restore --source=HEAD --staged --worktree -- @tests ":!$phases" ":!$orderTest" ":!$builderTest"
             if ($LASTEXITCODE) { throw 'Cannot install replay tests' }
             # Keep the old Go list algorithm and expose its native reader
             # to the same counter as the repaired implementation (#3380).
@@ -3725,11 +3735,26 @@ jobs:
             git restore --source=HEAD --staged --worktree -- $orderTest
             if ($LASTEXITCODE) { throw 'Cannot install the publication order test' }
             Invoke-AuditedUnits 'publication' $publication
+            # Keep the first alias repairs in place. The lint unit loads the
+            # installation from this revision through the current test loader.
+            git restore --source=885bf7a65231f8b7b9f22b1f02f14e335239cd38 --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore the first alias repairs' }
+            $revisionTests = @(
+              'packages/ttsc/bridge/compiler/resident_compilation_skips_spent_comparisons_test.go'
+              'packages/ttsc/tools/shim_audit/pointer_aliases_expose_compiler_members_test.go'
+              'packages/ttsc/tools/gen_facade/facade_names_private_targets_through_public_aliases_test.go'
+              'tests/test-ttsc/src/features/utility/test_benchmark_release_prepares_cold_lint.ts'
+              'tests/test-ttsc/src/internal/loadBenchmarkInstallation.ts'
+              'tests/test-ttsc/src/features/watch/test_watch_asks_a_resident_compiler_instead_of_starting_one.ts'
+            )
+            git restore --source=HEAD --staged --worktree -- @revisionTests
+            if ($LASTEXITCODE) { throw 'Cannot install the revision tests' }
+            Invoke-AuditedUnits '885bf7a65' $revision
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
@@ -3818,7 +3843,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|885bf7a65|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }
