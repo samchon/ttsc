@@ -69,7 +69,12 @@ export function test_readprojectconfig_preserves_sibling_root_declarations(): vo
         extends: ["../left.json", "../empty.json"],
       }),
       "app/literal.json": JSON.stringify({
-        include: ["../sources/main.ts", "../other/new.ts"],
+        include: [
+          "../sources/main.ts",
+          "../sources/main.ts/**/*.ts",
+          "../other/new.ts/**/*.ts",
+          "../other/new.ts",
+        ],
       }),
     }),
   );

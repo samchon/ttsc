@@ -48,6 +48,8 @@ export function compilerIncludeDirectories(
   | {
       files: string[];
       includes: { base: string; recursive: boolean }[];
+      /** Recursive bases that also have a literal file pattern (#3287). */
+      mixedLiterals?: ReadonlySet<string>;
       descends: (directory: string, name: string) => boolean;
       typeRoots: string[];
     }
@@ -76,6 +78,7 @@ export function compilerIncludeDirectories(
   // All callers walk the same bases. Merge their depth here, after accounting
   // for the literal segments of every pattern (samchon/ttsc#3058).
   const bases = new Map<string, boolean>();
+  let mixedLiterals: Set<string> | undefined;
   const includeDir = include?.directory ?? configDir;
   let allowHidden = false;
   let allowPackages = false;
@@ -85,11 +88,16 @@ export function compilerIncludeDirectories(
     if (wildcard === -1) {
       const base = resolve(spec, includeDir);
       // A final name without an extension implies a recursive glob.
-      if (!bases.has(base)) bases.set(base, !path.basename(base).includes("."));
+      const recursive = !path.basename(base).includes(".");
+      const prior = bases.get(base);
+      if (prior === undefined) bases.set(base, recursive);
+      else if (prior && !recursive) (mixedLiterals ??= new Set()).add(base);
       continue;
     }
     const prefix = segments.slice(0, wildcard).join("/") || ".";
-    bases.set(resolve(prefix, includeDir), true);
+    const base = resolve(prefix, includeDir);
+    if (bases.get(base) === false) (mixedLiterals ??= new Set()).add(base);
+    bases.set(base, true);
     for (let i = wildcard; i < segments.length; i++) {
       const segment = segments[i]!;
       allowHidden ||= segment.startsWith(".");
@@ -124,6 +132,7 @@ export function compilerIncludeDirectories(
         ? []
         : strings(files.entries).map((spec) => resolve(spec, files.directory)),
     includes: Array.from(bases, ([base, recursive]) => ({ base, recursive })),
+    mixedLiterals,
     descends: (directory, name) =>
       (allowHidden || !name.startsWith(".")) &&
       (allowPackages || !PACKAGE_FOLDERS.has(name.toLowerCase())) &&

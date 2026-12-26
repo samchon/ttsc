@@ -229,7 +229,12 @@ export namespace CompilerRootNames {
         recursive ? groups.descends : undefined,
       )) {
         if (entries?.files.some(eligible)) contribute(directory);
-        else if (!recursive && entries === undefined) named(base);
+        else if (
+          directory === base &&
+          entries === undefined &&
+          (!recursive || groups.mixedLiterals?.has(base))
+        )
+          named(base);
       }
     return root ?? path.dirname(path.resolve(config));
   }
