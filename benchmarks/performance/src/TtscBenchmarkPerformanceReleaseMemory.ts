@@ -23,6 +23,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   private root: number = 0;
   private running: boolean = true;
   private failure: unknown;
+  /** Independent deliveries with at least one complete table. */
   private taken: number = 0;
   private current: readonly TtscBenchmarkPerformanceReleaseMemory.IProcess[] =
     [];
@@ -51,7 +52,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   }
 
   private constructor(
-    private readonly source?: TtscBenchmarkPerformanceReleaseMemory.ISource,
+    private readonly collector?: ChildProcess,
     private readonly worker?: Worker,
     private readonly clock: () => bigint = process.hrtime.bigint,
   ) {}
@@ -66,11 +67,10 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   public static async ready(
     collector = this.open(),
   ): Promise<TtscBenchmarkPerformanceReleaseMemory> {
-    const source = collector
-      ? this.stream(collector)
-      : { pause: 20, close: () => {}, read: async () => this.linux() };
-    await source.read();
-    return new TtscBenchmarkPerformanceReleaseMemory(source);
+    const memory = new TtscBenchmarkPerformanceReleaseMemory(collector);
+    if (collector) await memory.stream(collector);
+    else this.linux();
+    return memory;
   }
 
   /**
@@ -113,6 +113,7 @@ export class TtscBenchmarkPerformanceReleaseMemory {
         memory.sampled = at;
         const phase = memory.phases.findLast((part) => part.at <= at);
         memory.observe(table, phase?.name ?? "");
+        ++memory.taken;
       },
     );
     try {
@@ -143,9 +144,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   public follow(root: number): void {
     this.root = root;
     this.since = this.clock();
-    if (!this.source) return;
-    this.loop = this.repeat(this.source).catch((error: unknown): void => {
-      // Closing the source ends the read that waits for it.
+    if (this.collector || this.worker) return;
+    this.loop = this.repeat().catch((error: unknown): void => {
       if (this.running) this.failure = error;
     });
   }
@@ -247,11 +247,12 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     // The table being read now may have begun before the call.
     const wanted: number = this.taken + 2;
     const after = this.worker ? this.clock() : 0n;
-    while (this.taken < wanted || this.sampled < after) {
+    for (;;) {
       if (this.failure !== undefined) throw this.failure;
+      if (!this.running) throw new Error("Memory sampler stopped");
+      if (this.taken >= wanted && this.sampled >= after) return this.current;
       await sleep(5);
     }
-    return this.current;
   }
 
   /** Forgets the peak, so that the next one belongs to what follows. */
@@ -265,22 +266,22 @@ export class TtscBenchmarkPerformanceReleaseMemory {
 
   /** Stops following and returns the {@link peak}. */
   public async stop(): Promise<number | undefined> {
-    this.running = false;
-    this.source?.close();
+    if (this.running) {
+      this.running = false;
+      this.collector?.kill();
+    }
     if (this.worker) await this.worker.terminate();
     await this.loop;
     if (this.failure !== undefined) throw this.failure;
     return this.peak;
   }
 
-  private async repeat(
-    source: TtscBenchmarkPerformanceReleaseMemory.ISource,
-  ): Promise<void> {
+  /** Sample Linux commands in this process outside watch memory turns. */
+  private async repeat(): Promise<void> {
     while (this.running) {
-      const table = await source.read();
-      if (!this.running) return;
-      this.observe(table, this.phase);
-      await sleep(source.pause);
+      this.observe(TtscBenchmarkPerformanceReleaseMemory.linux(), this.phase);
+      ++this.taken;
+      await sleep(20);
     }
   }
 
@@ -302,7 +303,6 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     );
     if (this.before && peak !== this.largest) this.atPeak = this.current;
     this.largest = peak;
-    ++this.taken;
   }
 
   /**
@@ -448,32 +448,45 @@ export class TtscBenchmarkPerformanceReleaseMemory {
   }
 
   /**
-   * Reads the tables that one program writes until it is closed. Starting a
-   * program for each table takes too long.
+   * Fold each complete table into the peak before reading another (#3259).
+   *
+   * Several tables in one chunk count as one delivery for idle reads.
    */
-  private static stream(
-    child: ChildProcess,
-  ): TtscBenchmarkPerformanceReleaseMemory.ISource {
-    let ended: boolean = false;
-    let latest: TtscBenchmarkPerformanceReleaseMemory.IProcess[] | undefined;
-    child.on("exit", () => (ended = true));
-    child.stdout!.setEncoding("utf8").on(
-      "data",
-      this.tables((table) => (latest = table)),
-    );
-    return {
-      pause: 0,
-      close: () => void child.kill(),
-      read: async () => {
-        while (latest === undefined) {
-          if (ended) throw new Error("the process table can no longer be read");
-          await sleep(5);
-        }
-        const table: TtscBenchmarkPerformanceReleaseMemory.IProcess[] = latest;
-        latest = undefined;
-        return table;
-      },
+  private async stream(child: ChildProcess): Promise<void> {
+    const first = Promise.withResolvers<void>();
+    const fail = (error: Error) => {
+      if (!this.running) return;
+      this.running = false;
+      this.failure = error;
+      first.reject(error);
+      child.kill();
     };
+    child.on("error", fail);
+    child.once("exit", () => fail(new Error("Memory collector exited")));
+    const output = child.stdout;
+    if (!output) {
+      fail(new Error("Memory collector has no output"));
+      return first.promise;
+    }
+    output.on("error", fail);
+    const ended = () => fail(new Error("Memory collector output ended"));
+    output.once("end", ended);
+    output.once("close", ended);
+    let complete = false;
+    const read = TtscBenchmarkPerformanceReleaseMemory.tables((table) => {
+      complete = true;
+      if (this.root) this.observe(table, this.phase);
+    });
+    output.setEncoding("utf8").on("data", (chunk: string) => {
+      if (!this.running) return;
+      complete = false;
+      read(chunk);
+      if (!complete) return;
+      if (this.root) ++this.taken;
+      else first.resolve();
+    });
+    await first.promise;
+    if (this.failure !== undefined) throw this.failure;
   }
 
   /**
@@ -540,17 +553,5 @@ export namespace TtscBenchmarkPerformanceReleaseMemory {
      * there the resident memory counts pages that the process has returned.
      */
     resident: number;
-  }
-
-  /** Repeated reading of the process table on one operating system. */
-  export interface ISource {
-    /** Rest between two tables, in milliseconds. */
-    pause: number;
-
-    /** Reads the next table. */
-    read: () => Promise<IProcess[]>;
-
-    /** Ends whatever the source started. */
-    close: () => void;
   }
 }
