@@ -227,7 +227,7 @@ export namespace RuntimeInputProof {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No predicate is skipped for a recognized path or kind; only the producer's private output subtree is excluded, and native-codec predicates, which a compiler population never carries, refuse the replay.
    * @evidence contracts/common.md#meaningful-documentation Native prose states why the population is sufficient, how each kind of change surfaces, and the exclusion.
    * @evidence contracts/portability.md#os-neutral-implementation Following stat classifies as the compiler's view does; physical paths come from the session's native resolution, with a per-path native resolution before any difference is declared, so a case or short-name spelling is not mistaken for a retarget.
-   * @evidence contracts/performance.md#efficient-algorithms P predicates cost one metadata request each, one more per read file, one enumeration per observed directory listing and the bytes of only the files whose proof moved; physical resolution is shared per directory.
+   * @evidence contracts/performance.md#efficient-algorithms Each predicate needs metadata and each listing one enumeration. Changed manifests share one byte read with their projection. A stored digest that differs from the build needs one verified read for projection.
    * @evidence contracts/performance.md#reuse-equivalent-work A stored result is reused under equal answers to the questions that produced it, the same condition under which the compiler itself would rebuild it identically.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Enumeration lists and resolved directories are call-local; the session keeps its own rows and no handle is retained.
    */
@@ -335,8 +335,24 @@ export namespace RuntimeInputProof {
           // without building an error for a path that is absent, most of the
           // candidates a resolution tried (samchon/ttsc#1859).
           let row: RuntimeInputContents.Row | undefined;
+          let equivalent = false;
           if (observed.readFile?.ok === true) {
-            row = contents.observe([file])[0]!;
+            const expected = observed.readFile.hash;
+            const projection = manifests?.[file];
+            row = contents.observe(
+              [file],
+              projection === undefined
+                ? undefined
+                : {
+                    needs: (_, hash) => hash !== expected,
+                    take: (_, bytes) => {
+                      equivalent = packageManifestProjectionHolds(
+                        bytes,
+                        projection,
+                      );
+                    },
+                  },
+            )[0]!;
             if (row[1] !== null) kind = "file";
           } else {
             const stat = fs.statSync(file, { throwIfNoEntry: false });
@@ -356,8 +372,7 @@ export namespace RuntimeInputProof {
             if (observed.readFile.ok) {
               if (
                 kind !== "file" ||
-                (row![2] !== observed.readFile.hash &&
-                  !manifestHolds(file, manifests?.[file]))
+                (row![2] !== observed.readFile.hash && !equivalent)
               )
                 return file;
             } else if (kind === "file") return file;
@@ -412,22 +427,6 @@ export namespace RuntimeInputProof {
     name: "compiler-text",
     digest: compilerInputTextHash,
   };
-
-  /**
-   * Whether a manifest whose whole text changed still holds every member the
-   * compiler reads as recorded, under the line its projection names. Only a
-   * manifest recorded with a projection can, which a Program member never is;
-   * any other changed file is a moved answer.
-   */
-  function manifestHolds(
-    file: string,
-    projection: string | undefined,
-  ): boolean {
-    return (
-      projection !== undefined &&
-      packageManifestProjectionHolds(fs.readFileSync(file), projection)
-    );
-  }
 
   /** Compare a recorded directory listing with the compiler's current view. */
   function entriesHold(

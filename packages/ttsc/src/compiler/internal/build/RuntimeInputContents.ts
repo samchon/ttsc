@@ -26,7 +26,7 @@ import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheF
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Unavailable, unseparable or moved observations read real content, a file that moves during its read fails the capture, and compiler selection is never inferred from recorded paths.
  * @evidence contracts/common.md#meaningful-documentation Native prose distinguishes content reuse from source selection, states the regression this shape prevents and the metadata authority and fallback.
  * @evidence contracts/portability.md#os-neutral-implementation Native lstat, realpath and bigint metadata retain physical targets and device-specific stamp authority, without platform case guesses.
- * @evidence contracts/performance.md#efficient-algorithms A capture opens at most two records. It resolves each non-link parent once and checks each spelling before reusing a proven physical library row. Only a miss needs a byte read and a second metadata check.
+ * @evidence contracts/performance.md#efficient-algorithms A capture opens at most two records. It resolves each non-link parent once. A miss and any requested projection share one read. A digest hit needs bytes only for a requested projection.
  * @evidence contracts/performance.md#reuse-equivalent-work Captures in any process share a file's hash while that file's separable metadata and physical path equal the row's; an edit, replacement, retarget or fresh stamp withdraws that row alone.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The collected identity store owns one record per subject, rewritten to the rows of the latest population only when a row changed, and one per shared directory, bounded by its files; a session's maps live until it closes, and no handle is retained.
  */
@@ -66,18 +66,20 @@ export namespace RuntimeInputContents {
   export interface Session {
     /**
      * Witness `inputs` and return their rows in the given order. A path already
-     * witnessed in this session returns its first row without another read.
+     * witnessed in this session returns its first row. A projection can ask
+     * for the bytes of a present file. Consume them synchronously without
+     * modifying them. Only digests survive across calls (#3389).
      *
      * @evidence contracts/common.md#principled-implementation One capture states one answer per path, so a path asked for twice gets the witness already taken instead of a second observation that could disagree.
      * @evidence contracts/common.md#clear-and-simple-design Batches let a caller derive later paths from earlier rows while the session keeps the single-witness rule.
      * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed witness throws; no row is returned for a path that could not be observed.
      * @evidence contracts/common.md#meaningful-documentation The prose states order and repeat behavior.
      * @evidence contracts/portability.md#os-neutral-implementation Paths are native absolute spellings witnessed by the session's native metadata and resolution.
-     * @evidence contracts/performance.md#efficient-algorithms One map lookup per path, and one witness for each path not yet seen.
+     * @evidence contracts/performance.md#efficient-algorithms One witness per path. A projection sees the witness bytes immediately, or one read verified against a reused hash.
      * @evidence contracts/performance.md#reuse-equivalent-work A repeated path reuses this session's row; cross-capture reuse is the record's.
      * @evidence contracts/performance.md#bound-retention-and-release-resources Rows are retained for the session and returned by reference; no handle is held.
      */
-    observe(inputs: readonly string[]): Row[];
+    observe(inputs: readonly string[], projection?: Projection): Row[];
 
     /**
      * In a settled session, require `directory`'s entries to have last moved
@@ -198,7 +200,7 @@ export namespace RuntimeInputContents {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing, foreign or malformed records and rows mean a real read, never an empty or guessed hash; a non-missing native error never becomes absence.
    * @evidence contracts/common.md#meaningful-documentation The prose states the witness method per entry kind, the absence rule and each failure effect.
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat identifies links, including Windows junctions; realpath.native resolves directories and links, and device references stay per native device.
-   * @evidence contracts/performance.md#efficient-algorithms Each distinct path needs a metadata check. Only a miss reads bytes and checks metadata again. Each project and shared record is parsed at most once and serialized only when changed.
+   * @evidence contracts/performance.md#efficient-algorithms Each distinct path needs a metadata check. Misses share bytes with projections. A requested projection of a digest hit costs one verified read. Each record is parsed at most once.
    * @evidence contracts/performance.md#reuse-equivalent-work A row is reused across captures and processes under equal physical path and separable signature; rows are independent, so one file's change leaves every other row valid.
    * @evidence contracts/performance.md#bound-retention-and-release-resources A complete capture drops unselected project rows. Partial captures and shared library records preserve other rows. The maps last one session and no handle is retained.
    */
@@ -280,7 +282,26 @@ export namespace RuntimeInputContents {
         return null;
       }
     };
-    const witness = (file: string): Row => {
+    const deliver = (
+      row: Row,
+      projection?: Projection,
+      bytes?: Buffer,
+    ): Row => {
+      const [file, , hash] = row;
+      if (hash !== null && projection?.needs(file, hash)) {
+        // A ledger hit carries no bytes. Only project a second reading if
+        // it still has the witnessed digest (#3389).
+        if (bytes === undefined) {
+          bytes = fs.readFileSync(file);
+          ++contentReads;
+          if (codec.digest(bytes) !== hash)
+            throw new Error("Compiler input changed before projection.");
+        }
+        projection.take(file, bytes);
+      }
+      return row;
+    };
+    const witness = (file: string, projection?: Projection): Row => {
       const before = stat(file);
       if (before === null) {
         // The compile may have read what left since.
@@ -328,9 +349,10 @@ export namespace RuntimeInputContents {
       ) {
         record.reused = true;
         if (!isShared) record.current.set(name, row);
-        return [file, before.physical, row[2]];
+        return deliver([file, before.physical, row[2]], projection);
       }
-      const hash = codec.digest(fs.readFileSync(file));
+      const bytes = fs.readFileSync(file);
+      const hash = codec.digest(bytes);
       contentReads++;
       const after = stat(file);
       if (
@@ -346,7 +368,7 @@ export namespace RuntimeInputContents {
         rows.set(name, [before.physical, state.signature, hash]);
         record.changed = true;
       }
-      return [file, before.physical, hash];
+      return deliver([file, before.physical, hash], projection, bytes);
     };
 
     return {
@@ -430,13 +452,12 @@ export namespace RuntimeInputContents {
           if (fs.lstatSync(location, { bigint: true }).ctimeNs !== changed)
             refuse(location);
       },
-      observe: (inputs) =>
+      observe: (inputs, projection) =>
         inputs.map((file) => {
-          let row = observed.get(file);
-          if (row === undefined) {
-            row = witness(file);
-            observed.set(file, row);
-          }
+          const prior = observed.get(file);
+          if (prior !== undefined) return deliver(prior, projection);
+          const row = witness(file, projection);
+          observed.set(file, row);
           return row;
         }),
       close: (complete = false) => {
@@ -602,6 +623,12 @@ export namespace RuntimeInputContents {
      * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources A member signature holds no resource.
      */
     digest(bytes: Buffer): string;
+  }
+
+  /** A synchronous consumer of selected compiler inputs (#3389). */
+  interface Projection {
+    needs(file: string, hash: string): boolean;
+    take(file: string, bytes: Buffer): void;
   }
 
   /** SHA-256 of the exact bytes. */

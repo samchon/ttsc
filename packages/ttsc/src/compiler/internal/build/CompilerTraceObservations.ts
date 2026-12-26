@@ -7,7 +7,6 @@ import { isPathWithin } from "../../../plugin/internal/source/isPathWithin";
 import type { ITtscCompilerTransformation } from "../../../structures/ITtscCompilerTransformation";
 import type { ITtscParsedProjectConfig } from "../../../structures/internal/ITtscParsedProjectConfig";
 import { compilerIncludeDirectories } from "../input/compilerIncludeDirectories";
-import { compilerInputTextHash } from "../input/compilerInputTextHash";
 import { packageManifestProjection } from "../input/packageManifestProjection";
 import { walkCompilerDirectories } from "../input/walkCompilerDirectories";
 import { projectReferenceConfig } from "../project/projectReferenceConfig";
@@ -288,11 +287,29 @@ export namespace CompilerTraceObservations {
     }
     for (const manifest of typed) read.add(manifest);
     const members = new Set(listed);
+    // Imports and configs use fields outside the manifest decoder (#3358).
+    // Derive metadata from the same bytes as the content proof (#3389).
+    const { manifests, manifestLine } = props;
+    const projection =
+      manifests === undefined || manifestLine === undefined
+        ? undefined
+        : {
+            needs: (file: string) =>
+              path.basename(file) === "package.json" &&
+              !members.has(file) &&
+              !configs.has(file) &&
+              !redirectConfigs.has(file),
+            take: (file: string, bytes: Buffer) => {
+              const value = packageManifestProjection(bytes, manifestLine);
+              if (value !== undefined) manifests[file] = value;
+            },
+          };
     const population = [...read];
     for (let start = 0; start < population.length; start += 256) {
       yield;
       for (const [file, physical, hash] of props.contents.observe(
         population.slice(start, start + 256),
+        projection,
       )) {
         if (hash === null) {
           // What the compiler listed or found was there when it read it. Only
@@ -318,17 +335,6 @@ export namespace CompilerTraceObservations {
         observation.readFile = { ok: true, hash };
         observation.realpath = { ok: true, path: physical! };
         delete observation.fileExists;
-        // Imports and configs read fields outside the manifest decoder.
-        // The config map includes each project's extended configs (#3358).
-        if (
-          props.manifests !== undefined &&
-          props.manifestLine !== undefined &&
-          path.basename(file) === "package.json" &&
-          !members.has(file) &&
-          !configs.has(file) &&
-          !redirectConfigs.has(file)
-        )
-          recordManifest(file, hash, props.manifestLine, props.manifests);
       }
     }
 
@@ -569,29 +575,6 @@ export namespace CompilerTraceObservations {
         scopes.add(directory);
         yield path.join(directory, "package.json");
       }
-  }
-
-  /**
-   * Record the projection of the manifest at `file` under `line` when the bytes
-   * read now are the ones `hash` names. A manifest that moved since its hash
-   * was taken, or that cannot be read, gets none, and its whole text alone
-   * stands for it.
-   */
-  function recordManifest(
-    file: string,
-    hash: string,
-    line: CompilerTarget.Line,
-    manifests: Record<string, string>,
-  ): void {
-    let bytes: Buffer;
-    try {
-      bytes = fs.readFileSync(file);
-    } catch {
-      return;
-    }
-    if (compilerInputTextHash(bytes) !== hash) return;
-    const projection = packageManifestProjection(bytes, line);
-    if (projection !== undefined) manifests[file] = projection;
   }
 
   /**
