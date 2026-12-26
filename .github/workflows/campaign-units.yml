@@ -3415,9 +3415,12 @@ jobs:
           # Go compiles unselected tests too, including their private helpers.
           $changes = @(git diff --name-only --no-renames --diff-filter=AM $env:REVIEW_BASE HEAD -- 'packages/**/*.go' 'packages/**/*.ts' 'tests/**/*.ts')
           if ($LASTEXITCODE -ne 0) { throw 'Cannot identify changes since the previous review' }
-          # Keep the strip driver's matching linkname mirror until HEAD.
+          # Keep the strip mirror and the lint index fixture paired with
+          # their implementations. Separate cases reproduce both regressions.
           $tests = @($changes | Where-Object {
-            $_ -match '^tests/|_test\.go$' -and $_ -ne 'packages/strip/test/unit/linkname_helpers_test.go'
+            $_ -match '^tests/|_test\.go$' -and
+              $_ -ne 'packages/strip/test/unit/linkname_helpers_test.go' -and
+              $_ -ne 'packages/lint/linthost/import_targets_keep_what_a_result_read_test.go'
           })
           if (!$tests.Count) { throw 'No regression tests since the previous review' }
           $integrated = 'a7470b08e8858f6ddba3f37fbd37b3dd3df92f0b'
