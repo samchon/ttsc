@@ -3507,6 +3507,7 @@ jobs:
           $restoreMarks = @'
           unit|name|reason
           compiler|TestResidentCompilationRestoresWithoutWriteMarks|diagnostic client retained write comparisons before checking;diagnostic client retained write comparisons after restore;diagnostic client retained write comparisons on repeat
+          ttsc/internal/compileserve|TestReloadKeepsAcknowledgedFiles|large edit sent the acknowledged list again: 34 paths;same config sent the acknowledged list again: 34 paths;shorter list sent the acknowledged list again: 33 paths
           '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain|FollowsNestedFileLinks|KeepsEachMissedSpelling|RestsAcrossEditWaves|RestartsSemanticDiagnostics|FollowsPathSpelling)'
@@ -3828,6 +3829,8 @@ jobs:
             if ($LASTEXITCODE) { throw 'Cannot restore the late diagnostic client decision' }
             git restore --source=HEAD --staged --worktree -- packages/ttsc/bridge/compiler/resident_compilation_restores_without_write_marks_test.go
             if ($LASTEXITCODE) { throw 'Cannot install the diagnostic client restore unit' }
+            git restore --source=HEAD --staged --worktree -- packages/ttsc/internal/compileserve/reload_keeps_acknowledged_files_test.go
+            if ($LASTEXITCODE) { throw 'Cannot install the resident file list unit' }
             Invoke-AuditedUnits 'restoreMarks' $restoreMarks
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees

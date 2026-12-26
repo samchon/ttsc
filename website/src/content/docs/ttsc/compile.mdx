@@ -81,6 +81,8 @@ When the compiler reloads the graph, it refreshes missing extension suggestions 
 
 When a cycle changes more than 32 source texts, the resident compiler rebuilds the Program once from the current config. This avoids copying the project file index for each edit. Repeated notifications and saves that leave the text unchanged do not count toward this limit. Even after the limit, the rebuild shares unchanged source text with the previous Program.
 
+After a reload, the plain watch compiler compares the ordered file names with the list the launcher still holds. If they match, it sends only a confirmation. Renaming a file or changing the order of the roots causes the compiler to send the new list.
+
 During a large partial rebuild under `ttsc --watch --noEmit` without incremental build information, the compiler can skip generating old declarations for a group of edited modules when no file outside the group depends on them and they have no global effect. It still checks the edits. If an unchanged file depends on the group, even indirectly, the compiler keeps the comparisons that can save it a recheck.
 
 Removing a global declaration file or changing the case of a file name on a case-insensitive disk can require a full type check. In that case the same watch command starts with fresh diagnostics and still reuses unchanged syntax trees.
