@@ -154,7 +154,15 @@ export class SilentImportScan {
     if (source.plain || imports === undefined) source.names = NOTHING;
     else if (source.silent) {
       const all = [...imports.effects, ...imports.bindings];
-      if (this.jsx !== undefined && MARKUP.test(file)) all.push(this.jsx);
+      if (MARKUP.test(file)) {
+        if (this.jsx !== undefined) all.push(this.jsx);
+        if (imports.jsx) {
+          const runtimes = this.jsx?.endsWith("/jsx-dev-runtime")
+            ? imports.jsx.dev
+            : imports.jsx.standard;
+          for (const name of runtimes) all.push(name);
+        }
+      }
       source.names = this.unanswered(file, all);
     } else source.names = this.unanswered(file, imports.effects);
     return (
@@ -243,7 +251,9 @@ type Source = {
   silent?: boolean;
 };
 
-const MARKUP = /x$/i;
+// TypeScript-Go's fileloader.go adds the JSX runtime to JavaScript inputs
+// and TSX. A pragma can select the runtime even without a project JSX mode.
+const MARKUP = /\.(?:[cm]?jsx?|tsx)$/i;
 
 /** What every plain source leaves unanswered. */
 const NOTHING: readonly string[] = [];

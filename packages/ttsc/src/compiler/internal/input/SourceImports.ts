@@ -146,8 +146,17 @@ export namespace SourceImports {
       );
       through = Math.max(through, line.index + match[0].length);
     }
+    // TypeScript-Go records pragma names in lowercase. Keep both spellings
+    // because a mode change need not edit this file. Apparent pragmas in
+    // prose can add a question but cannot rule out the project runtime.
+    let jsx: Imports["jsx"];
     for (const match of text.matchAll(JSX_SOURCE)) {
-      references.add(detachText(`${match[1]!}/jsx-runtime`));
+      const base = match[1] ?? "react";
+      jsx ??= { standard: new Set(), dev: new Set() };
+      const name = located(`${base}/jsx-runtime`);
+      references.add(name);
+      jsx.standard.add(name);
+      jsx.dev.add(located(`${base}/jsx-dev-runtime`));
       through = Math.max(through, match.index + match[0].length);
     }
     return {
@@ -157,6 +166,7 @@ export namespace SourceImports {
           ? undefined
           : createHash("sha256").update(text.slice(0, through)).digest("hex"),
       effects: [...effects],
+      jsx,
       missing: false,
       references: [...references],
       suppressed: SUPPRESSION.test(text),
@@ -300,9 +310,11 @@ type Imports = {
   context?: string;
   /** Those imported for their effects alone, silent in every source. */
   effects: readonly string[];
+  /** Runtime candidates from pragmas, grouped by the compiler's JSX mode. */
+  jsx?: { standard: Set<string>; dev: Set<string> };
   /** Whether the source could not be read. */
   missing: boolean;
-  /** Those a reference directive or a JSX comment names. */
+  /** Reference directives and the standard runtime of each JSX pragma. */
   references: readonly string[];
   /** Whether a comment may hide the report of an import. */
   suppressed: boolean;
@@ -333,7 +345,7 @@ const DIRECTIVE = /^[^\S\r\n\u2028\u2029]*\/\/\/.*$/gm;
 const REFERENCE =
   /^\s*\/\/\/\s*<reference\s[^>]*?\b(path|types)\s*=\s*(["'])([^"']+)\2/;
 
-const JSX_SOURCE = /@jsxImportSource\s+([^\s*]+)/g;
+const JSX_SOURCE = /@jsx(?:ImportSource\s+([^\s*]+)|Runtime\s+automatic\b)/gi;
 
 const SUPPRESSION = /@ts-(?:expect-error|ignore|nocheck)\b/;
 

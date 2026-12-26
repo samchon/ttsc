@@ -77,6 +77,10 @@ export class JoiningSourceScan {
         ...source.effects,
         ...source.references,
       ]);
+      // This scan has no per-file compiler options. The standard runtime
+      // in references cannot account for the development entry (#3410).
+      if (source.jsx)
+        for (const name of source.jsx.dev) imports.add(name);
       const last = this.known.get(file);
       this.known.set(file, { imports, context: source.context });
       for (const specifier of imports) {
