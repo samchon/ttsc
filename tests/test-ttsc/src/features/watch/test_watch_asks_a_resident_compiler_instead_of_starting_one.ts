@@ -23,14 +23,14 @@ import { expireAllTimers } from "../../../../utils/src/internal/expireAllTimers"
  * writes outputs from what it was told, so a change it never heard of, or a
  * second writer it does not know, leaves a stale output.
  *
- * 1. Check the compiler's arguments, reports and pending edits with and
- *    without a check plugin. Switch workspace owners and compiler arguments.
- * 2. Decline or fail a request and verify fallback, including invalidation
- *    of private emit state (#2765). Check unsupported selections (#2902).
+ * 1. Check the compiler's arguments, reports and pending edits with and without a
+ *    check plugin. Switch workspace owners and compiler arguments.
+ * 2. Decline or fail a request and verify fallback, including invalidation of
+ *    private emit state (#2765). Check unsupported selections (#2902).
  * 3. Replace the installed compiler, count the probes that prove its identity
  *    (#2729) and keep the chosen host across idle periods (#2893).
- * 4. Delay or reject a writer's exit before replacement or fallback. Retire
- *    a cycle during a handoff. No writer or lookup may outlive it (#3423).
+ * 4. Delay or reject a writer's exit before replacement or fallback. Retire a
+ *    cycle during a handoff. No writer or lookup may outlive it (#3423).
  *
  * @evidence contracts/testing.md#behavioral-verification The production session, plan and build policy run whole cycles over an installed package; processes, the plugin load and their answers are supplied and recorded.
  * @evidence contracts/testing.md#independent-expectations Each command follows from the edits and compiler arguments. Only the supplied host can signal exit, so a new writer before that signal violates exclusive ownership.
