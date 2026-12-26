@@ -267,6 +267,9 @@ func (f *fileLint) observedStands() bool {
       return false
     }
   }
+  if index.standalone && len(entry.observedTargets) != 0 {
+    f.lint.cache.confirmTargetVersion(f.file, entry)
+  }
   return true
 }
 

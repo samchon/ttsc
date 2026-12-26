@@ -61,7 +61,7 @@ type cachedFileLint struct {
   observedFindings []*Finding
   observedTargets  []*importTarget
   // observedIndex and observedVersion name the import target index and its
-  // version when the findings were made.
+  // version when the findings were made or their targets last confirmed.
   observedIndex      *importTargets
   observedVersion    uint64
   observedTypesValid bool
@@ -263,6 +263,22 @@ func (c *residentFileLintCache) updateTypeFindings(file *shimast.SourceFile, fin
     c.entries[file] = entry
   }
   c.mu.Unlock()
+}
+
+// confirmTargetVersion saves a successful scan of a nonempty standalone
+// target list. A change elsewhere would otherwise cost another scan on every
+// subsequent hit (#3303). Only the version changes, so readers stay in place.
+func (c *residentFileLintCache) confirmTargetVersion(file *shimast.SourceFile, checked *cachedFileLint) {
+  c.mu.Lock()
+  defer c.mu.Unlock()
+  current, ok := c.entries[file]
+  // Only stamp the exact immutable list that stood before taking the lock.
+  if ok && current.observedIndex == checked.observedIndex &&
+    len(current.observedTargets) == len(checked.observedTargets) &&
+    &current.observedTargets[0] == &checked.observedTargets[0] {
+    current.observedVersion = checked.observedIndex.version
+    c.entries[file] = current
+  }
 }
 
 // updateObserved keeps the observed rules' part of entry for file.
