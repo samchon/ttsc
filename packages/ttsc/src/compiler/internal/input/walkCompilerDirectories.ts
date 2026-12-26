@@ -18,16 +18,19 @@ import { nativeCompilerInputFilesystem } from "./nativeCompilerInputFilesystem";
  *   pattern stays in `base`.
  * @param filesystem What lists a directory and names its physical path; the
  *   native one by default.
+ * @param listings Optional shared directory readings for walks over the same
+ *   filesystem in one synchronous pass. Discard before a later pass (#3399).
  * @returns Each directory with its entries, undefined when it cannot be listed,
- *   its physical path, and whether it leads back to a directory above it.
+ *   its physical path, whether it returns to an ancestor and whether the
+ *   listing came from another walk.
  * @evidence contracts/common.md#principled-implementation A walk ends where a listed directory is physically one it is already inside, which is the condition of an endless descent.
  * @evidence contracts/common.md#clear-and-simple-design One walk serves the recorded observations, the derived source root and the stored root lists.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts No depth is guessed: only physical identity ends a branch, and its listing is still answered.
  * @evidence contracts/common.md#meaningful-documentation The prose states what a returning link answers, and the warning what an unended walk costs.
  * @evidence contracts/portability.md#os-neutral-implementation Native realpath names a directory whether a symbolic link or a junction leads to it, and a listing gives the name an entry physically has.
  * @evidence contracts/performance.md#efficient-algorithms One enumeration per directory and one comparison per directory above it. Only the base and links are resolved; any other entry lies in its parent's physical directory under its listed name.
- * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each walk observes the current tree.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Pending directories and their chains end with the generator; no handle is kept.
+ * @evidence contracts/performance.md#reuse-equivalent-work Walks of one pass share entries by lexical directory. Each walk checks its own ancestors and descent rules.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the optional map of directory names and entries for one pass. Pending branches end with the generator.
  */
 export function* walkCompilerDirectories(
   base: string,
@@ -36,11 +39,13 @@ export function* walkCompilerDirectories(
     typeof nativeCompilerInputFilesystem,
     "readdir" | "realpath" | "stat"
   > = nativeCompilerInputFilesystem,
+  listings?: Map<string, Listing>,
 ): Generator<{
   directory: string;
   entries: ITtscCompilerTransformation.IInputObservation["accessibleEntries"];
   physical: string | undefined;
   returns: boolean;
+  reused: boolean;
 }> {
   interface IAbove {
     physical: string;
@@ -54,26 +59,41 @@ export function* walkCompilerDirectories(
   }[] = [{ directory: base, above: undefined, known: undefined }];
   while (pending.length !== 0) {
     const { directory, above, known } = pending.pop()!;
-    const own = new Set<string>();
-    const entries = listCompilerEntries(directory, {
-      readdir: (location) => {
-        const listed = filesystem.readdir(location);
-        for (const entry of listed)
-          if (entry.isDirectory()) own.add(entry.name);
-        return listed;
-      },
-      stat: filesystem.stat,
-    });
-    if (entries === undefined) {
-      yield { directory, entries, physical: undefined, returns: false };
+    let listing = listings?.get(directory);
+    const reused = listing !== undefined;
+    if (listing === undefined) {
+      const own = new Set<string>();
+      const entries = listCompilerEntries(directory, {
+        readdir: (location) => {
+          const listed = filesystem.readdir(location);
+          for (const entry of listed)
+            if (entry.isDirectory()) own.add(entry.name);
+          return listed;
+        },
+        stat: filesystem.stat,
+      });
+      listing =
+        entries === undefined
+          ? { entries }
+          : { entries, own, physical: known ?? filesystem.realpath(directory) };
+      listings?.set(directory, listing);
+    }
+    if (listing.entries === undefined) {
+      yield {
+        directory,
+        entries: undefined,
+        physical: undefined,
+        returns: false,
+        reused,
+      };
       continue;
     }
-    const physical = known ?? filesystem.realpath(directory);
+    const { entries, physical, own } = listing;
     let returns = false;
     for (let outer = above; outer !== undefined && !returns; )
       if (outer.physical === physical) returns = true;
       else outer = outer.above;
-    yield { directory, entries, physical, returns };
+    yield { directory, entries, physical, returns, reused };
     if (descends === undefined || returns) continue;
     for (const name of entries.directories)
       if (descends(directory, name))
@@ -84,3 +104,14 @@ export function* walkCompilerDirectories(
         });
   }
 }
+
+/** Branch-independent results of a single directory enumeration (#3399). */
+type Listing =
+  | { entries: undefined }
+  | {
+      entries: NonNullable<
+        ITtscCompilerTransformation.IInputObservation["accessibleEntries"]
+      >;
+      own: ReadonlySet<string>;
+      physical: string;
+    };

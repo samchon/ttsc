@@ -110,7 +110,7 @@ export namespace CompilerTraceObservations {
    * @evidence contracts/common.md#meaningful-documentation Parameters state the expected query and the role of each input.
    * @evidence contracts/portability.md#os-neutral-implementation Compiler paths are converted with path.resolve; listings use native readdir and following stat.
    * @evidence contracts/performance.md#efficient-algorithms Linear in output lines, include directories and read files.
-   * @evidenceExclude contracts/performance.md#reuse-equivalent-work The projection itself shares nothing; its result is what later runs reuse.
+   * @evidence contracts/performance.md#reuse-equivalent-work Include walks share lexical directory listings for one synchronous pass. A settlement pass always reads fresh entries.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local maps; the returned record transfers to the caller.
    */
   export function observe(props: {
@@ -438,10 +438,23 @@ export namespace CompilerTraceObservations {
       for (const file of declarations)
         addRedirectSources(file, redirects, literals);
     const roots = (into: typeof at): void => {
+      // The settlement pass must ask again. Within either pass a second
+      // project can select more entries from the same reading (#3399).
+      const shared: Parameters<typeof walkCompilerDirectories>[3] =
+        listings.length > 1 || project.includes.length > 1
+          ? new Map()
+          : undefined;
       for (const { groups, extensions } of listings)
         for (const { base, recursive } of groups.includes) {
           if (recursive) {
-            list(base, groups.descends, into, props.contents, extensions);
+            list(
+              base,
+              groups.descends,
+              into,
+              props.contents,
+              extensions,
+              shared,
+            );
             if (!groups.mixedLiterals?.has(base)) continue;
           }
           literals.add(base);
@@ -705,22 +718,32 @@ export namespace CompilerTraceObservations {
     at: (file: string) => ITtscCompilerTransformation.IInputObservation,
     contents: RuntimeInputContents.Session,
     extensions: readonly string[] | undefined,
+    listings?: Parameters<typeof walkCompilerDirectories>[3],
   ): void {
     for (const {
       directory,
       entries,
       physical,
       returns,
-    } of walkCompilerDirectories(root, descends)) {
-      contents.settleDirectory(directory, true);
+      reused,
+    } of walkCompilerDirectories(root, descends, undefined, listings)) {
+      if (!reused) contents.settleDirectory(directory, true);
       if (entries === undefined) {
         at(directory).directoryExists = false;
         continue;
       }
       const observation = at(directory);
+      // Nothing below a returning link is listed, so the link itself must stay.
+      if (returns) observation.realpath = { ok: true, path: physical! };
       // An overlapping project can accept more extensions. Keep the union
       // and let an unfiltered listing (e.g. an automatic type root) win.
       const prior = observation.rootExtensions;
+      if (
+        observation.accessibleEntries !== undefined &&
+        (prior === undefined ||
+          extensions?.every((extension) => prior.includes(extension)))
+      )
+        continue;
       const selected =
         observation.accessibleEntries === undefined
           ? extensions
@@ -733,8 +756,6 @@ export namespace CompilerTraceObservations {
       };
       if (selected !== undefined) observation.rootExtensions = selected;
       else delete observation.rootExtensions;
-      // Nothing below a returning link is listed, so the link itself must stay.
-      if (returns) observation.realpath = { ok: true, path: physical! };
     }
   }
 
