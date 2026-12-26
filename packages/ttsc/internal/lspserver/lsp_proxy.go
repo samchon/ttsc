@@ -141,6 +141,8 @@ type ProxyOptions struct {
 // Closing a document revokes even an action that had no buffer at registration.
 // A watched file change retires edits that rely on its disk text. A formatter
 // that received the live buffer still answers for that buffer (#3376).
+// An intervening change ends the previous save's protection against duplicate
+// notifications, even if a later write restores its text and timestamp.
 //
 // @evidence contracts/common.md#principled-implementation Pending IDs distinguish strings from numbers. Both diagnostic issuers use one session sequence so retirement revokes even a first unpublished answer across reopen. Edit observations distinguish disk requests from formatting that consumes a live buffer. A command also checks the target URIs first named in its result.
 // @evidence contracts/common.md#clear-and-simple-design Locks separate frame serialization, request correlation, diagnostic state and watcher reconciliation; helpers own method-specific wire handling.
@@ -267,8 +269,8 @@ type Proxy struct {
   // json.Unmarshal.
   decodeParams func([]byte, any) error
 
-  // savedDocuments holds the last save of each open document by URI, until the
-  // document closes. See rememberSave.
+  // savedDocuments holds the last save by URI until a different disk event
+  // or a close. Only the editor pump reads and writes these records.
   savedDocuments map[string]savedDocument
 
   // starting is true from `initialized` until the editor says something that
@@ -436,7 +438,7 @@ func (p *Proxy) documentOverlays() []DocumentOverlay {
 // @evidence contracts/common.md#meaningful-documentation Native paragraphs explain stream termination and the editor-exit exception, following the documentation skill.
 // @evidence contracts/portability.md#os-neutral-implementation Native disk reads and physical input matching stay behind path helpers; negotiated UTF-16 and protocol URI spelling remain distinct from native bytes and path case capability.
 // @evidence contracts/performance.md#efficient-algorithms Each pump frames and parses an envelope before routing; handlers also decode method payloads and can marshal rewritten responses. A timer exists for selections with POSIX byte paths, workspace or compiler metadata, and for plugins with a binary file. Each initialized tick checks the plugin binaries, the compiler files, the byte-path files and directory groups, including source listings, and rotates through up to 512 workspace metadata entries, stopping at the first mismatch. Text scans, producer calls, native input probes and registration reconciliation retain their input-dependent costs.
-// @evidence contracts/performance.md#reuse-equivalent-work The session retains live text, producer corpora and diagnostic publications under their document/producer guards. Owner-scoped invalidation and refresh coalescing coordinate requests; they do not independently authenticate daemon Program equivalence or a common producer capture. Actual cache validity and native execution remain with their owners.
+// @evidence contracts/performance.md#reuse-equivalent-work Each watcher batch checks a saved file at most once. Pending edits and diagnostic refresh share that answer. A conflicting event retires it before another batch. The session retains live text, producer corpora and diagnostic publications under their document and producer guards. Actual cache validity and native execution remain with their owners.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Single-document requests hold one observer each. Each live command holds its argument strings and a set of distinct URIs changed during its execution. Changes visit only active commands. Completion or cancellation releases the observation even when a cancelled source keeps working. Session correlation, text and diagnostics have no general byte budget. Teardown stops timer and scheduler admission and requests source closure once. Running callbacks, copied observers and local tasks are not joined. Injected streams may block indefinitely. The editor-exit exception can return before its pump completes. Closure errors are ignored.
 func (p *Proxy) Run(ctx context.Context) error {
   stopSourceCancellation := context.AfterFunc(ctx, p.shutdownResidentPlugins)
@@ -2639,6 +2641,7 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     } `json:"changes"`
   }
   if len(env.Params) == 0 || json.Unmarshal(env.Params, &params) != nil || params.Changes == nil {
+    p.savedDocuments = nil
     p.diagnosticsMu.Lock()
     p.revokeDiskEditsLocked("")
     p.diagnosticsMu.Unlock()
@@ -2655,26 +2658,38 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
     // per plugin, each loading its own Program.
     return nil
   }
-  // A watcher can repeat a save. Share the disk proof with the refresh
-  // decision below and never read a file under the diagnostics lock.
-  echoes := make(map[string]bool)
+  // Retire every contradicted save, including later entries after a change
+  // already requires a refresh. Otherwise restoring a previous version can
+  // look like a duplicate save to the next command (#3376).
   p.diagnosticsMu.Lock()
-  if len(p.documentGeneration) != 0 {
+  if len(p.documentGeneration) != 0 || len(p.savedDocuments) != 0 {
+    echoes := make(map[string]bool)
     commands := len(p.documentGeneration[""]) != 0
     for _, change := range params.Changes {
-      if !commands && change.URI != "" && len(p.documentGeneration[change.URI]) == 0 {
-        continue
+      if change.URI == "" {
+        p.savedDocuments = nil
+        p.revokeDiskEditsLocked("")
+        break
       }
-      if _, saved := p.savedDocuments[change.URI]; saved {
-        p.diagnosticsMu.Unlock()
-        repeated := p.watcherRepeatsSave(change.URI, change.Type, echoes)
-        p.diagnosticsMu.Lock()
-        if repeated {
-          continue
+      if saved, ok := p.savedDocuments[change.URI]; ok {
+        if change.Type != nil && *change.Type == fileChangeTypeChanged {
+          if echoes[change.URI] {
+            continue
+          }
+          p.diagnosticsMu.Unlock()
+          repeated := saved.matches(change.URI)
+          p.diagnosticsMu.Lock()
+          if repeated {
+            echoes[change.URI] = true
+            continue
+          }
         }
+        delete(p.savedDocuments, change.URI)
       }
-      p.revokeDiskEditsLocked(change.URI)
-      if len(p.documentGeneration) == 0 || change.URI == "" {
+      if commands || len(p.documentGeneration[change.URI]) != 0 {
+        p.revokeDiskEditsLocked(change.URI)
+      }
+      if len(p.documentGeneration) == 0 && len(p.savedDocuments) == 0 {
         break
       }
     }
@@ -2747,9 +2762,11 @@ func (p *Proxy) invalidateForWatchedFileChanges(env Envelope) error {
   // save already read what the watcher tells of that save.
   moved := false
   for index, change := range params.Changes {
+    if _, repeated := p.savedDocuments[change.URI]; repeated {
+      continue
+    }
     _, external := externalSet[change.URI]
-    if (external || watchedChangesMayAffectProgram(params.Changes[index:index+1])) &&
-      !p.watcherRepeatsSave(change.URI, change.Type, echoes) {
+    if change.URI == "" || external || watchedChangesMayAffectProgram(params.Changes[index:index+1]) {
       moved = true
       p.movePluginState()
       p.refreshPluginCompletionHints()

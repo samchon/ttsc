@@ -9,19 +9,20 @@ import (
   "path/filepath"
   "testing"
   "testing/synctest"
+  "time"
 )
 
 // TestLSPWatchedEditLifetime verifies that a disk edit cannot outlive the
 // file it describes, even when the target first appears in the reply (#3376).
 //
 //  1. Hold commands across watched changes to arguments and unknown targets.
-//  2. Compare a save echo with an external rewrite of the same size.
+//  2. Restore saved bytes and timestamps after a reported external change.
 //  3. Compare a disk formatter with one formatting the live buffer.
 //  4. Deliver upstream actions after deletion and check their exact result.
 //
 // @evidence contracts/testing.md#behavioral-verification A proxy handles editor requests and watcher notifications while a source holds replies. Assertions inspect frames and released observations.
 // @evidence contracts/testing.md#independent-expectations An edit computed against replaced disk text has no valid range. A live buffer and the compiler's own actions still belong to their respective owners.
-// @evidence contracts/testing.md#distinguishing-cases New, changed, deleted, unknown and unrelated paths separate target invalidation from a global reset. The saved input and its replacement separate a repeated notification from changed bytes.
+// @evidence contracts/testing.md#distinguishing-cases Repeated save notifications contrast with a return to the same bytes and timestamp after an intervening change. Mixed batches exercise a later saved path after the first refresh trigger. Creation, deletion, unreadable reports and unrelated paths distinguish local and global invalidation.
 // @evidence contracts/testing.md#execution-ownership Go discovers this in-package unit. The save uses a temporary file. Frames and plugin calls stay in memory.
 func TestLSPWatchedEditLifetime(t *testing.T) {
   saved := filepath.Join(t.TempDir(), "saved.ts")
@@ -112,6 +113,10 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
       if err := os.WriteFile(saved, []byte(text), 0o600); err != nil {
         t.Fatal(err)
       }
+      stamp := time.Unix(1_700_000_000, 0)
+      if err := os.Chtimes(saved, stamp, stamp); err != nil {
+        t.Fatal(err)
+      }
     }
     write("one")
     uri := testFileURI(saved)
@@ -119,17 +124,59 @@ func TestLSPWatchedEditLifetime(t *testing.T) {
       t.Fatal(err)
     }
     synctest.Wait()
-    send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":%q}}}`, uri))
+    save := func() {
+      send(fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didSave","params":{"textDocument":{"uri":%q}}}`, uri))
+      synctest.Wait()
+    }
+    save()
+    watch(event(input, 2))
     synctest.Wait()
+    before := p.pluginState
     echo := command(uri)
+    watch(fmt.Sprintf(`[{"uri":%q,"type":2},{"uri":%q,"type":2}]`, uri, uri))
     watch(event(uri, 2))
     echo <- nil
     check("save echo", "edit")
+    if p.pluginState != before {
+      t.Error("a repeated save refreshed the project")
+    }
     changed := command(uri)
     write("two")
     watch(event(uri, 2))
     changed <- nil
     check("external rewrite", "null")
+    restored := func(label string) {
+      t.Helper()
+      reply := command(uri)
+      write("one")
+      before := p.pluginState
+      watch(event(uri, 2))
+      reply <- nil
+      check(label, "null")
+      if p.pluginState != before+1 {
+        t.Errorf("%s did not refresh the project once", label)
+      }
+    }
+    restored("restored after an external rewrite")
+    for _, changes := range []string{
+      fmt.Sprintf(`[{"uri":%q,"type":2},{"uri":%q,"type":2}]`, input, uri),
+      event(uri, 1),
+      event(uri, 3),
+      fmt.Sprintf(`[{"uri":%q}]`, uri),
+      `[{"type":2}]`,
+      `"unreadable"`,
+    } {
+      save()
+      write("two")
+      watch(changes)
+      synctest.Wait()
+      restored("restored after " + changes)
+    }
+
+    save()
+    watch(fmt.Sprintf(`[{"uri":%q,"type":2},{"uri":%q,"type":3}]`, uri, uri))
+    synctest.Wait()
+    restored("restored after a save echo and deletion")
 
     send(stateFormatting)
     disk := <-source.calls
