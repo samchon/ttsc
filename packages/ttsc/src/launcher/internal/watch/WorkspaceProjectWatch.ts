@@ -23,10 +23,11 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * cycle.
  *
  * A cycle's hook checks each reached config with the same options a one-shot
- * check uses. A project keeps its last result until its own watch topology
- * reports a change, and the result replays the configs it delegated so the
- * cycle reaches the same projects. A project dropped by a completed cycle stops
- * delivering callbacks before any departing topology closes (#3222).
+ * check uses. A project keeps its last result and delegations while its config
+ * resolves to the same path and its watch covers unchanged inputs. A change
+ * of target retires the whole project even before its watch reports the change
+ * (#3381). A project dropped by a completed cycle stops delivering callbacks
+ * before any departing topology closes (#3222).
  *
  * After an error of its watch, an edit of the project may go unreported. Every
  * later cycle therefore checks that project again and loads its Program anew.
@@ -57,11 +58,12 @@ import type { WatchTopologyWorkerProtocol } from "./WatchTopologyWorkerProtocol"
  * @evidence contracts/common.md#meaningful-documentation The paragraphs state reuse, replay, closing, the registration order of resident checks and the registration window the second check closes for the others.
  * @evidence contracts/portability.md#os-neutral-implementation Each project's watch is an AsyncWatchTopology, which owns native identity and backend policy; this owner handles config paths as the checks report them.
  * @evidence contracts/performance.md#efficient-algorithms A cycle runs a delegated check only for a new or changed project; an unchanged project costs one replay. A new project in an asynchronous cycle costs one resident check, whose report answers its root project's first membership, while a project it references lists once at registration, and again only when the registered directories hold an entry its listing never read (#2016); elsewhere a project's second check runs once per registration or changed publication.
- * @evidence contracts/performance.md#reuse-equivalent-work A stored result stands for a project until its own inputs change or its watch may have missed a change, which is the one-shot check's result for unchanged inputs. A resident check's reported Program files stand in for the topology's post-check listing.
- * @evidence contracts/performance.md#bound-retention-and-release-resources Results, delegations, resident sessions and topologies are held per reached project and released once no cycle reaches it; close awaits every topology's and resident session's closure.
+ * @evidence contracts/performance.md#reuse-equivalent-work The reported spelling selects the check options. The queue's physical config must also match before the watch can reuse a result, delegations or the session. A resident check's reported Program files stand in for the topology's post-check listing.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources Each reached project owns one result, session and topology. Replaced owners leave before the next resident check or at settlement after a synchronous check. Shutdown joins both attached and retiring owners.
  */
 export class WorkspaceProjectWatch {
   private readonly units = new Map<string, Unit>();
+  private readonly retired: Unit[] = [];
   private reached = new Set<string>();
   private closed = false;
   private closing: Promise<void> | undefined;
@@ -108,9 +110,7 @@ export class WorkspaceProjectWatch {
    * @evidence contracts/performance.md#bound-retention-and-release-resources The hook retains the cycle's claimed configs until the cycle ends; units are released by settle.
    */
   public checks(): NonNullable<RunBuildOptions["checkWorkspaceProjects"]> {
-    return createWorkspaceProjectChecks(this.options, (config, enqueue) =>
-      this.check(config, enqueue),
-    );
+    return createWorkspaceProjectChecks(this.options, this.check.bind(this));
   }
 
   /**
@@ -134,7 +134,7 @@ export class WorkspaceProjectWatch {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Each project gets one automatic retry after failed creation and a separate recovery cycle after a failed first refresh. Both survive a thrown check, which still reports failed membership to an attached watch. Shutdown suppresses new requests.
    * @evidence contracts/common.md#meaningful-documentation Native prose states resident per-project sessions, registration before a new project's check, refusal handling and unchanged replay.
    * @evidence contracts/portability.md#os-neutral-implementation Native paths and process lifecycles remain owned by `ResidentCheckWatchSession` and `AsyncWatchTopology`.
-   * @evidence contracts/performance.md#efficient-algorithms Unchanged projects replay in O(1); dirty projects apply incremental `UpdateProgram` updates in their resident check session and feed `programFiles` to topology refresh. A new project costs one resident check, whose report answers its root project's first membership (a referenced project lists at registration, and again only when the registered directories hold an entry its listing never read), where registering after the check cost a listing, a second plugin resolution and a second Program load, check and lint.
+   * @evidence contracts/performance.md#efficient-algorithms Reuse costs one map lookup, a comparison of the physical paths and replay of the delegated configs and output. A replacement releases its old lease before the new session requests one. A new project costs one resident check whose report answers its first membership. A referenced project lists at registration and again only when the registered directories hold an entry its listing never read.
    * @evidence contracts/performance.md#reuse-equivalent-work Retains one resident session and cached result per reached delegated project until its own inputs move or it leaves the delegation graph. The first check's `programFiles` replace the post-check listing only while the topology's membership revision still equals the one the check saw.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Evicted units close both their topology and resident session; `close()` awaits all topologies and sessions, including a topology registered before a check that `close()` interrupted.
    */
@@ -142,7 +142,7 @@ export class WorkspaceProjectWatch {
     RunBuildOptions["checkWorkspaceProjectsAsync"]
   > {
     return createWorkspaceProjectChecks.async(
-      (config, enqueue) => this.checkAsync(config, enqueue),
+      this.checkAsync.bind(this),
       () => this.closed,
     );
   }
@@ -157,6 +157,7 @@ export class WorkspaceProjectWatch {
    *
    * A cycle that threw says nothing about which projects the consumer still
    * delegates, so its unreached projects stay watched for the next cycle.
+   * A replaced config already has a new owner even in that case.
    *
    * @param complete False when the cycle threw before reporting its result.
    * @evidence contracts/common.md#principled-implementation Closing follows the delegations a completed cycle reported; registration precedes the second check so no edit falls between them. A project that registered before its check left no captured inputs and no window to verify.
@@ -175,24 +176,13 @@ export class WorkspaceProjectWatch {
     if (complete) {
       // Retire every owner before the first close can deliver late events
       // for another departing project. Shutdown must join every lease (#3126).
-      const leaving: Promise<void>[] = [];
       for (const [config, unit] of this.units) {
         if (reached.has(config)) continue;
         this.units.delete(config);
-        const eviction = Promise.resolve().then(() => this.evict(config, unit));
-        this.evictions.add(eviction);
-        leaving.push(eviction);
-      }
-      if (leaving.length !== 0) {
-        try {
-          const results = await Promise.allSettled(leaving);
-          for (const result of results)
-            if (result.status === "rejected") throw result.reason;
-        } finally {
-          for (const eviction of leaving) this.evictions.delete(eviction);
-        }
+        this.retired.push(unit);
       }
     }
+    if (this.retired.length !== 0) await this.releaseRetired();
     for (const config of reached) {
       if (this.closed) return;
       const unit = this.units.get(config);
@@ -315,18 +305,36 @@ export class WorkspaceProjectWatch {
     return (this.closing ??= Promise.resolve().then(() => this.finishClose()));
   }
 
+  /** Transfer each retired project to the shutdown join before closing any. */
+  private async releaseRetired(): Promise<void> {
+    const leaving = this.retired.map((unit) => {
+      const eviction = Promise.resolve().then(() => this.evict(unit));
+      this.evictions.add(eviction);
+      return eviction;
+    });
+    this.retired.length = 0;
+    try {
+      const results = await Promise.allSettled(leaving);
+      for (const result of results)
+        if (result.status === "rejected") throw result.reason;
+    } finally {
+      for (const eviction of leaving) this.evictions.delete(eviction);
+    }
+  }
+
   /** Report each eviction failure to the project owner in release order. */
-  private async evict(config: string, unit: Unit): Promise<void> {
+  private async evict({ config, topology, session }: Unit): Promise<void> {
     const report = (error: unknown) => this.callbacks.onError(config, error);
     try {
-      await closeOwner(unit.topology).catch(report);
+      await closeOwner(topology).catch(report);
     } finally {
-      await closeOwner(unit.session).catch(report);
+      await closeOwner(session).catch(report);
     }
   }
 
   private async finishClose(): Promise<void> {
-    const units = [...this.units.values()];
+    const units = [...this.units.values(), ...this.retired];
+    this.retired.length = 0;
     this.units.clear();
     this.reached.clear();
     const results = await Promise.allSettled([
@@ -346,22 +354,30 @@ export class WorkspaceProjectWatch {
       );
   }
 
+  /** A link can move before the old watch hears about it (#3381). */
+  private reach(config: string, physical: string): Unit {
+    if (this.closed) throw new Error("ttsc: workspace project watch closed");
+    this.reached.add(config);
+    const previous = this.units.get(config);
+    if (previous?.physical === physical) return previous;
+    if (previous !== undefined) this.retired.push(previous);
+    const unit: Unit = {
+      config,
+      physical,
+      delegated: [],
+      dirty: true,
+      pending: new PendingResidentCheckWatchChanges(),
+    };
+    this.units.set(config, unit);
+    return unit;
+  }
+
   private check(
     config: string,
     enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
+    physical: string,
   ): TtscBuildResult {
-    if (this.closed) throw new Error("ttsc: workspace project watch closed");
-    this.reached.add(config);
-    let unit = this.units.get(config);
-    if (unit === undefined) {
-      unit = {
-        config,
-        delegated: [],
-        dirty: true,
-        pending: new PendingResidentCheckWatchChanges(),
-      };
-      this.units.set(config, unit);
-    }
+    const unit = this.reach(config, physical);
     if (stands(unit)) {
       if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
@@ -403,22 +419,18 @@ export class WorkspaceProjectWatch {
   private async checkAsync(
     config: string,
     enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
+    physical: string,
   ): Promise<TtscBuildResult> {
-    if (this.closed) throw new Error("ttsc: workspace project watch closed");
-    this.reached.add(config);
-    let unit = this.units.get(config);
-    if (unit === undefined) {
-      unit = {
-        config,
-        delegated: [],
-        dirty: true,
-        pending: new PendingResidentCheckWatchChanges(),
-      };
-      this.units.set(config, unit);
-    }
+    const unit = this.reach(config, physical);
     if (stands(unit)) {
       if (unit.delegated.length !== 0) enqueue(config, unit.delegated);
       return unit.result;
+    }
+    // The process pool refuses a second lease for the same project argv.
+    // Release the old session before its replacement can request one (#3381).
+    if (this.retired.length !== 0) {
+      await this.releaseRetired();
+      if (this.closed) throw new Error("ttsc: workspace project watch closed");
     }
     // A resident session publishes through a watch registered before it reads,
     // as the consumer's own watch does, which leaves no registration window
@@ -1028,6 +1040,7 @@ interface Captured {
 interface Unit {
   captured?: Captured;
   readonly config: string;
+  readonly physical: string;
   delegated: readonly string[];
   dirty: boolean;
   /** The watch registered, so a resident check publishes through it. */

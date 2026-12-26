@@ -21,10 +21,10 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 3. Call the hook again in the same cycle and require no further check. Close a
  *    watch during a check and discard both late output and rejection.
  * 4. Report a member outside the workspace by its link and by its target, and
- *    require both queues to check the link once.
+ *    require both queues to check the link once with its full physical path.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls the production hook factory with a recording check and compares the configs it was asked to check and the returned result.
- * @evidence contracts/testing.md#independent-expectations Literal per-config outputs, statuses and diagnostics authored by the recording check fix the expected assembly and order.
+ * @evidence contracts/testing.md#independent-expectations Literal per-config reports fix the expected assembly and order. The target directory and file name come from creating the project before linking it.
  * @evidence contracts/testing.md#distinguishing-cases A transitive delegation, a cycle back to the consumer's physical config, the owner config, a repeated delegation, a failing status, a thrown check, a later nonzero status and one config under two names each take a different branch.
  * @evidence contracts/testing.md#execution-ownership The test-ttsc runner calls this named export. The consumer config exists in a TestProject allocation because the hook resolves its directory natively; no compiler starts.
  */
@@ -129,11 +129,14 @@ export async function test_workspace_project_checks_visit_each_reached_config_on
   fs.writeFileSync(physical, "{}");
   fs.symlinkSync(target, path.dirname(logical), "junction");
   const visited: string[] = [];
+  const resolved: string[] = [];
   const visit = (
     target: string,
     enqueue: NonNullable<RunBuildOptions["checkWorkspaceProjects"]>,
+    claimed: string,
   ): TtscBuildResult => {
     visited.push(target);
+    resolved.push(claimed);
     enqueue(target, [physical, logical]);
     return empty;
   };
@@ -144,4 +147,9 @@ export async function test_workspace_project_checks_visit_each_reached_config_on
     [logical, physical],
   );
   assert.deepEqual(visited, [logical]);
+  assert.deepEqual(
+    resolved,
+    [physical, physical],
+    "the queue lost the physical config",
+  );
 }

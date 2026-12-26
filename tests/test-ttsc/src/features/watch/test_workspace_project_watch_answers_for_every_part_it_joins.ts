@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 
 import type { ResidentCheckWatchChange } from "../../../../../packages/ttsc/src/compiler/internal/build/ResidentCheckWatchChange";
@@ -31,12 +32,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  *    the owner they are for. A session is asked nothing after a check that ran
  *    once in its place. A lost plugin watch requires a fresh execution. A
  *    retired registration cannot fail its replacement or use its session, even
- *    while another departing project is still closing.
+ *    while another departing project is still closing. A retargeted link
+ *    replaces the old session and delegations before any event arrives.
  *
  * @evidence contracts/testing.md#behavioral-verification The real WorkspaceProjectWatch runs its hooks, settle, whenIdle and close; every call it makes on its parts and its owner is compared in order.
  * @evidence contracts/testing.md#independent-expectations Transcripts are authored line by line from the documented order of registration, publication, check and hand-over.
  * @evidence contracts/testing.md#distinguishing-cases Compare resident and one-shot checks, changed and unchanged inputs, plugin and ordinary coverage loss, and late callbacks and idle failures with the same events on a live registration.
- * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Its projects are names below one empty temporary folder, and no process, thread or watcher starts.
+ * @evidence contracts/testing.md#execution-ownership The unit supplies the checks, sessions and watches. Real config links live in the unit's temporary folder. No process, thread or watcher starts.
  */
 export async function test_workspace_project_watch_answers_for_every_part_it_joins(): Promise<void> {
   const root = TestProject.physicalPath(
@@ -46,6 +48,7 @@ export async function test_workspace_project_watch_answers_for_every_part_it_joi
   for (const [name, row] of [
     ...questions(root),
     ...cycles(root),
+    ...retargeted(root),
     ...publications(root),
     ...pluginWorkspaces(root),
     ...seconds(root),
@@ -239,6 +242,72 @@ function cycles(root: string): Rows {
       },
     ],
   ];
+}
+
+/** The queue has already resolved this cycle's link target (#3381). */
+function retargeted(root: string): Rows {
+  return (["resident", "one-shot"] as const).map((lane) => [
+    `a quiet ${lane} project replayed the previous link target`,
+    async () => {
+      const directory = path.join(root, lane);
+      const reports = (report: Report) =>
+        lane === "resident" ? [report] : [report, report];
+      const watch = open(directory, lane, {
+        link: [
+          ...reports({ delegates: ["old"], status: 1 }),
+          ...reports({ delegates: ["new"] }),
+        ],
+        new: reports({ stdout: "new child\n" }),
+      });
+      const link = path.dirname(watch.config("link"));
+      for (const name of ["first", "second"]) {
+        const config = watch.config(name);
+        fs.mkdirSync(path.dirname(config), { recursive: true });
+        fs.writeFileSync(config, "{}");
+      }
+      const select = (name: string) =>
+        fs.symlinkSync(path.dirname(watch.config(name)), link, "junction");
+      select("first");
+      assert.equal((await watch.cycle(["link"])).status, 1);
+      await watch.watch.settle();
+      const previous = watch.hearing("link");
+      watch.take();
+
+      fs.unlinkSync(link);
+      select("second");
+      const current = await watch.cycle(["link"]);
+      assert.equal(current.status, 0);
+      assert.equal(current.stdout, `ttsc: ${watch.config("new")}\nnew child\n`);
+      previous.onTopologyChange();
+      await watch.watch.settle();
+      const lines = watch.take();
+      assert.ok(!lines.includes("change"));
+      assert.deepEqual(
+        lines.filter((line) => line.endsWith(" close")).sort(),
+        ["link close", "old close"],
+      );
+      if (lane === "resident") {
+        assert.deepEqual(lines.slice(0, 2), ["link close", "link leave"]);
+        assert.ok(lines.includes("link check {}"));
+      }
+      assert.notEqual(watch.hearing("link"), previous);
+      assert.deepEqual(await watch.cycle(["link"]), current);
+      await watch.watch.settle();
+      assert.deepEqual(watch.take(), []);
+
+      // Shutdown can precede settlement of a synchronous replacement.
+      fs.unlinkSync(link);
+      select("first");
+      watch.watch.checks()(watch.config("consumer"), [watch.config("link")]);
+      await watch.watch.close();
+      const closed = watch.take();
+      assert.equal(closed.filter((line) => line === "link close").length, 1);
+      assert.equal(
+        closed.filter((line) => line === "link leave").length,
+        lane === "resident" ? 1 : 0,
+      );
+    },
+  ]);
 }
 
 /** 3. */
