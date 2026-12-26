@@ -3167,6 +3167,9 @@ jobs:
             test-ttsc|native_graph_proof_loss_survives_decoding|a malformed graph failure admitted reuse
             test-ttsc|compilertraceobservations_track_literal_include_membership|a request could replay an incomplete native graph proof
             test-ttsc|runtime_builds_reuse_only_what_their_native_hosts_observed|a lost graph proof allowed a hit
+            test-ttsc|ordinary_builds_defer_optional_commands|ordinary build loaded optional modules
+            test-ttsc|prepared_runs_release_abandoned_bundles|unused project bundle survived entry selection
+            test-ttsc|watch_idle_accepts_replies_during_shutdown|ttsc: watch topology is closing
             test-unplugin|shared_compile_keeps_replaced_live_payloads|a released pruner must find the current reader's manifest
           REGRESSIONS: |
             unit|name|reason
@@ -3324,14 +3327,16 @@ jobs:
               'capabilityresolutioncache,runtime_probe_is_sent_exactly,resolution_input_recorder_requires_positive'
               'plugin_load_prepares_shared_work_once,dependency_prebuild,managed_dependency_cache,ttsx_starts_only_a_proven'
               'prepared_runs_follow,runtimeemitbundle_stops,single_root_kept_config_use'
+              'registered_roots_share_the_checked_project_until_the_host_exits,runtimebuildcache_bundles_outputs_with_run_owned_bytes_and_maps'
               'watch_loop_,workspace_project_watch_,watch_topology_worker_,go_workspace_environment_validates_once_before_publication'
+              'watch_idle_joins_each_operation_once,watch_topology_idle_includes_decisions_queued_by_a_decision'
               'runtimebuildcache_keeps_system_pending_ownership,runtimebuildcache_preserves_fresh_build_after_a_failed_restore'
               'runtimeemitbundle_rolls_back_only_owned_files,runtimeemitbundle_documents_restore_by_copy_or_extraction'
               'watch_topology_drops_a_late_notification_for_an_admitted_file,go_mod_reader'
               'readprojectconfig_reuses_completed_diamond_ancestors,readprojectconfig_preserves_shared_ancestor_observations,readprojectconfig_names_the_config_it_refuses'
               'project_root_lists_outlive_the_run_that_asked_for_them'
               'compiler_root_names,compilertraceobservations_,runtimebuildinputs_'
-              'one_shot_build_follows,runtime_builds_reuse_only,runtime_serve_path_loads_no_build_chain'
+              'one_shot_build_follows,runtime_builds_reuse_only,runtime_serve_path_loads_no_build_chain,single_file_emit_answers'
               'descriptor_evaluations_report_every_input_in_order,ttsx_programs_run_only_what_their_projects_compiled'
               'runtime_entry_emit_keeps_its_own_source_ownership'
               'append_build_output_preserves_phase_results,environment_inputs_travel_from_native_envelopes,compiler_program_files_split'
