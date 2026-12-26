@@ -4,6 +4,7 @@ package compiler
 
 import (
   "slices"
+  "strings"
   "sync"
 
   "github.com/microsoft/TypeScript/tsc/internal/module"
@@ -11,18 +12,19 @@ import (
   innervfs "github.com/microsoft/TypeScript/tsc/internal/vfs"
 )
 
-// MissedLookupRecorder is a disk that remembers each file and directory it was
-// asked for and did not have. A host puts it below the cache that a Program is
-// built through, so each path is asked once and a hit costs nothing.
+// MissedLookupRecorder remembers absent paths and successful manifest reads.
+// A host puts it below the cache that a Program is built through, so each
+// path is asked once. A manifest can select a base config outside the
+// Program's module resolver (#3370).
 //
 // @evidence contracts/common.md#principled-implementation The compiler decides every import by the existence answers of its filesystem, so the failed ones are all that a returning file can change.
 // @evidence contracts/common.md#clear-and-simple-design The recorder changes no answer and embeds the disk for everything else.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts Nothing is derived from an import's text or a file's name.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The compiler itself reads the package.json files. No package search is reconstructed.
 // @evidence contracts/common.md#meaningful-documentation The prose states what is remembered and where the recorder belongs.
 // @evidence contracts/portability.md#os-neutral-implementation Paths keep the spelling the compiler asked with, and the disk decides existence.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The type holds state; its methods state their costs.
 // @evidence contracts/performance.md#reuse-equivalent-work The answers of the load itself serve every later question about a rewritten file.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The lists hold one path per failed question of one load, until Settle hands them over.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One path per miss or successful manifest read of one load, transferred by TakeManifests or Settle.
 type MissedLookupRecorder struct {
   innervfs.FS
   mutex   sync.Mutex
@@ -42,6 +44,49 @@ type MissedLookupRecorder struct {
 // @evidenceExclude contracts/performance.md#bound-retention-and-release-resources MissedLookupRecorder states what it holds.
 func RecordMissedLookups(disk innervfs.FS) *MissedLookupRecorder {
   return &MissedLookupRecorder{FS: disk}
+}
+
+// ReadFile records package manifests that can also be imported under a
+// different name. Both configuration and source resolution use this disk.
+//
+// @evidence contracts/common.md#principled-implementation A successful read supplies the manifest text that selects a config or a module.
+// @evidence contracts/common.md#clear-and-simple-design The filesystem sees both upstream resolvers without repeating either search.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The package.json convention is common to both resolvers.
+// @evidence contracts/common.md#meaningful-documentation The summary explains the additional observation.
+// @evidence contracts/portability.md#os-neutral-implementation Retain the requested spelling and leave case and link identity to the querying host.
+// @evidence contracts/performance.md#efficient-algorithms Check the basename once per successful read. Only manifests take the recorder lock.
+// @evidence contracts/performance.md#reuse-equivalent-work The existing cached disk supplies each read and later requests share its observation.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only requested names survive until the owner takes them. No text is held.
+func (r *MissedLookupRecorder) ReadFile(file tspath.RootedFilePath) (string, bool) {
+  text, ok := r.FS.ReadFile(file)
+  if ok && strings.EqualFold(file.BaseName(), "package.json") {
+    r.mutex.Lock()
+    if !r.settled {
+      r.missed.Manifests = append(r.missed.Manifests, file)
+    }
+    r.mutex.Unlock()
+  }
+  return text, ok
+}
+
+// TakeManifests transfers the manifest names read so far to the owner of the
+// parsed config. Later reads belong to the graph and transfer at Settle.
+// Rebuilding only the graph preserves the config's observations.
+//
+// @evidence contracts/common.md#principled-implementation The host calls this after parsing the project, before constructing its Program.
+// @evidence contracts/common.md#clear-and-simple-design One transfer separates the two lifetimes without a second recorder.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts The same boundary applies even when no manifest was read.
+// @evidence contracts/common.md#meaningful-documentation The summary identifies timing and ownership.
+// @evidenceExclude contracts/portability.md#os-neutral-implementation No filesystem operation.
+// @evidence contracts/performance.md#efficient-algorithms One slice transfer under the recorder lock.
+// @evidence contracts/performance.md#reuse-equivalent-work The host keeps the names as long as it reuses the parsed config.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The caller takes the slice and the recorder drops it.
+func (r *MissedLookupRecorder) TakeManifests() []tspath.RootedFilePath {
+  r.mutex.Lock()
+  defer r.mutex.Unlock()
+  files := r.missed.Manifests
+  r.missed.Manifests = nil
+  return files
 }
 
 // FileExists asks the disk and remembers a missing file.
@@ -88,8 +133,8 @@ func (r *MissedLookupRecorder) DirectoryExists(directory tspath.RootedDirectoryP
   return false
 }
 
-// Settle returns what was missed so far and remembers nothing from now on. A
-// host calls it when its Program is built.
+// Settle returns missed paths and remaining manifest reads. Recording ends
+// here, once the host has built its Program.
 //
 // @evidence contracts/common.md#principled-implementation Later questions of an emit or a check resolve nothing for the built Program.
 // @evidence contracts/common.md#clear-and-simple-design The record changes its owner once.
@@ -107,19 +152,21 @@ func (r *MissedLookupRecorder) Settle() MissedLookups {
   return missed
 }
 
-// MissedLookups are the paths a load asked for and did not find.
+// MissedLookups holds absence observations and the manifest reads left on
+// the recorder. Members indexes the absences. Hosts index aliases on demand.
 //
 // @evidence contracts/common.md#principled-implementation Files and directories are kept apart, since a path that is no directory can be a file that was found.
-// @evidence contracts/common.md#clear-and-simple-design Two lists.
+// @evidence contracts/common.md#clear-and-simple-design File misses, directory misses and successful manifest reads use separate lists.
 // @evidenceExclude contracts/common.md#prohibited-implementation-shortcuts The record executes nothing.
 // @evidence contracts/common.md#meaningful-documentation The prose states what the lists hold.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are the compiler's own rooted paths.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The record chooses no algorithm.
 // @evidenceExclude contracts/performance.md#reuse-equivalent-work The record coordinates no reuse.
-// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns both lists.
+// @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller owns all three lists.
 type MissedLookups struct {
   Files       []tspath.RootedFilePath
   Directories []tspath.RootedDirectoryPath
+  Manifests   []tspath.RootedFilePath
 }
 
 // MissedMembers knows the files of one Program that its own resolutions looked
