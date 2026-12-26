@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import type { ITtscCapabilityResolutionEntry } from "../../../../../packages/ttsc/src/plugin/internal/ITtscCapabilityResolutionEntry";
 import { DiscoveryManifestProjection } from "../../../../../packages/ttsc/src/plugin/internal/load/DiscoveryManifestProjection";
@@ -27,7 +28,8 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  *
  * 1. Record an answer over host inputs; require its declarations back, also under
  *    a per-run variable, and none under any other variable or Node runtime.
- * 2. Change each host input, the binary and the entry; require a refusal.
+ * 2. Corrupt either map, substitute a directory for a binary or omit a digest
+ *    that the current observer also withholds. Require a miss in each case.
  * 3. Record an answer over a Go module; move its bytes, metadata, recorded digest,
  *    recorded state and build environment apart.
  * 4. Require the writer to refuse inputs without a proof or under a moved
@@ -36,7 +38,7 @@ import { nextFilesystemTick } from "../../../../utils/src/internal/nextFilesyste
  *
  * @evidence contracts/testing.md#behavioral-verification The actual writer and reader run over real files, an authored Go module and real entry files; their returned entry or null, the stored signature that selects the metadata lane, and the questions put to the environment reader are asserted.
  * @evidence contracts/testing.md#independent-expectations Each row changes one authored input. The corrupted digest and the all-zero state differ from the observed ones by assertion, so a hit or a miss shows which reading the reader trusted, not what it computed. The environment readings are literals.
- * @evidence contracts/testing.md#distinguishing-cases Content, absence, appearance and physical path of inputs; binary; syntax, shape, format and product version of entries. Unchanged metadata trusts the wrong digest and refuses, moved metadata reads the same bytes and accepts, edited bytes refuse and restored ones hit again. A pruned file keeps the answer. An environment that moved or cannot be read refuses it; one whose kept reading was only behind does not.
+ * @evidence contracts/testing.md#distinguishing-cases Missing hashes cannot match withheld marker bytes. Invalid targets, incomplete or duplicate inputs, malformed capability flags and directory binaries refuse reuse. The adjacent projection test covers changes to unused manifest members. Changed source metadata forces a content check. A pruned file keeps the answer. A missing or changed environment refuses it.
  * @evidence contracts/testing.md#execution-ownership A unit over private files that starts no process: the build environment is supplied. Which files belong to a source is owned by test_plugin_source_state_follows_sources_and_build_environment.
  */
 export function test_capabilityresolutioncache_refuses_every_unproved_answer(): void {
@@ -204,6 +206,21 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       ...entry,
       hostInputs: [...entry.hostInputs, 7],
     }),
+    "a repeated input": (entry) => ({
+      ...entry,
+      hostInputs: [...entry.hostInputs, manifest],
+    }),
+    "a numeric realpath reached the observer": (entry) => ({
+      ...entry,
+      hostInputRealpaths: { ...entry.hostInputRealpaths, [manifest]: 42 },
+    }),
+    "a projection without a valid file digest": (entry) => ({
+      ...entry,
+      hostInputHashes: { ...entry.hostInputHashes, [manifest]: "bad" },
+      discoveryManifestProjections: {
+        [manifest]: DiscoveryManifestProjection.of(fs.readFileSync(manifest)),
+      },
+    }),
     "an entry without hashes": (entry) => ({
       ...entry,
       hostInputHashes: undefined,
@@ -246,6 +263,21 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       ...entry,
       plugins: [...entry.plugins, { binary: "", capabilities: {} }],
     }),
+    "a directory passed as a binary": (entry) => ({
+      ...entry,
+      plugins: [{ binary: cwd, capabilities: { graphNodes: true } }],
+    }),
+    "a relative binary": (entry) => {
+      const relative = path.relative(process.cwd(), binary);
+      const file = path.isAbsolute(relative)
+        ? path.relative(process.cwd(), fileURLToPath(import.meta.url))
+        : relative;
+      return { ...entry, plugins: [{ binary: file, capabilities: {} }] };
+    },
+    "a nonboolean capability": (entry) => ({
+      ...entry,
+      plugins: [{ binary, capabilities: { graphNodes: "true" } }],
+    }),
     "capabilities that are a list": (entry) => ({
       ...entry,
       plugins: [{ binary, capabilities: [] }],
@@ -265,6 +297,16 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
       () => fs.writeFileSync(manifest, '{"name":"fixture","ttsc":{}}'),
     ],
     ["a deleted manifest", () => fs.rmSync(manifest)],
+    [
+      "missing hash matched marker bytes",
+      () => {
+        rewrite((entry) => ({
+          ...entry,
+          hostInputHashes: { ...entry.hostInputHashes, [manifest]: undefined },
+        }));
+        fs.writeFileSync(manifest, "ttsc:host-input:directory\0");
+      },
+    ],
     ["a missing input that appeared", () => fs.writeFileSync(absent, "{}")],
     [
       "equal bytes at another physical path",
@@ -487,6 +529,11 @@ export function test_capabilityresolutioncache_refuses_every_unproved_answer(): 
     assert.equal(read(), null, "the edited source is not the recorded one");
     TestProject.writeFiles(cwd, files);
   });
-  if (failures.length !== 0)
-    throw new AggregateError(failures, "Capability answers were misjudged");
+  if (failures.length !== 0) {
+    const names = failures.map((error) => error.message).join(", ");
+    throw new AggregateError(
+      failures,
+      `Capability answers were misjudged: ${names}`,
+    );
+  }
 }
