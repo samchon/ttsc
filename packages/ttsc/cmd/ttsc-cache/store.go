@@ -1,6 +1,7 @@
 package main
 
 import (
+  "bytes"
   "crypto/rand"
   "crypto/sha256"
   "encoding/hex"
@@ -218,7 +219,17 @@ func (store *artifactStore) readMapping(actionID string) (mapping, error) {
     return mapping{}, fmt.Errorf("invalid overlay mapping for action %s", actionID)
   }
   if record.Binding == "" {
-    return mapping{}, errUnboundMapping
+    // Null, an empty string and a damaged field name can all decode as
+    // empty. Only the old writer's exact two-field form permits fallback
+    // to a base pack. Bound hits never need this extra encoding (#3342).
+    legacy, err := json.Marshal(record.mapping)
+    if err != nil {
+      return mapping{}, err
+    }
+    if bytes.Equal(raw, legacy) {
+      return mapping{}, errUnboundMapping
+    }
+    return mapping{}, fmt.Errorf("invalid overlay binding for action %s", actionID)
   }
   if record.Binding != record.binding(actionID) {
     return mapping{}, fmt.Errorf("overlay mapping differs from action %s", actionID)
