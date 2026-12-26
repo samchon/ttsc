@@ -242,6 +242,10 @@ func NewNodeBuilder(p0 *tscchecker.Checker, p1 *tscprinter.EmitContext) *tscchec
   return tscchecker.NewNodeBuilder(p0, p1)
 }
 
+func NewNodeBuilderEx(p0 *tscchecker.Checker, p1 *tscprinter.EmitContext, p2 map[*tscast.IdentifierNode]*tscast.Symbol) *tscchecker.NodeBuilder {
+  return tscchecker.NewNodeBuilderEx(p0, p1, p2)
+}
+
 type NodeBuilder = tscchecker.NodeBuilder
 
 type NodeBuilderImpl = tscchecker.NodeBuilderImpl

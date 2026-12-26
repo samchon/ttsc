@@ -15,8 +15,11 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
+	github.com/microsoft/TypeScript/tsc/shim/core v0.0.0
 )
 
 replace github.com/microsoft/TypeScript/tsc/shim/ast => ../../bridge/ast
 
 replace github.com/microsoft/TypeScript/tsc/shim/tspath => ../../bridge/tspath
+
+replace github.com/microsoft/TypeScript/tsc/shim/core => ../../bridge/core

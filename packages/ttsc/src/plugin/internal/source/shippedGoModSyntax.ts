@@ -112,7 +112,7 @@ const BRIDGES: Record<string, string> = {
 
 /** `packages/ttsc/shim/<name>/go.mod`, then the bridges it replaces, in order. */
 const SHIMS: Record<string, [name: string, ...replaced: string[]]> = {
-  "0be158d7e2d3a8313949b6fb6fa2561cbe8af9af": ["ast", "ast", "tspath"],
+  c0b95c43bf8dd2f10af308f7d04731f62fc86461: ["ast", "ast", "tspath", "core"],
   "9eee9a8d79e71fe3edaee4ed2774d37e01c3f37c": ["astnav", "ast", "astnav"],
   b332c399057a1c77ad483d7586c4f9cafa3c2157: [
     "bundled",

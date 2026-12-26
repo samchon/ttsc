@@ -13,6 +13,10 @@ import (
 
 type AutoGenerateOptions = tscprinter.AutoGenerateOptions
 
+func CreateEntityNameFromExpression(p0 *tscast.NodeFactory, p1 *tscast.Expression) *tscast.EntityName {
+  return tscprinter.CreateEntityNameFromExpression(p0, p1)
+}
+
 type EmitContext = tscprinter.EmitContext
 
 type EmitHost = tscprinter.EmitHost

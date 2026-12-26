@@ -114,6 +114,10 @@ const ScriptKindTSX = tsccore.ScriptKindTSX
 
 const ScriptKindUnknown = tsccore.ScriptKindUnknown
 
+func StringifyJson(p0 any, p1 string, p2 string) (string, error) {
+  return tsccore.StringifyJson(p0, p1, p2)
+}
+
 const TSFalse = tsccore.TSFalse
 
 const TSTrue = tsccore.TSTrue
