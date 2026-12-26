@@ -2655,6 +2655,13 @@ jobs:
           fi
           cat "$log"
           grep -F 'concurrent declaration emits =' "$log"
+          git restore --source=HEAD --worktree -- "$caller" "${observations[@]}"
+          git restore --source=3b37cd08a99e387e41495d3b01f7b7e0e01848d0 --worktree -- "$file"
+          if GOMAXPROCS=2 GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^TestResidentCompilationJoinsFailedSignatures$' . >>"$log" 2>&1; then
+            cat "$log"
+            exit 1
+          fi
+          grep -F 'panic: declaration emit interrupted' "$log"
       - name: Reproduce hidden function gaps and verify public exports
         id: function_exports
         if: always()
@@ -2708,6 +2715,7 @@ jobs:
         run: |
           GOWORK=off go -C packages/ttsc/bridge/compiler test -count=1 -v -run '^Test(ResidentCompilation|ParsedFileCache)' . 2>&1 | tee "$RUNNER_TEMP/copies_after.log"
           grep -F 'PASS: TestResidentCompilationSharesEqualReadings' "$RUNNER_TEMP/copies_after.log"
+          grep -F 'PASS: TestResidentCompilationJoinsFailedSignatures' "$RUNNER_TEMP/copies_after.log"
           grep -F 'PASS: TestResidentCompilationKeepsTextAcrossParseModes' "$RUNNER_TEMP/copies_after.log"
       - name: Reproduce stale import names and retained checked bindings
         id: imports_before
