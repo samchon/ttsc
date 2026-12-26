@@ -14,7 +14,7 @@ import (
 //  1. Compare command and diagnostic queues after the first check and rest.
 //  2. Edit one body, break a reader and repair it. Compare each reply with tsc.
 //  3. Enable incremental output and inspect the scripts waiting on disk.
-//  4. Keep queues for mutable commands and declarations. Verify actual emit.
+//  4. Keep queues for mutable commands and incremental builds. Verify emit.
 //
 // @evidence contracts/testing.md#behavioral-verification The resident command checks real source edits and writes the build information read by the test.
 // @evidence contracts/testing.md#independent-expectations A fresh tsc supplies diagnostics and pending file IDs and kinds. Only the four implementation files need scripts when incremental output first turns on.
@@ -90,7 +90,6 @@ func TestResidentCompilationReleasesDormantScripts(t *testing.T) {
   }{
     {"config", nil, plain + `,"noEmit":true`},
     {"response", []string{"@/project/args.txt"}, plain},
-    {"declarations", []string{"--noEmit"}, `"strict":true,"declaration":true`},
     {"incremental", []string{"--noEmit"}, plain + `,"incremental":true`},
   } {
     t.Run(mode.name, func(t *testing.T) {
@@ -109,9 +108,6 @@ func TestResidentCompilationReleasesDormantScripts(t *testing.T) {
         p.configure(plain)
       case "response":
         p.disk.write("/project/args.txt", "--noEmit false")
-      case "declarations":
-        p.compile("private field", ResidentChange{Complete: true, Paths: []string{p.edit("src/other.ts", 3)}})
-        return
       default:
         return
       }

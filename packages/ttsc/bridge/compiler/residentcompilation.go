@@ -249,9 +249,6 @@ type ResidentCompilation struct {
   rested bool
   // recorded is the project's own build information as the last compile left it.
   recorded fileStamp
-  // deferredScripts stands for all scripts of a fixed check-only command
-  // while neither declaration work nor build information needs a queue.
-  deferredScripts bool
 }
 
 // NewResidentCompilation returns a host that has compiled nothing yet.
@@ -279,11 +276,12 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Build information that another process wrote or deleted meanwhile replaces the held state instead of being overwritten.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the disk it answers for and the first call.
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
-// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A complete replacement can skip signature comparisons. Leaving a fixed script-only check materializes its deferred queue in one source pass unless upstream supplied a fresh or restored snapshot.
+// @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing. Small edits copy the file index once per changed text up to a fixed limit. Larger edits resolve the graph once. A complete replacement can skip signature comparisons. Leaving a fixed check materializes its deferred outputs in one source pass unless upstream supplied a fresh or restored snapshot.
 // @evidence contracts/performance.md#reuse-equivalent-work Successful plain replacements supply old sources for signature comparison. A fixed check-only command keeps semantic checks but skips the additional reverse walk for JavaScript when it writes no build information.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked. The compile releases disk answers, temporary paths, moved declaration keys and write comparisons before returning. A fixed check without declarations or build information keeps one flag for all pending scripts. Other commands keep the snapshot's pending outputs.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The previous Program is unreachable from the host before the new one is checked. The compile releases disk answers, temporary paths, moved declaration keys and write comparisons before returning. A fixed check keeps the pending queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
+  wasFixed := c.state.fixedCheckOnly
   c.rested = false
   recorder := RecordMissedLookups(c.options.FS)
   disk := cachedvfs.From(recorder)
@@ -348,18 +346,17 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   c.program = program
   started = process.Now()
   c.state.begin(ctx, program, replaced...)
-  deferScripts := c.state.fixedCheckOnly && incremental.GetFileEmitKind(program.Options())&incremental.FileEmitKindAllDts == 0
   if restored {
     c.state.forgetStrippedSignatures()
-  } else if c.deferredScripts && !deferScripts && !c.state.initial {
-    // A reload can enable build information without a file to restore.
-    // Like upstream's computeProgramFileChanges, queue every current file.
-    // setAffectedFilesPendingEmit filters them when writing the document.
-    // A fresh snapshot already queued them all (#3292).
-    if scripts := incremental.GetFileEmitKind(program.Options()) & incremental.FileEmitKindAllJs; scripts != 0 {
+  } else if wasFixed && !c.state.fixedCheckOnly && !c.state.initial {
+    // Build information can become visible without a file to restore.
+    // Recreate the current queue as computeProgramFileChanges does, including
+    // declaration checks in case a new error blocks them (#3292, #3306).
+    if kinds := incremental.GetFileEmitKind(program.Options()); kinds != 0 {
       snapshot := snapshotOf(c.state.wrapper)
+      snapshot.pendingEmit.Clear()
       for _, file := range program.GetSourceFiles() {
-        snapshot.markOutputs(file.PathKey(), scripts, nil)
+        snapshot.markOutputs(file.PathKey(), kinds, nil)
       }
     }
   }
@@ -377,13 +374,13 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   c.state.reached = nil
   c.recorded = c.buildInfo()
   checked := c.state.Checked()
-  c.deferredScripts = deferScripts && !view.refused
   if view.refused {
     // The state counts the output as written.
     c.state.restore(nil)
-  } else if deferScripts {
-    // No script was written. Keeping every key here would copy the whole
-    // queue into the next snapshot even for an unrelated edit (#3292).
+  } else if c.state.fixedCheckOnly && (!program.Options().GetEmitDeclarations() || view.declarationsChecked) {
+    // The declaration pass consumed DtsErrors and kept the diagnostics in
+    // their own cache. Only unwritable outputs remain. An earlier error can
+    // skip that pass, leaving checks for the repair (#3292, #3306).
     snapshotOf(c.state.wrapper).pendingEmit.Clear()
   }
 
@@ -894,13 +891,14 @@ func (c *ResidentCompilation) buildInfo() fileStamp {
 // would hide the Program method compiler.ProgramLike asks for.
 type incrementalProgram = incremental.Program
 
-// residentProgram is upstream's incremental Program with the two stages that
-// read the held state replaced by the state's own.
+// residentProgram serves the command from its held incremental state.
 type residentProgram struct {
   *incrementalProgram
   state *ResidentDiagnostics
   // refused says that the emit left out an output that could not be written.
   refused bool
+  // declarationsChecked records a full pass even when it found errors.
+  declarationsChecked bool
 }
 
 func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
@@ -908,6 +906,14 @@ func (p *residentProgram) GetSemanticDiagnostics(ctx context.Context, file *inne
   // The state may have replaced its wrapper, and the stages that follow need
   // what the present one holds.
   p.incrementalProgram = p.state.wrapper
+  return found
+}
+
+func (p *residentProgram) GetDeclarationDiagnostics(ctx context.Context, file *innerast.SourceFile) []*innerast.Diagnostic {
+  found := p.incrementalProgram.GetDeclarationDiagnostics(ctx, file)
+  if p.state.fixedCheckOnly && file == nil && ctx.Err() == nil && p.state.Settled() {
+    p.declarationsChecked = true
+  }
   return found
 }
 
