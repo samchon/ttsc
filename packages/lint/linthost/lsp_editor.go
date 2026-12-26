@@ -3,15 +3,19 @@ package linthost
 import (
   "bytes"
   "context"
+  "crypto/sha256"
   "encoding/json"
   "errors"
   "fmt"
   "maps"
   "path/filepath"
   "slices"
+  "sync"
 
   shimast "github.com/microsoft/typescript-go/shim/ast"
   shimcompiler "github.com/microsoft/typescript-go/shim/compiler"
+  shimtspath "github.com/microsoft/typescript-go/shim/tspath"
+  "github.com/microsoft/typescript-go/shim/vfs"
   "github.com/microsoft/typescript-go/shim/vfs/osvfs"
   "github.com/samchon/ttsc/packages/ttsc/driver"
 )
@@ -132,6 +136,7 @@ func (s *editorLintState) loadOptions(options loadProgramOptions) loadProgramOpt
     return options
   }
   options.fs = s.overlay
+  options.recordEditorDocuments = true
   if options.parsedFiles == nil {
     options.parsedFiles = s.parsed
   }
@@ -245,12 +250,11 @@ func (s *editorLintState) bindEditorCycle(prog *program, engine *Engine, format 
 
 // syncOverlays makes the resident overlay match the editor's dirty buffers.
 // A buffer whose text is already parsed does not build a generation. A path
-// the Program does not contain is kept on the overlay for the next load and
-// is not treated as a topology change.
+// the Program never read stays on the overlay for the next load.
 //
 // held names further dirty buffers whose text an earlier request brought. The
 // result is false when one of them is not here, so its text is missing. The
-// cached programs follow the buffers of files they already contain.
+// cached programs follow their sources and the documents they resolved with.
 func (s *editorLintState) syncOverlays(programs *residentProgramCache, overlays []serveOverlay, held ...string) bool {
   if s == nil || s.overlay == nil {
     return false
@@ -423,10 +427,67 @@ func (c *residentProgramCache) spellings(path string) []string {
   return names
 }
 
-// applyKnownSources updates cached programs for paths they already contain.
-// An unknown path stays on the overlay until a load can see it; it does not
-// drop the Program the way a config edit does. A buffer of a known file that
-// decides resolution, such as an imported package.json, does drop it.
+// editorDocuments records what the compiler read while parsing options or
+// resolving modules. Keeping the names and digests separately from the host
+// lets a config outlive a rebuilt graph without retaining its file cache.
+type editorDocuments struct {
+  sensitivity shimtspath.CaseSensitivity
+  files       sync.Map // canonical overlay name -> [sha256.Size]byte
+}
+
+// editorDocumentFS observes successful reads through a single compiler cache.
+type editorDocumentFS struct {
+  vfs.FS
+  config bool
+  reads  *editorDocuments
+}
+
+func recordEditorDocuments(fs vfs.FS, config bool) (vfs.FS, *editorDocuments) {
+  reads := &editorDocuments{sensitivity: vfs.CaseSensitivityOf(fs)}
+  return editorDocumentFS{FS: fs, config: config, reads: reads}, reads
+}
+
+func (d *editorDocuments) key(path string) string {
+  return shimtspath.Canonicalize(d.sensitivity, shimtspath.NormalizePath(path))
+}
+
+// Config parsing can open a base under any name. During module resolution
+// the source index already covers code, so only JSON reads need recording.
+func (fs editorDocumentFS) ReadFile(path shimtspath.RootedFilePath) (string, bool) {
+  text, ok := fs.FS.ReadFile(path)
+  if ok && (fs.config || isJSONDocument(string(path))) {
+    key := fs.reads.key(string(path))
+    if _, known := fs.reads.files.Load(key); !known {
+      fs.reads.files.Store(key, sha256.Sum256([]byte(text)))
+    }
+  }
+  return text, ok
+}
+
+// changedEditorDocument compares only a document this generation consumed.
+// A missing lookup remains pending until the next load, as for new sources.
+func (p *program) changedEditorDocument(path string) bool {
+  if p.editorConfig == nil {
+    return false
+  }
+  key := p.editorConfig.key(path)
+  before, known := p.editorConfig.files.Load(key)
+  if !known {
+    before, known = p.editorModules.files.Load(key)
+  }
+  if !known {
+    return false
+  }
+  name, ok := shimtspath.TryRootedFilePathFromAbsolute(path)
+  if !ok {
+    return false
+  }
+  text, ok := p.readSource(name)
+  return !ok || sha256.Sum256([]byte(text)) != before.([sha256.Size]byte)
+}
+
+// applyKnownSources updates cached programs for sources and inputs that
+// selected their options or modules, even without a JSON import (#3324).
 func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   if c == nil || len(paths) == 0 {
     return nil
@@ -438,7 +499,7 @@ func (c *residentProgramCache) applyKnownSources(paths []string) []string {
   for key, prog := range c.entries {
     known := make([]string, 0, len(paths))
     for _, path := range paths {
-      if prog.sourceFileByPath(path) == nil {
+      if prog.sourceFileByPath(path) == nil && !prog.changedEditorDocument(path) {
         continue
       }
       known = append(known, path)

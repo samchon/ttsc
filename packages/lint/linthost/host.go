@@ -103,6 +103,11 @@ type program struct {
   // lookups is what resolution asked the filesystem for this Program; nil
   // outside resident check-serve, which answers membership questions with it.
   lookups *programLookups
+  // The editor can discard a buffer that selected the options or a package
+  // entry without ever supplying a source file (#3324). Config reads follow
+  // parsed, while module reads follow the current resolution graph.
+  editorConfig  *editorDocuments
+  editorModules *editorDocuments
   // missed are the files of the Program that its resolutions did not find. An
   // update keeps the resolutions, so such a file needs a new Program.
   missed shimcompiler.MissedMembers
@@ -179,6 +184,9 @@ type loadProgramOptions struct {
   // recordLookups keeps what the Program asked the filesystem, for a host that
   // answers whether a path outside the Program moves its membership.
   recordLookups bool
+  // recordEditorDocuments tracks successful reads outside the source index
+  // for the editor's dirty-buffer notifications.
+  recordEditorDocuments bool
   // fs is the filesystem the Program and its updates read. Nil uses the
   // operating system. A resident editor passes the overlay that holds unsaved
   // buffers.
@@ -264,11 +272,16 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if cliOptions == nil {
     cliOptions = &shimcore.CompilerOptions{}
   }
+  var editorConfig, editorModules *editorDocuments
+  configFS := fs
+  if options.recordEditorDocuments {
+    configFS, editorConfig = recordEditorDocuments(fs, true)
+  }
   parsed, parseDiags := tsoptions.GetParsedCommandLineOfConfigFile(
     configFile,
     cliOptions,
     tsoptions.CommandLineRawOptions(commandLine),
-    tsoptions.NewParseConfigHost(fs, argumentDir),
+    tsoptions.NewParseConfigHost(configFS, argumentDir),
     nil,
   )
   if parsed == nil {
@@ -281,7 +294,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if len(parsed.Errors) > 0 {
     return nil, parsed.Errors, nil
   }
-  parsed, semanticDiags, err := parseSemanticConfig(parsed, options.semanticConfigPath, commandLine, fs)
+  parsed, semanticDiags, err := parseSemanticConfig(parsed, options.semanticConfigPath, commandLine, configFS)
   if err != nil {
     return nil, nil, err
   }
@@ -307,6 +320,9 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if options.recordLookups {
     lookups = newProgramLookups(fs)
     fs = lookups
+  }
+  if options.recordEditorDocuments {
+    fs, editorModules = recordEditorDocuments(fs, false)
   }
   hosts := shimcompiler.NewProjectHosts(parsed)
   // Until construction transfers ownership, even a panic must stop any
@@ -358,6 +374,8 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     argumentsReusable: arguments.reusable,
     parsedFiles:       options.parsedFiles,
     lookups:           lookups,
+    editorConfig:      editorConfig,
+    editorModules:     editorModules,
     missed:            missed,
     process:           options.process,
     sourceFS:          options.fs,
@@ -1098,12 +1116,14 @@ func (p *program) followPhysicalPaths(complete bool, changed []string) {
 // from. The caller has put those texts back first.
 func (p *program) rememberGeneration() (restore func()) {
   tsProgram, checker, lookups, missed := p.tsProgram, p.checker, p.lookups, p.missed
+  editorModules := p.editorModules
   diagnostics, diagnosticsOf := p.diagnostics, p.diagnosticsOf
   return func() {
     if p.tsProgram == tsProgram {
       return
     }
     p.tsProgram, p.checker, p.lookups, p.missed = tsProgram, checker, lookups, missed
+    p.editorModules = editorModules
     p.diagnostics, p.diagnosticsOf = diagnostics, diagnosticsOf
     p.projectCycle = nil
   }
@@ -1208,6 +1228,10 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
     lookups = newProgramLookups(fs)
     fs = lookups
   }
+  var editorModules *editorDocuments
+  if p.editorModules != nil {
+    fs, editorModules = recordEditorDocuments(fs, false)
+  }
   // The new host keeps the Program's content mappers, so a mapped file is
   // still transformed by the processes the first generation started.
   host := p.hosts.Host(shimtspath.RootedDirectoryPath(p.cwd), fs, shimtspath.RootedDirectoryPath(bundled.LibPath()))
@@ -1243,6 +1267,7 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
     }
     if answers := recorder.Settle(); !reused {
       p.missed = answers.Members(newProg, p.sourceDisk())
+      p.editorModules = editorModules
     }
     // The previous generation's answer would keep its Program reachable.
     p.diagnostics, p.diagnosticsOf = nil, nil
