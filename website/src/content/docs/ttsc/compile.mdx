@@ -67,7 +67,7 @@ With either project watch command, a capable check sidecar keeps its no-emit Pro
 
 A resident Program moves forward as `tsc --watch` moves its own. A cycle type-checks again only the files an edit affects, and the other files keep their diagnostics. An edit that moves imports, or a file added or removed, rebuilds the Program. The rebuild takes every file the previous Program parsed that still reads the same, and those files keep their diagnostics too. A host whose plugins change the parsed ASTs checks every file on each cycle.
 
-When a single cycle changes more than 32 source texts, the resident compiler builds the Program once from the current config to avoid copying the project file index for each edit. Repeated notifications and saves that leave the text unchanged do not count toward this limit.
+When a cycle changes more than 32 source texts, the resident compiler rebuilds the Program once from the current config. This avoids copying the project file index for each edit. Repeated notifications and saves that leave the text unchanged do not count toward this limit.
 
 When `@ttsc/lint` checks several workspace packages in one Program, their caches share one index of live source files during cleanup. Editing a file retires findings for its previous syntax tree even when its path stays the same.
 
@@ -76,6 +76,8 @@ When a project adds many files at once, its watcher uses up to four readers to f
 When the installed `typescript` matches the compiler commit in `ttsc`, a resident process called `ttsc-compile` can handle checks and emits. This includes projects without plugins, runs with `--no-plugins` and compilation after `@ttsc/lint`. The process keeps the Program in memory between edits. It can release type checkers while idle and recreate them as needed.
 
 For non-incremental projects, passing `--noEmit` directly without a response file lets `ttsc-compile` discard the pending output list between checks. If the project requests declarations, the compiler keeps the list until it finishes checking them. This preserves pending declaration checks when an earlier error interrupts the build. Enabling incremental builds restores pending work from build information or queues the current outputs if no record exists.
+
+With the same `--noEmit` settings, a complete batch above the limit can replace every checked source. If no content mapper is involved, the compiler releases the replaced syntax trees before loading their replacements. Unchanged libraries can still reuse their parses.
 
 With another `typescript` version, a custom compiler, or an option such as `traceResolution` or `listEmittedFiles`, the installed `tsc` runs once per cycle instead, with upstream `--incremental` state kept in a private temporary directory for the watch session. The compiler decides which files to recheck. A project that sets `incremental` or `composite` keeps its own setting. A cycle can take the project's file membership from the compiler run it already made.
 
