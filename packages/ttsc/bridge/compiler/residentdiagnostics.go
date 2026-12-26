@@ -66,7 +66,9 @@ import (
 //     keeping the same reference set. It also records whether a TypeScript
 //     extension came from the import. A plain snapshot cannot prove either.
 //   - Advice on a missing extension or an untyped package can change with
-//     nearby files and package metadata. Drop it when modules resolve again.
+//     nearby files and package metadata. When modules resolve again, drop
+//     only results that carry those diagnostics. A relative import cannot
+//     gain package advice. A side-effect import cannot report implicit any.
 //     CommonJS conversion advice can also name a different package manifest.
 //     Verify that message with the current Program before reusing it.
 //   - A file renamed only in letter case keeps its path key and its text, but
@@ -574,8 +576,8 @@ func (s *ResidentDiagnostics) MovedDeclarations(base weak.Pointer[Program]) (map
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Upstream identifies its mode advice by message key and supplies its current arguments. A mismatch withdraws the stored result so the checker decides the new one.
 // @evidence contracts/common.md#meaningful-documentation Native prose states the cold-load equality, the release order and the stopped query.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path keys come from the compiler's own SourceFiles; no native operation runs here.
-// @evidence contracts/performance.md#efficient-algorithms Resident updates compare recorded resolutions by name. After private restoration, ambiguous names are sorted per source to compare binding digests. Each first-edited implementation needs one declaration emit. The location walk also checks mode advice against in-memory package metadata.
-// @evidence contracts/performance.md#reuse-equivalent-work Unchanged mode advice survives a copy or restoration. Changed advice withdraws only its owner's result. A lost report without a location can require checking the remaining files too.
+// @evidence contracts/performance.md#efficient-algorithms Resident updates compare recorded resolutions by name. After private restoration, ambiguous names are sorted per source to compare binding digests. Each first-edited implementation needs one declaration emit. The location walk checks mode advice and identifies resolution advice without another traversal of imports.
+// @evidence contracts/performance.md#reuse-equivalent-work A graph reload refreshes extension advice and implicit-any diagnostics for non-relative imports. Relative JavaScript imports and side effects alone keep their results. Unchanged mode advice survives a copy or restoration. A lost report without a location can require checking the remaining files too.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The previous wrapper becomes unreachable from the state before checking starts; the returned slice belongs to the caller.
 func (s *ResidentDiagnostics) Diagnostics(ctx context.Context, program *Program) []*innerast.Diagnostic {
   s.begin(ctx, program)
@@ -1133,14 +1135,11 @@ func marksInternal(file *innerast.SourceFile) bool {
 // compare settles the wrapper's pending changes and records the files the query
 // that follows has to check.
 func (s *ResidentDiagnostics) compare(ctx context.Context) {
-  if s.wrapper.Options().NoCheck.IsTrue() || !s.settleChanges(ctx) {
+  if s.wrapper.Options().NoCheck.IsTrue() || !s.settle(ctx, s.suggestions) {
     return
   }
+  s.suggestions = false
   snapshot := snapshotOf(s.wrapper)
-  if s.suggestions {
-    snapshot.dropResolutionSuggestions(s.wrapper.GetProgram())
-    s.suggestions = false
-  }
   files := s.wrapper.GetProgram().GetSourceFiles()
   // A first snapshot has no stored results and restart clears them all.
   // The compiler needs only the count. Lint also handles this case as a
@@ -1165,17 +1164,21 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   }
 }
 
-// settleChanges compares the wrapper's pending changes and removes every stored
-// result this generation cannot repeat. It reports whether that is done, which
-// only a cancelled context prevents. A generation is settled once.
-//
-// An emit settles its generation too: a report that stopped at a syntax error
-// compared nothing, and upstream's emit would compare the changes without the
-// help this state gives.
+// An emit can follow a syntax error before the semantic stage. Settle
+// declarations for emit but leave resolution advice for the next query.
 func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
+  return s.settle(ctx, false)
+}
+
+// settle compares pending changes once per generation unless cancelled.
+// Only a semantic query after fresh resolution asks to refresh advice.
+func (s *ResidentDiagnostics) settle(ctx context.Context, refreshAdvice bool) bool {
   snapshot := snapshotOf(s.wrapper)
   program := s.wrapper.GetProgram()
   if s.settled == weak.Make(program) {
+    if refreshAdvice {
+      snapshot.dropStale(program, true)
+    }
     return true
   }
   var before map[tspath.PathKey]string
@@ -1213,7 +1216,7 @@ func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
     }
     s.whole = true
   } else {
-    snapshot.dropStale(program)
+    snapshot.dropStale(program, refreshAdvice)
     s.markReachedScripts(program, snapshot)
   }
   s.globals, s.restart = nil, false
@@ -1411,8 +1414,11 @@ func heldDiagnostics(stored *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFi
 // Upstream copies an unaffected file's diagnostics with their related locations
 // unchanged, so an edit that keeps a declaration signature leaves its
 // importers' diagnostics at positions in the old text.
-func (s incrementalSnapshot) dropStale(program *Program) {
+func (s incrementalSnapshot) dropStale(program *Program, refreshAdvice bool) {
   current := func(diagnostic *innerast.Diagnostic, message bool) bool {
+    if refreshAdvice && dependsOnResolutionAdvice(diagnostic) {
+      return false
+    }
     file := diagnostic.File()
     if file != nil && program.GetSourceFileByPath(file.PathKey()) != file {
       config := program.CommandLine().ConfigFile
@@ -1504,23 +1510,20 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
   })
 }
 
-// dropResolutionSuggestions discards advice that can change without a new
-// target. The checker consults nearby files for a missing extension and
-// package metadata and hidden declarations for an untyped module (#3320).
-func (s incrementalSnapshot) dropResolutionSuggestions(program *Program) {
-  for path, names := range program.GetResolvedModules() {
-    for name, resolved := range names {
-      if resolvedModuleName(resolved) == "" {
-        if !tspath.PathIsRelative(name.Name) || tspath.HasExtension(name.Name) {
-          continue
-        }
-      } else if tspath.ExtensionIsTs(resolved.Extension) || program.GetSourceFileForResolvedModule(resolved) != nil {
-        continue
-      }
-      s.semanticDiagnostics.Delete(path)
-      break
-    }
+// The checker can change an extension suggestion without resolving the
+// import. Its errorOnImplicitAnyModule skips side effects and consults
+// package metadata only for non-relative names. Even an anonymous package
+// can gain an identity on the next load (#3320, #3408).
+func dependsOnResolutionAdvice(diagnostic *innerast.Diagnostic) bool {
+  switch diagnostic.MessageKey() {
+  case diagnostics.Relative_import_paths_need_explicit_file_extensions_in_ECMAScript_imports_when_moduleResolution_is_node16_or_nodenext_Consider_adding_an_extension_to_the_import_path.Key(),
+    diagnostics.Relative_import_paths_need_explicit_file_extensions_in_ECMAScript_imports_when_moduleResolution_is_node16_or_nodenext_Did_you_mean_0.Key():
+    return true
+  case diagnostics.Could_not_find_a_declaration_file_for_module_0_1_implicitly_has_an_any_type.Key():
+    args := diagnostic.MessageArgs()
+    return len(args) == 0 || !tspath.IsExternalModuleNameRelative(args[0])
   }
+  return false
 }
 
 // spellsFilesAnew reports whether program names a file of prior in another
