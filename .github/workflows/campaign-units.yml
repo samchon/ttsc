@@ -3155,6 +3155,7 @@ jobs:
           test-ttsc|watch_link_index_bounds_event_history|retained ordinary event names
           test-ttsc|watch_plugin_loss_reloads_execution|plugin loss did not reach the launcher
           test-ttsc|watch_reload_coverage_follows_declarations|lost configuration coverage
+          test-ttsc|watch_loop_opens_a_watcher_the_system_ended_again|lost recursive configuration coverage
           test-ttsc|watch_loop_answers_for_every_part_it_joins|lost plugin coverage
           test-ttsc|workspace_project_watch_answers_for_every_part_it_joins|evicted project
           test-ttsc|watch_topology_worker_is_shared_by_many_topologies|shared failure stopped before the last owner
