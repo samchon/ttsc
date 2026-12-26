@@ -79,7 +79,9 @@ The host supplies the loaded module's absolute directory in `context.dirname`, s
 
 Discovery starts from `context.pluginConfigDir` when supplied, otherwise from the tsconfig directory. An explicit nonblank string `configFile` records only that path. Implicit discovery records all seven candidate names in each ancestor directory until it finds a file or reaches the filesystem root. Directory candidates do not stop the walk.
 
-`hostInputs` makes the host watch both present and absent candidates. `hostInputHashes` records file bytes, directory markers or failed reads; `hostInputRealpaths` records physical targets. A nearer config appearing or a symlink changing must invalidate reuse even when the previously selected config is unchanged. The native loader validates the selected config and rejects multiple files in the same directory; this factory observes discovery inputs without evaluating configuration.
+`hostInputs` tells the host to watch all candidates. `hostInputHashes` records file digests, the directory marker or `null` for absence. When a file has the reserved directory digest, keep its path and omit its hash. `hostInputRealpaths` records physical targets so a changed link invalidates reuse even if the bytes match.
+
+The native loader validates the selected config and rejects multiple files in the same directory. This factory observes discovery inputs without evaluating configuration.
 
 Unknown entry keys throw rather than silently turning stale inline options into default stripping. The consumer's `ITtscStripConfig` belongs in a dedicated config file. Declaring either `calls` or `statements` replaces both built-in lists; omitting both selects the defaults. Removing a matched call statement also removes evaluation of its arguments, which is the intentional product effect.
 

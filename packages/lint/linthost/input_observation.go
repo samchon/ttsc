@@ -9,12 +9,10 @@ import (
 
   shimtspath "github.com/microsoft/typescript-go/shim/tspath"
   "github.com/microsoft/typescript-go/shim/vfs"
+  "github.com/samchon/ttsc/packages/ttsc/driver/configevaluations"
 )
 
-var observedDirectoryDigest = func() string {
-  digest := sha256.Sum256([]byte("ttsc:host-input:directory\x00"))
-  return hex.EncodeToString(digest[:])
-}()
+const observedDirectoryDigest = configevaluations.DirectoryDigest
 
 // inputProofFailure names the reason one observed key cannot authorize reuse.
 // Empty means no recorded failure, not proof that the key was observed.

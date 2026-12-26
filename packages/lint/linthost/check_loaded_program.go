@@ -36,6 +36,8 @@ type LoadedProgramCheck struct {
 
 // LoadedProgramCheckObservations carries the rule reads that a borrowed
 // compiler Program did not itself observe. A consumer combines both proofs.
+// HostInputRealpaths names every raw input, including missing files with a
+// nil target. A missing HostInputHashes entry leaves that path unproved.
 //
 // @evidence contracts/common.md#principled-implementation Raw rule bytes, native rule and config predicates, physical paths and rule environment reads remain attached to the check that consumed them.
 // @evidence contracts/common.md#clear-and-simple-design The owner of the Program receives rule observations separately from its own compiler graph.

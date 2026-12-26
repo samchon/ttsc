@@ -27,11 +27,12 @@ import type createBanner from "../../../../packages/banner/src/index";
  * 3. Re-anchor through `pluginConfigDir` and an absolute `configFile`, and assert
  *    the walk then starts at, or stops on, the named location.
  * 4. Create a nearer config, change its bytes without changing their length, and
- *    add a sibling candidate; assert each observation reflects that state.
+ *    add a sibling candidate. Keep a file containing the directory marker
+ *    in both discovery and explicit inputs without assigning it a digest.
  *
  * @evidence contracts/testing.md#behavioral-verification Calls createBanner without configFile and asserts hostInputs, hostInputHashes and hostInputRealpaths for a two-level walk; the descriptor must stop at the first directory that holds a real config file and must treat the directory-shaped candidate as unread bytes with a marker digest. Repeated calls after creating and editing a nearer config and adding a sibling must observe the new bytes and retain every sibling candidate.
  * @evidence contracts/testing.md#independent-expectations Digests are computed with node:crypto over literal bytes and the documented marker string, the candidate order is the authored seven-name list, and the physical target of the directory candidate is the junction target the test created, none of it read back from the factory.
- * @evidence contracts/testing.md#distinguishing-cases Positive observations (file digest, directory marker, junction target) contrast with absent candidates reporting null. An anchor override changes the starting directory and anchors a relative explicit path; an absolute configFile yields exactly one observed path. Creating a nearer config shortens discovery, an equal-length content edit changes its digest, and a sibling config remains observed for native ambiguity validation rather than being omitted.
+ * @evidence contracts/testing.md#distinguishing-cases Positive observations (file digest, directory marker, junction target) contrast with absent candidates reporting null. An anchor override changes the starting directory and anchors a relative explicit path; an absolute configFile yields exactly one observed path. Creating a nearer config shortens discovery, an equal-length content edit changes its digest, and a sibling config remains observed for native ambiguity validation rather than being omitted. Explicit and discovered files containing the directory marker keep their paths without the directory digest.
  * @evidence contracts/testing.md#execution-ownership The matching src/features function runs the authored factory in the source-unit Node process over a temporary directory removed in finally; no config is evaluated, no native code is built and no product host starts.
  */
 export function test_banner_factory_observes_config_discovery_candidates(): void {
@@ -179,6 +180,19 @@ export function test_banner_factory_observes_config_discovery_candidates(): void
       siblings.hostInputHashes?.[nearerConfig],
       sha256('{"text":"near-b"}'),
     );
+
+    const marker = path.join(nested, "banner.config.json");
+    fs.writeFileSync(marker, "ttsc:host-input:directory\0");
+    for (const plugin of [entry, { ...entry, configFile: marker }]) {
+      const observed = factory({ ...context, plugin });
+      assert.ok(observed.hostInputs!.includes(marker));
+      assert.equal(observed.hostInputRealpaths?.[marker], marker);
+      assert.equal(
+        Object.hasOwn(observed.hostInputHashes!, marker),
+        false,
+        "banner published the directory marker for a file",
+      );
+    }
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

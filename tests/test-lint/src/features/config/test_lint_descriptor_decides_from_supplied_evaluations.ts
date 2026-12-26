@@ -24,11 +24,12 @@ import { LintConfigCase } from "../internal/LintConfigCase";
  * 3. Answer with a request for a typed base. Require its evaluation under its own
  *    chain, the native record of the base alone, and one record of a directory
  *    both evaluations read.
- * 4. Give every malformed answer and require its exact refusal.
+ * 4. Withhold the directory marker for raw files and require the exact
+ *    refusal for each malformed answer.
  *
  * @evidence contracts/testing.md#behavioral-verification Runs the factory's validation, merge, cache and freshness checks over real files and counts the evaluations it asks for.
  * @evidence contracts/testing.md#independent-expectations SHA-256 of the authored bytes proves the inputs. The documented version, kind, path and content key locates a cache record, and literal messages define each refusal.
- * @evidence contracts/testing.md#distinguishing-cases A current, an edited, an outdated and a disabled cache are separate. One save during an evaluation contrasts with endless ones, a typed base with a JSON root, and two spellings of one Go name with one.
+ * @evidence contracts/testing.md#distinguishing-cases A current, an edited, an outdated and a disabled cache are separate. One save during an evaluation contrasts with endless ones, a typed base with a JSON root, and two spellings of one Go name with one. Both discovery paths withhold the file digest reserved for directories even after a save in the evaluator. A separate dependency exercises the same rule.
  * @evidence contracts/testing.md#execution-ownership The evaluator is a supplied function, so the case starts no process. What a real evaluation answers belongs to test_lint_config_evaluation_follows_bases_and_contributors.
  */
 export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
@@ -202,6 +203,35 @@ export function test_lint_descriptor_decides_from_supplied_evaluations(): void {
   assert.ok(unproven.hostInputs!.includes(helper));
   assert.equal(helper in unproven.hostInputHashes!, false);
   assert.equal(helper in unproven.hostInputRealpaths!, false);
+
+  fs.writeFileSync(helper, "ttsc:host-input:directory\0");
+  const marker = load(() => answer(first), false);
+  assert.ok(marker.hostInputs!.includes(helper));
+  assert.equal(marker.hostInputRealpaths?.[helper], helper);
+  assert.equal(
+    Object.hasOwn(marker.hostInputHashes!, helper),
+    false,
+    "lint published the directory marker for a file",
+  );
+  fs.writeFileSync(helper, "// v5\n");
+
+  // A later evaluator read cannot replace a withheld discovery proof.
+  for (const explicit of [true, false]) {
+    fs.writeFileSync(config, "ttsc:host-input:directory\0");
+    const context = LintConfigCase.context(config);
+    const plugin = explicit ? context.plugin : { transform: "@ttsc/lint" };
+    const input = { ...context, plugin };
+    const observed = describeLintPlugin(input, {
+      cached: false,
+      evaluate: () => {
+        fs.writeFileSync(config, '{"extends":"./base.ts"}');
+        return answer(first);
+      },
+    });
+    assert.ok(observed.hostInputs!.includes(config));
+    assert.equal(observed.hostInputRealpaths?.[config], config);
+    assert.equal(Object.hasOwn(observed.hostInputHashes!, config), false);
+  }
 
   // A path keeps no proof when one of two records of it proves nothing, in
   // either order, nor when its recorded state is gone.

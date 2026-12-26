@@ -79,7 +79,9 @@ func (p *program) appendRuleConfigInputs(rules RuleResolver, proofs *configProof
 }
 
 // rawRuleInputs projects only raw file bytes read by rules, not compiler text.
-// complete is false when a read has no proof or an answer depends on the time.
+// Every read has a realpaths entry. A file whose digest means directory
+// keeps its path without a hash (#3343). That makes the answer incomplete,
+// as do an unproved read and a rule that depends on the time.
 func (p *program) rawRuleInputs() (hashes, realpaths map[string]*string, complete bool) {
   if p == nil || p.inputReader == nil {
     return nil, nil, false
@@ -87,7 +89,16 @@ func (p *program) rawRuleInputs() (hashes, realpaths map[string]*string, complet
   reader := p.inputReader
   reader.mu.Lock()
   defer reader.mu.Unlock()
-  return maps.Clone(reader.inputs), maps.Clone(reader.realpaths), !reader.incomplete && !reader.clock
+  hashes = make(map[string]*string, len(reader.inputs))
+  complete = !reader.incomplete && !reader.clock
+  for name, digest := range reader.inputs {
+    if digest != nil && *digest == observedDirectoryDigest {
+      complete = false
+      continue
+    }
+    hashes[name] = digest
+  }
+  return hashes, maps.Clone(reader.realpaths), complete
 }
 
 // checkGraph projects this Program's resident sources and observed predicates.
@@ -282,7 +293,7 @@ func (p *program) writeCheckObservations(name string) (resultErr error) {
   if physicals == nil {
     physicals = map[string]*string{}
   }
-  for name := range hashes {
+  for name := range physicals {
     inputs = append(inputs, name)
   }
   sort.Strings(inputs)
