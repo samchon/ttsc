@@ -42,10 +42,8 @@
 //  go run . -fix    -anchor ../../shim/ast -shim ../../shim   # regenerate enum closure
 //  go run . -check  -anchor ../../shim/ast -shim ../../shim   # CI gate
 //
-// "Reachable" is computed from what the shim source textually references: every
-// `inner<pkg>.Symbol` selector and every //go:linkname target name. That set is
-// exactly the surface a plugin can name, regardless of how it was exposed
-// (alias, wrapper, or linkname).
+// Selectors and link targets establish references. Function and enum coverage
+// additionally require evidence from the declaration that exports the symbol.
 package main
 
 import (
@@ -118,8 +116,7 @@ var auditOnlyInternal = []string{
   "execute/incremental",
 }
 
-// reachable holds, per upstream package suffix, the set of upstream symbol names
-// the shim makes nameable (selector references + linkname targets).
+// reachable groups upstream symbol names by package suffix.
 type reachable map[string]map[string]bool
 
 func (r reachable) has(pkg, name string) bool {
@@ -221,12 +218,21 @@ func newLinknameRe(prefix string) *regexp.Regexp {
 // a caller can actually name. A private call does not publish its callee.
 type shimSurface struct {
   reachable
-  functions reachable
+  functions  reachable
+  forwarders map[forwarder]bool
+}
+
+// A wrapper must preserve all arguments and results, even when Go permits a
+// call to discard a result or omit variadic arguments (samchon/ttsc#3339).
+type forwarder struct {
+  pkg, name       string
+  params, results int
+  variadic        bool
 }
 
 // scanShimReachable collects references and exports in one parse per file.
 func scanShimReachable(shimRoot string) (shimSurface, error) {
-  r := shimSurface{reachable: reachable{}, functions: reachable{}}
+  r := shimSurface{reachable: reachable{}, functions: reachable{}, forwarders: map[forwarder]bool{}}
   fset := token.NewFileSet()
   scanDir := func(dir, owner string) error {
     paths, err := shimSourceFiles(filepath.Join(shimRoot, dir))
@@ -283,10 +289,8 @@ func scanShimReachable(shimRoot string) (shimSurface, error) {
   return r, nil
 }
 
-// collectFunctions records package functions under their public names, direct
-// function aliases and the actual targets of exported linked declarations.
-// A method or a selector in a function body supplies no package-level export
-// (samchon/ttsc#3079).
+// collectFunctions records public forwarders, aliases and linked functions.
+// A method or a private helper supplies no package export (samchon/ttsc#3079).
 func (s shimSurface) collectFunctions(file *ast.File, owner string, imports map[string]string) {
   linked := map[string]bool{}
   for _, decl := range file.Decls {
@@ -296,7 +300,7 @@ func (s shimSurface) collectFunctions(file *ast.File, owner string, imports map[
         if d.Body == nil {
           linked[d.Name.Name] = true
         } else {
-          s.functions.add(owner, d.Name.Name)
+          s.collectForwarder(d, owner, imports)
         }
       }
     case *ast.GenDecl:
@@ -334,6 +338,67 @@ func (s shimSurface) collectFunctions(file *ast.File, owner string, imports map[
       }
     }
   }
+}
+
+// collectForwarder ties the public name to its own call. Separate references
+// elsewhere in the package cannot establish that connection (samchon/ttsc#3339).
+func (s shimSurface) collectForwarder(fn *ast.FuncDecl, owner string, imports map[string]string) {
+  if fn.Type.TypeParams != nil || len(fn.Body.List) != 1 {
+    return
+  }
+  var expr ast.Expr
+  switch stmt := fn.Body.List[0].(type) {
+  case *ast.ReturnStmt:
+    if len(stmt.Results) != 1 {
+      return
+    }
+    expr = stmt.Results[0]
+  case *ast.ExprStmt:
+    expr = stmt.X
+  default:
+    return
+  }
+  call, ok := ast.Unparen(expr).(*ast.CallExpr)
+  if !ok {
+    return
+  }
+  sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+  if !ok || sel.Sel.Name != fn.Name.Name {
+    return
+  }
+  pkg, ok := ast.Unparen(sel.X).(*ast.Ident)
+  if !ok || imports[pkg.Name] != owner {
+    return
+  }
+  i := 0
+  variadic := false
+  for _, field := range fn.Type.Params.List {
+    _, variadic = field.Type.(*ast.Ellipsis)
+    if len(field.Names) == 0 || i+len(field.Names) > len(call.Args) {
+      return
+    }
+    for _, name := range field.Names {
+      arg, ok := ast.Unparen(call.Args[i]).(*ast.Ident)
+      if !ok || arg.Name != name.Name || name.Name == pkg.Name {
+        return
+      }
+      i++
+    }
+  }
+  if i != len(call.Args) || variadic != call.Ellipsis.IsValid() {
+    return
+  }
+  // A named result can shadow the import just like a parameter.
+  if fn.Type.Results != nil {
+    for _, field := range fn.Type.Results.List {
+      for _, name := range field.Names {
+        if name.Name == pkg.Name {
+          return
+        }
+      }
+    }
+  }
+  s.forwarders[forwarder{owner, fn.Name.Name, i, fn.Type.Results.NumFields(), variadic}] = true
 }
 
 // scanShimEnumExports records constants that an owning shim actually publishes.
@@ -1477,7 +1542,8 @@ func analyze(surface shimSurface, inner map[string]*packages.Package, enumExport
       if sig.Recv() != nil || sig.TypeParams() != nil {
         continue
       }
-      if r.has(suffix, name) && surface.functions.has(suffix, name) {
+      if surface.functions.has(suffix, name) ||
+        surface.forwarders[forwarder{suffix, name, sig.Params().Len(), sig.Results().Len(), sig.Variadic()}] {
         continue
       }
       // ESCAPE: an exported type in this func's signature that isn't aliased —
