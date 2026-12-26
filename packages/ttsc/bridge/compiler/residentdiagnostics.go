@@ -1348,10 +1348,8 @@ func (s *ResidentDiagnostics) writeComparisons() map[tspath.PathKey]struct{} {
 // restart returns the snapshot to the state of a first generation: no stored
 // result, every signature its file's text hash, and every output to be written.
 func (s incrementalSnapshot) restart(program *Program, marked map[tspath.PathKey]struct{}) {
-  s.semanticDiagnostics.Range(func(path tspath.PathKey, _ *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
-    s.semanticDiagnostics.Delete(path)
-    return true
-  })
+  // No result survives a full restart. Avoid visiting each key to remove it (#3422).
+  s.semanticDiagnostics.Clear()
   s.fileInfos.Range(func(_ tspath.PathKey, info *incremental.FileInfo) bool {
     *s.signature(info) = info.Version()
     return true

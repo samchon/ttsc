@@ -53,6 +53,41 @@ func CheckPendingOutputs(t *testing.T, program *Program) {
   }
 }
 
+// CheckSemanticRestart restarts a populated snapshot with stale signatures
+// and an empty output queue.
+//
+// @evidence contracts/testing.md#behavioral-verification The unit calls restart on the compiler's current snapshot and inspects its maps before another check can fill them.
+// @evidence contracts/testing.md#independent-expectations A full restart invalidates every result, restores source versions and schedules scripts and declarations for this project.
+// @evidence contracts/testing.md#distinguishing-cases Replacing each signature and draining the queue makes skipped restoration and scheduling visible.
+// @evidence contracts/testing.md#execution-ownership Only the calling unit owns this resident compilation.
+func CheckSemanticRestart(t *testing.T, c *ResidentCompilation) {
+  t.Helper()
+  snapshot := snapshotOf(c.state.wrapper)
+  files := c.program.GetSourceFiles()
+  if got := snapshot.semanticDiagnostics.Size(); got != len(files) || got == 0 {
+    t.Fatalf("before restart: %d results for %d files", got, len(files))
+  }
+  snapshot.fileInfos.Range(func(_ tspath.PathKey, info *incremental.FileInfo) bool {
+    *snapshot.signature(info) = "stale"
+    return true
+  })
+  snapshot.pendingEmit.Clear()
+  snapshot.restart(c.program, nil)
+  if got := snapshot.semanticDiagnostics.Size(); got != 0 {
+    t.Fatalf("restart retained %d semantic results", got)
+  }
+  const outputs = incremental.FileEmitKindJs | incremental.FileEmitKindDts
+  for _, file := range files {
+    path := file.PathKey()
+    if info, ok := snapshot.fileInfos.Load(path); !ok || info.Signature() != info.Version() {
+      t.Errorf("restart did not restore the signature of %s", path)
+    }
+    if pending, _ := snapshot.pendingEmit.Load(path); pending != outputs {
+      t.Errorf("pending outputs for %s: got %v, want %v", path, pending, outputs)
+    }
+  }
+}
+
 // RetainedCheckedPaths reports storage held before a paths query.
 //
 // @evidenceExclude contracts/testing.md#behavioral-verification This helper reads a slice capacity.
