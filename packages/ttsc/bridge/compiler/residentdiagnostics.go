@@ -85,8 +85,8 @@ import (
 //   - The JavaScript of a file can follow a declaration elsewhere: an enum member
 //     computed from its constant, decorator metadata, an import that stays only
 //     for a value. Upstream marks it for the file's direct imports, and none
-//     under isolatedModules. Every file that reaches a declaration that moved is
-//     marked (samchon/ttsc#2912).
+//     under isolatedModules. Mark every file that reaches a moved declaration
+//     when the command can emit or pass on pending writes (#2912, #3289).
 //   - An emit under stripInternal records the signature of the declaration it
 //     wrote, which leaves out the internal members that files of the Program see.
 //     The signature that counts them is put back, and an edited file of build
@@ -136,6 +136,9 @@ type ResidentDiagnostics struct {
   // A Diagnostics query exposes checked paths but never compares output
   // writes. Compile needs the count and can compare writes during emit.
   diagnosticsQuery bool
+  // fixedCheckOnly belongs to a private command with no consumer of
+  // script history. Public diagnostic clients can ask for MovedDeclarations.
+  fixedCheckOnly bool
   // settled is the generation whose changes the latest comparison settled and
   // base the one it compared against. moved holds the files whose declarations
   // differ between the two.
@@ -302,7 +305,10 @@ func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommand
 // restore replaces the state with old, a wrapper read from build information.
 // A nil old leaves the state without a previous generation.
 func (s *ResidentDiagnostics) restore(old *incremental.Program) {
-  *s = ResidentDiagnostics{BeforeQuery: s.BeforeQuery, Report: s.Report, wrapper: old, fromBuildInfo: old != nil}
+  *s = ResidentDiagnostics{
+    BeforeQuery: s.BeforeQuery, Report: s.Report, fixedCheckOnly: s.fixedCheckOnly,
+    wrapper: old, fromBuildInfo: old != nil,
+  }
 }
 
 // WriteBuildInfo serializes the current incremental wrapper's state using
@@ -1143,7 +1149,9 @@ func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
     return true
   }
   var before map[tspath.PathKey]string
-  if !s.restart {
+  // Upstream compares signatures for diagnostics in every mode. This
+  // extra copy serves only script scheduling and MovedDeclarations.
+  if !s.restart && !s.fixedCheckOnly {
     snapshot.changedFiles.Range(func(path tspath.PathKey) bool {
       if info, ok := snapshot.fileInfos.Load(path); ok {
         if before == nil {
@@ -1186,7 +1194,7 @@ func (s *ResidentDiagnostics) settleChanges(ctx context.Context) bool {
 // declarations, for MovedDeclarations. A restart compared nothing.
 func (s *ResidentDiagnostics) recordMoved(program *Program, snapshot incrementalSnapshot, before map[tspath.PathKey]string) {
   s.base, s.settled, s.moved = s.settled, weak.Make(program), nil
-  if s.restart {
+  if s.restart || s.fixedCheckOnly {
     s.base = weak.Pointer[Program]{}
     return
   }
