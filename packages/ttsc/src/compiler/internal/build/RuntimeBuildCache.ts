@@ -413,24 +413,32 @@ export namespace RuntimeBuildCache {
     /** The variables `result`'s plugins recorded reading, name-ordered. */
     const readNames = (result: TtscBuildResult): string[] =>
       Object.keys(result.environmentInputs ?? {}).sort();
+    // Only a build that read the exact set can repair its address (#3328).
+    // Remember mismatches so registration never rereads valid files.
+    let damagedSets: Set<string> | undefined;
     /** Register `names` as a variable set some build of this identity read. */
     const register = (names: readonly string[]): void => {
       if (names.length === 0 || props.canChange?.(sets) === false) return;
-      const file = path.join(sets, digest(JSON.stringify(names)) + ".json");
-      // One set is always the same bytes, so an existing file is final.
-      if (fs.existsSync(file)) return;
+      const text = JSON.stringify(names);
+      const file = path.join(sets, digest(text) + ".json");
+      if (!damagedSets?.has(file) && fs.existsSync(file)) return;
       // Collection removes an emptied set directory, so a write that lost it
       // between creating it and renaming into it tries once more.
       for (let attempt = 0; attempt < 2; ++attempt) {
         const temporary = path.join(sets, `${crypto.randomUUID()}.tmp`);
         try {
-          fs.mkdirSync(sets, { recursive: true });
-          fs.writeFileSync(temporary, JSON.stringify(names), { flag: "wx" });
+          if (prepareDirectory(sets, props.canChange) !== "ready") return;
+          const prior = fs.lstatSync(file, { throwIfNoEntry: false });
+          if (prior !== undefined && !prior.isFile()) return;
+          fs.writeFileSync(temporary, text, { flag: "wx" });
+          if (props.canChange?.(sets) === false) return;
+          // Concurrent publishers of this address write the same bytes.
           fs.renameSync(temporary, file);
+          damagedSets?.delete(file);
           return;
         } catch {
           try {
-            fs.unlinkSync(temporary);
+            if (props.canChange?.(sets) !== false) fs.unlinkSync(temporary);
           } catch {
             /* Never written, or collection owns it. */
           }
@@ -448,19 +456,23 @@ export namespace RuntimeBuildCache {
         if (!name.endsWith(".json")) continue;
         const set = path.join(sets, name);
         try {
-          if (props.canChange !== undefined && !fs.lstatSync(set).isFile())
+          const stat = fs.lstatSync(set);
+          if (!stat.isFile()) continue;
+          const bytes = fs.readFileSync(set);
+          if (name !== digest(bytes) + ".json") {
+            (damagedSets ??= new Set()).add(set);
             continue;
-          const names: unknown = JSON.parse(fs.readFileSync(set, "utf8"));
+          }
+          const names: unknown = JSON.parse(bytes.toString("utf8"));
           if (
             Array.isArray(names) &&
             names.length !== 0 &&
-            names.every((entry) => typeof entry === "string")
+            names.every(
+              (entry, i) =>
+                typeof entry === "string" && (i === 0 || names[i - 1] < entry),
+            )
           )
-            registered.push({
-              names: [...new Set(names as string[])].sort(),
-              set,
-              used: fs.statSync(set).mtimeMs,
-            });
+            registered.push({ names, set, used: stat.mtimeMs });
         } catch {
           /* Collected or torn: its builds are tried under another set or not. */
         }
