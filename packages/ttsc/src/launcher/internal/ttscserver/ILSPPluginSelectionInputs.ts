@@ -54,11 +54,19 @@ export interface ILSPPluginSelectionInputs {
    */
   rawDescriptorFiles?: Record<string, string>;
 
-  /** Metadata baselines of external Go workspace inputs, polled natively. */
+  /** External Go workspace observations for native polling. */
   workspaceFiles?: readonly {
     /** Base64 of the exact native absolute path. */
     path: string;
+
     kind: "directory" | "link" | "stat";
+
+    /**
+     * SHA-256 of file bytes or direct entry names and kinds when a stat alone
+     * cannot establish freshness.
+     */
+    digest?: string;
+
     /** Missing when the witnessed operation could not observe the entry. */
     mode?: number;
     modified?: string;
@@ -68,8 +76,10 @@ export interface ILSPPluginSelectionInputs {
     inode?: string;
     owner?: string;
     group?: string;
+
     /** Base64 of the physical directory path when the directory was observed. */
     physical?: string;
+
     /** Base64 of the exact native link payload. */
     target?: string;
   }[];

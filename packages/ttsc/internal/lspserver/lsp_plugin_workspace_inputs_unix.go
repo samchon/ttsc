@@ -12,7 +12,7 @@ import (
 func initialWorkspaceFileIdentity(pluginWorkspaceFile) os.FileInfo { return nil }
 
 // Reproduce the Node observation using the original pathname and Unix stat.
-func (input pluginWorkspaceFile) current() bool {
+func (input pluginWorkspaceFile) metadataCurrent() bool {
   var stat unix.Stat_t
   var err error
   if input.Kind == "link" {

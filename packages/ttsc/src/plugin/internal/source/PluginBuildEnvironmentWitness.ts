@@ -45,25 +45,40 @@ import { windowsGoEnvironment } from "./windowsGoEnvironment";
 export namespace PluginBuildEnvironmentWitness {
   /**
    * Recover the exact native path and kind of a filesystem witness key.
+   * Supply its recorded value to carry any required content or listing
+   * digest across a native polling boundary (#3382).
    *
    * @evidence contracts/common.md#principled-implementation The namespace's encoding distinguishes followed metadata, links, directory identity, and non-filesystem observations.
    * @evidence contracts/common.md#clear-and-simple-design Consumers use one decoder and retain their own observation policy.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Returns the original path spelling without resolving parent traversal or decoding raw bytes into a lossy string.
    * @evidence contracts/common.md#meaningful-documentation Identifies the returned native path and its observation kind.
    * @evidence contracts/portability.md#os-neutral-implementation Qualified keys preserve native path strings and opaque byte spellings.
-   * @evidence contracts/performance.md#efficient-algorithms Checks fixed prefixes and slices the matched spelling.
+   * @evidence contracts/performance.md#efficient-algorithms Checks fixed prefixes and slices the matched spelling. A listing digest follows the NUL after the metadata.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Decoding retains no result.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Allocates no native resource.
    */
   export function pathOf(
     key: string,
-  ): { file: string; kind: "stat" | "link" | "directory" } | undefined {
+    recorded?: string,
+  ):
+    | { file: string; kind: "stat" | "link" | "directory"; digest?: string }
+    | undefined {
     if (key === TOOLCHAIN_PROBE || key.startsWith(ENVIRONMENT_PREFIX))
       return undefined;
     if (key.startsWith(CONTENT_PREFIX))
-      return { file: key.slice(CONTENT_PREFIX.length), kind: "stat" };
+      return {
+        file: key.slice(CONTENT_PREFIX.length),
+        kind: "stat",
+        ...(recorded !== undefined && { digest: recorded }),
+      };
     if (key.startsWith(LISTING_PREFIX))
-      return { file: key.slice(LISTING_PREFIX.length), kind: "stat" };
+      return {
+        file: key.slice(LISTING_PREFIX.length),
+        kind: "stat",
+        ...(recorded !== undefined && {
+          digest: recorded.slice(recorded.indexOf("\0") + 1),
+        }),
+      };
     if (key.startsWith(DIRECTORY_PREFIX))
       return { file: key.slice(DIRECTORY_PREFIX.length), kind: "directory" };
     if (key.startsWith(LINK_PREFIX))
@@ -204,7 +219,7 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing reference or unproven device requires the full listing. A failed read propagates to the walk.
    * @evidence contracts/common.md#meaningful-documentation States the reuse condition and when validation enumerates the directory again.
    * @evidence contracts/portability.md#os-neutral-implementation The store supplies device evidence. Raw POSIX names remain byte strings when Unicode cannot represent them.
-   * @evidence contracts/performance.md#efficient-algorithms Sorts one directory for deterministic traversal. Only an ambiguous POSIX listing needs a second byte query. Unsettled directories add one digest over those entries.
+   * @evidence contracts/performance.md#efficient-algorithms Sorts one directory for deterministic traversal. Only an ambiguous POSIX listing needs a second byte query. Unsettled directories add one digest. String names containing surrogates require a separate byte sort for that digest.
    * @evidence contracts/performance.md#reuse-equivalent-work The captured proof uses the walk's own listing. Validation shares each current observation within the synchronous batch.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the returned entries. The witness retains a fixed-size digest per unproved listing and no directory handle.
    */
@@ -273,6 +288,23 @@ export namespace PluginBuildEnvironmentWitness {
     observed: string,
     entries: ReturnType<typeof readEntries>,
   ): string {
+    // Go's ReadDir orders by bytes. Keep the SDK walk's existing order and
+    // reorder only for the digest when UTF-16 can disagree (#3382).
+    if (
+      entries.some(
+        ({ name }) => typeof name === "string" && /[\ud800-\udfff]/.test(name),
+      )
+    )
+      entries = entries
+        .map((entry) => ({
+          entry,
+          bytes:
+            typeof entry.name === "string"
+              ? Buffer.from(entry.name)
+              : entry.name,
+        }))
+        .sort((a, b) => Buffer.compare(a.bytes, b.bytes))
+        .map(({ entry }) => entry);
     const hash = crypto.createHash("sha256");
     for (const entry of entries) {
       hash.update(

@@ -27,7 +27,7 @@ import (
 // can be queried again. A source directory's listing is an input as
 // well, counted by the build's own rule, which the launcher hands over as data
 // rather than the host keeping a copy of it.
-// Workspace inputs travel separately as native metadata and do not add editor
+// Workspace inputs travel with metadata and required digests and add no editor
 // watch directories. The project manifest that plugin discovery alone read is
 // named with the members discovery reads, which travel as data like the
 // build's rules, so an edit of any other member, such as `scripts`, keeps the
@@ -62,7 +62,7 @@ type NativePluginSelectionInputs struct {
   // bytes to their entry fingerprints.
   RawDescriptorFiles map[string]string `json:"rawDescriptorFiles,omitempty"`
 
-  // WorkspaceFiles retain external Go toolchain metadata for native polling.
+  // WorkspaceFiles retain external Go toolchain observations for polling.
   WorkspaceFiles []NativePluginWorkspaceFile `json:"workspaceFiles,omitempty"`
 
   // CompilerFiles are the installed files, and the absent places, that decided
@@ -236,8 +236,9 @@ func (inputs pluginSelectionInputs) current() bool {
   if !inputs.rawFilesCurrent() {
     return false
   }
+  var buffer []byte
   for _, file := range inputs.workspaceFiles {
-    if !file.current() {
+    if !file.currentWithBuffer(&buffer) {
       return false
     }
   }

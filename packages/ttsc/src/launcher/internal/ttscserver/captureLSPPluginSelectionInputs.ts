@@ -57,7 +57,7 @@ import { LSPProjectInputDigest } from "./LSPProjectInputDigest";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Source omission rules come from the binary builder's shared constants; stale proofs return undefined instead of replacing a loaded selection with guessed current evidence.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain selection versus program refresh, deferred config inputs and the startup race; parameter/result documentation and separated tags follow the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native path operations retain declared spellings, including encoded POSIX physical bytes. Volume roots have no basename and are left out of file-entry maps. Native realpath observations detect retargeting independently of content equality.
- * @evidence contracts/performance.md#efficient-algorithms Path filtering and source walks retain candidate arrays, digest maps and temporary read buffers. Workspace entries pay one metadata projection per key and a separate witness comparison, with no extra SDK content reads. Source-state proof retains its own native and toolchain costs.
+ * @evidence contracts/performance.md#efficient-algorithms Workspace observations share a metadata row per path and operation. A single witness comparison checks each distinct fallback's file bytes or sorted listing and the wire carries its original digest. Descriptor filtering and source walks retain candidate arrays, digest maps and temporary read buffers. Source-state proof retains its own native and toolchain costs.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work This capture validates a particular completed load against current filesystem state; retained plugin/binary reuse belongs to that load's owner, and cached post-load readings would miss drift.
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Returned maps transfer to the session builder. Supported readers and source-state helpers own their native acquisition/release boundaries; this mapper stores no cross-call capture or running task, and local output has no independent population or byte ceiling.
@@ -226,18 +226,25 @@ type PolledFile = NonNullable<
   ILSPPluginSelectionInputs["workspaceFiles"]
 >[number];
 
-/** Project held metadata witnesses onto the native session's polling lane. */
+/** Keep each required digest on the same polling row as its stat (#3382). */
 function capturePolledFiles(
   entries: readonly (readonly [string, string])[],
 ): PolledFile[] | undefined {
   const snapshots = new Map<string, PolledFile>();
-  for (const [key] of entries) {
-    const entry = PluginBuildEnvironmentWitness.pathOf(key);
+  for (const [key, recorded] of entries) {
+    const entry = PluginBuildEnvironmentWitness.pathOf(key, recorded);
     if (entry === undefined) continue;
     const { file, kind } = entry;
     // Content and metadata witnesses share one native polling entry.
     const coordinate = kind === "stat" ? file : key;
-    if (snapshots.has(coordinate)) continue;
+    const prior = snapshots.get(coordinate);
+    if (prior !== undefined) {
+      if (entry.digest !== undefined) {
+        if (prior.mode === undefined) return undefined;
+        prior.digest = entry.digest;
+      }
+      continue;
+    }
     const raw = RuntimeFilesystem.rawRealpath(file);
     if (raw === undefined && !path.isAbsolute(file)) continue;
     const native = raw ?? file;
@@ -245,6 +252,7 @@ function capturePolledFiles(
       path: Buffer.from(native).toString("base64"),
       kind,
     };
+    if (entry.digest !== undefined) snapshot.digest = entry.digest;
     try {
       const stat =
         kind === "link"
@@ -278,11 +286,13 @@ function capturePolledFiles(
         snapshot.group = stat.gid.toString();
       }
     } catch {
+      if (snapshot.digest !== undefined) return undefined;
       // The original witness uses the same unavailable-state rule.
     }
     snapshots.set(coordinate, snapshot);
   }
-  if (!PluginBuildEnvironmentWitness.holds(entries)) return undefined;
+  if (!PluginBuildEnvironmentWitness.holds(entries, undefined, new Map()))
+    return undefined;
   return [...snapshots.values()];
 }
 
