@@ -338,7 +338,7 @@ export namespace PluginBuildEnvironmentWitness {
    */
   export function promoteListings(
     witness: Record,
-    store: PluginContentIdentities.Store,
+    store: Pick<PluginContentIdentities.Store, "references" | "listings">,
   ): boolean {
     let changed = false;
     for (const key of witness.keys()) {
@@ -820,9 +820,10 @@ export namespace PluginBuildEnvironmentWitness {
    * Retire temporary byte checks only after matching the captured file and
    * digest under a fresh, settled metadata bracket. A failed probe keeps the
    * original byte requirement for the caller's normal validation.
+   * Return whether the caller also needs a clock for directory listings.
    *
    * @evidence contracts/common.md#principled-implementation Both observations match the original signature and an intervening byte read matches the original digest.
-   * @evidence contracts/common.md#clear-and-simple-design Only the process owner may shorten its private proof. Disk answers are rebuilt separately.
+   * @evidence contracts/common.md#clear-and-simple-design The process owner shortens file proofs here. The same scan flags fallback directories for promotion after the caller has validated their entries.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Neither an absent clock nor a mismatch removes a byte requirement.
    * @evidence contracts/common.md#meaningful-documentation The comment distinguishes promotion from validation.
    * @evidence contracts/portability.md#os-neutral-implementation Store references and native device identities govern eligibility.
@@ -833,9 +834,11 @@ export namespace PluginBuildEnvironmentWitness {
   export function promoteExecutables(
     witness: Record,
     mint: () => ReadonlyMap<bigint, bigint>,
-  ): void {
+  ): boolean {
     let references: ReadonlyMap<bigint, bigint> | undefined;
+    let listings = false;
     for (const [key, digest] of witness) {
+      if (key.startsWith(LISTING_PREFIX)) listings = true;
       if (!key.startsWith(CONTENT_PREFIX)) continue;
       const file = key.slice(CONTENT_PREFIX.length);
       const original = witness.get(file);
@@ -850,6 +853,7 @@ export namespace PluginBuildEnvironmentWitness {
       )
         witness.delete(key);
     }
+    return listings;
   }
 
   function contentObservation(

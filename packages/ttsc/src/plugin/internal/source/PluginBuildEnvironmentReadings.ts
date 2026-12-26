@@ -9,7 +9,7 @@ import { PluginBuildEnvironmentWitness } from "./PluginBuildEnvironmentWitness";
 import { PluginContentIdentities } from "./PluginContentIdentities";
 import { createGoToolMemo } from "./createGoToolMemo";
 import { pluginBuildEnvironment } from "./pluginBuildEnvironment";
-import { projectClockReferences } from "./projectClockReferences";
+import type { projectClockReferences } from "./projectClockReferences";
 
 /**
  * Share native build-environment observations between synchronous clients and
@@ -73,7 +73,10 @@ export namespace PluginBuildEnvironmentReadings {
   const readings = createGoToolMemo<Map<string, Reading>>();
   const pending = new Map<
     string,
-    { reading: Promise<Reading>; results: Map<Scope, Promise<string>> }
+    {
+      reading: Promise<{ value: Reading; proof: ReturnType<typeof promote> }>;
+      results: Map<Scope, Promise<string>>;
+    }
   >();
   let worker: Worker | undefined;
   let queue: Promise<void> = Promise.resolve();
@@ -89,7 +92,7 @@ export namespace PluginBuildEnvironmentReadings {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A stale or absent reading returns undefined instead of trusting a pathname, source watcher or reported expected digest.
    * @evidence contracts/common.md#meaningful-documentation The prose explicitly excludes native subprocess and cold-content preparation.
    * @evidence contracts/portability.md#os-neutral-implementation Native metadata and canonical environment names determine equality without OS-wide casing guesses.
-   * @evidence contracts/performance.md#efficient-algorithms Variable merging/sorting/hashing processes full name/value bytes and directory text. Witness validation queries native path metadata/link spelling and ambient variables, with their path/lookup/text costs; no Go process or SDK content hashing is started here, but V/P counts alone do not bound native work.
+   * @evidence contracts/performance.md#efficient-algorithms Variable indexing reads all names and values. Validation checks native metadata, links and variables. Unsettled SDK files require hashing their bytes. Unproved directories require sorting and hashing their entries. No Go command or clock probe runs.
    * @evidence contracts/performance.md#reuse-equivalent-work Only a still-qualified directory/environment reading is shared.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The operation borrows a process-owned record and retains no request history.
    */
@@ -117,7 +120,7 @@ export namespace PluginBuildEnvironmentReadings {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Undefined is retained for absent or stale authority; no positive verdict survives this explicit observation transaction.
    * @evidence contracts/common.md#meaningful-documentation Native paragraphs state scope, missing semantics and the performance/correctness regressions prevented by the lifetime restriction.
    * @evidence contracts/portability.md#os-neutral-implementation Existing native witness keys preserve filesystem, link and ambient-variable distinctions; no platform case assumption is added.
-   * @evidence contracts/performance.md#efficient-algorithms Full variables are indexed once; each distinct witnessed path is queried once while each reading compares its own witness entries. Work is proportional to variable bytes, total witness entries and unique native dependencies rather than repeated native SDK scans.
+   * @evidence contracts/performance.md#efficient-algorithms Full variables are indexed once. Each distinct witness key costs one native observation, including hashing unsettled file bytes or sorting and hashing unproved directory entries. Each reading compares its own entries.
    * @evidence contracts/performance.md#reuse-equivalent-work Only current native observations within this synchronous batch are shared; the returned digests do not authorize reuse after another asynchronous boundary.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The native observation map is call-local and the digest map transfers to its immediate proof caller; no handle or historical registry is acquired.
    */
@@ -153,14 +156,14 @@ export namespace PluginBuildEnvironmentReadings {
    * @param refresh Bypass a cached reading.
    * @param projectRoot Project whose plugin cache root holds the records.
    * @param scope Variables and working directory of the request.
-   * @param clock Mints the clock references of a reading that names no project,
-   *   for the directory it is given.
+   * @param clock Mints device evidence when the project has no store. Bare
+   *   references prove files only.
    * @evidence contracts/common.md#principled-implementation The same native reader constructs a digest and pre-read witness. The synchronous owner retries a moved observation once with a fresh witness, refuses repeated drift and leaves unproved readings ineligible for reuse.
    * @evidence contracts/common.md#clear-and-simple-design The synchronous boundary shares cached authority and delegates fresh observation to its owning reader.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A requested refresh actually probes the selected native toolchain.
    * @evidence contracts/common.md#meaningful-documentation Native prose identifies the synchronous execution owner and explicit refresh meaning.
    * @evidence contracts/portability.md#os-neutral-implementation Native Go selection and filesystem witnesses remain delegated to the shared reader.
-   * @evidence contracts/performance.md#efficient-algorithms Hits pay complete variable-text indexing and native witness queries. A miss or refresh merges the environment once and performs at most two native reads and metadata comparisons. Native pathname and environment text, SDK content and subprocess costs depend on the selected inputs.
+   * @evidence contracts/performance.md#efficient-algorithms Hits index all variables and validate the witness. A miss or refresh makes at most two native attempts. Each attempt shares fresh device evidence across file and directory checks. Settled listings need one final stat after validation.
    * @evidence contracts/performance.md#reuse-equivalent-work Synchronous and asynchronous clients share the same qualified readings; a miss of a caller naming its project takes SDK and executable digests from the record store across processes.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Retention belongs to the namespace; this call publishes one replacement record.
    */
@@ -169,7 +172,7 @@ export namespace PluginBuildEnvironmentReadings {
     refresh = false,
     projectRoot?: string,
     scope: Scope = process,
-    clock = projectClockReferences,
+    clock: typeof projectClockReferences | typeof mintClock = mintClock,
   ): string {
     directory = anchorDirectory(directory, scope);
     const env = SidecarEnvironment.merge(scope.env);
@@ -199,9 +202,9 @@ export namespace PluginBuildEnvironmentReadings {
         undefined,
         projectRoot,
       );
-      promote(witness, directory, projectRoot, env, scope, clock);
+      const proof = promote(witness, directory, projectRoot, env, scope, clock);
       if (PluginBuildEnvironmentWitness.hasChanged(witness)) continue;
-      publish(variables, directory, { environment, witness });
+      publish(variables, directory, { environment, witness }, proof);
       return environment;
     }
     throw new Error(
@@ -229,14 +232,14 @@ export namespace PluginBuildEnvironmentReadings {
    * @param projectRoot Project whose plugin cache root holds the records.
    * @param scope Variables and working directory of the request.
    * @param start Starts the worker when none is alive.
-   * @param clock Mints the clock references of a reading that names no project,
-   *   for the directory it is given.
+   * @param clock Mints device evidence when the project has no store. Bare
+   *   references prove files only.
    * @evidence contracts/common.md#principled-implementation Worker results publish only under their exact current variable identity and still-current native pre-read witness; changed or unwitnessable transfer windows reject instead of publishing authority or retrying indefinitely.
    * @evidence contracts/common.md#clear-and-simple-design Equivalent misses share one worker reading. Each mutable scope owns one qualification of that reading.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Go/environment/SDK preparation occurs in the worker rather than blocking the async host or fabricating a digest from compiler output.
    * @evidence contracts/common.md#meaningful-documentation Native prose explains equivalent sharing, freshness refusal and failed-worker recovery.
    * @evidence contracts/portability.md#os-neutral-implementation Explicit complete environment snapshots and native worker paths preserve host identity and avoid shell commands.
-   * @evidence contracts/performance.md#efficient-algorithms Qualified hits inspect full variable text and native witnesses. Misses key/transfer environment data, serialize native preparation on one warm worker, and reindex variables/validate witness after reply; environment/witness/file/path bytes and queueing contribute cost. Equivalent pending requests share one producer attempt, not an independent native preparation each.
+   * @evidence contracts/performance.md#efficient-algorithms Hits index variables and validate the witness. Misses transfer the environment to one serial worker. Equivalent requests share the worker reading and any fresh device probes. Each scope rechecks variables and witnesses, including fallback bytes and sorted entries. Settled listings need one final stat apiece.
    * @evidence contracts/performance.md#reuse-equivalent-work Pending identity is directory plus complete variables; the warm worker shares native toolchain memos while published authority still requires fresh witness validation.
    * @evidence contracts/performance.md#bound-retention-and-release-resources Pending identity entries are removed in finally at settlement and per-request worker listeners are removed by the terminal path. Idle worker remains unreferenced with lifetime retirement listeners; worker failure initiates termination without awaiting completion. Distinct queued contexts retain environment/witness/promise data without a population bound or timeout, and a stalled producer blocks later queued work.
    */
@@ -246,7 +249,7 @@ export namespace PluginBuildEnvironmentReadings {
     projectRoot?: string,
     scope: Scope = process,
     start: () => Worker = startWorker,
-    clock = projectClockReferences,
+    clock: typeof projectClockReferences | typeof mintClock = mintClock,
   ): Promise<string> {
     directory = anchorDirectory(directory, scope);
     const env = SidecarEnvironment.merge(scope.env);
@@ -261,10 +264,17 @@ export namespace PluginBuildEnvironmentReadings {
       if (projectRoot !== undefined)
         projectRoot = anchorDirectory(projectRoot, scope);
       const request = observe(directory, env, projectRoot, start);
-      const reading = request.then((value) => {
-        promote(value.witness, directory, projectRoot, env, scope, clock);
-        return value;
-      });
+      const reading = request.then((value) => ({
+        value,
+        proof: promote(
+          value.witness,
+          directory,
+          projectRoot,
+          env,
+          scope,
+          clock,
+        ),
+      }));
       work = { reading, results: new Map() };
       pending.set(identity, work);
     }
@@ -272,7 +282,7 @@ export namespace PluginBuildEnvironmentReadings {
     // equal variables when the worker answers (#3095).
     const existing = work.results.get(scope);
     if (existing !== undefined) return existing;
-    const result = work.reading.then((reading) => {
+    const result = work.reading.then(({ value: reading, proof }) => {
       if (
         variables !== key(scope.env) ||
         !PluginBuildEnvironmentWitness.holds(reading.witness) ||
@@ -281,7 +291,7 @@ export namespace PluginBuildEnvironmentReadings {
         throw new Error(
           `ttsc: plugin build environment could not be qualified for ${directory}`,
         );
-      publish(variables, directory, reading);
+      publish(variables, directory, reading, proof);
       return reading.environment;
     });
     work.results.set(scope, result);
@@ -292,20 +302,27 @@ export namespace PluginBuildEnvironmentReadings {
     }
   }
 
-  // A worker or a long Go probe can outlive the clock tick that prevented
-  // reuse at capture. Probe only for readings with a content dependency.
+  function mintClock(cwd: string) {
+    return PluginContentIdentities.temporaryReference(cwd, new Map());
+  }
+
+  // A worker or Go command can outlive the tick that forced content
+  // checks. One fresh probe covers both files and listings (#3400).
   function promote(
     witness: PluginBuildEnvironmentWitness.Record,
     directory: string,
     projectRoot: string | undefined,
     env: NodeJS.ProcessEnv,
     scope: Scope,
-    clock: typeof projectClockReferences,
-  ): void {
+    clock: typeof projectClockReferences | typeof mintClock,
+  ): ReturnType<typeof mintClock> | undefined {
     // Without a later lookup, validating the original bytes once is enough.
     if (!PluginBuildEnvironmentWitness.hasToolchainProof(witness)) return;
-    PluginBuildEnvironmentWitness.promoteExecutables(witness, () => {
-      const store =
+    let store: PluginContentIdentities.Store | undefined;
+    let evidence: ReturnType<typeof mintClock> | undefined;
+    const mint = () => {
+      if (evidence) return evidence;
+      store =
         projectRoot === undefined
           ? undefined
           : PluginContentIdentities.open({
@@ -313,8 +330,23 @@ export namespace PluginBuildEnvironmentReadings {
               env,
               sources: [directory],
             });
-      return store?.references ?? clock(scope.cwd());
-    });
+      const fresh = store ?? clock(scope.cwd());
+      evidence =
+        "references" in fresh
+          ? fresh
+          : { references: fresh, listings: new Set<bigint>() };
+      return evidence;
+    };
+    const listings = PluginBuildEnvironmentWitness.promoteExecutables(
+      witness,
+      () => mint().references,
+    );
+    if (!listings) return;
+    const proof = mint();
+    // A store can defer probes on other devices. Mint them before
+    // checking membership, never after the directory was read.
+    PluginContentIdentities.ensureTemporaryReference(store);
+    return proof;
   }
 
   /**
@@ -338,11 +370,16 @@ export namespace PluginBuildEnvironmentReadings {
     variables: string,
     directory: string,
     reading: Reading,
+    listings: ReturnType<typeof promote>,
   ): void {
     // A lookup must always repeat an unproved dispatch. Retaining its SDK
     // witness would displace a variable set that still serves requests (#3280).
     if (!PluginBuildEnvironmentWitness.hasToolchainProof(reading.witness))
       return;
+    // Both callers checked every listing under the new reference. Only
+    // now can a matching stamp replace that directory's names and kinds.
+    if (listings)
+      PluginBuildEnvironmentWitness.promoteListings(reading.witness, listings);
     // Other requests can retire a set while the worker is reading. Publish
     // into the current set without bringing its retired siblings back.
     let batch = readings.get(variables);
