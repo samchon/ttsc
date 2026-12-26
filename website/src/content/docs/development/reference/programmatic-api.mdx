@@ -282,6 +282,8 @@ const base = resolveTsconfigExtends("tsconfig.json", "./tsconfig.base");
 - `tsconfigExtendsFileCandidates(tsconfig, specifier)` returns the exact files a file specifier tries, in order, or `undefined` for a module specifier. A host that watches for a missing base config to appear watches these.
 - `isRelativePluginSpecifier(specifier)` tells whether a plugin entry's `transform` is a relative path, which resolves from the config that wrote it, rather than a package, which resolves from the project root.
 
+When a package selects the base config, keep its `package.json` among the config inputs. Editing an imported JSON file that the manifest links to can change the selected base without changing any source import.
+
 When a project extends several presets, keep the directory that declared each effective `include`, `exclude` and `files` array. A preset can use `null` to drop an array from its own base. Only an array, including an empty one, replaces an earlier sibling's array. A flat list of config files loses that distinction.
 
 ## Plugin source

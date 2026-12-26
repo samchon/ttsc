@@ -317,6 +317,12 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   if options.configOnly {
     return &program{cwd: cwd, parsed: parsed}, nil, nil
   }
+  var manifests driver.ManifestAliases
+  if recorder != nil {
+    // Rebuilding only the Program leaves the parsed project's extends
+    // choices intact, including their package manifests (#3370).
+    manifests.Config = recorder.TakeManifests()
+  }
   // The parsed project decides whether its content mappers run, so the
   // Program's host is built only now, over the same filesystem.
   var lookups *programLookups
@@ -354,7 +360,9 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
   }
   var missed shimcompiler.MissedMembers
   if recorder != nil {
-    missed = recorder.Settle().Members(tsProgram, disk)
+    answers := recorder.Settle()
+    manifests.Graph = answers.Manifests
+    missed = answers.Members(tsProgram, disk)
   }
   if onProgramBound != nil {
     tsProgram.BindSourceFiles()
@@ -380,6 +388,7 @@ func loadProgram(cwd, tsconfigPath string, options loadProgramOptions) (*program
     editorConfig:      editorConfig,
     editorModules:     editorModules,
     missed:            missed,
+    manifestAliases:   manifests,
     process:           options.process,
     sourceFS:          options.fs,
   }
@@ -1113,7 +1122,7 @@ func (p *program) followPhysicalPaths(complete bool, changed []string) {
     p.projectRoots = nil
   }
   if moved || !complete {
-    p.manifestAliases = driver.ManifestAliases{}
+    p.manifestAliases = driver.ManifestAliases{Config: p.manifestAliases.Config, Graph: p.manifestAliases.Graph}
   }
 }
 
@@ -1275,7 +1284,7 @@ func (p *program) applySource(name shimtspath.RootedFilePath, disk vfs.FS, rebui
     if answers := recorder.Settle(); !reused {
       p.missed = answers.Members(newProg, p.sourceDisk())
       p.editorModules = editorModules
-      p.manifestAliases = driver.ManifestAliases{}
+      p.manifestAliases = driver.ManifestAliases{Config: p.manifestAliases.Config, Graph: answers.Manifests}
     }
     // The previous generation's answer would keep its Program reachable.
     p.diagnostics, p.diagnosticsOf = nil, nil

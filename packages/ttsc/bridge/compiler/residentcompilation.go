@@ -241,9 +241,12 @@ type ResidentCompilation struct {
   program *Program
   // missed are the files of program that its resolutions did not find.
   missed MissedMembers
-  // manifests holds renamed package.json targets for these resolutions.
-  manifests map[tspath.PathKey]struct{}
-  state     ResidentDiagnostics
+  // A Program rebuild can keep its parsed config (#3370). Retain that
+  // phase's manifest reads separately and index renamed targets on demand.
+  configManifests []tspath.RootedFilePath
+  graphManifests  []tspath.RootedFilePath
+  manifests       map[tspath.PathKey]struct{}
+  state           ResidentDiagnostics
   // broken is true after a config that could not be read. The held Program then
   // belongs to the config before it.
   broken bool
@@ -317,6 +320,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     if !c.configure(disk, process.ExtendedConfigs()) {
       return ResidentCompilationResult{Declined: true}
     }
+    c.configManifests = recorder.TakeManifests()
     emit.ConfigTime = since()
     started = process.Now()
     program, loaded = loadOver(ctx, c.config, c.program, host, readings), true
@@ -332,6 +336,7 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
       return directory.AsPath() == config
     })
     c.missed = missed.Members(program, c.options.FS)
+    c.graphManifests = missed.Manifests
     c.manifests = nil
   }
 
@@ -444,7 +449,7 @@ func replacesEveryCheckedSource(previous, current *Program) bool {
 // @evidence contracts/portability.md#os-neutral-implementation The path is converted by the compiler's own rooted conversion and looked up under its case policy.
 // @evidence contracts/performance.md#efficient-algorithms One indexed lookup and at most one read. Only JSON needs config comparisons and a lazy pass over package entries.
 // @evidence contracts/performance.md#reuse-equivalent-work Membership shares the manifest index while the Program keeps its resolutions.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Only renamed manifest targets remain indexed until the next load.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Only the current config and graph retain manifest names. The next load retires the index of renamed targets.
 func (c *ResidentCompilation) Holds(path string) (member, same bool) {
   return c.Membership([]string{path})
 }
@@ -458,7 +463,7 @@ func (c *ResidentCompilation) Holds(path string) (member, same bool) {
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A known change outweighs an unknown candidate in either order.
 // @evidence contracts/common.md#meaningful-documentation The summary states which mixed batches have a known answer.
 // @evidence contracts/portability.md#os-neutral-implementation Distinct rooted spellings still reach the compiler's own case and redirect checks.
-// @evidence contracts/performance.md#efficient-algorithms One read per distinct eligible name and one batch of missed lookup probes. The first ordinary JSON query checks each present manifest once.
+// @evidence contracts/performance.md#efficient-algorithms One read per distinct eligible name and one batch of missed lookup probes. Only the first ordinary JSON query walks recorded manifest reads.
 // @evidence contracts/performance.md#reuse-equivalent-work Equal names and shared missed directories are checked once per question. JSON members share the manifest index.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Candidate names and keys live only for this question. Renamed manifest targets remain indexed until the next load.
 func (c *ResidentCompilation) Membership(paths []string) (known, same bool) {
@@ -756,9 +761,9 @@ func (c *ResidentCompilation) canFollow(key tspath.PathKey, file *innerast.Sourc
   // link. Only the first JSON query per resolution needs this walk (#3331).
   if c.manifests == nil {
     c.manifests = make(map[tspath.PathKey]struct{})
-    for _, info := range c.program.PackageJsonCacheEntries {
-      if info.Exists() {
-        target := identity(info.PackageDirectory.ResolveFile("package.json"))
+    for _, paths := range [][]tspath.RootedFilePath{c.configManifests, c.graphManifests} {
+      for _, path := range paths {
+        target := identity(path)
         if !strings.EqualFold(target.BaseName(), "package.json") {
           c.manifests[target] = struct{}{}
         }

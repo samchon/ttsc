@@ -121,10 +121,11 @@ func (s *Session) rememberMissed() {
     return
   }
   missed := s.prog.missedLookups()
+  s.manifests.Graph = missed.Manifests
   s.missed = missed.Members(s.prog.TSProgram, s.overlay.disk())
 }
 
-// missedLookups lists the paths that the last construction did not find. A
+// missedLookups lists absent paths and manifest reads of the construction. A
 // projecting Program is built through sourceInputs, whose answers join the
 // observer's only when it is checked, so both are asked (samchon/ttsc#2925).
 func (p *Program) missedLookups() shimcompiler.MissedLookups {
@@ -141,7 +142,12 @@ func (p *Program) missedLookups() shimcompiler.MissedLookups {
     for _, key := range observer.observationOrder {
       observed, before := observer.observations[key], listed[key]
       noFile, noDirectory := observed.noFile && !before.noFile, observed.noDirectory && !before.noDirectory
-      if !noFile && !noDirectory {
+      // The config parse and the module resolver have separate package
+      // caches. Both leave their manifest reads here, even after renew (#3370).
+      manifest := observed.proof.ReadFile != nil && observed.proof.ReadFile.OK &&
+        (before.proof.ReadFile == nil || !before.proof.ReadFile.OK) &&
+        strings.EqualFold(shimtspath.GetBaseFileName(key), "package.json")
+      if !noFile && !noDirectory && !manifest {
         continue
       }
       // A key is spelled in lower case only where the disk ignores case.
@@ -154,6 +160,9 @@ func (p *Program) missedLookups() shimcompiler.MissedLookups {
       }
       if noDirectory {
         missed.Directories = append(missed.Directories, shimtspath.RootedDirectoryPathFromPath(path))
+      }
+      if manifest {
+        missed.Manifests = append(missed.Manifests, shimtspath.RootedFilePathFromPath(path))
       }
     }
     listed = observer.observations
@@ -533,7 +542,7 @@ func (s *Session) Contains(absPath string) bool {
 // @evidence contracts/portability.md#os-neutral-implementation Configs and manifests use the physical paths the session's filesystem reports under the Program's case policy.
 // @evidence contracts/performance.md#efficient-algorithms One indexed lookup per path and one batch of missed lookup probes. Only JSON members need config comparisons and a lazy pass over package entries.
 // @evidence contracts/performance.md#reuse-equivalent-work Edits that preserve resolutions keep the manifest index. A member supplies its key for lookup probes and its file name for a certified advance.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Only renamed manifest targets remain indexed until the next Program construction.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The manifest spellings and renamed targets remain indexed until the next Program construction.
 func (s *Session) Accepts(absPaths ...string) bool {
   return s.accepts(absPaths, nil)
 }

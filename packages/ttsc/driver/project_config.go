@@ -26,18 +26,22 @@ func IsProjectConfig(program *shimcompiler.Program, parsed *tsoptions.ParsedComm
 }
 
 // ManifestAliases indexes the renamed package.json targets of one set of
-// module resolutions (#3331). Start with the zero value. Keep it across source
-// replacements and reset it when the Program resolves imports again.
+// resolutions (#3331, #3370). Config holds the parsed project's reads. Graph
+// holds those of the Program, including project references. Rebuilding the
+// graph keeps Config. Start a fresh index whenever either list or links change.
+// The zero value checks the Program's package cache alone.
 //
-// @evidence contracts/common.md#principled-implementation A source edit can change a manifest through a link whose name appears only in the package cache.
+// @evidence contracts/common.md#principled-implementation Config resolution reads package manifests separately from source imports. Both can use a link to the same JSON source.
 // @evidence contracts/common.md#clear-and-simple-design The host owns this index alongside its resolution lifetime.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A physical path identifies the supplied file independently of its text.
 // @evidence contracts/common.md#meaningful-documentation The summary specifies initialization and invalidation.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The type stores compiler path keys. IsResolutionInput supplies the filesystem.
 // @evidenceExclude contracts/performance.md#efficient-algorithms IsResolutionInput owns the lookup.
 // @evidence contracts/performance.md#reuse-equivalent-work Nil targets mean no query has needed the index. A populated index covers the current resolutions.
-// @evidence contracts/performance.md#bound-retention-and-release-resources One key per distinct renamed target, with no retained Program or file text.
+// @evidence contracts/performance.md#bound-retention-and-release-resources One spelling per manifest read in the active config and graph, plus one key per renamed target. No Program or file text.
 type ManifestAliases struct {
+  Config  []tspath.RootedFilePath
+  Graph   []tspath.RootedFilePath
   targets map[tspath.PathKey]struct{}
 }
 
@@ -47,10 +51,10 @@ type ManifestAliases struct {
 //
 // @evidence contracts/common.md#principled-implementation Check the candidate against both the parsed configs and the manifests that supplied package information.
 // @evidence contracts/common.md#clear-and-simple-design Lint and Session share one comparison for both kinds of input.
-// @evidence contracts/common.md#prohibited-implementation-shortcuts The package cache supplies the manifest paths. Equal content establishes no identity.
+// @evidence contracts/common.md#prohibited-implementation-shortcuts Actual manifest reads supply paths. Equal content establishes no identity.
 // @evidence contracts/common.md#meaningful-documentation The summary names the JSON inputs and the effect on reuse.
 // @evidence contracts/portability.md#os-neutral-implementation Both spellings use the supplied disk's real paths and the Program's case policy.
-// @evidence contracts/performance.md#efficient-algorithms Visit configs at most once per candidate. Only the first ordinary JSON query walks package entries and resolves each present manifest.
+// @evidence contracts/performance.md#efficient-algorithms Visit configs at most once per candidate. Only the first ordinary JSON query walks recorded manifest reads or the package cache.
 // @evidence contracts/performance.md#reuse-equivalent-work Share the member identity between config and manifest comparisons and the manifest index across JSON members.
 // @evidence contracts/performance.md#bound-retention-and-release-resources Only renamed targets enter the index. No Program or text survives the call through this method.
 func (aliases *ManifestAliases) IsResolutionInput(program *shimcompiler.Program, parsed *tsoptions.ParsedCommandLine, disk vfs.FS, name tspath.RootedFilePath) bool {
@@ -110,15 +114,26 @@ func projectInput(program *shimcompiler.Program, parsed *tsoptions.ParsedCommand
   if strings.EqualFold(physical.BaseName(), "package.json") {
     return true
   }
-  // A package.json link can point at an ordinary JSON member. The resolver
-  // records the link's name even when the member has no link of its own.
+  // The resolver for extends can read a manifest that never enters the
+  // Program's module cache. Only the selected base is in ExtendedSourceFiles.
   if aliases.targets == nil {
     aliases.targets = make(map[tspath.PathKey]struct{})
-    for _, info := range program.PackageJsonCacheEntries {
-      if info.Exists() {
-        target := identity(info.PackageDirectory.ResolveFile("package.json"))
-        if !strings.EqualFold(target.BaseName(), "package.json") {
-          aliases.targets[target] = struct{}{}
+    add := func(path tspath.RootedFilePath) {
+      target := identity(path)
+      if !strings.EqualFold(target.BaseName(), "package.json") {
+        aliases.targets[target] = struct{}{}
+      }
+    }
+    for _, path := range aliases.Config {
+      add(path)
+    }
+    for _, path := range aliases.Graph {
+      add(path)
+    }
+    if len(aliases.Config) == 0 && len(aliases.Graph) == 0 {
+      for _, info := range program.PackageJsonCacheEntries {
+        if info.Exists() {
+          add(info.PackageDirectory.ResolveFile("package.json"))
         }
       }
     }
