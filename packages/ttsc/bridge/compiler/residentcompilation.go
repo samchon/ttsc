@@ -54,10 +54,11 @@ type ResidentCompilationOptions struct {
   // only implementation. It is given, because every plugin build compiles this
   // package and must not compile upstream's command with it.
   Start func(options *ResidentCompilationOptions, disk innervfs.FS) ResidentProcess
-  // Retired, when set, runs inside a compile that gave up the held Program
-  // before it parses a replacement of every checked source. The former trees,
-  // checkers and diagnostics are unreachable then, and what the replacement
-  // borrows is all that is left. It must not call the compilation.
+  // Retired, when set, runs inside a compile that loads another Program, once
+  // the held one is unreachable. What the next Program borrows is all that is
+  // left of it. A replacement of every checked source gives it up before the
+  // next is parsed. Any other load compares the two first, so it runs before
+  // the next one is checked. It must not call the compilation.
   Retired func()
 }
 
@@ -294,7 +295,7 @@ func NewResidentCompilation(options ResidentCompilationOptions) *ResidentCompila
 // @evidence contracts/portability.md#os-neutral-implementation Paths are converted by the compiler's own rooted conversion; one it refuses costs a load.
 // @evidence contracts/performance.md#efficient-algorithms A load filters directory misses before indexing and counts checked sources while listing names. Small edits copy the index once per changed text up to a fixed limit. Only those edits need inspection for complete replacement. Larger batches resolve the graph once and can detach old trees in two linear passes. A fixed check counts replaced texts while collecting pending signatures. Above the replacement limit it scans current files and prior edges at most once if any signature remains. It queues each pending module at most once to skip old emits with no surviving reader. Leaving a fixed check materializes deferred outputs in one pass unless upstream supplied a fresh or restored snapshot.
 // @evidence contracts/performance.md#reuse-equivalent-work Equal text shares its held parse across the replacement limit. A reload compares an acknowledged list in order and copies its prefix only at the first mismatch. In-place edits preserve membership, script kinds and check directives. A fixed check can keep the loaded graph and start fresh when no checked text survives or a full semantic restart is already known. Partial updates compare declarations only while results can survive. Fixed checks skip the extra script walk.
-// @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement, and tells its owner at that point. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
+// @evidence contracts/performance.md#bound-retention-and-release-resources A fixed check can release the old Program, checkers and changed trees before parsing a full replacement, and tells its owner at that point. Every other load tells it after the comparison, before new checkers exist. Its reading table holds at most one entry per prior source until construction finishes. A fixed check keeps the pending queue only while declaration checks can still need it.
 func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilationResult {
   ctx := context.Background()
   wasFixed := c.state.fixedCheckOnly
@@ -344,6 +345,8 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
     program, loaded = loadOver(ctx, c.config, c.program, host, readings), true
   }
   emit.ParseTime = since()
+  // The load may have retired the held Program already.
+  retires := loaded && c.program != nil
   // An update keeps every resolution, and so what they missed.
   if missed := recorder.Settle(); loaded {
     c.missed = missed.MembersWithConfig(program, c.options.FS, c.configLookups)
@@ -382,6 +385,11 @@ func (c *ResidentCompilation) Compile(change ResidentChange) ResidentCompilation
   }
   if c.config.CompilerOptions().IsIncremental() {
     emit.BuildInfoReadTime, emit.ChangesComputeTime = read, since()
+  }
+  // The comparison was the last to read the former Program, whose checkers
+  // would otherwise stay beside those the check makes now (#3440).
+  if retires && c.options.Retired != nil {
+    c.options.Retired()
   }
 
   view := &residentProgram{incrementalProgram: c.state.wrapper, state: &c.state}

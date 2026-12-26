@@ -107,7 +107,7 @@ type state struct {
 // @evidence contracts/portability.md#os-neutral-implementation The executable's links are resolved by the compiler's own filesystem, as the compiler does to find its libraries.
 // @evidence contracts/performance.md#efficient-algorithms Beside the compile, a cycle decodes and encodes one line.
 // @evidence contracts/performance.md#reuse-equivalent-work One compilation serves every cycle. On a reload the compiler compares acknowledged file names in order before constructing or sending another list.
-// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. An idle compilation gives up its checkers. A replacement of every checked source is parsed only after the former generation is collected.
+// @evidence contracts/performance.md#bound-retention-and-release-resources The process holds one compilation and the last published file list. A decline clears that list. An idle compilation gives up its checkers. A replacement of every checked source is parsed only after the former generation is collected, and any other reload is checked only after that.
 func Run(args []string, in io.Reader, out io.Writer, stderr io.Writer) int {
   if len(args) < 4 {
     fmt.Fprintln(stderr, "ttsc compile-serve: needs the compiler's executable, version, commit and arguments")
@@ -246,7 +246,8 @@ func (s *state) handle(line string, stderr io.Writer) (answer response) {
     // The runtime lets the heap grow to twice what its last collection kept.
     // Without one here the next generation is allocated beside the garbage
     // of the former, which a compiler started for each build never holds
-    // (samchon/ttsc#3063). Only what the next generation borrows is marked.
+    // (samchon/ttsc#3063, samchon/ttsc#3440). Only what the next generation
+    // has by then is marked. An edit in place loads nothing and pays nothing.
     options.Retired = runtime.GC
     s.compilation = shimcompiler.NewResidentCompilation(options)
   }
