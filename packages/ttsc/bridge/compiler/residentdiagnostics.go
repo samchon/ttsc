@@ -843,39 +843,53 @@ func (s *ResidentDiagnostics) recordDeclarationSignatures(ctx context.Context, p
     pending = append(pending, pendingSignature{replaced, info})
   }
   if s.fixedCheckOnly && len(pending) > maxFileReplacements {
-    pending = old.withReaders(prior, pending)
+    pending = old.withReaders(program, pending)
   }
   storeDeclarationSignatures(ctx, prior, old, pending)
 }
 
-// A first edit can make the previous Program create checkers again after
-// rest. For a fixed check the comparison saves only existing readers' work
-// (#3428). Global declarations can have readers without an import.
+// After rest, even one old declaration can bring back the previous checkers.
+// A fixed check needs comparisons only where they can save a reader's work
+// (#3428). A cycle of changed modules alone has no such reader (#3430).
 //
-// Only a batch that already requires a graph reload pays for this scan.
-// Inspect the forward edges once. Asking for importers on the old snapshot
-// would materialize its entire reverse index just before dropping it.
-func (s incrementalSnapshot) withReaders(prior *Program, pending []pendingSignature) []pendingSignature {
-  unread := make(map[tspath.PathKey]struct{}, len(pending))
+// Start at current files outside the batch and at global declarations.
+// Follow the old forward edges through the batch once. This avoids building
+// a reverse index on the outgoing generation and keeps emit order intact.
+func (s incrementalSnapshot) withReaders(program *Program, pending []pendingSignature) []pendingSignature {
+  unread := make(map[tspath.PathKey]bool, len(pending))
   for _, entry := range pending {
     if !entry.info.AffectsGlobalScope() {
-      unread[entry.file.PathKey()] = struct{}{}
+      unread[entry.file.PathKey()] = true
     }
   }
   references := s.references()
-  for _, file := range prior.GetSourceFiles() {
-    if len(unread) == 0 {
-      return pending
-    }
-    if targets, ok := incrementalGetReferences(references, file.PathKey()); ok {
+  var queue []tspath.PathKey
+  follow := func(path tspath.PathKey) {
+    if targets, ok := incrementalGetReferences(references, path); ok {
       for target := range targets.Keys() {
-        delete(unread, target)
+        if unread[target] {
+          unread[target] = false
+          queue = append(queue, target)
+        }
       }
     }
   }
+  for _, file := range program.GetSourceFiles() {
+    if len(queue) == len(unread) {
+      return pending
+    }
+    if _, candidate := unread[file.PathKey()]; !candidate {
+      follow(file.PathKey())
+    }
+  }
+  for i := 0; i < len(queue); i++ {
+    if len(queue) == len(unread) {
+      return pending
+    }
+    follow(queue[i])
+  }
   return slices.DeleteFunc(pending, func(entry pendingSignature) bool {
-    _, skip := unread[entry.file.PathKey()]
-    return skip
+    return unread[entry.file.PathKey()]
   })
 }
 

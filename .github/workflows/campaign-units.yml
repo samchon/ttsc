@@ -3489,8 +3489,12 @@ jobs:
           test-ttsc|watch_session_retires_displaced_checks|a displaced check stayed alive
           test-ttsc|runtimebuildcache_rechecks_a_cold_miss_at_admission|compiled again after another run published
           '@ | ConvertFrom-Csv -Delimiter '|'
+          $readers = @'
+          unit|name|reason
+          compiler|TestResidentCompilationSkipsIsolatedSignatures|compared an isolated declaration for /project/src/closed0.ts;compared an isolated declaration for /project/src/removed0.ts
+          '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
-            'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain|FollowsNestedFileLinks|KeepsEachMissedSpelling)'
+            'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain|FollowsNestedFileLinks|KeepsEachMissedSpelling|RestsAcrossEditWaves)'
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentManifestEditResolvesModulesAgain|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
             'strip/test/unit' = 'Test(StatementFilterSharesPatternDecisions|ConfigAndPatternHelpers)'
@@ -3783,11 +3787,17 @@ jobs:
             git restore --source=HEAD --staged --worktree -- @revisionTests
             if ($LASTEXITCODE) { throw 'Cannot install the revision tests' }
             Invoke-AuditedUnits '885bf7a65' $revision
+            # Compare against the direct-reader filter from #3428.
+            git restore --source=d95429498dca23755b276f5d3f59171125a0f0aa --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore the direct-reader filter' }
+            git restore --source=HEAD --staged --worktree -- packages/ttsc/bridge/compiler/resident_compilation_skips_isolated_signatures_test.go
+            if ($LASTEXITCODE) { throw 'Cannot install the reader reachability unit' }
+            Invoke-AuditedUnits 'readers' $readers
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
@@ -3876,7 +3886,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|885bf7a65|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|885bf7a65|readers|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }

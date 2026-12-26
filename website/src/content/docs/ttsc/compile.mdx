@@ -81,7 +81,7 @@ When the compiler reloads the graph, it refreshes missing extension suggestions 
 
 When a cycle changes more than 32 source texts, the resident compiler rebuilds the Program once from the current config. This avoids copying the project file index for each edit. Repeated notifications and saves that leave the text unchanged do not count toward this limit. Even after the limit, the rebuild shares unchanged source text with the previous Program.
 
-For a large partial rebuild under `ttsc --watch --noEmit` without incremental build information, the compiler can skip generating old declarations for modules that no file referenced and that had no global effect. It still checks the edited files and compares declarations that can affect other files.
+During a large partial rebuild under `ttsc --watch --noEmit` without incremental build information, the compiler can skip generating old declarations for a group of edited modules when no file outside the group depends on them and they have no global effect. It still checks the edits. If an unchanged file depends on the group, even indirectly, the compiler keeps the comparisons that can save it a recheck.
 
 When `@ttsc/lint` checks several workspace packages in one Program, their caches share one index of live source files during cleanup. Editing a file retires findings for its previous syntax tree even when its path stays the same.
 
