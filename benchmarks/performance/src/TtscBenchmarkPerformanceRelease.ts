@@ -360,6 +360,7 @@ export class TtscBenchmarkPerformanceRelease {
         ? await TtscBenchmarkPerformanceReleaseMemory.watch()
         : undefined;
       let opened: TtscBenchmarkPerformanceReleaseWatch | undefined;
+      let completed = false;
       try {
         const session = new TtscBenchmarkPerformanceReleaseWatch(
           this.installation,
@@ -407,11 +408,16 @@ export class TtscBenchmarkPerformanceRelease {
             await session.edit(round(6)[0]!.change),
           );
           await session.settle(0);
+          completed = true;
           return;
         }
         record(`${name}, peak of the first build`, "MiB", memory.peak);
         await session.settle(4_500);
-        record(`${name}, 5 s after the first build`, "MiB", await memory.now());
+        record(
+          `${name}, 5 s after the first build`,
+          "MiB",
+          (await memory.idle())?.total,
+        );
         memory.reset();
         await edits(500);
         record(`${name}, peak of the edits`, "MiB", memory.peak);
@@ -422,7 +428,7 @@ export class TtscBenchmarkPerformanceRelease {
           record(
             `${name}, ${when} after the edits`,
             "MiB",
-            table?.total ?? 0,
+            table?.total,
             undefined,
             table,
           );
@@ -431,11 +437,12 @@ export class TtscBenchmarkPerformanceRelease {
         await idle("5 s");
         await sleep(55_000);
         await idle("a minute");
+        completed = true;
       } finally {
         try {
           await memory?.stop();
         } finally {
-          await opened?.close();
+          await opened?.close(completed);
         }
       }
     });

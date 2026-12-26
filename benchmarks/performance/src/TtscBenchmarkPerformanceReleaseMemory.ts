@@ -211,7 +211,11 @@ export class TtscBenchmarkPerformanceReleaseMemory {
     );
   }
 
-  /** Split idle memory, matching processes by PID and start time (#3063). */
+  /**
+   * Split idle memory, matching processes by PID and start time (#3063).
+   * A helper can outlive the launcher. It cannot stand for a running watch
+   * when the table omits that launcher's memory (#3257).
+   */
   public async idle(): Promise<Report.IReading | undefined> {
     const table = await this.next();
     const reading = TtscBenchmarkPerformanceReleaseMemory.maximum(
@@ -220,7 +224,8 @@ export class TtscBenchmarkPerformanceReleaseMemory {
       table,
       "",
     );
-    if (reading && this.before)
+    if (!reading || reading.launcher === 0) return undefined;
+    if (this.before)
       reading.processes = TtscBenchmarkPerformanceReleaseMemory.descendants(
         this.root,
         this.before,

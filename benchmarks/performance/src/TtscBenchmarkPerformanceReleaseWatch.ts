@@ -27,15 +27,19 @@ export class TtscBenchmarkPerformanceReleaseWatch {
   private edits: number = 0;
   private settles: number = 0;
 
-  /** Starts the session. */
+  /** Starts the session using the supplied launcher, by default Node's fork. */
   public constructor(
-    installation: TtscBenchmarkPerformanceReleaseInstallation,
+    installation: Pick<
+      TtscBenchmarkPerformanceReleaseInstallation,
+      "environment" | "file" | "project"
+    >,
     variant: ITtscBenchmarkPerformanceRelease.Variant,
     private readonly kind: ITtscBenchmarkPerformanceRelease.Kind,
+    start: typeof fork = fork,
   ) {
     this.directory = installation.project(variant, kind);
     this.started = performance.now();
-    this.child = fork(
+    this.child = start(
       installation.file(variant, "ttsc", "lib/launcher/ttsc.js"),
       ["--watch", "--preserveWatchOutput", "--noEmit", "-p", "tsconfig.json"],
       {
@@ -237,14 +241,33 @@ export class TtscBenchmarkPerformanceReleaseWatch {
     }
   }
 
-  /** Ends the session and restores the edited sources. */
-  public async close(): Promise<void> {
-    if (!this.ended) this.child.send({ id: "stop", type: "ttsc.watch.stop" });
-    await Promise.race([this.exit, sleep(20_000, undefined, { ref: false })]);
-    if (!this.ended) this.child.kill("SIGKILL");
-    await this.exit;
-    for (const [target, original] of this.originals)
-      fs.writeFileSync(target, original);
+  /**
+   * Stop the watch and restore its sources. An earlier exit invalidates a
+   * completed turn, even after its last receipt (#3257). During cleanup of
+   * a failed turn, keep the original failure.
+   */
+  public async close(completed = true): Promise<void> {
+    const running =
+      !this.ended &&
+      this.child.connected &&
+      this.child.exitCode === null &&
+      this.child.signalCode === null;
+    try {
+      if (running) this.child.send({ id: "stop", type: "ttsc.watch.stop" });
+      if (!this.ended) {
+        await Promise.race([
+          this.exit,
+          sleep(20_000, undefined, { ref: false }),
+        ]);
+        if (!this.ended) this.child.kill("SIGKILL");
+        await this.exit;
+      }
+    } finally {
+      for (const [target, original] of this.originals)
+        fs.writeFileSync(target, original);
+    }
+    if (completed && !running)
+      throw new Error(`watch ended before stop\n${this.stderr}`);
   }
 
   private async until(

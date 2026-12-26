@@ -71,6 +71,8 @@ Each timing turn logs completed builds, marker arrival times and the final write
 
 The log includes the duration of the installation's existing lint preparation. It can reuse Go objects and does not replace the cold `plugin-lint` measurement. Watch memory logs split the five-second and one-minute readings after edits by process in MiB. These details do not affect verdicts.
 
+An idle table without the original launcher's memory contributes no watch sample. If the watch exits before the harness asks it to stop, the comparison fails.
+
 For each memory turn, `editPeaks` records the edit group active when the observed process tree first reached its maximum during edits. The launcher and descendant readings come from that same sample. The group includes the pause after the edit. Memory held from earlier work can contribute to the peak.
 
 During Linux watch memory turns, a worker reads the process table independently of the writer. It waits 20 ms between reads. Each sample belongs to the edit group active when collection began, even when the harness receives it after a burst. Older runs could miss all samples during synchronous writes. Short spikes between readings can still go unseen. Timing turns run without the sampler.
