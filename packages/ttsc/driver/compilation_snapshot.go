@@ -281,6 +281,14 @@ func (s *compilationSnapshotFS) renew(files []shimtspath.RootedFilePath) {
     }
     if physical, found := held.Realpaths[key]; found {
       s.data.Realpaths[key] = physical
+      // The Program can keep only a link. A new spelling of its target
+      // must still see the same text without reopening the file (#3269).
+      if physical != string(file) {
+        target := s.key(physical)
+        if text, captured := held.Reads[target]; captured {
+          s.data.Reads[target] = text
+        }
+      }
     }
   }
   maps.Copy(s.data.Reads, s.invocation.Reads)
