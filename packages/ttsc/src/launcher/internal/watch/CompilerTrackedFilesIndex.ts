@@ -209,21 +209,39 @@ export namespace CompilerTrackedFilesIndex {
     if (index.platform === identities.platform && isAscii(resolved)) {
       const lower = resolved.toLowerCase();
       if (!index.ancestorLowers.has(lower)) candidates = index.nonAscii;
-      else if (
-        index.nonAscii.size === 0 &&
-        "children" in index &&
-        !(index as Owned).children.has(lower)
-      ) {
-        // A directory and a file can share a folded name. Only a leaf with
-        // one spelling can skip the ordered walk (#3116).
-        const bucket = index.byLower.get(lower);
-        if (bucket?.length === 1) candidates = bucket;
-      }
+      else candidates = singleLeaf(index, lower);
     }
     const members: string[] = [];
     for (const file of candidates ?? files.values())
       if (identities.lexicalIsWithin(directory, file)) members.push(file);
     return members;
+  }
+
+  /**
+   * The sole spelling at a folded ASCII key if no member lies below it.
+   * A file and a directory can share that key (#3116, #3217).
+   *
+   * @evidence contracts/common.md#principled-implementation A single ASCII spelling suffices only when the index rules out both children and non-ASCII aliases.
+   * @evidence contracts/common.md#clear-and-simple-design Containment and case invalidation share the same proof that a key names only a file.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts An index without child counts supplies no proof.
+   * @evidence contracts/common.md#meaningful-documentation The input is the resolved ASCII path folded by the caller.
+   * @evidenceExclude contracts/portability.md#os-neutral-implementation The index and caller already resolved the key.
+   * @evidence contracts/performance.md#efficient-algorithms Two indexed lookups and two size checks suffice.
+   * @evidence contracts/performance.md#reuse-equivalent-work The original bucket and the counts maintained by revision serve each query.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The caller borrows a bucket from the index.
+   */
+  export function singleLeaf(
+    index: Index,
+    lower: string,
+  ): readonly string[] | undefined {
+    if (
+      index.nonAscii.size !== 0 ||
+      !("children" in index) ||
+      (index as Owned).children.has(lower)
+    )
+      return undefined;
+    const bucket = index.byLower.get(lower);
+    return bucket?.length === 1 ? bucket : undefined;
   }
 
   /** An index with the counts that let one file leave it. */

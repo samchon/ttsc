@@ -31,6 +31,7 @@ export function test_watch_topology_releases_keys_of_departed_directories(): voi
   ) => {
     const identities = createProjectInputPathIdentityContext({
       caseSensitive: (parent) => !fold || parent !== branch,
+      realpath: (name) => name,
     });
     return collectTopologyDirectories(
       extra === undefined ? [stable, outside] : [stable, outside, extra],

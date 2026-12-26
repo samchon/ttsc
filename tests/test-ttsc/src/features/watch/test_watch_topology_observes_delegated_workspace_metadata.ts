@@ -19,13 +19,13 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 2. Publish a repair detected before admission. Verify one immediate event and no
  *    repeated event once its refreshed baseline is installed.
  * 3. Remove the workspace publication, edit again, and verify no reading waits.
- * 4. Publish 257 entries and edit the last one twice. Verify each edit waits for
- *    the second reading of its round. Close the topology. Verify the waiting
- *    reading is cancelled, and that one already running reports nothing.
+ * 4. Publish 257 entries and edit the last one twice. Republish equivalent
+ *    evidence between batches. Both edits reach the second reading (#3230).
+ *    Closing cancels the waiting reading and silences one already running.
  *
  * @evidence contracts/testing.md#behavioral-verification Real metadata replay observes the edited external file and sends an actual plugin input change, while the listing and native-subscription seams reveal no additional work for the SDK.
  * @evidence contracts/testing.md#independent-expectations The real file edit is the only mutation after initial registration. Its literal path and the known source-only publication determine the expected plugin callback.
- * @evidence contracts/testing.md#distinguishing-cases A source-only publication preserves SDK observation. A verified change before recovery publication is delivered once, and a witness refusal alone reports no change. An empty workspace retires the observation while the same plugin source remains, and closing retires a waiting one.
+ * @evidence contracts/testing.md#distinguishing-cases A source-only publication preserves SDK observation. A verified change before recovery publication is delivered once, and a witness refusal alone reports no change. An empty workspace retires the observation. Equivalent reports preserve both the scheduled callback and its cursor. Closing retires the last reading.
  * @evidence contracts/testing.md#execution-ownership Uses native temporary files and the actual topology with recorded native subscriptions, supplied compiler membership and supplied poll times, so nothing waits for a clock. Closes the topology in finally.
  */
 export async function test_watch_topology_observes_delegated_workspace_metadata(): Promise<void> {
@@ -154,6 +154,19 @@ export async function test_watch_topology_observes_delegated_workspace_metadata(
       fs.appendFileSync(tool, ` in the second batch ${round}`);
       poll();
       assert.equal(changes.length, round - 1, "one reading takes 256 entries");
+      if (round === 1) {
+        const pending = waiting;
+        topology.setExtraInputs(
+          [plugin],
+          undefined,
+          PluginBuildEnvironmentWitness.watchInputs([many], root),
+        );
+        assert.equal(
+          waiting,
+          pending,
+          "equivalent publication postponed the reading",
+        );
+      }
       poll();
       assert.equal(changes.length, round, "the next reading takes the rest");
     }

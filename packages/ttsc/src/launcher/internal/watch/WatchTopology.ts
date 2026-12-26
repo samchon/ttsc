@@ -178,13 +178,11 @@ export class WatchTopology {
 
   /**
    * The directory each compiler and plugin watcher was opened on, to tell when
-   * another one took its place (`retireReplacedWatchers`). A compiler watcher's
-   * `name` is the one the system tells of the directory itself, which behind a
-   * link is the target's (`losesItsDirectory`).
+   * another one took its place (`retireReplacedWatchers`).
    */
   private readonly watchedDirectories = new WeakMap<
     DirectoryWatcher,
-    { identity: string | undefined; location: string; name?: string }
+    { identity: string | undefined; location: string }
   >();
 
   /**
@@ -2089,7 +2087,7 @@ export class WatchTopology {
    * @evidence contracts/portability.md#os-neutral-implementation Native path resolution and canonical backend registration govern source trees; lexical keys preserve declarations and unknown names, folding ASCII only under measured insensitive parents rather than an OS-derived rule.
    * @evidence contracts/performance.md#efficient-algorithms Source reconciliation pays native path and watcher costs and reuses available compiler listings. A final workspace publication traverses its entries once; its settled timer validates at most 256 metadata entries per turn without rehashing SDK contents or opening SDK file watchers.
    * @evidence contracts/performance.md#reuse-equivalent-work Unchanged ordered input sets return immediately; a changed set reuses each project's last compiler listing under the same arguments, since plugin inputs cannot move Program membership; existing inputs reuse their recorded digest until actual notification processing establishes changed consumed state; a new input's digest is the one the load recorded while its metadata holds.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Publications replace input/digest populations and case observations without a population cap. The workspace lane retains one exact metadata list and one unreferenced timer, replaced on final publication and cleared on close. Source watcher shutdown retains its backend's closure semantics.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Publications replace input/digest populations and case observations without a population cap. The workspace lane retains one exact metadata list and one unreferenced timer. Equivalent publications keep the pending turn and its progress. Closing releases both.
    */
   public setExtraInputs(
     inputs: readonly string[],
@@ -2143,10 +2141,11 @@ export class WatchTopology {
       ITtscCompilerTransformation.ISuccess["workspaceInputs"]
     >,
   ): void {
-    this.cancelWorkspacePoll?.();
-    this.cancelWorkspacePoll = undefined;
-    this.workspaceCursor = 0;
-    const entries: typeof this.workspaceEntries = [];
+    // A steady stream of the same reports must not postpone the next poll
+    // or keep it reading only the first 256 entries (#3230).
+    const previous = this.workspaceEntries;
+    let matched = 0;
+    let entries: typeof previous | undefined;
     const seen = new Map<string, string>();
     for (const [anchor, group] of Object.entries(workspace)) {
       for (const [key, signature] of group.entries) {
@@ -2155,11 +2154,26 @@ export class WatchTopology {
           seen.get(key) === signature
         )
           continue;
-        entries.push({ anchor, witness: [key, signature] });
         seen.set(key, signature);
+        const prior = previous[matched];
+        if (
+          entries === undefined &&
+          prior?.anchor === anchor &&
+          prior.witness[0] === key &&
+          prior.witness[1] === signature
+        ) {
+          ++matched;
+          continue;
+        }
+        entries ??= previous.slice(0, matched);
+        entries.push({ anchor, witness: [key, signature] });
       }
     }
-    this.workspaceEntries = entries;
+    if (entries === undefined && matched === previous.length) return;
+    this.cancelWorkspacePoll?.();
+    this.cancelWorkspacePoll = undefined;
+    this.workspaceCursor = 0;
+    this.workspaceEntries = entries ?? previous.slice(0, matched);
     this.scheduleWorkspacePoll();
   }
 
@@ -2392,11 +2406,13 @@ export class WatchTopology {
         index.nonAscii.size === 0
       ) {
         const lower = resolved.toLowerCase();
-        // The last entry of a directory can leave and return, so the policy of
-        // a renamed member's own directory is asked again.
-        if (index.byLower.has(lower))
-          this.heldCases.delete(path.dirname(resolved));
-        else if (index.ancestorLowers.has(lower)) this.forgetHeldDirectories();
+        if (!index.ancestorLowers.has(lower)) return;
+        const leaf = CompilerTrackedFilesIndex.singleLeaf(index, lower);
+        if (leaf === undefined) return this.forgetHeldDirectories();
+        // The last entry can leave and return. Its event can spell the
+        // directory differently from the registered member (#3217).
+        this.heldCases.delete(path.dirname(resolved));
+        if (leaf[0] !== resolved) this.heldCases.delete(path.dirname(leaf[0]!));
         return;
       }
     }
@@ -2551,43 +2567,17 @@ export class WatchTopology {
   }
 
   /**
-   * Whether a notification tells that the watched directory itself was removed
-   * or moved. Inotify and `FseventsStreams` report it as an entry that carries
-   * the directory's own name, and no such entry exists.
-   */
-  private losesItsDirectory(notification: PendingNotification): boolean {
-    const { changed, location, rename } = notification;
-    if (changed === undefined || !rename || this.backend.platform === "win32")
-      return false;
-    const watcher = this.directoryWatchers.get(this.pathKey(location));
-    const own = watcher && this.watchedDirectories.get(watcher)?.name;
-    const name = path.basename(changed);
-    return (
-      (name === path.basename(location) || name === own) &&
-      !fs.existsSync(changed)
-    );
-  }
-
-  /**
    * The watched directories a notification says may have been replaced: the
    * entry a rename names, or the watched directory itself.
-   *
-   * @param lost Whether it tells the loss of that directory
-   *   (`losesItsDirectory`).
    */
-  private directoriesNamed(
-    { changed, location, rename }: PendingNotification,
-    lost: boolean,
-  ): string[] {
+  private directoriesNamed({ changed, rename }: PendingNotification): string[] {
     if (changed === undefined || !rename) return [];
-    return [lost ? location : changed].filter((directory) => {
-      const key = this.pathKey(directory);
-      return (
-        this.directories.has(key) ||
-        this.observedDirectories.has(key) ||
-        this.includedDirectories.has(key)
-      );
-    });
+    const key = this.pathKey(changed);
+    return this.directories.has(key) ||
+      this.observedDirectories.has(key) ||
+      this.includedDirectories.has(key)
+      ? [changed]
+      : [];
   }
 
   /**
@@ -2733,10 +2723,7 @@ export class WatchTopology {
       (location, error) => {
         if (opening) {
           // Still wanted until a build reports the members without it.
-          if (
-            this.endedWatches.file.has(location) &&
-            !fs.existsSync(location)
-          )
+          if (this.endedWatches.file.has(location) && !fs.existsSync(location))
             return;
         } else {
           const gone = this.endedWithDirectory(location, opened);
@@ -3078,6 +3065,30 @@ export class WatchTopology {
           recursive,
           (event, filename, gap) => {
             this.endedWatches[lane].delete(location);
+            // Inotify and FSEvents can report loss of the directory itself
+            // by its own name, or its target's name behind a link. A real
+            // child can have that name too. Compare the opened directory
+            // before routing the event to any cache or member (#2906, #3226).
+            if (
+              lane === "compiler" &&
+              event === "rename" &&
+              this.backend.platform !== "win32" &&
+              (filename === path.basename(location) ||
+                filename === path.basename(registration))
+            ) {
+              const current = directoryIdentity(location);
+              if (identity === undefined || current !== identity) {
+                this.deferNotification({
+                  changed: location,
+                  gap: gap === true,
+                  lane,
+                  location,
+                  rename: true,
+                });
+                // Without both identities keep both interpretations.
+                if (identity !== undefined && current !== undefined) return;
+              }
+            }
             this.deferNotification({
               gap: gap === true,
               lane,
@@ -3091,11 +3102,7 @@ export class WatchTopology {
           },
         );
         if (lane === "compiler")
-          this.watchedDirectories.set(watcher, {
-            identity,
-            location,
-            name: path.basename(registration),
-          });
+          this.watchedDirectories.set(watcher, { identity, location });
         created.push(key);
         return watcher;
       },
@@ -3496,8 +3503,7 @@ export class WatchTopology {
       WatchPaths.isDirectory(location)
     )
       this.syncDirectoryWatchers();
-    const lost = this.losesItsDirectory(notification);
-    const replaced = this.directoriesNamed(notification, lost);
+    const replaced = this.directoriesNamed(notification);
     if (
       changed === undefined ||
       replaced.length !== 0 ||
@@ -3522,9 +3528,6 @@ export class WatchTopology {
       this.recoverLostNames(location);
       return;
     }
-    // macOS names nothing below a directory that goes, so the places in it are
-    // asked by the directory's own path (samchon/ttsc#2906).
-    if (lost) this.unresolvedImports.hear(location);
     // No member stands there, so the place alone decides the build.
     if (this.unresolvedImports.hear(changed)) {
       if (replaced.length === 0) batch.admission = admission ?? {};
@@ -3566,10 +3569,10 @@ export class WatchTopology {
       batch.admission = admission ?? {};
       return;
     }
-    // A file watcher stays with the file it was opened on, and a rename may
-    // have put another one there.
-    if (notification.rename) this.rearmFileWatchers(plan.changes);
-    for (const file of this.compilerChangesToReport(plan.changes)) {
+    for (const file of this.compilerChangesToReport(
+      plan.changes,
+      notification.rename,
+    )) {
       this.reportCompilerFileChange(file);
     }
     if (plan.refresh && this.recordOutsideEdit(notification)) return;
@@ -4433,12 +4436,33 @@ export class WatchTopology {
    * Narrow a plan's changes to tracked files whose bytes actually moved.
    *
    * The event named each candidate, so its bytes are read even when its time
-   * and size stayed still.
+   * and size stayed still. A rename can leave a watch on the old file.
+   * On macOS a change can do the same. An early hint may have consumed
+   * the new owner before the stream named a new link (#3226).
    */
-  private compilerChangesToReport(changes: readonly string[]): string[] {
-    return changes.filter((file) =>
-      this.compilerMovementReports(file, this.compilerFileMovement(file, true)),
-    );
+  private compilerChangesToReport(
+    changes: readonly string[],
+    rename: boolean,
+  ): string[] {
+    if (changes.length === 0) return [];
+    if (rename) this.rearmFileWatchers(changes);
+    const checkLinks = !rename && this.backend.platform === "darwin";
+    if (checkLinks) this.settleLinks();
+    let rearm: string[] | undefined;
+    const reported = changes.filter((file) => {
+      const movement = this.compilerFileMovement(file, true);
+      if (checkLinks) {
+        const key = this.pathKey(file);
+        const wanted =
+          this.linkedFiles.has(key) ||
+          this.secondSource?.members.has(key) === true;
+        if (movement.owner || wanted !== this.fileWatchers.has(key))
+          (rearm ??= []).push(file);
+      }
+      return this.compilerMovementReports(file, movement);
+    });
+    if (rearm !== undefined) this.rearmFileWatchers(rearm, true);
+    return reported;
   }
 
   /**
@@ -4750,7 +4774,7 @@ export class WatchTopology {
           }
           if (gone) return;
         }
-        this.callbacks.onError(location, error);
+        this.callbacks.onError(location, error, true);
       },
       () => this.closed === false,
     );
@@ -6346,7 +6370,8 @@ type WatchTopologyOptions = Pick<
 
 type WatchTopologyCallbacks = {
   onDebug?(text: string): void;
-  onError(location: string, error: unknown): void;
+  /** Lost plugin coverage requires reloading the selected plugins (#3218). */
+  onError(location: string, error: unknown, reload?: true): void;
   onInputChange(change: WatchInputChange): void;
   /**
    * Ask the resident host whether paths that appeared, left or changed outside
