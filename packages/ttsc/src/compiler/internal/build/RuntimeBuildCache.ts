@@ -13,6 +13,7 @@ import { RuntimeBuildAdmission } from "./RuntimeBuildAdmission";
 import { RuntimeBuildExplanation } from "./RuntimeBuildExplanation";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
 import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
+import type { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
 import { isAbsoluteLocalProjectInputPath } from "./isAbsoluteLocalProjectInputPath";
 
 /**
@@ -490,7 +491,7 @@ export namespace RuntimeBuildCache {
     }): TtscBuildResult | "missing" | undefined => {
       const { key } = candidate;
       const { file, bodies } = documentOf(key);
-      const restored: string[] = [];
+      let delivery: RuntimeOutputDelivery | undefined;
       let operation = "lookup";
       try {
         if (props.canChange?.(directory) === false) return "missing";
@@ -547,7 +548,12 @@ export namespace RuntimeBuildCache {
           document.bundleable &&
           RuntimeEmitBundle.restore(bodies, props.emitDir, document);
         if (!bundled)
-          RuntimeEmitBundle.extract(bodies, props.emitDir, restored, document);
+          delivery = RuntimeEmitBundle.extract(
+            bodies,
+            props.emitDir,
+            [],
+            document,
+          );
         // The document's bytes are immutable and checksummed, and the proof
         // above held at one instant. Restoring reads no input, so a second
         // proof could only move that instant: the run would be as old as its
@@ -558,12 +564,7 @@ export namespace RuntimeBuildCache {
         return relocated;
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        for (const output of restored)
-          try {
-            fs.unlinkSync(output);
-          } catch {
-            /* Rejected cache output cannot prevent the ordinary producer. */
-          }
+        delivery?.rollback();
         if (operation === "lookup" && code === "ENOENT") return "missing";
         report(
           "miss",

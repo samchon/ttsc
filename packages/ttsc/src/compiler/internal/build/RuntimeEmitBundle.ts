@@ -2,6 +2,8 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
+import { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
+
 /**
  * Run-owned completed emit bytes with an in-memory range index. Admitting an
  * artifact validates every byte through bounded buffers, and every read
@@ -237,7 +239,7 @@ export class RuntimeEmitBundle {
    * @evidence contracts/portability.md#os-neutral-implementation Exclusive native link or copy and lstat identity carry the host's alias rules; no case policy is assumed.
    * @evidence contracts/performance.md#efficient-algorithms One link or copy, one directory creation per distinct parent, a byte comparison of the linked header and one hash of each body. Header comparison shares the body verification buffer.
    * @evidence contracts/performance.md#reuse-equivalent-work The run owns its name for the bytes, so collection of the document cannot remove an executing emit. The inspected index serves the same native file, and the opened artifact stays known to this process.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The verifying descriptor closes before the return; a refused or failed placement is unlinked.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Verification closes its descriptor. A refused placement withdraws the artifact and any empty directories it created.
    */
   public static restore(
     file: string,
@@ -245,6 +247,7 @@ export class RuntimeEmitBundle {
     document: InspectedDocument,
   ): boolean {
     const artifact = path.join(root, this.filename);
+    const delivery = new RuntimeOutputDelivery(root);
     try {
       // A published document is immutable: it is replaced by renaming a new
       // file over its name, never rewritten. A link therefore gives the run
@@ -274,20 +277,23 @@ export class RuntimeEmitBundle {
         }
       }
       for (const directory of parents)
-        fs.mkdirSync(path.join(root, directory), { recursive: true });
+        delivery.prepare(path.join(root, directory));
       if (this.opened(root, true, false, document) === undefined)
         throw new Error("restored runtime bundle is missing");
       placed = true;
       return true;
     } finally {
-      if (!placed) fs.unlinkSync(artifact);
+      if (!placed) {
+        delivery.rollback();
+        fs.unlinkSync(artifact);
+      }
     }
   }
 
   /**
    * Restore a persistent document as ordinary files below `root`, verifying
-   * each body against its recorded hash, and append every file written to
-   * `restored` as it is created so a failure can be cleaned up by the caller.
+   * each body against its recorded hash. Withdraw partial delivery on failure.
+   * The caller can roll back a successful delivery if seed preparation fails.
    *
    * @param file A document written by {@link archive}.
    * @param root The run's private output directory.
@@ -299,10 +305,10 @@ export class RuntimeEmitBundle {
    * @evidence contracts/common.md#clear-and-simple-design The physical representation reads the same document the bundled one copies.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts An existing file is never replaced and a mismatched body throws.
    * @evidence contracts/common.md#meaningful-documentation The prose states verification, exclusivity and the cleanup ledger.
-   * @evidence contracts/portability.md#os-neutral-implementation Native joins place validated relative coordinates; directory creation is recursive and exclusive file creation refuses aliases.
+   * @evidence contracts/portability.md#os-neutral-implementation Native joins place validated relative coordinates. Parent preparation rejects links and exclusive file creation refuses aliases.
    * @evidence contracts/performance.md#efficient-algorithms One read, hash and write per output; one output's bytes are held at a time.
    * @evidence contracts/performance.md#reuse-equivalent-work Extraction shares a proven index with inspection while its native file identity holds.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor is closed in finally; created files are the caller's from the moment they are listed.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Descriptors close in finally. The delivery retains owned paths through rollback or handoff.
    */
   public static extract(
     file: string,
@@ -310,7 +316,7 @@ export class RuntimeEmitBundle {
     restored: string[],
     expected?: string | InspectedDocument,
     seed?: { required: string; relativeNames: string[] },
-  ): void {
+  ): RuntimeOutputDelivery {
     const stat = fs.lstatSync(file, { bigint: true });
     if (
       !stat.isFile() ||
@@ -318,30 +324,39 @@ export class RuntimeEmitBundle {
       stat.size > BigInt(this.maxBytes)
     )
       throw new Error("invalid runtime output bundle file");
-    const fd = fs.openSync(file, "r");
+    const delivery = new RuntimeOutputDelivery(root, restored);
+    const start = seed?.relativeNames.length;
     try {
-      const index = this.deliveryIndex(fd, stat, expected);
-      if (seed !== undefined && !index.rows.has(seed.required))
-        throw new Error("missing required runtime output");
-      for (const [name, offset, size, digest] of index.rows.values()) {
-        const bytes = Buffer.alloc(size);
-        this.readAll(fd, bytes, index.start + offset);
-        if (this.digest(bytes) !== digest)
-          throw new Error("invalid runtime output bundle body");
-        const target = path.join(root, name);
-        fs.mkdirSync(path.dirname(target), { recursive: true });
-        const output = fs.openSync(target, "wx");
-        try {
-          // A short write must leave the file in the caller's rollback list.
-          restored.push(target);
-          fs.writeFileSync(output, bytes);
-        } finally {
-          fs.closeSync(output);
+      const fd = fs.openSync(file, "r");
+      try {
+        const index = this.deliveryIndex(fd, stat, expected);
+        if (seed !== undefined && !index.rows.has(seed.required))
+          throw new Error("missing required runtime output");
+        for (const [name, offset, size, digest] of index.rows.values()) {
+          const bytes = Buffer.alloc(size);
+          this.readAll(fd, bytes, index.start + offset);
+          if (this.digest(bytes) !== digest)
+            throw new Error("invalid runtime output bundle body");
+          const target = path.join(root, name);
+          delivery.prepare(path.dirname(target));
+          const output = fs.openSync(target, "wx");
+          try {
+            // A short write also belongs to this attempt.
+            restored.push(target);
+            fs.writeFileSync(output, bytes);
+          } finally {
+            fs.closeSync(output);
+          }
+          seed?.relativeNames.push(name);
         }
-        seed?.relativeNames.push(name);
+        return delivery;
+      } finally {
+        fs.closeSync(fd);
       }
-    } finally {
-      fs.closeSync(fd);
+    } catch (error) {
+      delivery.rollback();
+      if (seed && start !== undefined) seed.relativeNames.length = start;
+      throw error;
     }
   }
 

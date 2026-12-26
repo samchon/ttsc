@@ -6,6 +6,7 @@ import { OwnedTempDirectory } from "../../../internal/OwnedTempDirectory";
 import { createProjectTempDirectory } from "../../../internal/createProjectTempDirectory";
 import { recordCacheFileUse } from "../../../plugin/internal/source/recordCacheFileUse";
 import { RuntimeEmitBundle } from "./RuntimeEmitBundle";
+import { RuntimeOutputDelivery } from "./RuntimeOutputDelivery";
 
 /**
  * Persisted cross-process incremental state for private `ttsx` runtime builds.
@@ -411,7 +412,7 @@ export namespace RuntimeIncrementalState {
    * @evidence contracts/portability.md#os-neutral-implementation Uses node:path, RuntimeEmitBundle inspection/extraction or native file copies and rejects symbolic-link entries.
    * @evidence contracts/performance.md#efficient-algorithms One inspect/extract or copy pass visits each seeded file once; relocation parses one build-info document.
    * @evidence contracts/performance.md#reuse-equivalent-work Restores one verified previous generation's outputs and build-info so incremental emit can reuse unaffected outputs.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Creates outputs exclusively and tracks owned files for rollback on failure and returns only path metadata owned by the caller.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Delivery tracks its files and created directories through build-info relocation. A failed seed withdraws both, subject to native removal errors.
    */
   export function seedEmitDir(props: {
     targetEmitDir: string;
@@ -420,25 +421,26 @@ export namespace RuntimeIncrementalState {
     fromBundle?: { file: string; annex: string };
     fromDirectory?: string;
   }): EmitSeed | undefined {
-    const written: string[] = [];
+    let delivery: RuntimeOutputDelivery | undefined;
     const relativeNames: string[] = [];
     try {
       if (props.fromBundle !== undefined) {
-        RuntimeEmitBundle.extract(
+        delivery = RuntimeEmitBundle.extract(
           props.fromBundle.file,
           props.targetEmitDir,
-          written,
+          [],
           props.fromBundle.annex,
           { required: BUILD_INFO_FILENAME, relativeNames },
         );
       } else if (props.fromDirectory !== undefined) {
         const bi = path.join(props.fromDirectory, BUILD_INFO_FILENAME);
         if (!fs.existsSync(bi)) return undefined;
+        delivery = new RuntimeOutputDelivery(props.targetEmitDir);
         copyTree(
           props.fromDirectory,
           props.targetEmitDir,
           "",
-          written,
+          delivery,
           relativeNames,
         );
       } else {
@@ -446,7 +448,7 @@ export namespace RuntimeIncrementalState {
       }
       const buildInfoFile = path.join(props.targetEmitDir, BUILD_INFO_FILENAME);
       if (!fs.existsSync(buildInfoFile)) {
-        clearSeededFiles(props.targetEmitDir, relativeNames);
+        delivery.rollback();
         return undefined;
       }
       if (
@@ -468,12 +470,7 @@ export namespace RuntimeIncrementalState {
         buildInfoFile,
       };
     } catch {
-      for (const file of written)
-        try {
-          fs.unlinkSync(file);
-        } catch {
-          /* Best-effort rollback of partial seed. */
-        }
+      delivery?.rollback();
       return undefined;
     }
   }
@@ -924,7 +921,7 @@ export namespace RuntimeIncrementalState {
     sourceDir: string,
     targetDir: string,
     prefix: string,
-    written: string[],
+    delivery: RuntimeOutputDelivery,
     relativeNames: string[],
   ): void {
     for (const entry of fs.readdirSync(sourceDir, { withFileTypes: true })) {
@@ -934,11 +931,11 @@ export namespace RuntimeIncrementalState {
       const rel =
         prefix.length === 0 ? entry.name : path.join(prefix, entry.name);
       if (entry.isDirectory()) {
-        fs.mkdirSync(dst, { recursive: true });
-        copyTree(src, dst, rel, written, relativeNames);
+        delivery.prepare(dst);
+        copyTree(src, dst, rel, delivery, relativeNames);
       } else if (entry.isFile()) {
         fs.copyFileSync(src, dst, fs.constants.COPYFILE_EXCL);
-        written.push(dst);
+        delivery.files.push(dst);
         relativeNames.push(rel);
       } else {
         throw new Error("nonordinary seeded output");
