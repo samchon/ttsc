@@ -50,6 +50,8 @@ import { takesTtscModuleEntry } from "./takesTtscModuleEntry";
  * @evidence contracts/performance.md#bound-retention-and-release-resources Readers retain module records only for their enclosing load or materialized build; command capture cleanup belongs to spawnGoTool and scratch lifetime belongs to the caller. Native commands can mutate Go-owned state and their selected-child completion does not prove arbitrary descendants retired.
  */
 export namespace SourcePluginWorkspace {
+  const ttscRoot = path.resolve(__dirname, "..", "..", "..", "..");
+
   /**
    * Materialize one admitted source root under the native build copy policy.
    *
@@ -71,6 +73,9 @@ export namespace SourcePluginWorkspace {
    * their way into the copy. Do not digest the copy afterwards; every build
    * read about 400 files a second time to do so.
    *
+   * @param nested External source destinations and the digests of nested
+   *   roots this traversal actually reached. A filtered ttsc module always
+   *   needs its own traversal (#3252).
    * @returns The digest of the copied files, by the rule of
    *   `pluginSourceDigest`.
    * @evidence contracts/common.md#principled-implementation The kind and name rules of the key's own walk select the copy, and one read of each file supplies both the written bytes and the digest that proves them; callers own root admission and compare the digest with their key.
@@ -78,11 +83,18 @@ export namespace SourcePluginWorkspace {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No constraint interpretation or filename exception narrows the admitted copy, and a file that vanished or changed its kind changes the digest instead of being guessed.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the population, the permissions, the linked root and what the digest covers.
    * @evidence contracts/portability.md#os-neutral-implementation The root link can retain a usable lexical path when its POSIX target has no UTF-8 spelling. POSIX names are validated as bytes before copying uses string paths. The copy verifies the byte-level root target before and after traversal. Observed links and junctions below the root are never followed.
-   * @evidence contracts/performance.md#efficient-algorithms One listing for each admitted directory; one metadata query, read and write for each file, and a sort of the relative paths. One file's bytes are held at a time.
-   * @evidence contracts/performance.md#reuse-equivalent-work The caller proves the copy with the returned digest instead of reading it; no historical copy cache is retained.
+   * @evidence contracts/performance.md#efficient-algorithms One listing per admitted directory and one read and write per file. After sorting, a tree with nested roots visits each file's ancestors and hashes its bytes once per covering root.
+   * @evidence contracts/performance.md#reuse-equivalent-work The caller proves each reached copy from the written bytes. A common path prefix preserves sorted order within each nested digest.
    * @evidence contracts/performance.md#bound-retention-and-release-resources No handle outlives a call; partial scratch cleanup remains with the enclosing metadata/build owner.
    */
-  export function materialize(source: string, scratch: string): string {
+  export function materialize(
+    source: string,
+    scratch: string,
+    nested?: {
+      copies: ReadonlyMap<string, string>;
+      digests: Map<string, string>;
+    },
+  ): string {
     OwnedSynchronousProcess.checkpoint();
     const target = fs.lstatSync(source).isSymbolicLink()
       ? RuntimeFilesystem.realpathWitness(source)
@@ -103,7 +115,19 @@ export namespace SourcePluginWorkspace {
     if (copyInsideSource(destination, physical))
       throw new Error(`ttsc: cannot copy plugin source into itself: ${source}`);
     const files: string[] = [];
-    copyDirectories(source, root, "", scratch, files);
+    const children =
+      nested === undefined || source === ttscRoot
+        ? undefined
+        : new Map<string, crypto.Hash>();
+    copyDirectories(source, root, "", scratch, files, (relative) => {
+      if (children === undefined || nested === undefined) return;
+      const directory = path.join(source, relative);
+      if (
+        directory !== ttscRoot &&
+        nested.copies.get(directory) === path.join(scratch, relative)
+      )
+        children.set(relative, crypto.createHash("sha256"));
+    });
     // The order of `collectPluginSourceFiles`, which the digest keeps.
     files.sort();
     const hash = crypto.createHash("sha256");
@@ -117,6 +141,20 @@ export namespace SourcePluginWorkspace {
         mode: (current.mode & 0o777) | 0o200,
       });
       hashPluginSourceFile(hash, relative, current.bytes);
+      if (children !== undefined && children.size !== 0)
+        for (
+          let parent = path.dirname(relative);
+          parent !== ".";
+          parent = path.dirname(parent)
+        ) {
+          const child = children.get(parent);
+          if (child !== undefined)
+            hashPluginSourceFile(
+              child,
+              relative.slice(parent.length + 1),
+              current.bytes,
+            );
+        }
     }
     if (
       target !== undefined &&
@@ -125,6 +163,9 @@ export namespace SourcePluginWorkspace {
       throw new Error(
         `ttsc: plugin source target changed while copying: ${source}`,
       );
+    if (children !== undefined)
+      for (const [relative, child] of children)
+        nested!.digests.set(path.join(source, relative), child.digest("hex"));
     return hash.digest("hex");
   }
 
@@ -147,6 +188,7 @@ export namespace SourcePluginWorkspace {
     directory: string,
     scratch: string,
     files: string[],
+    visit: (relative: string) => void,
   ): void {
     for (const { entry, name } of readPluginSourceDirectory(
       path.join(root, directory),
@@ -157,7 +199,8 @@ export namespace SourcePluginWorkspace {
       if (entry.isDirectory()) {
         if (GoSourceInputs.shouldPruneDirectory(name)) continue;
         fs.mkdirSync(path.join(scratch, relative), { recursive: true });
-        copyDirectories(source, root, relative, scratch, files);
+        visit(relative);
+        copyDirectories(source, root, relative, scratch, files, visit);
       } else if (entry.isFile() && !GoSourceInputs.shouldOmitSourceFile(name))
         files.push(relative);
     }
@@ -986,7 +1029,6 @@ export namespace SourcePluginWorkspace {
    * @evidence contracts/performance.md#bound-retention-and-release-resources Directory arrays/path strings live only for this call/result; synchronous fs calls retain no open handle.
    */
   export function findTtscOverlayDirs(): readonly string[] {
-    const ttscRoot = path.resolve(__dirname, "..", "..", "..", "..");
     const dirs: string[] = [];
     if (fs.existsSync(path.join(ttscRoot, "go.mod"))) {
       dirs.push(ttscRoot);

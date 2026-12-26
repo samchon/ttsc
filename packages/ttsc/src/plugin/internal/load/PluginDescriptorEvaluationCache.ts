@@ -483,7 +483,7 @@ export namespace PluginDescriptorEvaluationCache {
     }
     const staging = `${output}.${process.pid}.${crypto.randomUUID()}.tmp`;
     try {
-      fs.mkdirSync(path.dirname(output), { recursive: true });
+      SourceBuildCacheLayout.prepareRecordDirectory(output);
       // Written beside the entry and renamed, so a reader never sees a partial
       // entry that happens to parse.
       fs.writeFileSync(staging, JSON.stringify(stored), "utf8");

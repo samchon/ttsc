@@ -75,7 +75,7 @@ export function computeCacheKey(inputs: {
    * (`pluginBuildEnvironment`), filled with this build's, so the load reports
    * its plugin sources' states without reading the environment again.
    */
-  environmentDigests?: Map<string, string>;
+  environmentDigests?: Pick<Map<string, string>, "get" | "set">;
 
   /**
    * Witness of each reading in `environmentDigests` this load took, by
@@ -83,7 +83,10 @@ export function computeCacheKey(inputs: {
    * the key takes it instead of running Go again and copies the witness into
    * `environmentWitness`. Filled with this call's reading when it takes one.
    */
-  environmentWitnesses?: Map<string, PluginBuildEnvironmentWitness.Record>;
+  environmentWitnesses?: Pick<
+    Map<string, PluginBuildEnvironmentWitness.Record>,
+    "get" | "set"
+  >;
 
   /**
    * Receives selected native toolchain dependencies from the environment reader
@@ -114,7 +117,7 @@ export function computeCacheKey(inputs: {
    * Digests of the source directories this load already read, by absolute path.
    * Read through, and filled with every directory this key covers.
    */
-  sourceDigests?: Map<string, string>;
+  sourceDigests?: Pick<Map<string, string>, "get" | "set">;
 
   ttscVersion: string;
   tsgoVersion: string;
@@ -303,7 +306,7 @@ function hashSourceDirectory(
   hash: crypto.Hash,
   label: string,
   root: string,
-  digests: Map<string, string> | undefined,
+  digests: Pick<Map<string, string>, "get" | "set"> | undefined,
   identities: PluginContentIdentities.Store | undefined,
 ): void {
   const directory = path.resolve(root);

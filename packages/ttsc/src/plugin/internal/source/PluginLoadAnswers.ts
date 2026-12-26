@@ -107,7 +107,7 @@ export namespace PluginLoadAnswers {
     if (store === undefined) return;
     const { file, key } = answerFile(store, kind, identity);
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
+      SourceBuildCacheLayout.prepareRecordDirectory(file);
       const body = JSON.stringify({
         format: FORMAT,
         version: store.version,

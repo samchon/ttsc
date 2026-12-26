@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 
 import { CachePrunePolicy } from "./CachePrunePolicy";
 
@@ -10,8 +11,8 @@ import { CachePrunePolicy } from "./CachePrunePolicy";
  * A recent use stands for this one (`CachePrunePolicy.isUseDue`), so a load
  * repeated within minutes writes nothing (samchon/ttsc#2787).
  *
- * Pre-existing symbolic or multiply linked entries are left untouched so a
- * restored alias is rejected by the initial lstat. The later path-based utimes
+ * Pre-existing symbolic or multiply linked entries and redirected record
+ * directories are left untouched (#3195). The later path-based utimes
  * is a separate operation, not an atomic inode-identity check against
  * replacement.
  *
@@ -20,7 +21,7 @@ import { CachePrunePolicy } from "./CachePrunePolicy";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual hit usage drives the timestamp, without recognized keys, expected answers or foreign API patches.
  * @evidence contracts/common.md#meaningful-documentation Separate native paragraphs explain failed-refresh consequences and pre-existing alias rejection without confusing usage metadata with answer validity.
  * @evidence contracts/portability.md#os-neutral-implementation Node utimes uses native file timestamp semantics; callers supply an owned cache entry and failures are tolerated rather than assuming a platform's open-file permissions.
- * @evidence contracts/performance.md#efficient-algorithms An lstat admission probe precedes at most one timestamp update, avoiding answer-byte rewrites. Both are synchronous native path operations with path-text and filesystem costs, not a constant elapsed-time bound.
+ * @evidence contracts/performance.md#efficient-algorithms One entry probe, then only for a due refresh one parent probe and at most one timestamp update. No answer bytes are rewritten.
  *
  * @evidenceExclude contracts/performance.md#reuse-equivalent-work The owning reader validates equivalent answers; this helper merely records a completed hit.
  *
@@ -33,7 +34,10 @@ export function recordCacheFileUse(file: string): void {
     // refresh their metadata merely because a reader obtained a valid answer.
     if (!stats.isFile() || stats.isSymbolicLink() || stats.nlink !== 1) return;
     const now = new Date();
-    if (CachePrunePolicy.isUseDue(stats.mtimeMs, now.getTime()))
+    if (
+      CachePrunePolicy.isUseDue(stats.mtimeMs, now.getTime()) &&
+      fs.lstatSync(path.dirname(file)).isDirectory()
+    )
       fs.utimesSync(file, now, now);
   } catch {
     // The entry was removed or cannot be touched; the answer stands.

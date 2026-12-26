@@ -407,6 +407,26 @@ export namespace SourceBuildCacheLayout {
   }
 
   /**
+   * Require an ordinary metadata folder below the selected cache root.
+   * The folder itself can redirect writes into a plugin source (#3195).
+   *
+   * @evidence contracts/common.md#principled-implementation Create missing directories and reject a redirected last component before staging a record.
+   * @evidence contracts/common.md#clear-and-simple-design Each single-file plugin store checks its own folder through this operation.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A failed check propagates to the optional record writer.
+   * @evidence contracts/common.md#meaningful-documentation The comment identifies the boundary beneath the root.
+   * @evidence contracts/portability.md#os-neutral-implementation Native lstat distinguishes folders from links and junctions. The check cannot prevent subsequent replacement.
+   * @evidence contracts/performance.md#efficient-algorithms One native path creation and one metadata query per publication.
+   * @evidenceExclude contracts/performance.md#reuse-equivalent-work Another process can replace the folder between writes.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No handle or path is kept.
+   */
+  export function prepareRecordDirectory(file: string): void {
+    const directory = path.dirname(file);
+    fs.mkdirSync(directory, { recursive: true });
+    if (!fs.lstatSync(directory).isDirectory())
+      throw new Error(`ttsc: unsafe plugin record directory: ${directory}`);
+  }
+
+  /**
    * Replace cache metadata without following a pre-existing link or hard link.
    *
    * The caller supplies an owned, already selected parent directory. Replacing

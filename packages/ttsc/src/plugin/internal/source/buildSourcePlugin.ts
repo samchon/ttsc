@@ -92,7 +92,8 @@ import { withGoBuildCacheLease } from "./withGoBuildCacheLease";
  * hashing can delay observation; these checkpoints do not impose a hard
  * execution deadline. A watch owner can receive external observations on final
  * failure. These observations support recovery and do not enter the successful
- * digest maps.
+ * digest maps. Builds retain only the requested readings, staging writes
+ * until the successful epoch (#3248).
  *
  * @evidence contracts/common.md#principled-implementation Each of at most three toolchain epochs compares materialized source digests and checks its own pre-read witness before Go reads replacement metadata, before build or publication, and before cache adoption. A changed epoch publishes nothing and starts again only after its scratch and key lease finish; first source readings and request variables remain fixed. Caller digest maps receive only successful authority. Opted-in cancellation guards stage, copy-entry, native-command, reader and publication admission, while cleanup still finishes. Metadata observations are not an atomic snapshot, and existing executable bytes remain trusted cache-producer output.
  * @evidence contracts/common.md#clear-and-simple-design One owner sequences target resolution, key creation, cache selection and fenced build coordination; private helpers own scratch materialization, Go workspace semantics and publication cleanup.
@@ -194,25 +195,24 @@ export function buildSourcePlugin(opts: {
   const env = SidecarEnvironment.merge(opts.env ?? process.env);
   // Source authority belongs to the request, not to a discarded toolchain
   // epoch. Keep its first readings even when the toolchain is read again.
-  const sourceDigests = new Map(opts.sourceDigests);
+  const sourceDigests = new BuildReadings(opts.sourceDigests);
   let recoveryWitness: PluginBuildEnvironmentWitness.Record | undefined;
   for (let attempt = 0; ; attempt += 1) {
     OwnedSynchronousProcess.checkpoint();
-    const environmentDigests = new Map(opts.environmentDigests);
+    const environmentDigests = new BuildReadings(opts.environmentDigests);
     // Only the first epoch may key on a reading taken before it; a discarded
     // epoch means the toolchain moved, so later ones read it again.
     const environmentWitnesses =
       opts.environmentWitnesses === undefined
         ? undefined
-        : new Map(attempt === 0 ? opts.environmentWitnesses : []);
+        : new BuildReadings(opts.environmentWitnesses, attempt === 0);
     try {
       const { binary, workspaceEnvironment } = buildSourcePluginAttempt(
-        attempt === 0
-          ? { ...opts, environmentWitnesses }
-          : { ...opts, environmentWitnesses, goModReaders: undefined },
+        attempt === 0 ? opts : { ...opts, goModReaders: undefined },
         env,
         sourceDigests,
         environmentDigests,
+        environmentWitnesses,
         opts.onWorkspaceFailure === undefined
           ? undefined
           : (witness) => {
@@ -220,12 +220,9 @@ export function buildSourcePlugin(opts: {
             },
       );
       OwnedSynchronousProcess.checkpoint();
-      for (const [directory, digest] of sourceDigests)
-        opts.sourceDigests?.set(directory, digest);
-      for (const [directory, digest] of environmentDigests)
-        opts.environmentDigests?.set(directory, digest);
-      for (const [directory, witness] of environmentWitnesses ?? [])
-        opts.environmentWitnesses?.set(directory, witness);
+      sourceDigests.publish();
+      environmentDigests.publish();
+      environmentWitnesses?.publish();
       opts.onWorkspaceEnvironment?.(workspaceEnvironment);
       return binary;
     } catch (error) {
@@ -249,12 +246,46 @@ export function buildSourcePlugin(opts: {
   }
 }
 
+/** Only writes belong to the attempt. Sibling builds own their own entries. */
+class BuildReadings<T> {
+  public readonly pending = new Map<string, T>();
+  private retained?: Map<string, T>;
+
+  public constructor(
+    private readonly shared: Map<string, T> | undefined,
+    private readonly reuse = true,
+  ) {}
+
+  public get(directory: string): T | undefined {
+    const held = this.pending.get(directory) ?? this.retained?.get(directory);
+    if (held !== undefined || !this.reuse) return held;
+    const reading = this.shared?.get(directory);
+    // An intervening callback must not change the proof of the keyed bytes.
+    if (reading !== undefined)
+      (this.retained ??= new Map()).set(directory, reading);
+    return reading;
+  }
+
+  public set(directory: string, value: T): Map<string, T> {
+    return this.pending.set(directory, value);
+  }
+
+  public publish(): void {
+    if (this.shared !== undefined)
+      for (const [directory, value] of this.pending)
+        this.shared.set(directory, value);
+  }
+}
+
 /** One fresh toolchain reading and its guarded cache admission or build. */
 function buildSourcePluginAttempt(
   opts: Parameters<typeof buildSourcePlugin>[0],
   env: NodeJS.ProcessEnv,
-  sourceDigests: Map<string, string>,
-  environmentDigests: Map<string, string>,
+  sourceDigests: BuildReadings<string>,
+  environmentDigests: BuildReadings<string>,
+  environmentWitnesses:
+    | BuildReadings<PluginBuildEnvironmentWitness.Record>
+    | undefined,
   retainRecoveryWitness?: (
     witness: PluginBuildEnvironmentWitness.Record,
   ) => void,
@@ -375,7 +406,7 @@ function buildSourcePluginAttempt(
     overlayDirs,
     projectRoot: opts.baseDir,
     environmentDigests,
-    environmentWitnesses: opts.environmentWitnesses,
+    environmentWitnesses,
     sourceDigests,
     ttscVersion: opts.buildLabel ?? opts.ttscVersion,
     tsgoVersion: opts.tsgoVersion,
@@ -394,7 +425,10 @@ function buildSourcePluginAttempt(
       key: originKey,
       dir,
       entry,
-      sourceDigestsJson: JSON.stringify(Object.fromEntries(sourceDigests)),
+      sourceDigestsJson: JSON.stringify({
+        ...Object.fromEntries(opts.sourceDigests ?? []),
+        ...Object.fromEntries(sourceDigests.pending),
+      }),
       overlayDirsJson: JSON.stringify(overlayDirs),
       contributorNamesJson: JSON.stringify(
         contributors.map((contributor) => contributor.name),
@@ -410,11 +444,9 @@ function buildSourcePluginAttempt(
       env,
       projectRoot: opts.baseDir,
     });
-  const paths = cache.select();
-  SourcePluginAdmission.requireCachesOutsideSources(
-    [paths.root, paths.goBuildRoot],
-    [...sourceDigests.keys()],
-  );
+  const admit = () =>
+    cache.admitSources(opts.sourceDigests, sourceDigests.pending);
+  let paths = admit();
   let preparedDirectory: string | undefined;
   let taskFailure: { error: unknown } | undefined;
   try {
@@ -518,22 +550,35 @@ function buildSourcePluginAttempt(
       );
     }
     OwnedSynchronousProcess.checkpoint();
+    if (paths !== cache.select()) paths = admit();
     const {
       managed: managePluginCache,
       managesGoBuildCache: manageGoBuildCache,
       pluginRoot,
     } = cache.prepare();
     const cacheDir = path.join(pluginRoot, key);
+    // After taking a lease the build cannot switch to another root. Check
+    // the selected children again after a wait or a Go command (#3195).
+    const validatePlacement = (): void => {
+      if (cache.select() === paths) return;
+      const current = admit();
+      if (
+        current.pluginRoot !== paths.pluginRoot ||
+        current.goBuildRoot !== paths.goBuildRoot
+      )
+        throw new Error("ttsc: plugin cache moved during the build");
+      paths = current;
+    };
     // The cache can be removed at any time. A root of ttsc's own that had to be
     // created again has lost its marker, so it is prepared anew (#2813).
     const createEntry = (): void => {
-      if (!managePluginCache) fs.mkdirSync(cacheDir, { recursive: true });
-      else if (createPluginCacheEntry(pluginRoot, key)) {
+      if (createPluginCacheEntry(pluginRoot, key, managePluginCache)) {
         cache.forget();
+        validatePlacement();
         cache.prepare();
       }
     };
-    if (managePluginCache) createEntry();
+    createEntry();
     const binaryName = process.platform === "win32" ? "plugin.exe" : "plugin";
     const binaryPath = path.join(cacheDir, binaryName);
     OwnedSynchronousProcess.checkpoint();
@@ -556,7 +601,6 @@ function buildSourcePluginAttempt(
       touchCacheEntry(cacheDir);
       return { binary: binaryPath, workspaceEnvironment };
     }
-    if (!managePluginCache) createEntry();
     const label = opts.label ?? "source plugin";
     const quiet = opts.quiet === true;
     let compiled = false;
@@ -583,7 +627,9 @@ function buildSourcePluginAttempt(
         // once is admitted by the check just made (#2776).
         cache.forget();
         settled = new Map();
-        return (opts.wait ?? waitForPluginBinary)(request);
+        const result = (opts.wait ?? waitForPluginBinary)(request);
+        validatePlacement();
+        return result;
       },
       createEntry,
       onReleaseFailure: (failure) => {
@@ -606,6 +652,7 @@ function buildSourcePluginAttempt(
         createEntry();
         return compileSourcePlugin({
           binaryPath,
+          validatePlacement,
           projectRoot: opts.baseDir,
           cacheDir,
           captureDirectory,
@@ -834,6 +881,7 @@ function prepareSourceWorkspace(
 function compileSourcePlugin(opts: {
   artifactRoot: string;
   binaryPath: string;
+  validatePlacement: () => void;
   projectRoot: string;
   cacheDir: string;
   captureDirectory: string;
@@ -869,7 +917,7 @@ function compileSourcePlugin(opts: {
   key: string;
 
   /** The digest of every directory the key covers, as the key read it. */
-  keyedDigests: ReadonlyMap<string, string>;
+  keyedDigests: Pick<ReadonlyMap<string, string>, "get">;
 
   /** The replacement directives and physical targets selected for this key. */
   keyedReplacements: readonly IPluginModuleReplaceDirectory[];
@@ -910,6 +958,7 @@ function compileSourcePlugin(opts: {
     OwnedSynchronousProcess.checkpoint();
     if (opts.preparedDirectory === undefined)
       prepareSourceWorkspace(opts, scratchDir);
+    opts.validatePlacement();
     const scratchBinaryName =
       process.platform === "win32" ? ".ttsc-plugin.exe" : ".ttsc-plugin";
     let attemptedGoBuildCacheRoot: string | undefined;
@@ -1068,6 +1117,7 @@ function compileSourcePlugin(opts: {
       );
       throw pluginBuildEnvironmentChanged(opts.pluginName);
     }
+    opts.validatePlacement();
     if (publisherRecording !== null)
       SourcePackageArtifacts.seal(publisherRecording);
     const builtBinary = path.join(scratchDir, scratchBinaryName);
@@ -1158,7 +1208,7 @@ function mergeContributors(opts: {
   contributors: readonly ITtscBuildContributor[];
   entry: string;
   goModReader: SourcePluginWorkspace.GoModReader;
-  keyedDigests: ReadonlyMap<string, string>;
+  keyedDigests: Pick<ReadonlyMap<string, string>, "get">;
   pluginName: string;
   scratchDir: string;
 }): void {
@@ -1357,20 +1407,23 @@ const EXTERNAL_SOURCES_DIRECTORY = path.join(".ttsc", "external");
  * omitting unrelated absolute ancestry that can exceed a native cwd limit.
  * Uniform translation preserves relative paths between two of them, such as a
  * driver's `replace` of the shims beside it, still names the copy of what it
- * named. A directory below another is copied with it and again on its own path,
- * which is the same place.
+ * named. Visit parents first and verify each nested root against the bytes
+ * its parent copied. Pruned or linked roots still need their own walk (#3252).
  */
 function snapshotExternalSources(
   scratchDir: string,
   directories: readonly string[],
-  keyedDigests: ReadonlyMap<string, string>,
+  keyedDigests: Pick<ReadonlyMap<string, string>, "get">,
   pluginName: string,
 ): Map<string, string> {
   const root = path.join(scratchDir, EXTERNAL_SOURCES_DIRECTORY);
   const copies = createExternalSourceSnapshotLayout(root, directories);
-  for (const [directory, copy] of copies) {
+  const nested = { copies, digests: new Map<string, string>() };
+  for (const [directory, copy] of [...copies].sort(
+    ([a], [b]) => a.length - b.length,
+  )) {
     OwnedSynchronousProcess.checkpoint();
-    copyKeyedSource(directory, copy, keyedDigests, pluginName);
+    copyKeyedSource(directory, copy, keyedDigests, pluginName, nested);
   }
   return copies;
 }
@@ -1431,12 +1484,15 @@ function anchorReplaceDirectories(
 function copyKeyedSource(
   source: string,
   copy: string,
-  keyedDigests: ReadonlyMap<string, string>,
+  keyedDigests: Pick<ReadonlyMap<string, string>, "get">,
   pluginName: string,
+  nested?: Parameters<typeof SourcePluginWorkspace.materialize>[2],
 ): void {
   const keyed = keyedDigests.get(path.resolve(source));
   if (keyed !== undefined) {
-    const digest = SourcePluginWorkspace.materialize(source, copy);
+    const digest =
+      nested?.digests.get(source) ??
+      SourcePluginWorkspace.materialize(source, copy, nested);
     OwnedSynchronousProcess.checkpoint();
     if (digest === keyed) return;
   }
@@ -1523,13 +1579,20 @@ function touchCacheEntry(cacheDir: string): void {
  * Create one content-addressed cache entry without following a leaf alias, and
  * tell whether `root`, or a directory above it, had to be created too.
  */
-function createPluginCacheEntry(root: string, key: string): boolean {
+function createPluginCacheEntry(
+  root: string,
+  key: string,
+  managed: boolean,
+): boolean {
   const directory = path.join(root, key);
   const created = fs.mkdirSync(directory, { recursive: true });
   // The entry itself, which is no directory when it is a link to one.
   if (!fs.lstatSync(directory).isDirectory()) {
     throw new Error(`ttsc: unsafe plugin cache entry: ${directory}`);
   }
+  // Only the managed root has already been canonicalized. A caller's explicit
+  // root can have an admitted alias, but each key must still be a directory.
+  if (!managed) return false;
   const physicalDirectory = fs.realpathSync.native(directory);
   if (path.dirname(physicalDirectory) !== root) {
     throw new Error(`ttsc: plugin cache entry escaped its root: ${directory}`);

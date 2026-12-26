@@ -377,6 +377,7 @@ export namespace PluginContentIdentities {
         // listing moved without changing the population, is replayed next time.
         if (before.listing !== undefined && before.listing !== known.listing)
           try {
+            SourceBuildCacheLayout.prepareRecordDirectory(file);
             SourceBuildCacheLayout.replaceCacheMetadataFile(
               file,
               JSON.stringify({
@@ -422,7 +423,7 @@ export namespace PluginContentIdentities {
       before.signature === after.signature;
     if (recorded) {
       try {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
+        SourceBuildCacheLayout.prepareRecordDirectory(file);
         SourceBuildCacheLayout.replaceCacheMetadataFile(
           file,
           JSON.stringify({
