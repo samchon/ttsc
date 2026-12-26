@@ -26,12 +26,16 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * Use it during the callback to account for skipped registrations (#3325).
  * If cleanup fails too, report both failures without retrying (#3356).
  *
+ * The opener can accept synchronous notifications through `current`. Once
+ * setup ends, only its published handle can deliver them. A later error
+ * carries `ended`, even if a different handle fails in the same pass (#3397).
+ *
  * @param covers Whether the watcher under the first key also hears the place of
  *   the second; none does by default.
  * @param platform The system whose limit an exhausted creation names.
  * @returns `false` when a creation failed or `shouldContinue` stopped the pass.
  * @evidence contracts/common.md#principled-implementation An obsolete watcher is worth keeping only for the coverage a failed creation did not replace, and never at the price of a desired one. An exhausted limit is a property of the system and not of one path, so it ends the pass once nothing obsolete is left to give back.
- * @evidence contracts/common.md#clear-and-simple-design Creation and retirement are two explicit steps, and one function closes obsolete watchers for both of its reasons; one captured watcher identity qualifies later error removal.
+ * @evidence contracts/common.md#clear-and-simple-design One registration owns its setup state. Its event and error callbacks check the same handle against the live map, independently of later opens and closes.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts A successful release permits one retry. Failed cleanup keeps its cause and the native limit in the report.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the order, what a failure retains, late failure, an exhausted limit and interruption following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native watcher construction is injected through one supported boundary while the shared reconciler preserves its error and close semantics.
@@ -42,11 +46,12 @@ import { visitWatchGroup } from "./visitWatchGroup";
 export function syncWatchers<T extends SynchronizedWatcher>(
   watchers: Map<string, T>,
   desired: ReadonlyMap<string, string>,
-  create: (location: string, key: string) => T,
+  create: (location: string, key: string, current: () => boolean) => T,
   onError: (
     location: string,
     error: unknown,
     missing?: (key: string) => boolean,
+    ended?: true,
   ) => void,
   shouldContinue: () => boolean = () => true,
   covers: (watcher: string, place: string) => boolean = () => false,
@@ -54,35 +59,44 @@ export function syncWatchers<T extends SynchronizedWatcher>(
 ): boolean {
   const failed: string[] = [];
   const open = (key: string, location: string): boolean => {
-    const watcher = create(location, key);
+    let watcher: T | undefined;
     let subscribing = true;
+    const current = (): boolean =>
+      subscribing
+        ? shouldContinue()
+        : watcher !== undefined && watchers.get(key) === watcher;
     let failure: Error | undefined;
     try {
+      const handle = create(location, key, current);
+      watcher = handle;
       if (shouldContinue()) {
-        watcher.on("error", (error) => {
+        handle.on("error", (error) => {
           if (subscribing) {
             failure ??= error;
             return;
           }
-          if (watchers.get(key) !== watcher) return;
+          if (!current()) return;
           watchers.delete(key);
           visitWatchGroup(
             [onError],
-            (report) => report(location, error),
-            () => watcher.close(),
+            (report) => report(location, error, undefined, true),
+            () => handle.close(),
           );
         });
         subscribing = false;
         if (failure !== undefined) throw failure;
         if (shouldContinue()) {
-          watchers.set(key, watcher);
+          watchers.set(key, handle);
           return true;
         }
       }
     } catch (error) {
       subscribing = false;
-      abortWatch(error, () => watcher.close());
+      if (watcher === undefined) throw error;
+      const handle = watcher;
+      abortWatch(error, () => handle.close());
     }
+    subscribing = false;
     watcher.close();
     return false;
   };

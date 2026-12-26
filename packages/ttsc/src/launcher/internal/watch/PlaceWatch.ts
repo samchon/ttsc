@@ -19,7 +19,7 @@ import type { watchDirectory } from "./watchDirectory";
  * directory holds (`entries`): then every event of that directory counts.
  *
  * @evidence contracts/common.md#principled-implementation An event only asks the question; the filesystem's present state answers it, again after a watch opened, since what happened before announced nothing.
- * @evidence contracts/common.md#clear-and-simple-design The caller says what a place is, whether it moved and what follows; this owner holds the places and their watchers.
+ * @evidence contracts/common.md#clear-and-simple-design The caller defines the places and how to respond when they move. The reconciler distinguishes setup refusals from the end of each published watch, including errors during a different registration.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts An event's name alone never reports a place.
  * @evidence contracts/common.md#meaningful-documentation The prose states how a place is heard and what an event decides.
  * @evidence contracts/portability.md#os-neutral-implementation Watches open through the topology's own backend on physical paths, and names are compared folded, which can only admit one event more.
@@ -40,7 +40,6 @@ export class PlaceWatch<
   private held: readonly Place[] = [];
   /** The directory each watch was opened on. */
   private readonly identities = new Map<string, string | undefined>();
-  private opening = false;
   private scheduled: NodeJS.Immediate | undefined;
   /** The next entry due towards each place, folded, and whether it is one. */
   private readonly steps = new Map<string, boolean>();
@@ -125,40 +124,36 @@ export class PlaceWatch<
         this.identities.delete(directory);
         watcher?.close();
       }
-      this.opening = true;
-      try {
-        syncWatchers(
-          this.watchers,
-          directories,
-          (directory) => {
-            const identity = directoryIdentity(directory);
-            const physical = fs.realpathSync.native(directory);
-            const watcher = this.owner.openDirectoryWatch(
-              physical,
-              false,
-              (_event, name, gap) => {
-                this.failed.delete(directory);
-                if (
-                  name === null ||
-                  gap === true ||
-                  this.expects(directory, physical, name)
-                )
-                  this.schedule();
-              },
-            );
-            this.identities.set(directory, identity);
-            opened = true;
-            return watcher;
-          },
-          (directory, error) => {
-            if (this.opening) refused.add(directory);
-            this.fail(directory, error);
-          },
-          () => !this.closed,
-        );
-      } finally {
-        this.opening = false;
-      }
+      syncWatchers(
+        this.watchers,
+        directories,
+        (directory, _key, current) => {
+          const identity = directoryIdentity(directory);
+          const physical = fs.realpathSync.native(directory);
+          const watcher = this.owner.openDirectoryWatch(
+            physical,
+            false,
+            (_event, name, gap) => {
+              if (!current()) return;
+              this.failed.delete(directory);
+              if (
+                name === null ||
+                gap === true ||
+                this.expects(directory, physical, name)
+              )
+                this.schedule();
+            },
+          );
+          this.identities.set(directory, identity);
+          opened = true;
+          return watcher;
+        },
+        (directory, error, _missing, ended) => {
+          if (!ended) refused.add(directory);
+          this.fail(directory, error, !ended);
+        },
+        () => !this.closed,
+      );
     }
   }
 
@@ -170,15 +165,15 @@ export class PlaceWatch<
    * and reported when that fails too: a backend that ends every watch it opens
    * would otherwise keep this thread busy without a word (samchon/ttsc#2495).
    */
-  private fail(directory: string, error: unknown): void {
+  private fail(directory: string, error: unknown, opening: boolean): void {
     const stands =
       WatchPaths.isDirectory(directory) &&
-      (this.opening ||
+      (opening ||
         this.identities.get(directory) === directoryIdentity(directory));
     if (!stands) return this.schedule();
     const again = this.failed.has(directory);
     this.failed.add(directory);
-    if (this.opening || again) this.owner.onError(error);
+    if (opening || again) this.owner.onError(error);
     else this.schedule();
   }
 
