@@ -63,7 +63,8 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *   config fixes the source root. Other compiler lines also retain a derived
  *   root when the config does not explicitly fix one. A parent whose file
  *   count gates a reference diagnostic keeps its includes. Listed declaration
- *   outputs keep the possible source names that can redirect their imports.
+ *   outputs keep the possible source names that can redirect their imports,
+ *   including those reached through preserved package links.
  *   An incomplete chain prevents publication.
  *
  * Paths are witnessed after the compile too, so a link that moved, or a folder
@@ -328,10 +329,25 @@ export namespace CompilerTraceObservations {
       },
     ];
     const literals = new Set<string>();
-    const declarations =
-      referenced.configChains.length === 0
-        ? []
-        : listed.filter((file) => /\.d\.[cm]?ts$/i.test(file));
+    const declarations = new Set<string>();
+    if (referenced.configChains.length !== 0) {
+      // With preserveSymlinks, getRedirectForResolution also tries the
+      // physical declaration for a node_modules file (#3354). The report
+      // can list another extension. Reuse the path witnessed with its text.
+      const declaration = /\.d\.[cm]?ts$/i;
+      const packages = path.sep + "node_modules" + path.sep;
+      for (const file of members) {
+        if (declaration.test(file)) declarations.add(file);
+        const target = observations[file]?.realpath;
+        if (
+          target?.ok &&
+          target.path !== file &&
+          file.includes(packages) &&
+          declaration.test(target.path)
+        )
+          declarations.add(target.path);
+      }
+    }
     // Each output directory points to its possible source directories and
     // whether any of their projects can map JavaScript to declarations.
     const redirects = new Map<string, Map<string, boolean>>();
@@ -343,7 +359,7 @@ export namespace CompilerTraceObservations {
           ? undefined
           : CompilerRootNames.sourceRoot(configPaths, configOf, rootSelection);
       if (inferred !== undefined) at(config).sourceRoot = inferred;
-      if (!chain.checkMembership && declarations.length === 0) continue;
+      if (!chain.checkMembership && declarations.size === 0) continue;
       if (rootSelection.files && !rootSelection.include) continue;
       const groups = compilerIncludeDirectories(
         configPaths,
@@ -376,7 +392,7 @@ export namespace CompilerTraceObservations {
         listings.push({ groups, extensions });
         continue;
       }
-      if (declarations.length === 0) continue;
+      if (declarations.size === 0) continue;
       for (const { base, recursive } of groups.includes) {
         if (!recursive || groups.mixedLiterals?.has(base)) literals.add(base);
         if (!recursive) continue;

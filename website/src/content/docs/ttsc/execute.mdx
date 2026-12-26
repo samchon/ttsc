@@ -103,7 +103,7 @@ The runtime stores each compiler answer once. It checks the native plugin graph 
 
 When `include` names a missing file, adding it invalidates the stored build even if nothing imports it. A sibling outside every root pattern can still leave the build valid. If the containing directory changes during compilation, `ttsx` can decline to store that run.
 
-For a project without plugins, TypeScript 7.1 uses each referenced project's `rootDir` or its config directory as the source root. New builds can therefore reuse the result without scanning referenced source trees to infer that root. The runtime still checks referenced configs and the files and resolution answers the compiler used.
+For a project without plugins, TypeScript 7.1 uses each referenced project's `rootDir` or its config directory as the source root. New builds can therefore reuse the result without scanning referenced source trees to infer that root. The runtime still checks referenced configs and the files and resolution answers the compiler used. Adding a source that redirects imports from a declaration can invalidate a build even when the declaration is unchanged. This also applies to package links under `node_modules` with `preserveSymlinks`.
 
 Cached JavaScript is served through the original source module path. `process.cwd()`, `__dirname`, `__filename`, `import.meta.url`, entry identity, source maps and source-relative resources retain their ordinary runtime meanings. pnpm workspace links and packages exporting their `src` files participate in current input selection; their sources are not assumed unchanged because a package is reached through `node_modules`.
 
