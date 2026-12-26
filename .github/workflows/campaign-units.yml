@@ -3223,6 +3223,7 @@ jobs:
             foreach ($group in ($checks | Group-Object unit)) {
               $unit = $group.Name
               $typescript = $unit.StartsWith('test-')
+              $events = $before -and !$typescript -and $unit -ne 'panic'
               $names = @($group.Group.name | Sort-Object -Unique)
               if (!$before -and $nearby.ContainsKey($unit)) { $names += $nearby[$unit] }
               $env:GOWORK = if ($unit -eq 'compiler') { 'off' } else { $null }
@@ -3232,6 +3233,7 @@ jobs:
               } else {
                 $program = 'go'
                 $options = @('test', '-count=1', '-v', '-run', "^($($names -join '|'))$")
+                if ($events) { $options += '-json' }
                 if ($unit -eq 'compiler') {
                   $options = @('-C', 'packages/ttsc/bridge/compiler') + $options + '.'
                 } elseif ($unit -eq 'panic') {
@@ -3247,33 +3249,48 @@ jobs:
               $output | Out-Host
               $body = ($output -join [Environment]::NewLine) -replace '\x1b\[[0-9;]*m', ''
               if (($code -ne 0) -ne $before) { $errorsFound.Add("[$phase] $unit exit $code") }
-              # TestExecutor prints each case's captured output immediately
-              # before its status. Go starts each nonparallel top-level unit
-              # with RUN, including the worker panic that has no final status.
+              # TestExecutor prints each case's output before its status.
+              # Parallel Go tests can resume after another test starts.
+              # Group their events by owner, including nested subtests.
               $diagnostics = @{}
+              $failedTests = @{}
               if ($before -and $typescript) {
                 $start = 0
                 foreach ($status in [regex]::Matches($body, '(?m)^  - test_(\w+): ')) {
                   $diagnostics[$status.Groups[1].Value] = $body.Substring($start, $status.Index - $start)
                   $start = $status.Index + $status.Length
                 }
-              } elseif ($before) {
-                foreach ($section in ($body -csplit '(?m)^=== RUN +(?=Test\w+\r?$)')) {
-                  if ($section -cmatch '^(Test\w+)') { $diagnostics[$Matches[1]] = $section }
+              } elseif ($events) {
+                foreach ($line in $output) {
+                  if (!$line.ToString().StartsWith('{')) { continue }
+                  $eventRow = ConvertFrom-Json -InputObject $line -AsHashtable
+                  if (!$eventRow.Test) { continue }
+                  $owner = $eventRow.Test.Split('/')[0]
+                  if ($eventRow.Action -eq 'output') {
+                    $diagnostics[$owner] += $eventRow.Output
+                  } elseif ($eventRow.Action -eq 'fail' -and $eventRow.Test -ceq $owner) {
+                    $failedTests[$owner] = $true
+                  }
                 }
+              } elseif ($before) {
+                # This isolated worker panic can end the process before Go
+                # reports a terminal test event.
+                $diagnostics[$names[0]] = $body
               }
               foreach ($case in $group.Group) {
                 $name = $case.name
-                $result = if ($typescript) {
-                  if ($before) { "test_$($name): FAILED" } else { "test_$($name): [0-9.,]+ ms" }
-                } elseif ($before -and $unit -eq 'panic') {
-                  "=== RUN +$name\b"
-                } elseif ($before) {
-                  "--- FAIL: $name "
+                if ($events) {
+                  if (!$failedTests[$name]) { $errorsFound.Add("[$phase] missing failure for $name") }
                 } else {
-                  "--- PASS: $name "
+                  $result = if ($typescript) {
+                    if ($before) { "test_$($name): FAILED" } else { "test_$($name): [0-9.,]+ ms" }
+                  } elseif ($before) {
+                    "=== RUN +$name\b"
+                  } else {
+                    "--- PASS: $name "
+                  }
+                  if ($body -cnotmatch $result) { $errorsFound.Add("[$phase] missing $result") }
                 }
-                if ($body -cnotmatch $result) { $errorsFound.Add("[$phase] missing $result") }
                 foreach ($reason in $case.reason.Split(';')) {
                   if ($before -and !([string]$diagnostics[$name]).Contains($reason)) {
                     $errorsFound.Add("[$phase] $name missing '$reason'")
