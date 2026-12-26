@@ -3201,65 +3201,150 @@ jobs:
             test-unplugin|shared_compile_retirement_preserves_named_payloads|refused return discarded a named payload
             test-unplugin|shared_compile_store_survives_refused_operations|a refused manifest stat must preserve a live publication
             test-unplugin|watch_input_baselines_require_complete_proofs|empty predicates accepted by path identity
+          CROSSCHECK_BASE: d3ede5b9e759c41b3b424c695fd060e609d7a8a4
+          CROSSCHECK_CASES: |
+            unit|name|reason
+            banner/test/unit|TestConfigDiscoveryReportsEveryCandidateItExamined|banner published the directory marker for a file
+            compiler|TestResidentCompilationFollowsMissedFileAliases|restored file alias did not invalidate its member
+            compiler|TestResidentCompilationRefreshesImportExtensions|wildcard export: declined=false
+            compiler|TestResidentCompilationRefreshesJavaScriptAdvice|package advice: declined=false
+            compiler|TestResidentCompilationRefreshesModeAdvice|nearer manifest: declined=false
+            compiler|TestResidentCompilationReloadsManifestAliases|manifest alias was admitted as ordinary JSON
+            compiler|TestResidentCompilationRestsBeforeFullReload|replaced syntax survived into the replacement load
+            compiler|TestResidentCompilationTracksConfigManifests|compiler accepted an extends manifest alias
+            lint/linthost|TestChangedSourcesRespectManifestAliases|a package.json link to the imported document allowed an in-place update
+            lint/linthost|TestChangedSourcesTrackConfigManifests|lint accepted an extends manifest alias
+            lint/linthost|TestCheckObservationsRetainsFailedProgramAndRawInputs|lint published the directory marker for a file
+            lint/linthost|TestEditorFollowsMissingResolutionInputs|new manifest: warm selection
+            lint/linthost|TestEditorTracksResolutionInputsOutsideSources|discarded manifest: warm Program disagrees with a cold load
+            lint/linthost|TestPhysicalPathsRetireDeletedNames|listing retained a deleted source
+            strip/test/unit|TestConfigReportsEveryObservedInputAndRejectedCandidate|strip published the directory marker for a file
+            test-banner|banner_factory_observes_config_discovery_candidates|banner published the directory marker for a file
+            test-lint|lint_descriptor_decides_from_supplied_evaluations|lint published the directory marker for a file
+            test-strip|strip_factory_observes_config_discovery_candidates|strip published the directory marker for a file
+            test-ttsc|benchmark_release_isolates_node_settings|inherited the outer Node preload
+            test-ttsc|benchmark_release_isolates_process_environments|release inherited host overrides
+            test-ttsc|benchmark_release_rejects_late_commands|accepted a command past its deadline
+            test-ttsc|benchmark_release_retires_failed_commands|failed launch retained benchmark resources
+            test-ttsc|benchmark_watch_requires_a_stop_receipt|benchmark accepted a missing stop receipt
+            test-ttsc|benchmark_watch_requires_unique_settlements|accepted duplicate settlement counts
+            test-ttsc|compilertraceobservations_follow_lexical_references|a linked config lost its selected leaf
+            test-ttsc|compilertraceobservations_guard_linked_declarations|a linked declaration missed its source
+            test-ttsc|compilertraceobservations_guard_reference_membership|a new parent root can enable TS6306
+            test-ttsc|compilertraceobservations_keep_config_manifests|a config used the package metadata projection
+            test-ttsc|compilertraceobservations_track_literal_include_membership|a request could replay an incomplete project reference proof
+            test-ttsc|goroot_requires_settled_directory_stamps|a new SDK source escaped the environment witness
+            test-ttsc|goroot_requires_settled_file_stamps|open tick reused stale SDK bytes
+            test-ttsc|host_input_directory_kind|a marker file proved a runtime directory
+            test-ttsc|package_usage_receipt_ownership|removed a receipt through a directory link
+            test-ttsc|plugin_cache_rejects_redirected_package_artifacts|another command used the redirected artifact root
+            test-ttsc|plugin_cache_rejects_redirected_payloads|go build started after the object cache moved into a source
+            test-ttsc|plugin_publication_requires_its_lease|published into a replacement key
+            test-ttsc|plugincontentidentities_bounds_pending_folder_waits|ordered store waited for an evicted root
+            test-ttsc|project_reference_separators_preserve_nested_inputs|backslash references lost the nested project owner
+            test-ttsc|runtime_serve_path_loads_no_build_chain|plain compiler loaded optional command modules
+            test-ttsc|runtimebuildcache_checks_inputs_before_bundle_inspection|a stale input must refuse the record before bundle inspection
+            test-ttsc|runtimebuildcache_limits_seeding_to_compiler_emits|a native transform must receive only check state
+            test-ttsc|runtimebuildcache_registers_incremental_check_inputs|incremental check forgot its environment
+            test-ttsc|runtimebuildcache_rejects_malformed_parked_results|Cannot read properties of null (reading 'status')
+            test-ttsc|runtimebuildcache_repairs_environment_registrations|the repaired set must serve the next request
+            test-ttsc|runtimebuildcache_serves_a_stored_build_only_when_every_part_holds|a parked check claimed outputs
+            test-ttsc|source_imports_after_prose|prose hid a side-effect import
+            test-ttsc|source_imports_follow_their_own_delimiter|apostrophe ended a double-quoted import
+            test-ttsc|source_imports_recheck_activated_names|an activated module skipped the listing
+            test-ttsc|watch_limits_survive_cleanup_failures|continued after a limit and failed cleanup
+            test-ttsc|watch_reload_coverage_follows_declarations|skipped response coverage
+            test-ttsc|watch_retirement_survives_native_close_failures|published a failed Windows subscription
+            test-ttsc|watch_topology_replans_after_project_root_changes|changing the root lost workspace coverage
+            test-ttsc|workspace_project_watch_registers_a_resident_project_before_its_first_check|repeated topology creation failure scheduled another cycle
+            test-ttsc|workspace_project_watch_retries_after_a_failed_registration_and_check|a thrown check lost the registration retry
+            test-ttsc|workspace_references_seed_the_first_usable_export|a null export hid the TypeScript fallback
+            test-unplugin|host_input_directory_kind|a marker file proved a watched directory
+            test-unplugin|input_observer_follows_new_links|a new link never covered its target
+            test-unplugin|input_observer_renews_alias_coverage|external link target stayed unwatched
+            test-unplugin|linux_watch_overflow_retires_coverage|overflow left a recursive observer live
+            test-unplugin|shared_compile_isolates_module_markers|switching states evicted another module's lazy publication
+            test-unplugin|shared_compile_isolates_worker_markers|switching states evicted another thread's lazy publication
+            test-unplugin|shared_compile_reads_during_retirement|an admitted reader lost its payload during retirement
+            test-unplugin|shared_compile_skips_reader_existence_probes|a reader must not probe its manifest for existence
+            ttsc/cmd/ttsc-cache|TestArtifactDiskPathEncoding|accepted a lossy DiskPath
+            ttsc/cmd/ttsc-cache|TestArtifactDiskPaths|put returned a relative DiskPath
+            ttsc/cmd/ttsc-cache|TestArtifactRootReplacement|served a replaced DiskPath
+            ttsc/cmd/ttsc-cache|TestMissingOverlayBody|missed the identical admitted base output
+            ttsc/cmd/ttsc-cache|TestOverlayBindingPresence|damaged binding received legacy fallback
+            ttsc/cmd/ttsc-cache|TestPrepareEntryBudget|entry limit reached after transfer
+            ttsc/cmd/ttsc-cache|TestPrepareGuardEntryBudget|refused guard disabled warm preparation
+            ttsc/cmd/ttsc|TestNativeCommandReportsProgramCloseFailure|build: status 0, want 3 for blocked snapshot publication
+            ttsc/driver|TestHostInputDirectoryKind|a marker file kept the directory preamble
+            ttsc/driver|TestSessionRefusesManifestAliases|session accepted a manifest alias
+            ttsc/driver|TestSessionTracksConfigManifests|session accepted an extends manifest alias
+            ttsc/internal/lspserver|TestLSPDiagnosticGenerationLifetime|unseen deletions retained diagnostic generations
+            ttsc/internal/lspserver|TestLSPEditGenerationLifetime|closed documents retained edit generations
+            ttsc/internal/lspserver|TestLSPRefusedPublicationRetiresDiagnosticRequest|refused publication retained a plugin request
+            ttsc/internal/lspserver|TestLSPWatchedSuffixAllocations|literal data suffixes allocated
+            ttsc/internal/lspserver|TestResidentScopedBatchesBoundTemporaryStorage|oversized scoped routing allocation
+            ttsc/tools/shim_audit|TestFunctionCoverageRequiresForwarding|missing forwarding gaps = []
+            ttsc/utility|TestUtilityReportsCompilationSnapshotFailure|want 3 for blocked snapshot publication
+          BASELINE_CASES: |
+            unit|name|reason
+            compiler|TestResidentCompilationTracksExchangedTargets|exchange lost
+            compiler|TestResidentCompilationDeclinesCorruptSnapshots|corrupt snapshot panicked
+            compiler|TestResidentCompilationDefersEscalatedPaths|escalation retained
+            compiler|TestResidentCompilationFollowsMissedDirectoryAliases|lost restored file behind
+            compiler|TestResidentCompilationTracesOnlyUnloadedTargets|loaded imports raised trace allocations
+            lint/linthost|TestLintTracksExchangedTargets|swapped affected barrel.ts = false, want true;swapped affected caller.ts = false, want true;lint missed exchanged targets in the persisted check
+            lint/linthost|TestCheckServeDropsAbandonedPrograms|retired program survived invalid configuration
+            lint/linthost|TestBorrowedPathsRetireDepartedImports|retained the departed import directory
+            lint/linthost|TestPhysicalPathsWithdrawEquivalentSpellings|kept a possible case alias
+            lint/linthost|TestProjectResultsFollowSourceNamedDirectories|ignored a source-named directory
+            lint/linthost|TestResidentObservationsRetireUnclaimedImports|retired import still observed
+            lint/linthost|TestImportTargetsShareOverlappingQuestions|cold directory readings
+            lint/linthost|TestResidentObservationsFollowTheActiveSibling|retired: sibling proof present = true, want false
+            lint/rule|TestProjectInputTraceFollowsIntermediateLinks|missed an intermediate link
+            panic|TestLintWorkersJoinBeforeRecovery|panic: lint worker interrupted
+            ttsc/driver|TestPreambleReplay|kept a changed environment
+            ttsc/driver|TestInputReplayAsksTheEditedFilesFirst|edited source reads
+            ttsc/driver|TestSessionSharesEqualBuffers|overlay retained a second copy
+            ttsc/utility|TestCheckServeNamesItsFilesOnce|rebuilt the file list
+            ttsc/utility|TestServeDistinguishesEmptyUpdates|empty update reply
+            ttsc/utility|TestTransformServeDistinguishesPrintModes|a mode change omitted the replacement output
+            ttsc/cmd/ttsc-cache|TestOverlayActionBinding|copied action accepted
+            ttsc/cmd/ttsc-cache|TestPrepareGuardedBudget|charged a waiting peer;marker missing from retained bytes
+            test-ttsc|watch_topology_rechecks_folded_directories|folded directory retained its case policy
+            test-ttsc|watch_topology_follows_replaced_owners|missing member after directory loss
+            test-ttsc|watch_topology_rebinds_changed_file_links|file watch stayed with the old owner
+            test-ttsc|watch_topology_observes_delegated_workspace_metadata|equivalent publication postponed the reading
+            test-ttsc|watch_link_index_invalidates_sparse_descendants|sparse replacement kept an old listing
+            test-ttsc|watch_link_index_bounds_event_history|retained ordinary event names
+            test-ttsc|watch_plugin_loss_reloads_execution|plugin loss did not reach the launcher
+            test-ttsc|watch_reload_coverage_follows_declarations|lost configuration coverage
+            test-ttsc|watch_loop_opens_a_watcher_the_system_ended_again|lost recursive configuration coverage
+            test-ttsc|watch_loop_answers_for_every_part_it_joins|lost plugin coverage
+            test-ttsc|workspace_project_watch_answers_for_every_part_it_joins|evicted project
+            test-ttsc|watch_topology_worker_is_shared_by_many_topologies|shared failure stopped before the last owner
+            test-ttsc|resident_transform_serve_host_retires_incomplete_pipes|incomplete pipe left a pending generation
+            test-ttsc|transform_envelope_requires_complete_dependency_lists|malformed dependencies narrowed watch inputs
+            test-ttsc|owning_project_lookup_asks_the_compiler_only_what_moved|a refreshed list followed stale references
+            test-ttsc|plugin_observations_expire_on_go_commands|accepted a pre-command observation
+            test-ttsc|native_source_selection_reuses_recorded_answers_until_inputs_change|relisted unchanged packages after refreshing settings
+            test-ttsc|plugin_environment_rejects_partial_sdk_reads|qualified a partial SDK reading
+            test-ttsc|plugin_build_shares_only_requested_readings|copied unrelated load readings
+            test-ttsc|plugin_build_proves_nested_overlays_once|nested overlays copied twice
+            test-ttsc|plugin_cache_rejects_redirected_payloads|published through an answers alias
+            test-ttsc|ttsx_releases_admission_when_launch_is_abandoned|abandoned runtime admission
+            test-ttsc|runtimebuildcache_publishes_only_a_proven_and_still_build|refused transfer kept the request;refused adoption kept the request
+            test-ttsc|dependency_prebuild_keeps_complete_observations|interrupted run replaced the last complete list
+            test-ttsc|source_package_artifacts_fall_back_to_ordinary_go_unless_everything_is_proven|six requests for one download
+            test-ttsc|benchmark_launch_verifies_the_measured_output|accepted stale JavaScript
+            test-unplugin|input_observer_reanchors|recheck after switching to native observation
+            test-unplugin|input_observer_releases_overlapping|withdrawn membership still admitted a directory
+            test-unplugin|input_observer_limits_link|63 links received 64 realpath probes, expected 63
+            test-unplugin|shared_compile_store_charges_only_unpinned_content|the exact history budget lost a shared payload
         run: |
           # One invocation per package and revision. An unrecovered worker
           # panic terminates its process, so exercise it separately.
-          $cases = @'
-          unit|name|reason
-          compiler|TestResidentCompilationTracksExchangedTargets|exchange lost
-          compiler|TestResidentCompilationDeclinesCorruptSnapshots|corrupt snapshot panicked
-          compiler|TestResidentCompilationDefersEscalatedPaths|escalation retained
-          compiler|TestResidentCompilationFollowsMissedDirectoryAliases|lost restored file behind
-          compiler|TestResidentCompilationTracesOnlyUnloadedTargets|loaded imports raised trace allocations
-          lint/linthost|TestLintTracksExchangedTargets|swapped affected barrel.ts = false, want true;swapped affected caller.ts = false, want true;lint missed exchanged targets in the persisted check
-          lint/linthost|TestCheckServeDropsAbandonedPrograms|retired program survived invalid configuration
-          lint/linthost|TestBorrowedPathsRetireDepartedImports|retained the departed import directory
-          lint/linthost|TestPhysicalPathsWithdrawEquivalentSpellings|kept a possible case alias
-          lint/linthost|TestProjectResultsFollowSourceNamedDirectories|ignored a source-named directory
-          lint/linthost|TestResidentObservationsRetireUnclaimedImports|retired import still observed
-          lint/linthost|TestImportTargetsShareOverlappingQuestions|cold directory readings
-          lint/linthost|TestResidentObservationsFollowTheActiveSibling|retired: sibling proof present = true, want false
-          lint/rule|TestProjectInputTraceFollowsIntermediateLinks|missed an intermediate link
-          panic|TestLintWorkersJoinBeforeRecovery|panic: lint worker interrupted
-          ttsc/driver|TestPreambleReplay|kept a changed environment
-          ttsc/driver|TestInputReplayAsksTheEditedFilesFirst|edited source reads
-          ttsc/driver|TestSessionSharesEqualBuffers|overlay retained a second copy
-          ttsc/utility|TestCheckServeNamesItsFilesOnce|rebuilt the file list
-          ttsc/utility|TestServeDistinguishesEmptyUpdates|empty update reply
-          ttsc/utility|TestTransformServeDistinguishesPrintModes|a mode change omitted the replacement output
-          ttsc/cmd/ttsc-cache|TestOverlayActionBinding|copied action accepted
-          ttsc/cmd/ttsc-cache|TestPrepareGuardedBudget|charged a waiting peer;marker missing from retained bytes
-          test-ttsc|watch_topology_rechecks_folded_directories|folded directory retained its case policy
-          test-ttsc|watch_topology_follows_replaced_owners|missing member after directory loss
-          test-ttsc|watch_topology_rebinds_changed_file_links|file watch stayed with the old owner
-          test-ttsc|watch_topology_observes_delegated_workspace_metadata|equivalent publication postponed the reading
-          test-ttsc|watch_link_index_invalidates_sparse_descendants|sparse replacement kept an old listing
-          test-ttsc|watch_link_index_bounds_event_history|retained ordinary event names
-          test-ttsc|watch_plugin_loss_reloads_execution|plugin loss did not reach the launcher
-          test-ttsc|watch_reload_coverage_follows_declarations|lost configuration coverage
-          test-ttsc|watch_loop_opens_a_watcher_the_system_ended_again|lost recursive configuration coverage
-          test-ttsc|watch_loop_answers_for_every_part_it_joins|lost plugin coverage
-          test-ttsc|workspace_project_watch_answers_for_every_part_it_joins|evicted project
-          test-ttsc|watch_topology_worker_is_shared_by_many_topologies|shared failure stopped before the last owner
-          test-ttsc|resident_transform_serve_host_retires_incomplete_pipes|incomplete pipe left a pending generation
-          test-ttsc|transform_envelope_requires_complete_dependency_lists|malformed dependencies narrowed watch inputs
-          test-ttsc|owning_project_lookup_asks_the_compiler_only_what_moved|a refreshed list followed stale references
-          test-ttsc|plugin_observations_expire_on_go_commands|accepted a pre-command observation
-          test-ttsc|native_source_selection_reuses_recorded_answers_until_inputs_change|relisted unchanged packages after refreshing settings
-          test-ttsc|plugin_environment_rejects_partial_sdk_reads|qualified a partial SDK reading
-          test-ttsc|plugin_build_shares_only_requested_readings|copied unrelated load readings
-          test-ttsc|plugin_build_proves_nested_overlays_once|nested overlays copied twice
-          test-ttsc|plugin_cache_rejects_redirected_payloads|published through an answers alias
-          test-ttsc|ttsx_releases_admission_when_launch_is_abandoned|abandoned runtime admission
-          test-ttsc|runtimebuildcache_publishes_only_a_proven_and_still_build|refused transfer kept the request;refused adoption kept the request
-          test-ttsc|dependency_prebuild_keeps_complete_observations|interrupted run replaced the last complete list
-          test-ttsc|source_package_artifacts_fall_back_to_ordinary_go_unless_everything_is_proven|six requests for one download
-          test-ttsc|benchmark_launch_verifies_the_measured_output|accepted stale JavaScript
-          test-unplugin|input_observer_reanchors|recheck after switching to native observation
-          test-unplugin|input_observer_releases_overlapping|withdrawn membership still admitted a directory
-          test-unplugin|input_observer_limits_link|63 links received 64 realpath probes, expected 63
-          test-unplugin|shared_compile_store_charges_only_unpinned_content|the exact history budget lost a shared payload
-          '@ | ConvertFrom-Csv -Delimiter '|'
+          $cases = $env:BASELINE_CASES | ConvertFrom-Csv -Delimiter '|'
+          if (!$cases.Count) { throw 'Missing baseline controls' }
           # The integrated review found additional cases. The first receipt
           # rejection hides the second on the original baseline.
           $review = @'
@@ -3305,17 +3390,22 @@ jobs:
           if (!$followup.Count) { throw 'Missing follow-up controls' }
           $recheck = $env:RECHECK_CASES | ConvertFrom-Csv -Delimiter '|'
           if (!$recheck.Count) { throw 'Missing recheck controls' }
+          $crosscheck = $env:CROSSCHECK_CASES | ConvertFrom-Csv -Delimiter '|'
+          if (!$crosscheck.Count) { throw 'Missing crosscheck controls' }
           $nearby = @{
-            'compiler' = 'TestResidentCompilation(DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
-            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
+            'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
+            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentManifestEditResolvesModulesAgain|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
             'strip/test/unit' = 'Test(StatementFilterSharesPatternDecisions|ConfigAndPatternHelpers)'
-            'ttsc/driver' = 'Test(HostInputReplayAcceptsOnlyTheRecordedState|CompilationSnapshot.*|EmitGenerationChecksWhatAOneShotBuildChecks|ProjectedSourcesFollowSessionGeneration|SourceProjectionReleasesSpentCallbacks)'
+            'ttsc/driver' = 'Test(HostInput.*|InputObservationFS.*|CompilationSnapshot.*|EmitGenerationChecksWhatAOneShotBuildChecks|ProjectedSourcesFollowSessionGeneration|SourceProjectionReleasesSpentCallbacks)'
             'ttsc/test/driver' = 'Test(EmitIncrementalOutdatesWhatAnEditReaches|UncheckedProgramsResolveImportsBeforeThePlugins)'
             'ttsc/utility' = 'Test((Build|Transform)ServeFollowsWhatItsPreambleRead|CheckServeReloadTakesUnchangedFiles|CheckServeTellsWhenTheDiskDiffersFromItsProgram)'
-            'ttsc/cmd/ttsc-cache' = 'Test(RetainedPackBytes|PreparePolicies|ArtifactStoreMarker|PutVerification|RepairChangedContents|ArtifactStoreChangedPin|UnpublishedPins)'
+            'ttsc/cmd/ttsc-cache' = 'Test(AccountArtifactStore|PrepareRepairsDamagedPack|RetainedPackBytes|PreparePolicies|ArtifactStoreMarker|PutVerification|RepairChangedContents|ArtifactStoreChangedPin|UnpublishedPins)'
+            'ttsc/cmd/ttsc' = 'Test(APICompileBranches|APICompileReportsWhatItEmitted|APITransformBranches|APITransformResident|BuildBranches|BuildPreservesEmitAndDiagnosticModes)'
+            'ttsc/internal/lspserver' = 'Test(ResidentBatchesBoundTemporaryStorage|ResidentProtocolFollowsEveryAnswer|LSPResidentInvalidation.*|LSPWatched.*|LSPLocalRequestsAreAnsweredOnce|LSPDocumentStateDecidesEveryAnswer)'
+            'ttsc/tools/shim_audit' = 'Test(FunctionCoverageRequiresPublicExports|CheckShimDirCoverageRejectsUnregisteredShims|LinknameRe.*|EnumGeneration.*)'
             'test-metro' = 'evidence_cache_stores_fail_closed,evidence_cache_clear_stops_pending_publications,evidence_cache_rewrap_uses_the_new_context,fact_pack_'
-            'test-unplugin' = 'input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags'
+            'test-unplugin' = 'linux_watch_,linux_directory_observer_,input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags'
             'test-ttsc' = @(
               'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
               'watch_topology_hears_a_package_it_watches_leave,watch_topology_hears_edits_before_the_streams_deliver_them'
@@ -3341,6 +3431,14 @@ jobs:
               'runtime_entry_emit_keeps_its_own_source_ownership'
               'append_build_output_preserves_phase_results,environment_inputs_travel_from_native_envelopes,compiler_program_files_split'
               'in_memory_compile_answers_with_the_files_of_its_build'
+              'plugincontentidentities_,plugin_cache_rejects_redirected_,computecachekey_reuses_goroot_reads_across_owned_manifest_changes'
+              'source_imports_,comments_are_skipped_in_one_step,names_read_from_a_text_do_not_keep_the_text'
+              'owning_project_lookup,workspace_references_seed,benchmark_watch_bursts,benchmark_pairs_only'
+              'readprojectconfig_,watch_topology_asks_for_imports_no_diagnostic_names'
+              'runtimebuildcache_keeps_an_emit_only_build_with_diagnostics,runtime_check_state_reaches_only_its_own_next_check'
+              'a_waiting_build_continues,build_locks_deny,source_package_artifacts_fall_back'
+              'goroot,plugin_export_targets_preserve_selection_and_rejection,lexical_package_worker_keeps_conditions'
+              'runtimebuildcache_parks_a_build_over_the_document_limit,runtimebuildcache_opens_incremental_state_inside_the_run_on_demand'
             ) -join ','
           }
           $errorsFound = [Collections.Generic.List[string]]::new()
@@ -3436,18 +3534,19 @@ jobs:
               }
             }
           }
-          # Replay each older control with the files it had on ff5a8ea4b.
-          # Go compiles unselected tests too, including their private helpers.
-          $changes = @(git diff --name-only --no-renames --diff-filter=AM $env:REVIEW_BASE HEAD -- 'packages/**/*.go' 'packages/**/*.ts' 'tests/**/*.ts')
-          if ($LASTEXITCODE -ne 0) { throw 'Cannot identify changes since the previous review' }
-          # Keep the strip mirror and the lint index fixture paired with
-          # their implementations. Separate cases reproduce both regressions.
-          $tests = @($changes | Where-Object {
-            $_ -match '^tests/|_test\.go$' -and
-              $_ -ne 'packages/strip/test/unit/linkname_helpers_test.go' -and
-              $_ -ne 'packages/lint/linthost/import_targets_keep_what_a_result_read_test.go'
-          })
-          if (!$tests.Count) { throw 'No regression tests since the previous review' }
+          # Restore the source trees and index together in this CI checkout.
+          # An older observer imports a module renamed in #3350. Tracking
+          # both names here lets the final restore retire the older file.
+          $trees = @('packages', 'tests', 'benchmarks/performance/src')
+          # Go compiles unselected tests too. Install only the test generation
+          # for each control. Keep the strip mirror and lint index fixture
+          # with their implementations. Each has its own regression control.
+          $tests = @(
+            'tests'
+            'packages/**/*_test.go'
+            ':!packages/strip/test/unit/linkname_helpers_test.go'
+            ':!packages/lint/linthost/import_targets_keep_what_a_result_read_test.go'
+          )
           $integrated = 'a7470b08e8858f6ddba3f37fbd37b3dd3df92f0b'
           $later = @(git diff --diff-filter=A --name-only $integrated $env:REVIEW_BASE -- 'packages/**/*_test.go')
           if ($LASTEXITCODE -ne 0 -or !$later.Count) { throw 'No integrated review tests' }
@@ -3455,9 +3554,8 @@ jobs:
           $memory = 'benchmarks/performance/src/TtscBenchmarkPerformanceReleaseMemory.ts'
           $files = @(git diff --diff-filter=M --name-only $env:BATCH_BASE $env:REVIEW_BASE -- 'packages/**/*.ts' 'packages/**/*.go' $release $memory ':!*_test.go' ':!packages/ttsc/cmd/ttsc-cache/account.go')
           if ($LASTEXITCODE -ne 0 -or !$files.Count) { throw 'No audited sources' }
-          $restore = @(($files + $later + $changes) | Sort-Object -CaseSensitive -Unique)
           try {
-            git restore --source=$env:REVIEW_BASE --worktree -- @changes
+            git restore --source=$env:REVIEW_BASE --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore previous review' }
             git restore --source=$env:BATCH_BASE --worktree -- @files @later
             if ($LASTEXITCODE) { throw 'Cannot restore campaign sources' }
@@ -3479,26 +3577,31 @@ jobs:
             if ($LASTEXITCODE) { throw 'Cannot restore regression control' }
             # Keep #3290's first failure separate from later host checks in
             # the same unit. Go helpers must match their snapshot generation.
-            git restore --source=$env:FOLLOWUP_BASE --worktree -- @tests
+            git restore --source=$env:FOLLOWUP_BASE --staged --worktree -- @tests
             if ($LASTEXITCODE) { throw 'Cannot install regression tests' }
             Invoke-AuditedUnits 'previous' $regressions
-            git restore --source=$env:FOLLOWUP_BASE --worktree -- @changes
+            git restore --source=$env:FOLLOWUP_BASE --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore follow-up control' }
             # The next tests require #3298's reader counts. Keep them out
             # of this package until the implementation exposes those counts.
-            git restore --source=$env:RECHECK_BASE --worktree -- @tests
+            git restore --source=$env:RECHECK_BASE --staged --worktree -- @tests
             if ($LASTEXITCODE) { throw 'Cannot install follow-up tests' }
             Invoke-AuditedUnits 'followup' $followup
-            git restore --source=$env:RECHECK_BASE --worktree -- @changes
+            git restore --source=$env:RECHECK_BASE --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore recheck control' }
-            git restore --source=HEAD --worktree -- @tests
+            git restore --source=$env:CROSSCHECK_BASE --staged --worktree -- @tests
             if ($LASTEXITCODE) { throw 'Cannot install recheck tests' }
             Invoke-AuditedUnits 'recheck' $recheck
+            git restore --source=$env:CROSSCHECK_BASE --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore crosscheck control' }
+            git restore --source=HEAD --staged --worktree -- @tests
+            if ($LASTEXITCODE) { throw 'Cannot install crosscheck tests' }
+            Invoke-AuditedUnits 'crosscheck' $crosscheck
           } finally {
-            git restore --source=HEAD --worktree -- @restore
+            git restore --source=HEAD --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
@@ -3587,7 +3690,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }
