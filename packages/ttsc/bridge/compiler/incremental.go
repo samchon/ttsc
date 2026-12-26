@@ -15,6 +15,7 @@ package compiler
 
 import (
   "context"
+  "encoding/base64"
   "reflect"
   "slices"
   "strings"
@@ -28,6 +29,7 @@ import (
   "github.com/microsoft/TypeScript/tsc/internal/core"
   innerdiagnostics "github.com/microsoft/TypeScript/tsc/internal/diagnostics"
   "github.com/microsoft/TypeScript/tsc/internal/json"
+  "github.com/microsoft/TypeScript/tsc/internal/locale"
   "github.com/microsoft/TypeScript/tsc/internal/module"
   innertsoptions "github.com/microsoft/TypeScript/tsc/internal/tsoptions"
   "github.com/microsoft/TypeScript/tsc/internal/tspath"
@@ -218,7 +220,7 @@ func readBuildInfoProgram(parsed *innertsoptions.ParsedCommandLine, reader incre
   return incremental.ReadBuildInfoProgram(parsed, reader, host)
 }
 
-// buildInfoPastRefusals reads build information, but not one that records an
+// buildInfoPastRefusals declines unreadable diagnostics and any report of an
 // output that could not be written. tsc repeats that report and never writes
 // the output while its source stays the same (samchon/ttsc#2764).
 type buildInfoPastRefusals struct {
@@ -227,16 +229,41 @@ type buildInfoPastRefusals struct {
 
 func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedCommandLine) *incremental.BuildInfo {
   info := r.BuildInfoReader.ReadBuildInfo(config)
-  if info == nil {
+  if info == nil || !info.IsValidVersion() {
     return nil
   }
+  for _, stored := range info.SemanticDiagnosticsPerFile {
+    // A lone file id records a file with no cached diagnostics yet.
+    if stored == nil || stored.FileId == 0 && (stored.Diagnostics == nil || !readableDiagnostics(stored.Diagnostics.Diagnostics, false)) {
+      return nil
+    }
+  }
   for _, stored := range info.EmitDiagnosticsPerFile {
-    // Of the reports an emit stores, only that one has no location.
-    if stored == nil || slices.ContainsFunc(stored.Diagnostics, func(diagnostic *incremental.BuildInfoDiagnostic) bool { return diagnostic == nil || diagnostic.NoFile }) {
+    if stored == nil || !readableDiagnostics(stored.Diagnostics, true) {
       return nil
     }
   }
   return info
+}
+
+// Upstream resolves a diagnostic key only when displaying its message. Ask
+// the same formatter inside readBuildInfoProgram's recovery boundary so bad
+// keys, arguments and categories cannot escape in a lazy result (#3227).
+func readableDiagnostics(stored []*incremental.BuildInfoDiagnostic, emit bool) bool {
+  for _, diagnostic := range stored {
+    // Only a write refusal has no location among top-level emit reports.
+    if diagnostic == nil || emit && diagnostic.NoFile {
+      return false
+    }
+    diagnostic.Category.Name()
+    if diagnostic.MessageText == "" {
+      innerdiagnostics.Localize(locale.Default, nil, diagnostic.MessageKey, diagnostic.MessageArgs...)
+    }
+    if !readableDiagnostics(diagnostic.MessageChain, false) || !readableDiagnostics(diagnostic.RelatedInformation, false) {
+      return false
+    }
+  }
+  return true
 }
 
 // EmitFromBuildInfo runs upstream's incremental diagnostic and emit pipeline
@@ -247,7 +274,9 @@ func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedComman
 // outdated it is found and written again (samchon/ttsc#2913).
 //
 // Reading buildInfoBytes from memory keeps the transient build-info file out of
-// the Program's observed host filesystem. Returns the emit result, sorted
+// the Program's observed host filesystem. A supplied writer receives a JSON
+// record with optional spelling and binding evidence so a host may parse and
+// relocate the document before returning it. Returns the emit result, sorted
 // whole-program diagnostics and the exact number of files whose semantic
 // diagnostics were computed in this call (0 when NoCheck is enabled).
 //
@@ -260,14 +289,16 @@ func (r buildInfoPastRefusals) ReadBuildInfo(config *innertsoptions.ParsedComman
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Invalid or incompatible build info yields a nil old program so upstream performs a full check and emit instead of reusing partial state.
 // @evidence contracts/common.md#meaningful-documentation Native prose states build-info seeding, who decides what is reused, observation isolation, fallback behavior and the exact meaning of the returned checked count.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation Path resolution and output naming remain owned by parsed options, Program.Host and upstream incremental.Program.
-// @evidence contracts/performance.md#efficient-algorithms Hashes loaded sources and checks and emits only the files a change reaches when buildInfoBytes matches; falls back to linear whole-program work on a miss.
+// @evidence contracts/performance.md#efficient-algorithms Validates stored diagnostic trees and hashes loaded sources. Only an emitted record orders ambiguous bindings and the resulting proof digests. Matching evidence limits checking and emission to the files a change reaches.
 // @evidence contracts/performance.md#reuse-equivalent-work Reuses upstream's per-file semantic diagnostics and emit state across processes under upstream's version, reference, signature and option proof and the state's own.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state and its snapshot live only for this call; emitted files transfer through options.WriteFile and returned results belong to the caller.
 func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsoptions.ParsedCommandLine, buildInfoBytes []byte, options EmitOptions, report func([]*innerast.Diagnostic) []*innerast.Diagnostic) (*EmitResult, []*innerast.Diagnostic, int) {
   state := ResidentDiagnostics{Report: report}
   if parsed != nil && len(buildInfoBytes) > 0 && parsed.CompilerOptions() != nil && parsed.CompilerOptions().TsBuildInfoFile != "" {
-    state.restore(readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, buildInfoBytes))
-    // Upstream wrote these bytes, which do not say how the names were spelled.
+    reader := &bytesBuildInfoReader{data: buildInfoBytes}
+    state.restore(readBuildInfoProgramFromBytes(parsed, program.Host(), parsed.CompilerOptions().TsBuildInfoFile, reader))
+    state.proofs = reader.proofs
+    // An emit can record stripped declarations even with binding evidence.
     state.plain = true
   }
   diagnostics := state.Diagnostics(ctx, program)
@@ -276,6 +307,18 @@ func EmitFromBuildInfo(ctx context.Context, program *Program, parsed *innertsopt
   // The next process has no old text to compute a signature from. A cold start
   // resets them all, so this waits until the changes are settled.
   completeSerializedDeclarationSignatures(ctx, program, state.wrapper)
+  if write := options.WriteFile; write != nil {
+    options.WriteFile = func(name tspath.RootedFilePath, text string, data *innercompiler.WriteFileData) error {
+      // The runtime relocates this JSON object. Add the private payload to
+      // upstream's compact object without encoding the entire record again.
+      if data != nil && data.BuildInfo != nil && strings.HasSuffix(text, "}") {
+        if packed := packedFileProofs(program); len(packed) != 0 {
+          text = text[:len(text)-1] + `,"ttscFileProofs":"` + base64.StdEncoding.EncodeToString(packed) + `"}`
+        }
+      }
+      return write(name, text, data)
+    }
+  }
   emitResult := emitPastWithheld(ctx, state.wrapper, options, report)
   if emitResult != nil && len(emitResult.Diagnostics) > 0 {
     diagnostics = append(diagnostics, emitResult.Diagnostics...)

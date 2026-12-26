@@ -148,11 +148,11 @@ type ResidentDiagnostics struct {
   // fromBuildInfo is true while wrapper was loaded from disk build info and
   // holds no *compiler.Program yet (calling wrapper.GetProgram would panic).
   fromBuildInfo bool
-  // proofs name the file spellings and ambiguous resolutions of the private
-  // snapshot. Plain build information has no such record.
+  // proofs name the file spellings and ambiguous resolutions recorded by
+  // WriteBuildInfo or a runtime emit. Upstream alone records neither.
   proofs fileProofs
-  // plain marks the project's own build information. Follow tsc for file
-  // spelling there, but withdraw ambiguous module bindings without proof.
+  // plain marks an emit whose declarations may have been stripped. Follow
+  // tsc for file spelling when that emit has no private evidence.
   plain bool
 }
 
@@ -282,12 +282,17 @@ func (s *ResidentDiagnostics) LoadBuildInfo(parsed *innertsoptions.ParsedCommand
   if !ok {
     return false
   }
-  old := readBuildInfoProgramFromBytes(parsed, host, rooted, data)
-  if old == nil {
+  reader := &bytesBuildInfoReader{data: data}
+  old := readBuildInfoProgramFromBytes(parsed, host, rooted, reader)
+  if old == nil || proofs != nil && reader.proofs != nil {
     return false
   }
   s.restore(old)
   s.proofs = proofs
+  if reader.proofs != nil {
+    s.proofs = reader.proofs
+    s.plain = true
+  }
   return true
 }
 
@@ -343,7 +348,9 @@ func (s *ResidentDiagnostics) WriteBuildInfo(ctx context.Context, logicalBuildIn
     },
   })
   if len(captured) != 0 {
-    captured = appendFileProofs(captured, s.wrapper.GetProgram())
+    if packed := packedFileProofs(s.wrapper.GetProgram()); len(packed) != 0 {
+      captured = base64.StdEncoding.AppendEncode(append(captured, '\n'), packed)
+    }
   }
   return captured, nil
 }
@@ -409,8 +416,9 @@ func (e *bindingEncoder) digest(r ProgramResolutions, path tspath.PathKey) uint6
   return binary.BigEndian.Uint64(sum[:spellingBytes])
 }
 
-// appendFileProofs adds one optional line to upstream's single-line JSON.
-func appendFileProofs(document []byte, program *Program) []byte {
+// packedFileProofs supplies both the private snapshot's optional line and
+// the runtime's optional JSON field with the same ordered digests.
+func packedFileProofs(program *Program) []byte {
   resolutions := ResolutionsOf(program)
   folds := program.CaseSensitivity().IsCaseInsensitive()
   files := program.GetSourceFiles()
@@ -428,7 +436,7 @@ func appendFileProofs(document []byte, program *Program) []byte {
     }
   }
   if len(digests) == 0 {
-    return document
+    return nil
   }
   // One set of names is one payload, whatever order the files came in.
   slices.Sort(digests)
@@ -436,7 +444,7 @@ func appendFileProofs(document []byte, program *Program) []byte {
   for _, digest := range digests {
     packed = binary.BigEndian.AppendUint64(packed, digest)
   }
-  return base64.StdEncoding.AppendEncode(append(document, '\n'), packed)
+  return packed
 }
 
 // splitFileProofs accepts older documents without binding records. Missing
@@ -447,14 +455,22 @@ func splitFileProofs(data []byte) (document []byte, proofs fileProofs, ok bool) 
     return data, nil, true
   }
   packed, err := base64.StdEncoding.DecodeString(string(line))
-  if err != nil || len(packed)%spellingBytes != 0 {
+  if err != nil {
     return nil, nil, false
   }
-  proofs = make(fileProofs, len(packed)/spellingBytes)
+  proofs, ok = unpackFileProofs(packed)
+  return document, proofs, ok
+}
+
+func unpackFileProofs(packed []byte) (fileProofs, bool) {
+  if len(packed)%spellingBytes != 0 {
+    return nil, false
+  }
+  proofs := make(fileProofs, len(packed)/spellingBytes)
   for ; len(packed) != 0; packed = packed[spellingBytes:] {
     proofs[binary.BigEndian.Uint64(packed)] = struct{}{}
   }
-  return document, proofs, true
+  return proofs, true
 }
 
 // spell reports whether every file of program that old knew has the name it had
@@ -724,7 +740,7 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
   s.recordUnlocated(program, old, fromBuildInfo)
   var prior *Program
   if fromBuildInfo {
-    s.restart = s.restart || !s.plain && !s.proofs.spell(program, old)
+    s.restart = s.restart || (!s.plain || s.proofs != nil) && !s.proofs.spell(program, old)
     // WriteBuildInfo records signatures that count internal members.
     if s.plain && previous.Options().StripInternal.IsTrue() {
       next.withdrawStrippedSignatures(program, old)
@@ -1500,22 +1516,33 @@ func (s incrementalSnapshot) dependentsOf(files iter.Seq[tspath.PathKey]) map[ts
 }
 
 type bytesBuildInfoReader struct {
-  data []byte
+  data   []byte
+  proofs fileProofs
 }
 
 func (r *bytesBuildInfoReader) ReadBuildInfo(_ *innertsoptions.ParsedCommandLine) *incremental.BuildInfo {
   if len(r.data) == 0 {
     return nil
   }
-  var buildInfo incremental.BuildInfo
-  if err := innerjson.Unmarshal(r.data, &buildInfo); err != nil {
+  var document struct {
+    incremental.BuildInfo
+    Proofs []byte `json:"ttscFileProofs,omitzero"`
+  }
+  if err := innerjson.Unmarshal(r.data, &document); err != nil {
     return nil
   }
-  return &buildInfo
+  if len(document.Proofs) != 0 {
+    proofs, ok := unpackFileProofs(document.Proofs)
+    if !ok {
+      return nil
+    }
+    r.proofs = proofs
+  }
+  return &document.BuildInfo
 }
 
-func readBuildInfoProgramFromBytes(parsed *innertsoptions.ParsedCommandLine, host innercompiler.CompilerHost, logicalBuildInfoPath tspath.RootedFilePath, data []byte) *incremental.Program {
-  if parsed == nil || host == nil || len(data) == 0 || logicalBuildInfoPath == "" {
+func readBuildInfoProgramFromBytes(parsed *innertsoptions.ParsedCommandLine, host innercompiler.CompilerHost, logicalBuildInfoPath tspath.RootedFilePath, reader *bytesBuildInfoReader) *incremental.Program {
+  if parsed == nil || host == nil || len(reader.data) == 0 || logicalBuildInfoPath == "" {
     return nil
   }
   opts := parsed.CompilerOptions()
@@ -1530,7 +1557,7 @@ func readBuildInfoProgramFromBytes(parsed *innertsoptions.ParsedCommandLine, hos
     opts.Incremental = prevIncremental
     opts.TsBuildInfoFile = prevBuildInfoFile
   }()
-  return readBuildInfoProgram(parsed, &bytesBuildInfoReader{data: data}, host)
+  return readBuildInfoProgram(parsed, buildInfoPastRefusals{reader}, host)
 }
 
 //go:linkname incrementalCollectAllAffectedFiles github.com/microsoft/TypeScript/tsc/internal/execute/incremental.collectAllAffectedFiles

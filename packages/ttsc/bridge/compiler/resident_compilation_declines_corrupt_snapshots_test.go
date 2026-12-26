@@ -9,20 +9,28 @@ import (
 )
 
 // TestResidentCompilationDeclinesCorruptSnapshots verifies that an invalid
-// file number or null diagnostic cannot interrupt the next compile (#3227).
+// file number or unreadable diagnostic cannot interrupt the next compile (#3227).
 //
 //  1. Write valid build information and keep an independent checked state.
-//  2. Insert a bad file index or a null entry without breaking JSON syntax.
+//  2. Damage a file index, record or nested message without breaking JSON syntax.
 //  3. Require a private read to preserve the state and its options. Let a
 //     resident disk reader repair the document and retry the original bytes.
 //
 // @evidence contracts/testing.md#behavioral-verification Both the byte reader and the disk reader import a modified upstream document.
-// @evidence contracts/testing.md#independent-expectations The project has fewer than 1000 files and no diagnostic can have a null owner record.
-// @evidence contracts/testing.md#distinguishing-cases Syntax-only validation accepts both documents. A failed private read must keep the old result and a failed disk read must check all sources.
+// @evidence contracts/testing.md#independent-expectations The project has fewer than 1000 files. No compiler diagnostic has a null owner record, a key named unknown or category 99. TS5033 needs both the file and the reason.
+// @evidence contracts/testing.md#distinguishing-cases File indices are read immediately but diagnostic keys may be resolved only on display. A failed private read must keep the old result and a failed disk read must check all sources.
 // @evidence contracts/testing.md#execution-ownership The disk, compiler, bytes and retry all belong to this in-process Go unit.
 func TestResidentCompilationDeclinesCorruptSnapshots(t *testing.T) {
-  for _, field := range []string{"changeFileSet", "emitDiagnosticsPerFile"} {
-    t.Run(field, func(t *testing.T) {
+  for _, damage := range []struct{ name, field, value string }{
+    {"changeFileSet", "changeFileSet", "[1000]"},
+    {"emitDiagnosticsPerFile", "emitDiagnosticsPerFile", "[null]"},
+    {"key", "semanticDiagnosticsPerFile", `[[1,[{"noFile":true,"messageKey":"unknown"}]]]`},
+    {"arguments", "emitDiagnosticsPerFile", `[[1,[{"messageKey":"Could_not_write_file_0_Colon_1_5033","messageArgs":["out.js"]}]]]`},
+    {"chain", "semanticDiagnosticsPerFile", `[[1,[{"messageText":"outer","messageChain":[{"messageKey":"unknown"}]}]]]`},
+    {"related", "emitDiagnosticsPerFile", `[[1,[{"messageText":"outer","relatedInformation":[{"messageKey":"unknown"}]}]]]`},
+    {"category", "semanticDiagnosticsPerFile", `[[1,[{"messageText":"outer","category":99}]]]`},
+  } {
+    t.Run(damage.name, func(t *testing.T) {
       defer func() {
         if fault := recover(); fault != nil {
           t.Fatalf("corrupt snapshot panicked: %v", fault)
@@ -39,10 +47,7 @@ func TestResidentCompilationDeclinesCorruptSnapshots(t *testing.T) {
       if err := json.Unmarshal(valid, &document); err != nil {
         t.Fatal(err)
       }
-      document[field] = json.RawMessage("[1000]")
-      if field == "emitDiagnosticsPerFile" {
-        document[field] = json.RawMessage("[null]")
-      }
+      document[damage.field] = json.RawMessage(damage.value)
       bad, err := json.Marshal(document)
       if err != nil {
         t.Fatal(err)
@@ -52,8 +57,10 @@ func TestResidentCompilationDeclinesCorruptSnapshots(t *testing.T) {
       state.Diagnostics(ctx, program)
       opts := program.CommandLine().CompilerOptions()
       incremental, anchor := opts.Incremental, opts.TsBuildInfoFile
-      if state.LoadBuildInfo(program.CommandLine(), program.Host(), "/project/private.tsbuildinfo", bad) ||
-        !state.Settled() || opts.Incremental != incremental || opts.TsBuildInfoFile != anchor {
+      if state.LoadBuildInfo(program.CommandLine(), program.Host(), "/project/private.tsbuildinfo", bad) {
+        t.Fatalf("accepted an invalid diagnostic or file record in %s", damage.field)
+      }
+      if !state.Settled() || opts.Incremental != incremental || opts.TsBuildInfoFile != anchor {
         t.Fatal("a declined import changed the checked state or its options")
       }
       project.disk.write(name, string(bad))
