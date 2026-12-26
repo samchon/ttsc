@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { parentPort, Worker, workerData } from "node:worker_threads";
 
 import { RuntimeEmitBundle } from "../../../../../packages/ttsc/src/compiler/internal/build/RuntimeEmitBundle";
 import { RegisteredRuntime } from "../../../../../packages/ttsc/src/launcher/internal/RegisteredRuntime";
@@ -23,9 +24,41 @@ import { AuthoredLauncherSystem } from "../../internal/AuthoredLauncherSystem";
  * @evidence contracts/testing.md#behavioral-verification Preparation stores and restores real bundles. An existing file refuses the managed manifest's exclusive creation.
  * @evidence contracts/testing.md#independent-expectations Only a selected emit has a reader. The private maps expose retention after the run directory is gone. A separate reader must still serve its original bytes.
  * @evidence contracts/testing.md#distinguishing-cases Parked and deferred entries, failed checks, two readers of one run and both new and shared registrations exercise separate retirement paths.
- * @evidence contracts/testing.md#execution-ownership This unit drives the compiler and worker system in process and owns its temporary projects and runs.
+ * @evidence contracts/testing.md#execution-ownership The unit joins one guarded thread that drives the compiler and launcher in process. It keeps the unit's temporary folders and removes launcher overrides from its own environment.
  */
 export async function test_prepared_runs_release_abandoned_bundles(): Promise<void> {
+  // RegisteredRuntime takes its compiler and cache from the process. Keep the
+  // unit worker's private temporary folders but never use a caller's cache.
+  const env = { ...process.env };
+  const overrides = [
+    "TTSC_CACHE_DIR",
+    "TTSC_TSGO_BINARY",
+    "TTSC_PLUGIN_DESCRIPTOR_LOAD",
+    "TTSX_DISABLE_CACHE",
+  ];
+  for (const name of Object.keys(env))
+    if (overrides.includes(name.toUpperCase())) delete env[name];
+  const thread = new Worker(new URL(import.meta.url), {
+    env,
+    workerData: import.meta.url,
+  });
+  let completed = false;
+  let failure: unknown;
+  thread.once("message", (message) => {
+    completed = message === import.meta.url;
+  });
+  thread.once("error", (error) => {
+    failure = error;
+  });
+  const code = await new Promise<number>((resolve) =>
+    thread.once("exit", resolve),
+  );
+  if (failure !== undefined) throw failure;
+  assert.equal(code, 0);
+  assert.ok(completed, "bundle assertions did not complete");
+}
+
+async function checkBundles(): Promise<void> {
   const root = TestProject.physicalPath(TestProject.tmpdir("ttsx-abandoned-"));
   const compiler = new AuthoredCompiler(root);
   const at = (name: string): string => path.join(root, name);
@@ -188,4 +221,9 @@ export async function test_prepared_runs_release_abandoned_bundles(): Promise<vo
       for (const directory of [cache, `${cache}.lock`])
         fs.rmSync(directory, { force: true, recursive: true });
   }
+}
+
+if (workerData === import.meta.url) {
+  await checkBundles();
+  parentPort!.postMessage(import.meta.url);
 }
