@@ -117,7 +117,7 @@ import { validatePluginSource } from "./validatePluginSource";
  * @param options.projectRoot - Override the source root, native working
  *   directory, cache anchor and returned relative Go-source base.
  * @param options.tsconfig - Alias for `file`.
- * @evidence contracts/common.md#principled-implementation The loader brackets discovery at the selected config or explicit pluginConfigDir and factories receive that consumer anchor, independently of the source root retained for descriptor/native process cwd, caches and relative Go sources. It validates declarations before publishing conservative source repair interests. Metadata refusal remains terminal; valid records narrow watch interests before final admission/build, while contradictory content or physical observations are omitted from proof rather than retroactively blessed.
+ * @evidence contracts/common.md#principled-implementation Discovery and factories use the selected config or explicit pluginConfigDir. The source root owns the working directory, caches and relative Go sources. Validation precedes publication of conservative repair interests. Metadata refusal remains terminal. Valid records narrow watch interests before admission. Conflicts within or across descriptors suppress the disputed hash or physical path while retaining the watched name.
  * @evidence contracts/common.md#clear-and-simple-design The operation owns one ordered load generation; private helpers separate discovery, evaluation, validation, composition and proof merging, while package resolution and source building remain their own modules.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Descriptor module caches are isolated rather than deleting application singletons. ttsx retry occurs only for explicit supported TypeScript loader incompatibility, with plugins disabled to avoid recursive self-hosting; arbitrary descriptor failures are not retried into false success.
  * @evidence contracts/common.md#meaningful-documentation Native JSDoc explains result provenance, environment and path options; helper comments explain input races, conservative proof omission, fallback authority and cleanup. Member/tag spacing and separated concepts follow the documentation skill.
@@ -879,17 +879,12 @@ export namespace loadProjectPlugins {
         }
         const linkedContributorName =
           kind === "linked" ? linkedName(index) : undefined;
+        const loaded = loadedEntries[index]!;
         const hostInputs = validatePluginHostInputs(plugin, index);
-        const pluginHostInputHashes = validatePluginHostInputHashes(
-          plugin,
-          index,
-          hostInputs,
-        );
-        const pluginHostInputRealpaths = validatePluginHostInputRealpaths(
-          plugin,
-          index,
-          hostInputs,
-        );
+        const guarded =
+          hostInputs.size === 0
+            ? undefined
+            : new Set(loaded.hostInputs.map((file) => path.resolve(file)));
         return {
           capabilities: plugin.capabilities,
           contributors,
@@ -902,20 +897,24 @@ export namespace loadProjectPlugins {
           name: plugin.name,
           reportsTypeScriptDiagnostics:
             plugin.reportsTypeScriptDiagnostics === true,
-          request: loadedEntries[index]!.request,
-          hostInputHashes: mergePluginHostInputHashes(
-            loadedEntries[index]!.hostInputHashes,
-            pluginHostInputHashes,
-            loadedEntries[index]!.hostInputs,
+          request: loaded.request,
+          hostInputHashes: pluginHostInputProof(
+            plugin,
+            index,
+            "hostInputHashes",
             hostInputs,
+            loaded.hostInputHashes,
+            guarded,
           ),
-          hostInputRealpaths: mergePluginHostInputHashes(
-            loadedEntries[index]!.hostInputRealpaths,
-            pluginHostInputRealpaths,
-            loadedEntries[index]!.hostInputs,
+          hostInputRealpaths: pluginHostInputProof(
+            plugin,
+            index,
+            "hostInputRealpaths",
             hostInputs,
+            loaded.hostInputRealpaths,
+            guarded,
           ),
-          hostInputs: [...loadedEntries[index]!.hostInputs, ...hostInputs],
+          hostInputs: [...loaded.hostInputs, ...hostInputs],
           moduleRoot,
           packageDir,
           source,
@@ -2171,112 +2170,100 @@ function loadCommonJsDescriptor(
   }
 }
 
-/** Validate plugin-declared universal host inputs. */
+/** Validate and resolve the names shared by both descriptor proof maps. */
 function validatePluginHostInputs(
   plugin: ITtscPlugin,
   index: number,
-): string[] {
+): Set<string> {
   const label = plugin.name ?? `#${index + 1}`;
-  if (plugin.hostInputs === undefined) return [];
+  const inputs = new Set<string>();
+  if (plugin.hostInputs === undefined) return inputs;
   if (!Array.isArray(plugin.hostInputs)) {
     throw new Error(
       `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputs"; expected an array of absolute paths`,
     );
   }
-  return plugin.hostInputs.map((file) => {
+  for (const file of plugin.hostInputs) {
     if (typeof file !== "string" || !path.isAbsolute(file)) {
       throw new Error(
         `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputs" entry ${JSON.stringify(file)}; expected an absolute path`,
       );
     }
-    return path.resolve(file);
-  });
+    inputs.add(path.resolve(file));
+  }
+  return inputs;
 }
 
-/** Validate descriptor-supplied evaluation fingerprints for host inputs. */
-function validatePluginHostInputHashes(
+/**
+ * Merge one descriptor field with the loader's observations. Each watched
+ * input needs agreement from every reader, including alternate spellings
+ * in the same declaration (#3412). A missing key after a conflict stays
+ * missing even when the last spelling agrees with the first.
+ */
+function pluginHostInputProof(
   plugin: ITtscPlugin,
   index: number,
-  hostInputs: readonly string[],
+  field: "hostInputHashes" | "hostInputRealpaths",
+  inputs: ReadonlySet<string>,
+  loaded: Record<string, string | null>,
+  guarded: ReadonlySet<string> | undefined,
 ): Record<string, string | null> {
+  const claims = plugin[field];
   const label = plugin.name ?? `#${index + 1}`;
-  if (plugin.hostInputHashes === undefined) return {};
   if (
-    !PluginPackageResolution.isRecord(plugin.hostInputHashes) ||
-    Array.isArray(plugin.hostInputHashes)
+    claims !== undefined &&
+    (!PluginPackageResolution.isRecord(claims) || Array.isArray(claims))
   ) {
     throw new Error(
-      `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputHashes"; expected an object keyed by absolute hostInputs paths`,
+      `ttsc: plugin ${JSON.stringify(label)} has invalid "${field}"; expected an object keyed by absolute hostInputs paths`,
     );
   }
-  const allowed = new Set(hostInputs.map((file) => path.resolve(file)));
-  const output: Record<string, string | null> = {};
-  for (const [file, hash] of Object.entries(plugin.hostInputHashes)) {
+  const entries = claims === undefined ? [] : Object.entries(claims);
+  if (entries.length === 0 && inputs.size === 0) return loaded;
+  const output = { ...loaded };
+  const seen = new Set<string>();
+  for (const [file, observation] of entries) {
     if (!path.isAbsolute(file)) {
       throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputHashes" key ${JSON.stringify(file)}; expected an absolute path`,
+        `ttsc: plugin ${JSON.stringify(label)} has invalid "${field}" key ${JSON.stringify(file)}; expected an absolute path`,
       );
     }
     const absolute = path.resolve(file);
-    if (!allowed.has(absolute)) {
+    if (!inputs.has(absolute)) {
+      const action =
+        field === "hostInputHashes" ? "fingerprints" : "identifies";
       throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} fingerprints ${JSON.stringify(file)} without listing it in "hostInputs"`,
+        `ttsc: plugin ${JSON.stringify(label)} ${action} ${JSON.stringify(file)} without listing it in "hostInputs"`,
       );
+    }
+    let value = observation;
+    if (field === "hostInputHashes") {
+      if (
+        value !== null &&
+        (typeof value !== "string" || !/^[0-9a-f]{64}$/.test(value))
+      ) {
+        throw new Error(
+          `ttsc: plugin ${JSON.stringify(label)} has invalid fingerprint for ${JSON.stringify(file)}; expected a lowercase SHA-256 digest or null`,
+        );
+      }
+    } else if (value !== null) {
+      if (typeof value !== "string" || !path.isAbsolute(value)) {
+        throw new Error(
+          `ttsc: plugin ${JSON.stringify(label)} has invalid physical identity for ${JSON.stringify(file)}; expected an absolute realpath or null`,
+        );
+      }
+      value = path.resolve(value);
     }
     if (
-      hash !== null &&
-      (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash))
+      output[absolute] !== undefined ||
+      seen.has(absolute) ||
+      guarded?.has(absolute)
     ) {
-      throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} has invalid fingerprint for ${JSON.stringify(file)}; expected a lowercase SHA-256 digest or null`,
-      );
-    }
-    output[absolute] = hash;
+      if (output[absolute] !== value) delete output[absolute];
+    } else output[absolute] = value;
+    seen.add(absolute);
   }
-  return output;
-}
-
-/** Validate descriptor-supplied physical identities for host inputs. */
-function validatePluginHostInputRealpaths(
-  plugin: ITtscPlugin,
-  index: number,
-  hostInputs: readonly string[],
-): Record<string, string | null> {
-  const label = plugin.name ?? `#${index + 1}`;
-  if (plugin.hostInputRealpaths === undefined) return {};
-  if (
-    !PluginPackageResolution.isRecord(plugin.hostInputRealpaths) ||
-    Array.isArray(plugin.hostInputRealpaths)
-  ) {
-    throw new Error(
-      `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputRealpaths"; expected an object keyed by absolute hostInputs paths`,
-    );
-  }
-  const allowed = new Set(hostInputs.map((file) => path.resolve(file)));
-  const output: Record<string, string | null> = {};
-  for (const [file, realpath] of Object.entries(plugin.hostInputRealpaths)) {
-    if (!path.isAbsolute(file)) {
-      throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} has invalid "hostInputRealpaths" key ${JSON.stringify(file)}; expected an absolute path`,
-      );
-    }
-    const absolute = path.resolve(file);
-    if (!allowed.has(absolute)) {
-      throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} identifies ${JSON.stringify(file)} without listing it in "hostInputs"`,
-      );
-    }
-    if (
-      realpath !== null &&
-      (typeof realpath !== "string" || !path.isAbsolute(realpath))
-    ) {
-      throw new Error(
-        `ttsc: plugin ${JSON.stringify(label)} has invalid physical identity for ${JSON.stringify(file)}; expected an absolute realpath or null`,
-      );
-    }
-    output[absolute] =
-      realpath === null ? null : path.resolve(realpath as string);
-  }
+  for (const input of inputs) if (!seen.has(input)) delete output[input];
   return output;
 }
 
@@ -2305,41 +2292,6 @@ function mergeObservedHostInputHashes(
 }
 
 const mergeObservedHostInputRealpaths = mergeObservedHostInputHashes;
-
-/** Prevent a later plugin claim from reviving an unstable loader input. */
-function mergePluginHostInputHashes(
-  first: Readonly<Record<string, string | null>>,
-  second: Readonly<Record<string, string | null>>,
-  loaderInputs: readonly string[],
-  pluginInputs: readonly string[],
-): Record<string, string | null> {
-  const output = { ...first };
-  const guarded = new Set(loaderInputs.map((file) => path.resolve(file)));
-  for (const input of pluginInputs) {
-    const absolute = path.resolve(input);
-    if (!Object.prototype.hasOwnProperty.call(second, absolute)) {
-      delete output[absolute];
-    }
-  }
-  for (const [file, hash] of Object.entries(second)) {
-    const absolute = path.resolve(file);
-    if (
-      guarded.has(absolute) &&
-      !Object.prototype.hasOwnProperty.call(first, absolute)
-    ) {
-      continue;
-    }
-    if (
-      Object.prototype.hasOwnProperty.call(output, absolute) &&
-      output[absolute] !== hash
-    ) {
-      delete output[absolute];
-      continue;
-    }
-    output[absolute] = hash;
-  }
-  return output;
-}
 
 function omitUnstableHostInputHashes(
   hashes: Record<string, string | null>,
