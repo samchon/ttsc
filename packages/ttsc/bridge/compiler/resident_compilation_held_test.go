@@ -63,6 +63,33 @@ func RetainedCheckedPaths(state *ResidentDiagnostics) int {
   return cap(state.checkedPaths)
 }
 
+// CheckEscalation starts after the last source alone was checked, with a
+// locationless diagnostic that the new results no longer contain.
+//
+// @evidence contracts/testing.md#behavioral-verification settleUnlocated decides whether to remove the held results and expand the query.
+// @evidence contracts/testing.md#independent-expectations Only the last source already ran. Every earlier result must be removed.
+// @evidence contracts/testing.md#distinguishing-cases The same sparse query stays sparse while no report disappeared.
+// @evidence contracts/testing.md#execution-ownership The unit owns the checked snapshot and supplies the previous diagnostic identity.
+func CheckEscalation(t *testing.T, state *ResidentDiagnostics, program *Program) {
+  t.Helper()
+  files := program.GetSourceFiles()
+  last := files[len(files)-1].PathKey()
+  state.checked, state.whole, state.checkedPaths = 1, false, []tspath.PathKey{last}
+  if state.settleUnlocated(program) || state.Checked() != 1 || state.CheckedPaths()[0] != last {
+    t.Fatal("an ordinary sparse query escalated")
+  }
+  state.unlocated = map[string]struct{}{"missing global type": {}}
+  if !state.settleUnlocated(program) || !state.CheckedWholeProgram() || state.Checked() != len(files) {
+    t.Fatal("the lost report did not escalate the sparse query")
+  }
+  snapshot := snapshotOf(state.wrapper)
+  for _, file := range files {
+    if _, held := snapshot.semanticDiagnostics.Load(file.PathKey()); held != (file.PathKey() == last) {
+      t.Errorf("cached result for %s: held=%v", file.FileName(), held)
+    }
+  }
+}
+
 // FirstComparison prepares the initial snapshot outside the allocation
 // measurement. Each invocation settles the same inputs, optionally collecting
 // and checking the ordered paths of all files to check.
