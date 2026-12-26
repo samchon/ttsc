@@ -5,9 +5,11 @@ import (
   "crypto/sha256"
   "encoding/hex"
   "encoding/json"
+  "errors"
   "os"
   "path/filepath"
   "strings"
+  "syscall"
   "testing"
 )
 
@@ -22,7 +24,7 @@ import (
 // @evidence contracts/testing.md#behavioral-verification The helper processes framed requests and returns JSON through its command entry point.
 // @evidence contracts/testing.md#independent-expectations The empty output ID follows from the literal input. File identity distinguishes siblings even when both contain the same bytes.
 // @evidence contracts/testing.md#distinguishing-cases The valid replacement character must survive both responses. Only the linked physical parent of the second cache has invalid bytes.
-// @evidence contracts/testing.md#execution-ownership This unit calls run in process with a private directory and byte buffers. The filesystem decides whether the second case can run.
+// @evidence contracts/testing.md#execution-ownership This unit calls run in process with a private directory and byte buffers. Only the raw sibling case skips when the filesystem rejects 0xff or maps it to the existing U+FFFD directory.
 func TestArtifactDiskPathEncoding(t *testing.T) {
   parent := t.TempDir()
   root := filepath.Join(parent, "\ufffd", "cache")
@@ -63,11 +65,22 @@ func TestArtifactDiskPathEncoding(t *testing.T) {
   t.Run("linked raw parent", func(t *testing.T) {
     raw := filepath.Join(parent, "\xff")
     if err := os.Mkdir(raw, 0700); err != nil {
-      t.Skipf("cannot create a distinct raw byte name: %v", err)
+      if errors.Is(err, syscall.EILSEQ) {
+        t.Skipf("filesystem refused a non-UTF-8 name: %v", err)
+      }
+      if errors.Is(err, os.ErrExist) {
+        // A UTF-16 lookup can turn the invalid byte into the literal U+FFFD.
+        existing, rawErr := os.Stat(raw)
+        replacement, textErr := os.Stat(filepath.Dir(root))
+        if rawErr == nil && textErr == nil && os.SameFile(existing, replacement) {
+          t.Skip("byte 0xff names the existing U+FFFD directory")
+        }
+      }
+      t.Fatal(err)
     }
     alias := filepath.Join(parent, "alias")
     if err := os.Symlink(raw, alias); err != nil {
-      t.Skipf("cannot link the raw byte name: %v", err)
+      t.Fatal(err)
     }
     output.Reset()
     err := run([]string{"-root", filepath.Join(alias, "cache")}, &input, &output)
