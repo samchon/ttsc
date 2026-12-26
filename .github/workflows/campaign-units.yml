@@ -3497,6 +3497,10 @@ jobs:
           unit|name|reason
           compiler|TestResidentCompilationDecidesRestartBeforeSignatures|global: old declaration compared=true;spelling: old declaration compared=true;options: fresh snapshot=false
           '@ | ConvertFrom-Csv -Delimiter '|'
+          $declarations = @'
+          unit|name|reason
+          compiler|TestResidentCompilationRetiresDisabledDeclarations|retained disabled declaration work
+          '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'compiler' = 'TestResidentCompilation(BoundsBatchCopies|KeepsTextAcrossParseModes|DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain|FollowsNestedFileLinks|KeepsEachMissedSpelling|RestsAcrossEditWaves|RestartsSemanticDiagnostics|FollowsPathSpelling)'
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentManifestEditResolvesModulesAgain|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
@@ -3802,11 +3806,16 @@ jobs:
             git restore --source=HEAD --staged --worktree -- packages/ttsc/bridge/compiler/resident_compilation_held_test.go packages/ttsc/bridge/compiler/resident_compilation_decides_restart_before_signatures_test.go
             if ($LASTEXITCODE) { throw 'Cannot install the restart unit and snapshot observer' }
             Invoke-AuditedUnits 'restart' $restart
+            git restore --source=23ef5f8c02fbeca6766f9d1c2b89d379cffa5355 --staged --worktree -- @trees
+            if ($LASTEXITCODE) { throw 'Cannot restore the previous declaration cache policy' }
+            git restore --source=HEAD --staged --worktree -- packages/ttsc/bridge/compiler/resident_compilation_held_test.go packages/ttsc/bridge/compiler/resident_compilation_retires_disabled_declarations_test.go
+            if ($LASTEXITCODE) { throw 'Cannot install the declaration transition unit and snapshot observer' }
+            Invoke-AuditedUnits 'declarations' $declarations
           } finally {
             git restore --source=HEAD --staged --worktree -- @trees
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck + $crosscheck + $probes + $replay + $late + $publication + $revision + $readers + $restart + $declarations)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
@@ -3895,7 +3904,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|885bf7a65|readers|restart|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|crosscheck|probes|replay|late|publication|885bf7a65|readers|restart|declarations|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }

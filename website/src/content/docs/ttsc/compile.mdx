@@ -85,6 +85,8 @@ During a large partial rebuild under `ttsc --watch --noEmit` without incremental
 
 Removing a global declaration file or changing the case of a file name on a case-insensitive disk can require a full type check. In that case the same watch command starts with fresh diagnostics and still reuses unchanged syntax trees.
 
+If you turn off declaration output in `tsconfig.json`, watch drops cached declaration errors and pending declaration writes. Turning it back on checks the declarations again, even if you have not edited the source files.
+
 When `@ttsc/lint` checks several workspace packages in one Program, their caches share one index of live source files during cleanup. Editing a file retires findings for its previous syntax tree even when its path stays the same.
 
 When a project adds many files at once, its watcher uses up to four readers to fingerprint new inputs. A file already under watch keeps its previous fingerprint until the watcher checks for changes.

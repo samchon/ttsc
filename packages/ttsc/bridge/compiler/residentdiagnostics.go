@@ -47,7 +47,7 @@ import (
 //
 // Upstream decides which files an edit affects, from file versions, references
 // and declaration signatures, and it alone finds diagnostics and computes
-// signatures. In twelve cases that is not enough for the answer of a cold load.
+// signatures. In the following cases a cold load can give a different answer.
 // The state then withdraws something upstream stored, or asks upstream's own
 // function for it earlier. It never supplies a result of its own:
 //
@@ -94,6 +94,9 @@ import (
 //     for a value. Upstream marks it for the file's direct imports, and none
 //     under isolatedModules. Mark every file that reaches a moved declaration
 //     when the command can emit or pass on pending writes (#2912, #3289).
+//   - Turning off declarations leaves no pass to replace cached declaration
+//     errors. Drop the old declaration work and check the remaining outputs
+//     of files with emit errors again.
 //   - An emit under stripInternal records the signature of the declaration it
 //     wrote, which leaves out the internal members that files of the Program see.
 //     The signature that counts them is put back, and an edited file of build
@@ -106,10 +109,10 @@ import (
 // @evidence contracts/common.md#principled-implementation Upstream's own watch construction decides affected files; the state only completes the signatures it compares, withdraws those of files whose references moved, removes results computed against replaced SourceFiles, marks the JavaScript that follows a moved declaration and withdraws reuse after a global declaration change.
 // @evidence contracts/common.md#clear-and-simple-design One value owns the wrapper, its pending changes and its counters, so every resident host follows the same rules through one method.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts No file is skipped by path, project or expected result, and the upstream engine is not modified or re-implemented.
-// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the twelve cases that need more than upstream's reuse, what the state may do in them and the parsed-text premise.
+// @evidence contracts/common.md#meaningful-documentation Native paragraphs state ownership, the zero value, the cases that need more than upstream's reuse, what the state may do in them and the parsed-text premise.
 // @evidenceExclude contracts/portability.md#os-neutral-implementation The state performs no filesystem or process operation; path keys come from the compiler.
 // @evidenceExclude contracts/performance.md#efficient-algorithms Diagnostics owns the processing strategy.
-// @evidence contracts/performance.md#reuse-equivalent-work Per-file semantic and declaration diagnostics move between generations under upstream's version, reference and signature proof.
+// @evidence contracts/performance.md#reuse-equivalent-work Per-file diagnostics follow upstream's version, reference and signature proof. Disabling declarations preserves semantic results and pending scripts, and rechecks only the remaining outputs with cached errors.
 // @evidence contracts/performance.md#bound-retention-and-release-resources The state keeps one generation's Program until the next wrapper is built, and its checkers until then or until a resting host exchanges the Program. Pending global changes hold path keys and hashes. Only a command writing source outputs keeps extra comparison keys during emit.
 type ResidentDiagnostics struct {
   // BeforeQuery, when set, runs after the new generation's wrapper replaced the
@@ -796,6 +799,9 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
     return
   }
   old, next := snapshotOf(previous), snapshotOf(s.wrapper)
+  if previous.Options().GetEmitDeclarations() && !program.Options().GetEmitDeclarations() {
+    s.retireDeclarations(next)
+  }
   s.recordUnlocated(program, old, fromBuildInfo)
   if fromBuildInfo {
     s.restart = s.restart || (!s.plain || s.proofs != nil) && !s.proofs.spell(program, old) || old.lostGlobal(program)
@@ -809,6 +815,39 @@ func (s *ResidentDiagnostics) advance(ctx context.Context, program *Program, rep
   next.withdrawMovedSignatures(program, old, prior, s.proofs)
   s.proofs = nil
   s.trackGlobals(old, next)
+}
+
+// The builder copies pending kinds and emit diagnostics by file. Disabling
+// declarations schedules no declaration pass to replace them (#3432).
+func (s *ResidentDiagnostics) retireDeclarations(next incrementalSnapshot) {
+  next.pendingEmit.Range(func(path tspath.PathKey, pending incremental.FileEmitKind) bool {
+    if scripts := pending &^ incremental.FileEmitKindAllDts; scripts != pending {
+      if scripts == 0 {
+        next.pendingEmit.Delete(path)
+      } else {
+        next.pendingEmit.Store(path, scripts)
+      }
+      next.buildInfoEmitPending.Store(true)
+    }
+    return true
+  })
+  if next.emitDiagnostics.Size() == 0 {
+    return
+  }
+  // The cache does not distinguish script errors from declaration errors.
+  // Ask for the remaining outputs only on files with a cached error.
+  if !s.fixedCheckOnly {
+    scripts := incremental.GetFileEmitKind(s.wrapper.Options()) & incremental.FileEmitKindAllJs
+    if scripts != 0 {
+      marked := s.writeComparisons()
+      next.emitDiagnostics.Range(func(path tspath.PathKey, _ *incremental.DiagnosticsOrBuildInfoDiagnosticsWithFileName) bool {
+        next.markOutputs(path, scripts, marked)
+        return true
+      })
+    }
+  }
+  next.emitDiagnostics.Clear()
+  next.buildInfoEmitPending.Store(true)
 }
 
 // usesDeclarationSignature follows upstream's updateShapeSignature. JSON and
@@ -1400,7 +1439,9 @@ func (s *ResidentDiagnostics) writeComparisons() map[tspath.PathKey]struct{} {
   if s.diagnosticsQuery || s.wrapper.Options().NoEmit.IsTrue() {
     return nil
   }
-  s.reached = make(map[tspath.PathKey]struct{})
+  if s.reached == nil {
+    s.reached = make(map[tspath.PathKey]struct{})
+  }
   return s.reached
 }
 

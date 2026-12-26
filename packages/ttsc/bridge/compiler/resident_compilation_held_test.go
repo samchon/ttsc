@@ -118,6 +118,24 @@ func PendingOutputCounts(c *ResidentCompilation, client *ResidentDiagnostics) (i
   return snapshotOf(c.state.wrapper).pendingEmit.Size(), snapshotOf(client.wrapper).pendingEmit.Size()
 }
 
+// HeldDeclarationWork counts stored emit results and queued declaration writes or checks.
+//
+// @evidenceExclude contracts/testing.md#behavioral-verification The helper only reads the held snapshot.
+// @evidenceExclude contracts/testing.md#independent-expectations The caller specifies which entries remain valid.
+// @evidenceExclude contracts/testing.md#distinguishing-cases The caller selects each declaration mode.
+// @evidence contracts/testing.md#execution-ownership The calling unit owns the private resident project.
+func HeldDeclarationWork(c *ResidentCompilation) (int, int) {
+  snapshot := snapshotOf(c.state.wrapper)
+  queued := 0
+  snapshot.pendingEmit.Range(func(_ tspath.PathKey, kinds incremental.FileEmitKind) bool {
+    if kinds&incremental.FileEmitKindAllDts != 0 {
+      queued++
+    }
+    return true
+  })
+  return snapshot.emitDiagnostics.Size(), queued
+}
+
 // HoldsWriteComparisons reports which clients still own a write comparison set.
 //
 // @evidenceExclude contracts/testing.md#behavioral-verification The helper reads the two private references.
