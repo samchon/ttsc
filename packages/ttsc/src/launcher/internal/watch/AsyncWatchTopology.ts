@@ -52,8 +52,8 @@ const LONGEST_DELAY_MS = 2 ** 31 - 1;
  * @evidence contracts/common.md#meaningful-documentation Native prose explains off-thread cost, baseline-before-build ordering, FIFO replies and lifetime failures; constructor prose identifies data capture, callback ownership and the optional factory.
  * @evidence contracts/portability.md#os-neutral-implementation Native joins locate the packaged CommonJS entry, and the supported module bootstrap loads it through createRequire while retaining Node-owned inherited execution options and loader hooks. Structured cloning preserves maps and bigint device references; SidecarEnvironment merges native environment names before startup.
  * @evidence contracts/performance.md#efficient-algorithms One thread serves the topology lifetime. Construction copies fixed option references before cloning, with costs for option/environment bytes and module initialization; each operation clones its publication bytes and adds one pending entry while the core retains native costs.
- * @evidence contracts/performance.md#reuse-equivalent-work The worker retains current registrations, listing premises and baselines. A build's reported list is reusable only against the membership revision the launcher captured before running it.
- * @evidence contracts/performance.md#bound-retention-and-release-resources One referenced worker, listeners, exit promise and uncapped pending map belong to the facade; creation failure precedes ownership transfer. Replies prune entries and failure rejects all entries. Close joins worker exit after native subscription close; failed close terminates and joins the thread while retaining error. Requests have no implicit deadline.
+ * @evidence contracts/performance.md#reuse-equivalent-work The worker retains current registrations, listing premises and baselines. A build's reported list is reusable only against the membership revision the launcher captured before running it. An edit replaces pending rewrite work for that compiler path by key. A reload covers all paths in one pass.
+ * @evidence contracts/performance.md#bound-retention-and-release-resources One referenced worker, listeners, exit promise and uncapped pending map belong to the facade; creation failure precedes ownership transfer. Replies prune entries and failure rejects all entries. Rewrite questions share a record per path until answered, covered or stopped. Outstanding host promises can still retain their continuations. Close joins worker exit after native subscription close; failed close terminates and joins the thread while retaining error. Requests have no implicit deadline.
  */
 export class AsyncWatchTopology {
   private readonly worker: WatchTopologyWorkerProtocol.Endpoint;
@@ -73,8 +73,8 @@ export class AsyncWatchTopology {
     | undefined;
   /** The last build during which each file was rewritten with equal bytes. */
   private readonly rewrites = new Map<string, number>();
-  /** Host questions still outstanding after the worker's idle reply. */
-  private questions = 0;
+  /** Questions about a file since the last request that covered it (#3267). */
+  private readonly questions = new Map<string, { pending: number }>();
   private readonly rewriteWaiters = new Set<{
     resolve(): void;
     reject(error: unknown): void;
@@ -85,7 +85,7 @@ export class AsyncWatchTopology {
    */
   private readonly doubts = new Map<
     string,
-    { delay: number; next: (() => void) | number }
+    { change: WatchInputChange; delay: number; next: (() => void) | number }
   >();
   /** The report the worker received last, which it keeps. */
   private reported: readonly string[] | undefined;
@@ -162,10 +162,11 @@ export class AsyncWatchTopology {
       switch (reply.event) {
         case "input":
           this.observedMembershipRevision = reply.membershipRevision;
-          this.callbacks.onInputChange(reply.change);
+          this.requestNow(reply.change);
           break;
         case "topology":
           this.observedMembershipRevision = reply.membershipRevision;
+          this.coverRewrites();
           this.callbacks.onTopologyChange();
           break;
         case "candidates":
@@ -409,7 +410,7 @@ export class AsyncWatchTopology {
 
   /**
    * Wait for delivered topology work and its preceding callback messages, and
-   * for the questions about rewrites those messages raised. A build requested
+   * for the rewrite questions a newer edit has not covered. A build requested
    * for later, because nobody could answer such a question, is not waited for.
    * Close and failure also settle callers already past the worker reply. A host
    * answer arriving after shutdown cannot affect the watch (#3115).
@@ -419,16 +420,17 @@ export class AsyncWatchTopology {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Actual queue completion replaces elapsed quiet-time estimates.
    * @evidence contracts/common.md#meaningful-documentation Prose identifies delivered work and callback ordering.
    * @evidenceExclude contracts/portability.md#os-neutral-implementation The operation uses portable MessagePort ordering without a native path or process call.
-   * @evidence contracts/performance.md#efficient-algorithms Each caller adds one correlation and at most one active rewrite waiter. The last host answer wakes those waiters in one pass.
+   * @evidence contracts/performance.md#efficient-algorithms Each caller adds one correlation and at most one active rewrite waiter. The last answer or covering edit wakes those waiters in one pass.
    * @evidenceExclude contracts/performance.md#reuse-equivalent-work Each barrier observes current pending work rather than a previous receipt.
    * @evidence contracts/performance.md#bound-retention-and-release-resources One request remains live until idle, close or failure; continuous new work can keep it pending without an implicit deadline.
    */
   public async whenIdle(): Promise<void> {
     await this.request({ method: "whenIdle" });
-    while (this.questions !== 0) {
+    for (;;) {
       if (this.failed) throw this.failure;
       if (this.closing !== undefined)
         throw new Error("ttsc: watch topology is closing");
+      if (this.questions.size === 0) return;
       await new Promise<void>((resolve, reject) => {
         this.rewriteWaiters.add({ resolve, reject });
       });
@@ -479,16 +481,10 @@ export class AsyncWatchTopology {
     const last = this.rewrites.get(change.path);
     this.rewrites.set(change.path, build.sequence);
     if (last === undefined || last < build.sequence - 1) {
-      this.requestNow(change, change.path);
+      this.requestNow(change);
       return;
     }
-    ++this.questions;
-    void this.reconsider(change, change.path, build.sequence).then(
-      () => {
-        if (--this.questions !== 0) return;
-        for (const waiter of this.rewriteWaiters) waiter.resolve();
-        this.rewriteWaiters.clear();
-      },
+    void this.reconsider(change, change.path, build.sequence).catch(
       (error: unknown) => this.fail(error),
     );
   }
@@ -504,22 +500,74 @@ export class AsyncWatchTopology {
     file: string,
     build: number,
   ): Promise<void> {
+    if (change.kind !== "compiler") {
+      this.requestLater(change, file, build);
+      return;
+    }
+    let group = this.questions.get(file);
+    if (group === undefined) {
+      group = { pending: 0 };
+      this.questions.set(file, group);
+    }
+    ++group.pending;
     let answer: WatchMembershipAnswer = "unknown";
     try {
-      if (change.kind === "compiler")
-        answer = (await this.callbacks.onRepeatedRewrite?.(file)) ?? "unknown";
+      answer = (await this.callbacks.onRepeatedRewrite?.(file)) ?? "unknown";
     } catch {
       // Nobody can tell, as without a host.
     }
-    if (this.failed || this.closing !== undefined) return;
-    if (answer === "moved") this.requestNow(change, file);
+    // A new question for this same path can already belong to another edit.
+    if (this.questions.get(file) !== group) return;
+    if (--group.pending === 0) this.questions.delete(file);
+    if (answer === "moved") this.requestNow(change);
     else if (answer === "unknown") this.requestLater(change, file, build);
+    this.wakeRewriteWaiters();
   }
 
-  /** Request a build, which also stands for one the file still waits for. */
-  private requestNow(change: WatchInputChange, file: string): void {
-    this.dropDoubt(file);
+  /** Request a build, retiring any earlier request it already covers. */
+  private requestNow(change: WatchInputChange): void {
+    this.coverRewrites(change);
     this.callbacks.onInputChange(change);
+  }
+
+  /**
+   * A topology change or a selection reload reads every input. Otherwise a
+   * named compiler edit covers just that file, and cannot replace a reload.
+   * A project rule's own notification does not prove a compiler read.
+   *
+   * When one delayed reload serves several generators, credit each with the
+   * build it asked for so they keep their backoff together (#2884, #3267).
+   */
+  private coverRewrites(
+    change?: WatchInputChange,
+    requestedBuild?: number,
+  ): void {
+    if (this.questions.size === 0 && this.doubts.size === 0) return;
+    if (change?.kind === "project") return;
+    if (change?.kind === "compiler" && change.path !== undefined) {
+      this.questions.delete(change.path);
+      if (
+        requestedBuild === undefined &&
+        this.doubts.get(change.path)?.change.kind === "compiler"
+      )
+        this.dropDoubt(change.path);
+    } else {
+      if (change?.kind === "compiler" && change.invalidate) return;
+      this.questions.clear();
+      for (const [file, doubt] of this.doubts) {
+        if (typeof doubt.next !== "function") continue;
+        doubt.next();
+        if (requestedBuild === undefined) this.doubts.delete(file);
+        else doubt.next = requestedBuild;
+      }
+    }
+    this.wakeRewriteWaiters();
+  }
+
+  private wakeRewriteWaiters(): void {
+    if (this.questions.size !== 0 || this.rewriteWaiters.size === 0) return;
+    for (const waiter of this.rewriteWaiters) waiter.resolve();
+    this.rewriteWaiters.clear();
   }
 
   /**
@@ -532,8 +580,8 @@ export class AsyncWatchTopology {
    * not touch. Other builds count for nothing, or ordinary edits would lengthen
    * the delay without limit.
    *
-   * A request that waits stands, whatever builds run meanwhile: a resident host
-   * reads only the files it is told about.
+   * A request stands across unrelated edits. A resident host reads only the
+   * files it is told about.
    */
   private requestLater(
     change: WatchInputChange,
@@ -541,16 +589,28 @@ export class AsyncWatchTopology {
     build: number,
   ): void {
     const last = this.doubts.get(file);
-    if (typeof last?.next === "function" || (last?.next ?? 0) > build) return;
+    if (typeof last?.next === "function") {
+      if (change.kind !== "compiler") last.change = change;
+      return;
+    }
+    if (
+      typeof last?.next === "number" &&
+      last.next > build &&
+      (change.kind === "compiler" || last.change.kind !== "compiler")
+    )
+      return;
     const delay =
       last?.next === build
         ? Math.min(last.delay * 2, LONGEST_DELAY_MS)
         : FIRST_DOUBT_MS;
-    const cancel = this.delay(() => {
-      this.doubts.set(file, { delay, next: this.build!.sequence + 1 });
-      this.callbacks.onInputChange(change);
+    const cancel: () => void = this.delay(() => {
+      const doubt = this.doubts.get(file);
+      if (doubt?.next !== cancel) return;
+      doubt.next = this.build!.sequence + 1;
+      this.coverRewrites(doubt.change, doubt.next);
+      this.callbacks.onInputChange(doubt.change);
     }, delay);
-    this.doubts.set(file, { delay, next: cancel });
+    this.doubts.set(file, { change, delay, next: cancel });
   }
 
   /** Forget what nobody could tell about a file, and the build it waits for. */
@@ -561,6 +621,7 @@ export class AsyncWatchTopology {
   }
 
   private stopRewrites(error: unknown): void {
+    this.questions.clear();
     for (const waiter of this.rewriteWaiters) waiter.reject(error);
     this.rewriteWaiters.clear();
     for (const file of this.doubts.keys()) this.dropDoubt(file);
