@@ -7,6 +7,7 @@ import { ParsedTexts } from "../../../internal/ParsedTexts";
 import { detachText } from "../../../internal/detachText";
 import { skipComments } from "../../../launcher/internal/skipComments";
 import { readJsonFile } from "../project/readJsonFile";
+import { compilerInputTextBytes } from "./compilerInputTextHash";
 
 /**
  * Read which modules a source names, and whether the members of a Program
@@ -43,7 +44,7 @@ export namespace SourceImports {
   export function read(file: string): Imports {
     let text: string;
     try {
-      text = fs.readFileSync(file, "utf8");
+      text = compilerInputTextBytes(fs.readFileSync(file)).toString("utf8");
     } catch {
       // It left meanwhile; the event that says so moves the membership.
       return {
@@ -178,7 +179,7 @@ export namespace SourceImports {
    * @evidence contracts/common.md#clear-and-simple-design One question beside `read`, which alone names the imports.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts No extension and no size decides: a source that does not fit is read in full.
    * @evidence contracts/common.md#meaningful-documentation The prose states what the answer spares, and the return value which side a doubt falls on.
-   * @evidence contracts/portability.md#os-neutral-implementation Node opens the native path; the searched words are ASCII in every encoding the compiler reads as UTF-8.
+   * @evidence contracts/portability.md#os-neutral-implementation Node opens the native path. UTF-16 marks defer to the compiler decoder. ASCII words are contiguous in UTF-8.
    * @evidence contracts/performance.md#efficient-algorithms Native searches pass over the bytes once each, and only what follows an import's word is looked at.
    * @evidence contracts/performance.md#reuse-equivalent-work One buffer serves every source of a caller.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The descriptor closes in finally, and no text is made.
@@ -204,6 +205,9 @@ export namespace SourceImports {
       return false;
     }
     if (length === buffer.length) return false;
+    // Neither byte can start UTF-8. Both UTF-16 marks split ASCII words
+    // across two-byte units, so leave those files to the text scan (#3407).
+    if (length !== 0 && buffer[0]! >= 0xfe) return false;
     const bytes = buffer.subarray(0, length);
     if (bytes.includes(SUPPRESSION_START)) return false;
     for (

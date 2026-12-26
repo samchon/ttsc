@@ -42,8 +42,20 @@ export function compilerInputHashes(
   return { raw, text: text === bytes ? raw : digest(text) };
 }
 
-/** Return the input itself when the compiler reads its bytes unchanged. */
-function compilerInputTextBytes(bytes: Buffer): Buffer {
+/**
+ * Return compiler text bytes without modifying the borrowed input. The result
+ * can share its storage. Hashes and import scans use this same view (#3407).
+ *
+ * @evidence contracts/common.md#principled-implementation The byte order mark selects the compiler's UTF-16 conversion or UTF-8 slice. Incomplete UTF-16 units are ignored.
+ * @evidence contracts/common.md#clear-and-simple-design Returning the original buffer for unmarked text lets callers share the raw digest.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts Only the supplied bytes decide the decoding.
+ * @evidence contracts/common.md#meaningful-documentation The summary states the ownership of both buffers.
+ * @evidence contracts/portability.md#os-neutral-implementation Conversion uses explicit byte order on every host.
+ * @evidence contracts/performance.md#efficient-algorithms UTF-8 takes constant work. UTF-16 takes linear work and storage.
+ * @evidence contracts/performance.md#reuse-equivalent-work No file is reopened. The caller owns the current observation.
+ * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Only the result escapes.
+ */
+export function compilerInputTextBytes(bytes: Buffer): Buffer {
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
     const even = bytes.subarray(2, 2 + Math.floor((bytes.length - 2) / 2) * 2);
     return Buffer.from(even.toString("utf16le"), "utf8");
