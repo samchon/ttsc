@@ -141,8 +141,8 @@ export namespace ProjectRootFiles {
     return { files, takenAt, complete };
   }
 
-  /** Older records could omit malformed rows and still look complete. */
-  const ROOT_FILES = "project-root-files-v2";
+  /** Earlier keys could omit roots inherited through a shared base (#3274). */
+  const ROOT_FILES = "project-root-files-v3";
 
   /** A partial list cannot decide ownership. */
   function isFileList(value: unknown): value is string[] {
