@@ -3174,7 +3174,7 @@ jobs:
           test-ttsc|benchmark_launch_verifies_the_measured_output|accepted stale JavaScript
           test-unplugin|input_observer_reanchors|recheck after switching to native observation
           test-unplugin|input_observer_releases_overlapping|withdrawn membership still admitted a directory
-          test-unplugin|input_observer_limits_link|one realpath per live link up to the poll limit
+          test-unplugin|input_observer_limits_link|63 links received 64 realpath probes, expected 63
           test-unplugin|shared_compile_store_charges_only_unpinned_content|the exact history budget lost a shared payload
           '@ | ConvertFrom-Csv -Delimiter '|'
           # The integrated review found additional cases. The first receipt
@@ -3196,6 +3196,13 @@ jobs:
           test-ttsc|workspace_project_watch_answers_for_every_part_it_joins|an evicted project still delivered
           test-unplugin|input_observer_follows_retargeted_missing_inputs|missed creation behind a retargeted link
           '@ | ConvertFrom-Csv -Delimiter '|'
+          # The mixed binding revision also has the plugin loader that read
+          # the SDK three times during a warm load on 6428c59b4.
+          $mixed = @'
+          unit|name|reason
+          lint/linthost|TestLintTracksExchangedTargets|excluded affected barrel.ts;restored affected barrel.ts
+          test-ttsc|plugin_load_builds_each_host_from_exactly_its_packages|check,host;3 !== 2
+          '@ | ConvertFrom-Csv -Delimiter '|'
           $nearby = @{
             'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
@@ -3203,7 +3210,7 @@ jobs:
             'ttsc/test/driver' = 'TestEmitIncrementalOutdatesWhatAnEditReaches'
             'ttsc/utility' = 'Test(Build|Transform)ServeFollowsWhatItsPreambleRead'
             'ttsc/cmd/ttsc-cache' = 'Test(RetainedPackBytes|PreparePolicies)'
-            'test-unplugin' = 'input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile'
+            'test-unplugin' = 'input_observer_event_burst,input_observer_yields,input_observer_retires,input_observer_reports_each,input_observer_records_unseen,shared_compile,membership_policy_reuses_shared_config_dags'
             'test-ttsc' = @(
               'watch_paths_select_outermost_directories_by_prefix,watch_topology_follows_links_and_replaced_directories'
               'watch_topology_hears_a_package_it_watches_leave,watch_topology_hears_edits_before_the_streams_deliver_them'
@@ -3330,16 +3337,12 @@ jobs:
             Invoke-AuditedUnits 'integrated' $review
             git restore --source=0d6a80a5bd1a6dc0a157b5d26c3edd5dcb34e37d --worktree -- @files
             if ($LASTEXITCODE) { throw 'Cannot restore mixed binding control' }
-            Invoke-AuditedUnits 'mixed' @([pscustomobject]@{
-              unit = 'lint/linthost'
-              name = 'TestLintTracksExchangedTargets'
-              reason = 'excluded affected barrel.ts;restored affected barrel.ts'
-            })
+            Invoke-AuditedUnits 'mixed' $mixed
           } finally {
             git restore --source=HEAD --worktree -- @files @later
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
