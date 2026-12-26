@@ -208,7 +208,7 @@ export class TtscBenchmarkPerformanceRelease {
   }
 
   /** Records one finished command by its time and its peak. */
-  private finish(
+  private static finish(
     record: TtscBenchmarkPerformanceRelease.Recorder,
     name: string,
     run: ITtscBenchmarkPerformanceRelease.IRun,
@@ -218,13 +218,12 @@ export class TtscBenchmarkPerformanceRelease {
   }
 
   /** Runs `task` while a source of the project holds an edit. */
-  private async edited<T>(
-    variant: ITtscBenchmarkPerformanceRelease.Variant,
-    kind: ITtscBenchmarkPerformanceRelease.Kind,
+  private static async edited<T>(
+    project: string,
     task: () => Promise<T>,
   ): Promise<T> {
     const file: string = path.join(
-      this.installation.project(variant, kind),
+      project,
       TtscBenchmarkPerformanceReleaseInstallation.EDITED,
     );
     const original: string = fs.readFileSync(file, "utf8");
@@ -239,43 +238,54 @@ export class TtscBenchmarkPerformanceRelease {
     }
   }
 
-  private async launch(
-    kind: ITtscBenchmarkPerformanceRelease.Kind,
+  private async launch(kind: "plain" | "strip"): Promise<void> {
+    await this.alternate((variant, record, observed) =>
+      TtscBenchmarkPerformanceRelease.launchTurn(
+        this.installation,
+        variant,
+        kind,
+        record,
+        observed,
+      ),
+    );
+  }
+
+  /** Run each command cold, unchanged and with one edit in one installation. */
+  public static async launchTurn(
+    installation: Pick<
+      TtscBenchmarkPerformanceReleaseInstallation,
+      "empty" | "file" | "project" | "run"
+    >,
+    variant: ITtscBenchmarkPerformanceRelease.Variant,
+    kind: "plain" | "strip",
+    record: TtscBenchmarkPerformanceRelease.Recorder,
+    observed: boolean,
   ): Promise<void> {
-    await this.alternate(async (variant, record, observed) => {
-      const ttsc: string = this.installation.file(
-        variant,
-        "ttsc",
-        "lib/launcher/ttsc.js",
-      );
-      const ttsx: string = this.installation.file(
-        variant,
-        "ttsc",
-        "lib/launcher/ttsx.js",
-      );
-      for (const [name, arguments_] of [
-        ["ttsc --noEmit", [ttsc, "--noEmit", "-p", "tsconfig.json"]],
-        ["ttsc", [ttsc, "-p", "tsconfig.json"]],
-        ["ttsx", [ttsx, "src/entry.ts"]],
-      ] as const) {
-        const run = async (state: string): Promise<void> =>
-          this.finish(
-            record,
-            `${name}, ${kind}, ${state}`,
-            await this.installation.run(variant, kind, arguments_, observed),
-          );
-        this.installation.empty(variant);
-        await run("empty cache");
-        await run("nothing changed");
-        await this.edited(variant, kind, () => run("one file edited"));
-      }
-    });
+    const ttsc = installation.file(variant, "ttsc", "lib/launcher/ttsc.js");
+    const ttsx = installation.file(variant, "ttsc", "lib/launcher/ttsx.js");
+    const project = installation.project(variant, kind);
+    for (const [name, arguments_] of [
+      ["ttsc --noEmit", [ttsc, "--noEmit", "-p", "tsconfig.json"]],
+      ["ttsc", [ttsc, "-p", "tsconfig.json"]],
+      ["ttsx", [ttsx, "src/entry.ts"]],
+    ] as const) {
+      const run = async (state: string): Promise<void> =>
+        this.finish(
+          record,
+          `${name}, ${kind}, ${state}`,
+          await installation.run(variant, kind, arguments_, observed),
+        );
+      installation.empty(variant);
+      await run("empty cache");
+      await run("nothing changed");
+      await this.edited(project, () => run("one file edited"));
+    }
   }
 
   private async lint(): Promise<void> {
     await this.alternate(async (variant, record, observed) => {
       const run = async (command: string, state: string): Promise<void> =>
-        this.finish(
+        TtscBenchmarkPerformanceRelease.finish(
           record,
           `ttsc ${command}, ${state}`,
           await this.installation.run(
@@ -293,7 +303,10 @@ export class TtscBenchmarkPerformanceRelease {
       this.installation.empty(variant);
       await run("check", "empty cache");
       await run("check", "nothing changed");
-      await this.edited(variant, "lint", () => run("check", "one file edited"));
+      await TtscBenchmarkPerformanceRelease.edited(
+        this.installation.project(variant, "lint"),
+        () => run("check", "one file edited"),
+      );
       this.installation.empty(variant);
       await run("format", "files to rewrite");
       await run("format", "already formatted");
@@ -513,7 +526,7 @@ export class TtscBenchmarkPerformanceRelease {
   private async plugin(kind: "strip" | "lint"): Promise<void> {
     await this.alternate(async (variant, record, observed) => {
       this.installation.empty(variant, true);
-      this.finish(
+      TtscBenchmarkPerformanceRelease.finish(
         record,
         `ttsc prepare, @ttsc/${kind}, nothing built`,
         await this.installation.run(
