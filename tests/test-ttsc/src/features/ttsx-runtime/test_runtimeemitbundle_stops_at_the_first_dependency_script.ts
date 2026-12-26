@@ -7,16 +7,16 @@ import { DependencyBuildGeneration } from "../../../../../packages/ttsc/src/laun
 import { TestProject } from "../../../../utils/src/TestProject";
 
 /**
- * Verifies that dependency presence needs only the first script in a
- * validated bundle, while the full inventory still includes JSX (#3213).
+ * Verifies that dependency presence needs only the first script in a validated
+ * bundle, while the full inventory still includes JSX (#3213).
  *
  * 1. Restore each archive with a counter on its inspected key iterator.
  * 2. Ask for a dependency script after the complete body has been verified.
- * 3. Count the visited names and request the independent sorted inventory.
+ * 3. Count the validated iterator's visits and request the sorted inventory.
  *
- * @evidence contracts/testing.md#behavioral-verification The dependency check reads an actual restored bundle. Counting starts after restoration.
+ * @evidence contracts/testing.md#behavioral-verification The dependency check reads an actual restored bundle. Hard links retain the inspected iterator. Copies validate their own index, so a separate predicate counts visits on either route.
  * @evidence contracts/testing.md#independent-expectations Each case specifies its first matching position and the inventory in protocol order.
- * @evidence contracts/testing.md#distinguishing-cases Sorting all names visits the tail. Accepting JSX stops too early. Skipping validation would lose the inspected index.
+ * @evidence contracts/testing.md#distinguishing-cases Sorting all names visits the tail. Accepting JSX stops too early. Independent copies cannot reuse the original iterator.
  * @evidence contracts/testing.md#execution-ownership Temporary archives and an iterator over the supplied index belong to this unit. Release closes bundle readers.
  */
 export function test_runtimeemitbundle_stops_at_the_first_dependency_script(): void {
@@ -25,9 +25,10 @@ export function test_runtimeemitbundle_stops_at_the_first_dependency_script(): v
     const file = path.join(root, "document");
     const run = path.join(root, "run");
     fs.mkdirSync(run);
-    const outputs = names.map(
-      (name): [string, Buffer] => [name, Buffer.from("0")],
-    );
+    const outputs = names.map((name): [string, Buffer] => [
+      name,
+      Buffer.from("0"),
+    ]);
     assert.ok(RuntimeEmitBundle.archive(file, outputs, "owner"));
     const inspected = RuntimeEmitBundle.inspect(file);
     let visited = 0;
@@ -47,17 +48,32 @@ export function test_runtimeemitbundle_stops_at_the_first_dependency_script(): v
     try {
       const index = { ...inspected.index, rows };
       assert.ok(RuntimeEmitBundle.restore(file, run, { ...inspected, index }));
+      const artifact = fs.statSync(path.join(run, RuntimeEmitBundle.filename), {
+        bigint: true,
+      });
+      const shared = artifact.dev === index.dev && artifact.ino === index.ino;
       visited = 0;
       assert.equal(
         DependencyBuildGeneration.emittedAnything(run, true),
         first >= 0,
       );
+      const count = first < 0 ? names.length : first + 1;
       assert.equal(
         visited,
-        first < 0 ? names.length : first + 1,
+        shared ? count : 0,
         "dependency presence walked past the first script",
       );
-      assert.deepEqual(RuntimeEmitBundle.shared(run)!.outputs(), inventory);
+      const bundle = RuntimeEmitBundle.shared(run)!;
+      const seen: string[] = [];
+      assert.equal(
+        bundle.someOutput((name) => {
+          seen.push(name);
+          return name === names[first];
+        }),
+        first >= 0,
+      );
+      assert.deepEqual(seen, names.slice(0, count));
+      assert.deepEqual(bundle.outputs(), inventory);
     } finally {
       RuntimeEmitBundle.release();
     }
