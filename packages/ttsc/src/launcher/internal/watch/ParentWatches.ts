@@ -16,8 +16,9 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * meanwhile: Windows refuses to rename a directory while a handle is open below
  * it.
  *
- * A parent the system refuses to watch is passed over, since the watch below it
- * still hears every edit.
+ * A parent the system refuses to open is passed over, since the watch below it
+ * still hears every edit. An opened parent that fails during subscription
+ * rejects setup before any child can rely on it (#3333).
  *
  * @evidence contracts/common.md#principled-implementation The parent's event only asks; the identity of the directory that stands in the place decides.
  * @evidence contracts/common.md#clear-and-simple-design One owner of the parents serves every kind of watch, instead of a second watch in each.
@@ -25,7 +26,7 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * @evidence contracts/common.md#meaningful-documentation The prose states what Windows leaves untold, why one level is enough and what a refusal means.
  * @evidence contracts/portability.md#os-neutral-implementation Windows path functions take the parent, and names are compared folded, which can only ask once more.
  * @evidence contracts/performance.md#efficient-algorithms One identity is read for each watch opened. An edit that writes in place asks nothing, and an entry that comes or goes costs the parent one lookup.
- * @evidence contracts/performance.md#reuse-equivalent-work The watches of one parent share its watch.
+ * @evidence contracts/performance.md#reuse-equivalent-work The watches of one parent share its watch only after error subscription succeeds.
  * @evidence contracts/performance.md#bound-retention-and-release-resources A parent is closed with the last watch in it.
  */
 export class ParentWatches {
@@ -81,20 +82,31 @@ export class ParentWatches {
     const children: Parent["children"] = new Map();
     const all = (): Child[] =>
       [...children.values()].flatMap((named) => [...named]);
+    let parent: Parent | undefined;
+    let failure: Error | undefined;
     const end = (error?: Error): void => {
-      if (this.parents.get(place) !== parent) return;
+      const active = parent;
+      if (active === undefined) {
+        failure ??=
+          error ??
+          Object.assign(new Error(`ENOENT: watch parent removed: ${place}`), {
+            code: "ENOENT",
+          });
+        return;
+      }
+      if (this.parents.get(place) !== active) return;
       visitWatchGroup(
         all(),
         (child) => child.leave(error),
-        () => this.retire(place, parent),
+        () => this.retire(place, active),
       );
     };
     let watcher: DirectoryWatcher;
     try {
       watcher = this.native(place, { persistent: true }, (event, name) => {
-        if (this.parents.get(place) !== parent) return;
         // The parent itself was removed, which is repeated without end.
         if (name === own) return end();
+        if (parent === undefined || this.parents.get(place) !== parent) return;
         // The entry stands, and only what it holds changed.
         if (name !== null && event === "change") return;
         const asked =
@@ -107,13 +119,14 @@ export class ParentWatches {
     } catch {
       return undefined;
     }
-    const parent: Parent = { children, watcher };
-    this.parents.set(place, parent);
     try {
       watcher.on("error", end);
+      if (failure !== undefined) throw failure;
     } catch (error) {
-      abortWatch(error, () => this.retire(place, parent));
+      abortWatch(error, () => watcher.close());
     }
+    parent = { children, watcher };
+    this.parents.set(place, parent);
     return parent;
   }
 

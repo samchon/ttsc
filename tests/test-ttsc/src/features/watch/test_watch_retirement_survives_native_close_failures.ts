@@ -15,11 +15,11 @@ import { TestProject } from "../../../../utils/src/TestProject";
  * 1. Retire three Linux handles together and refuse two closes.
  * 2. Fail a Windows parent that refuses to close and check both children.
  * 3. Fail a live registration and then retire two obsolete registrations.
- * 4. Refuse a subscription and its cleanup. Require both failures.
+ * 4. Reject thrown and reported setup errors. Check cleanup and retry (#3333).
  *
  * @evidence contracts/testing.md#behavioral-verification The adapters receive close and error callbacks through their normal registration paths.
  * @evidence contracts/testing.md#independent-expectations Named handles record the order of attempts. Each thrown object and reported backend error must reach the caller.
- * @evidence contracts/testing.md#distinguishing-cases Deferred release, a failing shared parent, an active error and obsolete handles have different owners. A repeat must do nothing.
+ * @evidence contracts/testing.md#distinguishing-cases Deferred release, a failing shared parent, an active error and obsolete handles have different owners. A failed Windows subscription must reject setup even when the callback returns. A stale failure must spare the replacement.
  * @evidence contracts/testing.md#execution-ownership The unit owns all directories, handles and deferred callbacks. No operating system watch or timer runs.
  */
 export function test_watch_retirement_survives_native_close_failures(): void {
@@ -117,11 +117,82 @@ export function test_watch_retirement_survives_native_close_failures(): void {
   assert.equal(live.size, 0);
 
   failures.clear();
-  const at = (name: string) => (name === root ? open(name) : broken(name));
-  const failing = endWatchWithDirectory(at as unknown as FilesystemWatch);
+  const child = children[0]!;
+  for (const target of [child, root])
+    for (const mode of ["report", "throw"]) {
+      let reject = true;
+      let stale!: (error: Error) => void;
+      const at = (name: string): DirectoryWatcher => {
+        if (!reject || name !== target) return open(name);
+        return {
+          ...open(name),
+          on: (_, report) => {
+            stale = report;
+            if (mode === "throw") throw backend;
+            report(backend);
+          },
+        };
+      };
+      const windows = endWatchWithDirectory(at as unknown as FilesystemWatch);
+      const start = () =>
+        syncWatchers(
+          live,
+          new Map([[child, child]]),
+          (name) => windows(name, options, () => undefined),
+          (_, error) => reports.push(error),
+        );
+      assert.equal(start(), false, "published a failed Windows subscription");
+      assert.equal(live.size, 0);
+      assert.equal(reports.shift(), backend);
+      const expected = target === root ? [root] : [root, child];
+      assert.deepEqual(closed.splice(0), expected);
+
+      reject = false;
+      assert.ok(start());
+      stale(other);
+      assert.equal(live.size, 1);
+      assert.equal(reports.length, 0);
+      assert.ok(sync());
+      assert.deepEqual(closed.splice(0), [root, child]);
+    }
+
+  for (const target of [child, root]) {
+    const remove = (
+      name: string,
+      _: unknown,
+      emit: (event: string, filename: string) => void,
+    ): DirectoryWatcher => {
+      if (name === target) emit("rename", path.win32.toNamespacedPath(name));
+      return open(name);
+    };
+    const watch = endWatchWithDirectory(remove as unknown as FilesystemWatch);
+    assert.throws(() => watch(child, options, () => undefined), {
+      code: "ENOENT",
+    });
+    const expected = target === root ? [root] : [root, child];
+    assert.deepEqual(closed.splice(0), expected);
+  }
+
+  const sibling = children[1]!;
+  const refuse = (name: string): DirectoryWatcher =>
+    name === child
+      ? { ...open(name), on: (_, report) => report(backend) }
+      : open(name);
+  const shared = endWatchWithDirectory(refuse as unknown as FilesystemWatch);
+  const active = shared(sibling, options, () => undefined);
+  active.on("error", (error) => reports.push(error));
+  failures.set(child, refusal);
   assert.throws(
-    () => failing(children[0]!, options, () => undefined),
-    (error: unknown) => error === backend,
+    () => shared(child, options, () => undefined),
+    (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.errors[0], backend);
+      assert.equal(error.errors[1], refusal);
+      return true;
+    },
   );
-  assert.deepEqual(closed, [root, children[0]]);
+  assert.deepEqual(closed.splice(0), [child]);
+  listeners.get(root)!(backend);
+  assert.equal(reports.shift(), backend);
+  assert.deepEqual(closed, [root, sibling]);
 }
