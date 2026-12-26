@@ -3297,6 +3297,9 @@ jobs:
             ttsc/tools/shim_audit|TestFunctionCoverageRequiresForwarding|missing forwarding gaps = []
             ttsc/utility|TestUtilityReportsCompilationSnapshotFailure|want 3 for blocked snapshot publication
           REPLAY_BASE: dcbda81a83abfbce4deef730f69f32d329d036f0
+          # Go compiles all tests in a package, even those outside -run.
+          # Keep this control on the last verified test tree for its APIs.
+          REPLAY_TESTS: 34694d80aa612262e78e8bc74318fa9cf5326272
           REPLAY_CASES: |
             unit|name|reason
             compiler|TestReplayProgramResolutionsDistinguishesDiagnosticChanges|replay accepted an excluded mapper file
@@ -3584,9 +3587,18 @@ jobs:
                   $start = $status.Index + $status.Length
                 }
               } elseif ($events) {
+                $buildFailed = $false
+                $buildOutput = [Collections.Generic.Queue[string]]::new()
                 foreach ($line in $output) {
                   if (!$line.ToString().StartsWith('{')) { continue }
                   $eventRow = ConvertFrom-Json -InputObject $line -AsHashtable
+                  if ($eventRow.Action -eq 'build-output') {
+                    if ($buildOutput.Count -eq 8) { [void]$buildOutput.Dequeue() }
+                    $buildOutput.Enqueue($eventRow.Output.TrimEnd())
+                  } elseif ($eventRow.Action -eq 'build-fail') {
+                    $errorsFound.Add("[$phase] $unit build failed for $($eventRow.ImportPath)")
+                    $buildFailed = $true
+                  }
                   if (!$eventRow.Test) { continue }
                   $owner = $eventRow.Test.Split('/')[0]
                   if ($eventRow.Action -eq 'output') {
@@ -3594,6 +3606,14 @@ jobs:
                   } elseif ($eventRow.Action -eq 'fail' -and $eventRow.Test -ceq $owner) {
                     $failedTests[$owner] = $true
                   }
+                }
+                # A failed build cannot demonstrate a regression. Report the
+                # compiler's messages instead of a missing result per test.
+                if ($buildFailed) {
+                  foreach ($message in $buildOutput) {
+                    $errorsFound.Add("[$phase] $unit $message")
+                  }
+                  continue
                 }
               } elseif ($before) {
                 # This isolated worker panic can end the process before Go
@@ -3704,13 +3724,13 @@ jobs:
             Invoke-AuditedUnits 'probes' $probes
             git restore --source=$env:REPLAY_BASE --worktree -- $lookups
             if ($LASTEXITCODE) { throw 'Cannot restore shared package probes' }
-            # Go compiles unselected tests too. Keep the phase probe and
-            # publication tests with the implementations they exercise below.
+            # Keep the phase probe and publication tests with the
+            # implementations they exercise below.
             $phases = 'packages/ttsc/bridge/compiler/resident_compilation_shares_phase_probes_test.go'
             $orderTest = 'packages/ttsc/internal/lspserver/lsp_watched_batch_order_test.go'
             # The earlier facades predate NewNodeBuilderEx (#3378).
             $builderTest = 'packages/lint/linthost/new_node_builder_keeps_its_emit_context_test.go'
-            git restore --source=HEAD --staged --worktree -- @tests ":!$phases" ":!$orderTest" ":!$builderTest"
+            git restore --source=$env:REPLAY_TESTS --staged --worktree -- @tests ":!$phases" ":!$orderTest" ":!$builderTest"
             if ($LASTEXITCODE) { throw 'Cannot install replay tests' }
             # Keep the old Go list algorithm and expose its native reader
             # to the same counter as the repaired implementation (#3380).
