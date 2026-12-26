@@ -145,9 +145,6 @@ export namespace runBuild {
       project: execution.tsconfig,
       projectRoot: execution.projectRoot,
       additionalProjectRoots: [path.dirname(execution.tsconfig)],
-      incremental:
-        options.forceEmitProvenance === true &&
-        options.isolateOutputsTo !== undefined,
       ...proof,
       // The observations a record needs are completed when it is
       // published, which a launcher defers until its program runs.

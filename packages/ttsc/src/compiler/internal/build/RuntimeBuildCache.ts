@@ -76,8 +76,8 @@ export namespace RuntimeBuildCache {
     projectRoot?: string;
     /** Additional roots beside projectRoot for private temp containment. */
     additionalProjectRoots?: readonly string[];
-    /** Enable cross-process incremental check/lint/emit reuse on misses. */
-    incremental?: boolean;
+    /** Reuse check state on misses, and emit seeds only for compiler emits. */
+    incremental?: boolean | "check";
     /**
      * Everything that selects the build except the state of the filesystem, or
      * undefined to build without the store. A stored result is found by it
@@ -201,7 +201,7 @@ export namespace RuntimeBuildCache {
    * @evidence contracts/portability.md#os-neutral-implementation Native lstat refuses links. Relocation uses native separators and requires a normalized absolute path before resolving an alternate spelling. Distinct keys cannot relocate to one output.
    * @evidence contracts/performance.md#efficient-algorithms A hit checks membership while relocating each provenance key once. A bundle supplies its index. Parked adoption and seeding index regular names during the move check without reading bodies. Publication uses its own output listing.
    * @evidence contracts/performance.md#reuse-equivalent-work A format-and-identity digest names the request, and each variable set its builds registered, with the current values, names one candidate document; checksum, output grammar, producer admission and the replay of the result's own observations are independent reuse gates, and a restore reads no input that a second replay could protect. A miss calls build once; a run that missed while another produced the request waits for that build and looks again instead, and builds only when it still misses, then without waiting a second time.
-   * @evidence contracts/performance.md#bound-retention-and-release-resources Call-local output buffers and the written document are bounded by the 128 MiB admission ceiling; partial restores are unlinked and staging removal is attempted in finally. Collector failures can retain files under the existing cache policy.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources Only compiler emit seeds retain parsed candidates across lookup. A retry, a refused receipt, adoption, seeding or build completion clears them. Publication checks each record and bundle against its byte ceiling. Partial restores roll back and staging removal is attempted in finally. Collector failures can retain files.
    */
   export function run(props: RunRequest): TtscBuildResult {
     return serve(props, false);
@@ -217,13 +217,21 @@ export namespace RuntimeBuildCache {
     // The documents this request has read, by file, under the native identity
     // each had. The seed search after a refused lookup uses the same document
     // and reads it again only when another publisher replaced the file.
-    const documents = new Map<string, { identity: string; value: unknown }>();
+    // Only a compiler emit can ask for a refused document again (#3330).
+    const documents =
+      props.incremental === true
+        ? new Map<string, { identity: string; value: unknown }>()
+        : undefined;
     let documentReads = 0;
     const readDocument = <T>(
       file: string,
       stat: fs.Stats,
       parse: (text: string) => T,
     ): T => {
+      if (documents === undefined) {
+        documentReads++;
+        return parse(fs.readFileSync(file, "utf8"));
+      }
       const identity = [
         stat.dev,
         stat.ino,
@@ -1355,10 +1363,13 @@ export namespace RuntimeBuildCache {
           }
         }
       }
-      if (receiptRefused) return props.build();
+      if (receiptRefused) {
+        documents?.clear();
+        return props.build();
+      }
       if (adopted !== undefined) {
         // The deferred publication must not retain documents it never reads.
-        documents.clear();
+        documents?.clear();
         // The adopted build left the store; a run that misses it meanwhile
         // waits until it is stored or parked again rather than compiling.
         if (props.parkIn === undefined || props.defer !== undefined)
@@ -1402,6 +1413,7 @@ export namespace RuntimeBuildCache {
       ? RuntimeBuildAdmission.tryEnter(lockDir, props.canChange)
       : RuntimeBuildAdmission.enter(lockDir, props.canChange);
     if (admission === "retry") {
+      documents?.clear();
       report("waited", undefined, key);
       return serve(props, true);
     }
@@ -1500,53 +1512,50 @@ export namespace RuntimeBuildCache {
         }
         return undefined;
       };
-      const useIncremental = props.incremental === true;
-      const candidateKeys = candidates.map((entry) => entry.key);
+      const useIncremental =
+        props.incremental === "check" || props.incremental === true;
       let checkSession: RuntimeIncrementalState.CheckSession | undefined;
       let seededEmit: RuntimeIncrementalState.EmitSeed | undefined;
       let result: TtscBuildResult | undefined;
       try {
-        result = props.build(
-          useIncremental
-            ? {
-                // Opened by the first check host that accepts it: a build
-                // without one creates no directory and copies no state.
-                checkDir: () =>
-                  (checkSession ??= RuntimeIncrementalState.prepareCheckSession(
-                    {
-                      directory,
-                      key,
-                      candidateKeys,
-                      identity,
-                      projectRoot:
-                        props.projectRoot ?? path.dirname(props.emitDir),
-                      additionalProjectRoots: props.additionalProjectRoots,
-                      runDir: props.runDir,
-                      canChange: props.canChange,
-                    },
-                  ))?.dir,
-                incrementalEmit: true,
-                seedEmit: () => {
-                  seededEmit = findIncrementalEmitSeed();
-                  // Nothing reads an earlier document after this, and a
-                  // deferred publication outlives the build.
-                  documents.clear();
-                  return seededEmit;
-                },
-                seedCheckOnly: () =>
-                  RuntimeIncrementalState.seedCheckOnlyBuildInfo({
-                    directory,
-                    key,
-                    candidateKeys,
-                    identity,
-                    targetDir: props.emitDir,
-                    canChange: props.canChange,
-                  }),
-              }
-            : undefined,
-        );
+        let incremental: Parameters<RunRequest["build"]>[0];
+        if (useIncremental) {
+          const candidateKeys = candidates.map((entry) => entry.key);
+          incremental = {
+            // Opened only by a check host that accepts the state.
+            checkDir: () =>
+              (checkSession ??= RuntimeIncrementalState.prepareCheckSession({
+                directory,
+                key,
+                candidateKeys,
+                identity,
+                projectRoot: props.projectRoot ?? path.dirname(props.emitDir),
+                additionalProjectRoots: props.additionalProjectRoots,
+                runDir: props.runDir,
+                canChange: props.canChange,
+              }))?.dir,
+          };
+          if (documents !== undefined) {
+            incremental.incrementalEmit = true;
+            incremental.seedEmit = () => {
+              seededEmit = findIncrementalEmitSeed();
+              documents.clear();
+              return seededEmit;
+            };
+            incremental.seedCheckOnly = () =>
+              RuntimeIncrementalState.seedCheckOnlyBuildInfo({
+                directory,
+                key,
+                candidateKeys,
+                identity,
+                targetDir: props.emitDir,
+                canChange: props.canChange,
+              });
+          }
+        }
+        result = props.build(incremental);
       } finally {
-        documents.clear();
+        documents?.clear();
         const publishKey =
           result === undefined ? key : keyOf(readNames(result));
         checkSession?.persist(publishKey);

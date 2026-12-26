@@ -75,6 +75,8 @@ export namespace RuntimeBuildInputs {
   ):
     | {
         identity: () => string | undefined;
+        /** Native transforms consume incremental checks but no emit seed. */
+        incremental: true | "check";
         storable: (result: TtscBuildResult) => boolean;
         admit: (result: TtscBuildResult, emitDir: string) => boolean;
         record: (result: TtscBuildResult) => TtscBuildResult;
@@ -135,11 +137,15 @@ export namespace RuntimeBuildInputs {
               : "unsupported-runtime-request",
       );
     const loaded = execution.pluginLoad;
-    const unsupported = execution.nativePlugins.find((plugin) =>
-      plugin.stage === "check"
+    // Forced runtime provenance selects the native transform host directly.
+    // A check-only host can still reach compiler snapshot emit (#3330).
+    let incremental: true | "check" = true;
+    const unsupported = execution.nativePlugins.find((plugin) => {
+      if (plugin.stage === "transform") incremental = "check";
+      return plugin.stage === "check"
         ? plugin.capabilities?.checkObservations !== true
-        : plugin.capabilities?.emitObservations !== true,
-    );
+        : plugin.capabilities?.emitObservations !== true;
+    });
     if (unsupported !== undefined) {
       RuntimeBuildExplanation.report({
         outcome: "ineligible",
@@ -729,6 +735,7 @@ export namespace RuntimeBuildInputs {
     }
     return {
       identity,
+      incremental,
       beforeBuild,
       parked,
       recordParked,
