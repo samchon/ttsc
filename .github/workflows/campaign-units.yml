@@ -3152,6 +3152,22 @@ jobs:
             test-ttsc|watch_loop_delivers_delegated_batches|started before the delegated worker delivered its batch
             test-ttsc|watch_topology_retires_config_announcements|a past announcement hid the new config write
             test-unplugin|shared_compile_keeps_replaced_live_payloads|a replacement discarded another reader's module
+          # c2c96277f with only the inherited decoder extracted. It still
+          # copies its lists, and its lint index already counts readers.
+          RECHECK_BASE: 4c7bb22794b394a74bde00f99ed6bb9e162a7c0b
+          RECHECK_CASES: |
+            unit|name|reason
+            compiler|TestResidentCompilationDefersCheckedDeclarations|fixed check retained completed declaration outputs
+            compiler|TestResidentCompilationRestsBeforeFullReload|previous checkers survived into the replacement load
+            lint/linthost|TestResidentStandaloneSiblingRetiresImportReaders|standalone check listed a retired sibling import
+            lint/linthost|TestLintPackagesAllocateByBatch|warm scheduler allocations grew with file count
+            lint/linthost|TestResidentStandaloneImportsRememberConfirmedTargets|unchanged import retained an old index version
+            test-ttsc|inherited_manifest_keeps_its_parsed_owners|inherited manifest copied its output list
+            test-ttsc|watch_topology_worker_groups_compiler_edits|worker posted a message for every compiler edit
+            test-ttsc|native_graph_proof_loss_survives_decoding|a malformed graph failure admitted reuse
+            test-ttsc|compilertraceobservations_track_literal_include_membership|a request could replay an incomplete native graph proof
+            test-ttsc|runtime_builds_reuse_only_what_their_native_hosts_observed|a lost graph proof allowed a hit
+            test-unplugin|shared_compile_keeps_replaced_live_payloads|a released pruner must find the current reader's manifest
           REGRESSIONS: |
             unit|name|reason
             compiler|TestResidentCompilationReleasesOutputMarks|retained script write comparisons
@@ -3284,9 +3300,11 @@ jobs:
           if (!$regressions.Count) { throw 'Missing regression controls' }
           $followup = $env:FOLLOWUP_CASES | ConvertFrom-Csv -Delimiter '|'
           if (!$followup.Count) { throw 'Missing follow-up controls' }
+          $recheck = $env:RECHECK_CASES | ConvertFrom-Csv -Delimiter '|'
+          if (!$recheck.Count) { throw 'Missing recheck controls' }
           $nearby = @{
             'compiler' = 'TestResidentCompilation(DefersFullPathLists|KeepsInitialOutputs|ReusesPendingOutputs|WritesARefusedOutputAgain)'
-            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
+            'lint/linthost' = 'Test(PhysicalPaths|PathLinks|CheckServeKeepsWorkspaceOwnership|CheckServeReportsProgramFilesAndCompleteDiagnostics|CheckSingleProgramWorkspaceLint|LintPackages|ResidentStandaloneImports|ResidentImportChange|BorrowedPaths|ProjectResultsFollow|ProjectResultRejectsConflictingReads|ImportTargets|ResidentObservations|ResidentBoundaryRules|ResidentBoundaryPackageKeepsItsResult|ResidentProjectRulesKeepTheirResults|ResidentGraphReadsOnlyMovedReferences|WorkspaceSiblingResultStandsForWhatItRead).*'
             'lint/rule' = 'TestProjectInputTrace.*'
             'strip/test/unit' = 'Test(StatementFilterSharesPatternDecisions|ConfigAndPatternHelpers)'
             'ttsc/driver' = 'Test(HostInputReplayAcceptsOnlyTheRecordedState|CompilationSnapshot.*|EmitGenerationChecksWhatAOneShotBuildChecks|ProjectedSourcesFollowSessionGeneration|SourceProjectionReleasesSpentCallbacks)'
@@ -3314,6 +3332,8 @@ jobs:
               'project_root_lists_outlive_the_run_that_asked_for_them'
               'compiler_root_names,compilertraceobservations_,runtimebuildinputs_'
               'one_shot_build_follows,runtime_builds_reuse_only,runtime_serve_path_loads_no_build_chain'
+              'descriptor_evaluations_report_every_input_in_order,ttsx_programs_run_only_what_their_projects_compiled'
+              'runtime_entry_emit_keeps_its_own_source_ownership'
               'append_build_output_preserves_phase_results,environment_inputs_travel_from_native_envelopes,compiler_program_files_split'
               'in_memory_compile_answers_with_the_files_of_its_build'
             ) -join ','
@@ -3459,14 +3479,21 @@ jobs:
             Invoke-AuditedUnits 'previous' $regressions
             git restore --source=$env:FOLLOWUP_BASE --worktree -- @changes
             if ($LASTEXITCODE) { throw 'Cannot restore follow-up control' }
-            git restore --source=HEAD --worktree -- @tests
+            # The next tests require #3298's reader counts. Keep them out
+            # of this package until the implementation exposes those counts.
+            git restore --source=$env:RECHECK_BASE --worktree -- @tests
             if ($LASTEXITCODE) { throw 'Cannot install follow-up tests' }
             Invoke-AuditedUnits 'followup' $followup
+            git restore --source=$env:RECHECK_BASE --worktree -- @changes
+            if ($LASTEXITCODE) { throw 'Cannot restore recheck control' }
+            git restore --source=HEAD --worktree -- @tests
+            if ($LASTEXITCODE) { throw 'Cannot install recheck tests' }
+            Invoke-AuditedUnits 'recheck' $recheck
           } finally {
             git restore --source=HEAD --worktree -- @restore
             if ($LASTEXITCODE) { throw 'Cannot restore HEAD' }
           }
-          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup)
+          Invoke-AuditedUnits 'HEAD' ($cases + $review + $mixed + $collector + $regressions + $followup + $recheck)
           if ($errorsFound.Count) {
             $errorsFound | Tee-Object -FilePath $log -Append
             throw 'One or more unit groups disagreed with their expected outcomes'
@@ -3555,7 +3582,7 @@ jobs:
               if (!(Test-Path -LiteralPath $file)) { continue }
               "[$id] $name"
               if ($id -eq 'audit') {
-                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|HEAD)\]' |
+                Select-String -LiteralPath $file -Pattern '^\[(baseline|integrated|mixed|collector|previous|followup|recheck|HEAD)\]' |
                   ForEach-Object { $_.Line }
                 continue
               }
