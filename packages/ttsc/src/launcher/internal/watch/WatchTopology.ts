@@ -12,6 +12,7 @@ import { readCompilerOptionValues } from "../../../flags/readCompilerOptionValue
 import { type ProjectInputPathIdentityContext } from "../../../internal/pathIdentity/ProjectInputPathIdentityContext";
 import { createCaseSensitivityObservations } from "../../../internal/pathIdentity/createCaseSensitivityObservations";
 import { createProjectInputPathIdentityContext } from "../../../internal/pathIdentity/createProjectInputPathIdentityContext";
+import { filesystemPathIdentityKey } from "../../../internal/pathIdentity/filesystemPathIdentityKey";
 import { isProjectInputPathIdentityWithin } from "../../../internal/pathIdentity/isProjectInputPathIdentityWithin";
 import { realPath } from "../../../internal/pathIdentity/realPath";
 import { resolveFilesystemPath } from "../../../internal/pathIdentity/resolveFilesystemPath";
@@ -2212,10 +2213,11 @@ export class WatchTopology {
 
   /**
    * Reconcile project-rule dependencies, retaining absent files and empty glob
-   * populations as live topology.
+   * populations as live topology. Reuse recursive root choices only while
+   * the project's physical root stays the same.
    *
    * @evidence contracts/common.md#principled-implementation Both lexical declarations and current physical identities remain observable, including missing members and empty globs; republication can update aliased watcher ownership without requiring population movement.
-   * @evidence contracts/common.md#clear-and-simple-design Publication normalization, baseline population capture and root synchronization are separate stages, with one retained declaration-owner map.
+   * @evidence contracts/common.md#clear-and-simple-design Publication and registration handoff share one snapshot comparison. It retires the declaration-owner map when the normalized project root changes.
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Missing inputs are not dropped from observation, and an unavailable safe root is reported rather than widened over a system ancestor.
    * @evidence contracts/common.md#meaningful-documentation Native prose and helper paragraphs explain absent populations, aliases, handoff reconciliation and root ceilings following the documentation skill.
    * @evidence contracts/portability.md#os-neutral-implementation Transaction-owned native case observations and physical identities distinguish resolved aliases; unknown case routes both glob interpretations without merging keys, while canonical registration and separate link-entry observation preserve retargets.
@@ -2239,13 +2241,7 @@ export class WatchTopology {
         ? inputs
         : { ...inputs.declared, root: inputs.root };
     this.resetProjectInputDeclarations();
-    if (
-      projectInputSnapshotsEqual(
-        this.projectInputs,
-        next,
-        this.projectInputIdentities(),
-      )
-    ) {
+    if (this.replaceProjectInputSnapshot(next) === "same") {
       // An alias can leave without moving a normalized input or opening a
       // watcher. No handoff scan will retire its claim in that case (#3203).
       // Keep the fingerprints from before any event still awaiting delivery.
@@ -2254,7 +2250,6 @@ export class WatchTopology {
       this.syncProjectInputWatchers();
       return;
     }
-    this.projectInputs = next;
     this.projectInputRejectedWatchRoots.clear();
     this.reconcileProjectInputDeclarations(false);
     // Directory owners recorded before the scan below can only select a
@@ -5305,8 +5300,8 @@ export class WatchTopology {
       this.projectInputPostRegistrationReconciliationScheduled = false;
       if (this.closed) return;
       this.beginLexicalTransaction();
-      this.refreshPublishedProjectInputIdentities();
-      this.refreshProjectInputs(this.projectInputs.root, undefined, true);
+      const moved = this.refreshPublishedProjectInputIdentities();
+      this.refreshProjectInputs(this.projectInputs.root, undefined, !moved);
     });
   }
 
@@ -5316,19 +5311,46 @@ export class WatchTopology {
    * A missing path can become a symlink before the handoff scan. The retained
    * normalized snapshot still names the pre-link spelling in that case, so a
    * scan can find the first target file without installing the physical owner
-   * that must observe later target changes.
+   * that must observe later target changes. A moved project root requires
+   * fresh admission even for a still-active recursive ancestor.
+   *
+   * @returns Whether the project root moved.
    */
-  private refreshPublishedProjectInputIdentities(): void {
+  private refreshPublishedProjectInputIdentities(): boolean {
     const identities = this.projectInputIdentities();
     const next = normalizeProjectInputSnapshot(
       this.declaredProjectInputs,
       identities,
     );
-    if (projectInputSnapshotsEqual(this.projectInputs, next, identities))
-      return;
-    this.projectInputs = next;
+    const change = this.replaceProjectInputSnapshot(next);
+    if (change === "same") return false;
+    if (change === "root") this.projectInputRejectedWatchRoots.clear();
     this.resetProjectInputDeclarations();
     this.reconcileProjectInputDeclarations(false);
+    return change === "root";
+  }
+
+  /**
+   * A recursive owner is chosen under the project's root ceiling (#3364).
+   * Compare the two normalized roots as captured. Resolving an old name again
+   * after its replacement could give it the new identity.
+   */
+  private replaceProjectInputSnapshot(
+    next: ITtscProjectInputSnapshot,
+  ): "same" | "inputs" | "root" {
+    const previous = this.projectInputs;
+    const moved =
+      filesystemPathIdentityKey(previous.root) !==
+      filesystemPathIdentityKey(next.root);
+    if (moved) this.projectInputWatchRoots.clear();
+    else if (
+      projectInputPathsEqual(previous, next) &&
+      JSON.stringify(previous.reloadDirectoryEntries) ===
+        JSON.stringify(next.reloadDirectoryEntries)
+    )
+      return "same";
+    this.projectInputs = next;
+    return moved ? "root" : "inputs";
   }
 
   /**
@@ -7619,22 +7641,6 @@ function normalizeProjectInputSnapshot(
     reloadFiles: [...reloadFiles.values()].sort(),
     root: identities.resolve(snapshot.root).path,
   };
-}
-
-function projectInputSnapshotsEqual(
-  left: ITtscProjectInputSnapshot,
-  right: ITtscProjectInputSnapshot,
-  identities: ProjectInputPathIdentityContext,
-): boolean {
-  return (
-    // Every sibling comparison in this class decides on identity, and this one
-    // is only safe today because both operands come from the same normalizer.
-    identities.resolve(left.root || ".").key ===
-      identities.resolve(right.root || ".").key &&
-    projectInputPathsEqual(left, right) &&
-    JSON.stringify(left.reloadDirectoryEntries) ===
-      JSON.stringify(right.reloadDirectoryEntries)
-  );
 }
 
 function projectInputPathsEqual(
