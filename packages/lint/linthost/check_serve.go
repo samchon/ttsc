@@ -123,14 +123,12 @@ func (s *residentCheckState) close() {
   s.discovery = nil
   s.ownership.clear()
   s.importTargets = nil
-  s.projectResults.clear()
   if s.program != nil {
     s.program.close()
     s.program = nil
   }
   s.retired = nil
   s.listed = nil
-  s.fileCache.clear()
   s.clearResidentLintState()
 }
 
@@ -585,7 +583,6 @@ func (s *residentCheckState) run(
     s.retired = nil
     if err != nil || len(parseDiags) > 0 || prog == nil {
       // The cached findings name files no Program holds any more.
-      s.fileCache.clear()
       s.clearResidentLintState()
     }
     if err != nil {

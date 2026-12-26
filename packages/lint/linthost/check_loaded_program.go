@@ -82,7 +82,7 @@ type LoadedProgramHistory struct {
 // @evidenceExclude contracts/portability.md#os-neutral-implementation This state holds references and counts without touching the filesystem.
 // @evidenceExclude contracts/performance.md#efficient-algorithms The operations using this state own validation and traversal.
 // @evidence contracts/performance.md#reuse-equivalent-work The engine is reused only for the validated resolver generation, threading choice and directory. Pure AST file findings require the same source and engine; type-scoped findings additionally require the file to sit outside the generation's reverse-dependency affected closure. Both, and the ignore answers of project rules, require the physical paths of the source and of the directories its config patterns are relative to. Per-sibling state follows the same rules. Import targets and their proofs stand while the listings and physical paths of their directories do, and a physical path while no part of it leads elsewhere.
-// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the sibling states and graph. The path index holds the directories of the current Program's sources. Borrowed checks retain only this cycle's import answers and directory proofs. The standalone host sweeps its target index after growth. No compiler or checker lease is owned here.
+// @evidence contracts/performance.md#bound-retention-and-release-resources Cleanup retains an empty pointer index sized to the current Program while caches need it. Changing file counts replaces the index. Reset drops it with the consumer's file and project results, sibling states and graph. The path index holds the directories of the current Program's sources. Borrowed checks retain only this cycle's import answers and directory proofs. The standalone host sweeps its target index after growth. No compiler or checker lease is owned here.
 type LoadedProgramCheckState struct {
   discovery        *pnpmDiscovery
   ownership        workspaceOwnership
@@ -114,6 +114,10 @@ func (s *LoadedProgramCheckState) followChanges(complete bool, changed []string)
 }
 
 func (s *LoadedProgramCheckState) clearResidentLintState() {
+  // Once the compiler options are gone, a later load cannot check whether
+  // they still justify these findings, even for identical files (#3278).
+  s.fileCache.clear()
+  s.projectResults.clear()
   for key, sibling := range s.siblings {
     sibling.clear()
     delete(s.siblings, key)
