@@ -49,10 +49,10 @@ import { RuntimeInputContents } from "./RuntimeInputContents";
  *   text of each manifest read as package metadata, the members the compiler
  *   reads are hashed (`packageManifestProjection`), so an edit to any other
  *   member, such as `scripts`, is not a changed answer. A `package.json` the
- *   Program itself lists, imported as a JSON module, is checked and emitted
- *   whole, so it gets no projection and any edit to it is a changed answer. No
- *   trace line tells that a manifest was read, so one that may have left since
- *   the compile began leaves nothing recorded ({@link absentManifests}).
+ *   Program lists as a JSON module or reads as a project config keeps its
+ *   whole text, so any edit to it is a changed answer. No trace line tells
+ *   that a manifest was read, so one that may have left since the compile
+ *   began leaves nothing recorded ({@link absentManifests}).
  * - Automatic type inclusion: when `types` holds `"*"`, the compiler lists each
  *   type root, the declared `typeRoots` or else every ancestor
  *   `node_modules/@types`, and reads the manifest of each package there, so
@@ -99,8 +99,8 @@ export namespace CompilerTraceObservations {
    *   type options leaves the population unrecorded.
    * @param props.contents The content session hashing files as compiler text.
    * @param props.manifests Receives, by path, the projection of each
-   *   `package.json` read as package metadata and not listed in the Program,
-   *   taken from the bytes its recorded hash names.
+   *   `package.json` read only as package metadata, taken from the bytes its
+   *   recorded hash names.
    * @param props.manifestLine The audited compiler line that read the manifests
    *   and project references. Without it, retain whole manifests and check
    *   potentially inferred source roots.
@@ -157,8 +157,8 @@ export namespace CompilerTraceObservations {
     contents: RuntimeInputContents.Session;
     /**
      * Receives, by path, the projection of each `package.json` read as package
-     * metadata and not listed in the Program, taken from the bytes its recorded
-     * hash names (`packageManifestProjection`) under {@link manifestLine}.
+     * metadata alone, taken from the bytes its recorded hash names
+     * (`packageManifestProjection`) under {@link manifestLine}.
      */
     manifests?: Record<string, string>;
     /** The audited compiler line for manifest projections and reference roots. */
@@ -174,7 +174,7 @@ export namespace CompilerTraceObservations {
     const at = (file: string): ITtscCompilerTransformation.IInputObservation =>
       (observations[path.resolve(file)] ??= {});
     const listed: string[] = [];
-    const redirectConfigs: string[] = [];
+    const redirectConfigs = new Set<string>();
     for (const raw of props.output.split(/\r?\n/)) {
       const line = raw.trim();
       if (line.length === 0) continue;
@@ -212,7 +212,7 @@ export namespace CompilerTraceObservations {
             line,
           ))
       )
-        redirectConfigs.push(path.resolve(match[1]!));
+        redirectConfigs.add(path.resolve(match[1]!));
       else if (path.isAbsolute(line) && /\.(?:[cm]?[jt]sx?|json)$/i.test(line))
         listed.push(path.resolve(line));
     }
@@ -305,13 +305,15 @@ export namespace CompilerTraceObservations {
         observation.readFile = { ok: true, hash };
         observation.realpath = { ok: true, path: physical! };
         delete observation.fileExists;
-        // A manifest the Program imports as a module is checked and emitted
-        // whole, so only its whole text stands for it.
+        // Imports and configs read fields outside the manifest decoder.
+        // The config map includes each project's extended configs (#3358).
         if (
           props.manifests !== undefined &&
           props.manifestLine !== undefined &&
           path.basename(file) === "package.json" &&
-          !members.has(file)
+          !members.has(file) &&
+          !configs.has(file) &&
+          !redirectConfigs.has(file)
         )
           recordManifest(file, hash, props.manifestLine, props.manifests);
       }
