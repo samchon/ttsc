@@ -1474,7 +1474,7 @@ func (p *Proxy) completeCodeActionResponse(request context.Context, finish func(
 
 // passUpstreamDiagnostics writes a publication of upstream to the editor, and
 // returns the request that asks the plugins about its document, or nil when the
-// document has an unsaved text.
+// document has an unsaved text or the editor refused the frame.
 //
 // The editor replaces everything it shows under an address with each
 // publication. Upstream publishes the findings of a configuration file, and an
@@ -1508,9 +1508,19 @@ func (p *Proxy) passUpstreamDiagnostics(env Envelope, body []byte) (func(), erro
   // A concurrent close must revoke this request with its cached publication.
   generation, projectGeneration := p.nextDiagnosticsGenerationsLocked(uri)
   p.diagnosticsMu.Unlock()
+  if err := WriteFrame(p.editorOut, body); err != nil {
+    // The pump stops on a failed write. Its plugin request will never run,
+    // but a save could already have issued another one (#3367).
+    p.diagnosticsMu.Lock()
+    if p.diagnosticGeneration[uri] == generation {
+      delete(p.diagnosticGeneration, uri)
+    }
+    p.diagnosticsMu.Unlock()
+    return nil, err
+  }
   return func() {
     p.publishMergedPluginDiagnostics(uri, params.Version, true, generation, projectGeneration)
-  }, WriteFrame(p.editorOut, body)
+  }, nil
 }
 
 // shownURILocked returns the address the editor knows a document of upstream by.
