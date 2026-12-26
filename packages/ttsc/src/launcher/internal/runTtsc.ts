@@ -6,15 +6,12 @@ import { isOutsideRelativePath } from "../../compiler/internal/isOutsideRelative
 import { CompilerProjectSelection } from "../../compiler/internal/project/CompilerProjectSelection";
 import { readProjectConfig } from "../../compiler/internal/project/readProjectConfig";
 import { resolveProjectConfig } from "../../compiler/internal/project/resolveProjectConfig";
-import { runSingleFileEmit } from "../../compiler/internal/runSingleFileEmit";
 import { getBoolean } from "../../flags/getBoolean";
 import { getString } from "../../flags/getString";
 import { parseFlags } from "../../flags/parseFlags";
 import { resolveFlagSpec } from "../../flags/resolveFlagSpec";
 import { createFilesystemPathIdentityContext } from "../../internal/pathIdentity/createFilesystemPathIdentityContext";
 import { isFilesystemPathIdentityWithin } from "../../internal/pathIdentity/isFilesystemPathIdentityWithin";
-import { unpluginState } from "../../internal/unpluginState";
-import { legacyGlobalCacheTargets } from "../../plugin/internal/source/legacyGlobalCacheTargets";
 import { resolveSourceBuildCachePaths } from "../../plugin/internal/source/resolveSourceBuildCachePaths";
 import type { TtscSingleFileEmitOptions } from "../../structures/internal/TtscSingleFileEmitOptions";
 import type { TtscBuildMode } from "./TtscBuildMode";
@@ -25,7 +22,6 @@ import { parseTtscBuildArgs } from "./parseTtscBuildArgs";
 import { prepareTtscBuildMode } from "./prepareTtscBuildMode";
 import { relativeToCwd } from "./relativeToCwd";
 import { resolveCacheDir } from "./resolveCacheDir";
-import { resolveSingleFileOutput } from "./resolveSingleFileOutput";
 
 /**
  * CLI entry point for `ttsc`. Dispatches argv to the appropriate lane (build,
@@ -55,7 +51,7 @@ import { resolveSingleFileOutput } from "./resolveSingleFileOutput";
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Command names and batch timing are declared CLI policy, not consumer-specific answers; completed build statuses are reported while entry exceptions map to 2 and process exit normalization remains explicit. Reuse validity belongs to maintained source-build owners rather than an assumed historical binary.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs distinguish synchronous dispatch from watch lifetime and explain cleanup authority; parameter and result descriptions are separated from acknowledgments following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native cwd resolution and physical identities anchor reporting, cache containment and deletion; environment lookup preserves native name identity, and process/watch behavior is delegated to supported package boundaries rather than shell commands.
- * @evidence contracts/performance.md#efficient-algorithms Dispatch copies argv tails and delegates parsing, project/plugin discovery, compiler/process work, native identity queries and cache traversal/deletion; these have input-byte/path/dependency and delegated callback costs beyond token cursors. Cleanup deduplicates accepted paths; watch adds topology discovery, fingerprinting and serialized rebuild work, not a fixed total-work bound.
+ * @evidence contracts/performance.md#efficient-algorithms Dispatch copies argument tails and loads cleanup and positional emit helpers only for those commands. Project discovery, compiler work, identity queries and cleanup depend on input size and paths. Cleanup deduplicates accepted paths. Watch adds topology discovery, fingerprinting and serialized rebuilds.
  * @evidence contracts/performance.md#reuse-equivalent-work A watch lifetime retains one resident check coordinator and batches notifications, including those received during startup. The root and delegated projects lease one process per multi-project check host and environment, whose Programs share parsed files. Compiler-only membership invalidates its Program while keeping execution selection. Selection changes reset it. A build's reported files avoid another listing while the watcher's membership revision holds.
  * @evidence contracts/performance.md#bound-retention-and-release-resources Watch retains uncapped input/topology/pending-change state and callbacks across cycles. Close marks closed, removes owned timers/listeners, attempts topology cleanup, awaits resident/active settlements and then retires any pooled process the sessions left; cleanup rejection is reported, not successful backend/descendant closure certification. Returned setup status does not end this lifetime; cache target/identity/output collections are call-local and uncapped.
  */
@@ -145,7 +141,7 @@ function runCompatibleBuild(
   if (options.watch) {
     const watch: typeof import("./watch/runWatch") = require("./watch/runWatch");
     return watch.runWatch(options, checkOnly, (request) =>
-      runSingleFile(request, output, runSingleFileEmit.async),
+      runSingleFile(request, output, true),
     );
   }
   if (options.files.length !== 0) return runSingleFile(options, output);
@@ -195,6 +191,8 @@ function runClean(argv: readonly string[], output: ICommandHost): number {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   const projectRoot = resolveCleanProjectRoot(cwd, options.tsconfig);
   const cleanup: typeof import("../../internal/cleanCompilerCaches") = require("../../internal/cleanCompilerCaches");
+  const legacy: typeof import("../../plugin/internal/source/legacyGlobalCacheTargets") = require("../../plugin/internal/source/legacyGlobalCacheTargets");
+  const bundler: typeof import("../../internal/unpluginState") = require("../../internal/unpluginState");
   const { kept, removed } = cleanup.cleanCompilerCaches({
     projectRoot,
     cacheDir: options.cacheDir
@@ -203,10 +201,11 @@ function runClean(argv: readonly string[], output: ICommandHost): number {
     env: environment,
     // Someone who upgraded gets the disk of the pre-0.17 machine-global cache
     // back.
-    others: () => legacyGlobalCacheTargets(environment, directories),
+    others: () => legacy.legacyGlobalCacheTargets(environment, directories),
     userDirectory:
       directories &&
-      ((root) => unpluginState.userDirectory(root, [directories.tmpdir()])),
+      ((root) =>
+        bundler.unpluginState.userDirectory(root, [directories.tmpdir()])),
   });
   if (removed.length === 0 && kept.length === 0) {
     output.stdout.write(
@@ -510,7 +509,7 @@ function runSingleFile(
       "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
     >,
   output: IOutput,
-  execute: typeof runSingleFileEmit.async,
+  watch: true,
 ): Promise<number>;
 function runSingleFile(
   options: ReturnType<typeof parseTtscBuildArgs> &
@@ -519,9 +518,7 @@ function runSingleFile(
       "onProgramFiles" | "onProjectInputs" | "onWatchInputs"
     >,
   output: IOutput,
-  execute:
-    | typeof runSingleFileEmit
-    | typeof runSingleFileEmit.async = runSingleFileEmit,
+  watch = false,
 ): number | Promise<number> {
   if (options.files.length !== 1) {
     throw new Error(
@@ -533,18 +530,26 @@ function runSingleFile(
   const selection = CompilerProjectSelection.read({ ...options, cwd, file });
   const project = selection.project;
   const emit = options.emit ?? project.compilerOptions.noEmit !== true;
-  const out = emit
-    ? resolveSingleFileOutput(
-        {
-          cliOutDir: options.outDir,
-          cwd,
-          file,
-          passthrough: options.passthrough,
-          tsconfig: options.tsconfig,
-        },
-        project,
-      )
-    : undefined;
+  // The emitter reaches the runtime bundle through its ownership index.
+  // A project build and a project watch never need that index (#3308).
+  const {
+    runSingleFileEmit,
+  }: typeof import("../../compiler/internal/runSingleFileEmit") = require("../../compiler/internal/runSingleFileEmit");
+  const execute = watch ? runSingleFileEmit.async : runSingleFileEmit;
+  let out: string | undefined;
+  if (emit) {
+    const outputPath: typeof import("./resolveSingleFileOutput") = require("./resolveSingleFileOutput");
+    out = outputPath.resolveSingleFileOutput(
+      {
+        cliOutDir: options.outDir,
+        cwd,
+        file,
+        passthrough: options.passthrough,
+        tsconfig: options.tsconfig,
+      },
+      project,
+    );
+  }
   const result = execute({ ...options, cwd, file, out }, selection);
   const report = (): number => {
     if (options.quiet === false) {

@@ -46,7 +46,7 @@ import { NativePluginArguments } from "./NativePluginArguments";
 import { PassthroughFlags } from "./PassthroughFlags";
 import { PluginFailureDiagnostics } from "./PluginFailureDiagnostics";
 import type { RunBuildOptions } from "./RunBuildOptions";
-import { RuntimeIncrementalState } from "./RuntimeIncrementalState";
+import type { RuntimeIncrementalState } from "./RuntimeIncrementalState";
 import { TsgoArguments } from "./TsgoArguments";
 import { WatchIncrementalArgs } from "./WatchIncrementalArgs";
 import { WatchInputPublication } from "./WatchInputPublication";
@@ -60,10 +60,6 @@ import { normalizeBuildOutput } from "./normalizeBuildOutput";
 import { parseProjectInputSnapshot } from "./parseProjectInputSnapshot";
 import { privateRuntimeRootDir } from "./privateRuntimeRootDir";
 import { publishHostInputs } from "./publishHostInputs";
-import {
-  predictCompiledOutputs,
-  runExternalEmitProvenance,
-} from "./runExternalEmitProvenance";
 
 /**
  * The shared runBuild execution engine: resolve the project and plugins, then
@@ -76,6 +72,10 @@ import {
  * owner; sharing these operations is not a guarantee of identical invocation
  * inputs or outputs across watch and one-shot runs.
  *
+ * An ordinary project needs neither runtime output recovery nor external
+ * ownership probes. Both reach the bundle reader, so load each at its first
+ * use and let the module loader share it across builds (#3308).
+ *
  * @evidence contracts/common.md#principled-implementation Resolution, preparation and ordered execution share selected project/plugin semantics, with independent failed-plugin diagnostic recovery preserving the original failure.
  * @evidence contracts/common.md#clear-and-simple-design The grouping owns build phase policy while native argv, flag classification, diagnostic normalization and watch lifetime remain separate responsibilities.
  * @evidence contracts/common.md#prohibited-implementation-shortcuts Capability-gated host behavior and format-only/terminal lanes follow real supported differences; failure recovery supplements diagnostics without hiding a disproven setup or enabling emission.
@@ -87,6 +87,16 @@ import {
  * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources No persistent resource is acquired by this namespace; synchronous commands and resident sessions have separate owners.
  */
 export namespace BuildExecution {
+  function runtimeState(): typeof RuntimeIncrementalState {
+    const loaded: typeof import("./RuntimeIncrementalState") = require("./RuntimeIncrementalState");
+    return loaded.RuntimeIncrementalState;
+  }
+
+  function externalEmit(): typeof import("./runExternalEmitProvenance") {
+    const loaded: typeof import("./runExternalEmitProvenance") = require("./runExternalEmitProvenance");
+    return loaded;
+  }
+
   interface SharedCheck {
     manifest: string;
     linked: string;
@@ -1294,7 +1304,7 @@ export namespace BuildExecution {
     // probes for the same tsconfig, and the outputs whose metadata moved across
     // the run are the host's writes. Layouts those probes cannot cover leave
     // ownership unknown, which the caller reports, exactly as for plain tsgo.
-    return runExternalEmitProvenance({
+    return externalEmit().runExternalEmitProvenance({
       args: TsgoArguments.createTsgoBuildArgs(execution, options, {
         listEmittedFiles: false,
       }),
@@ -1867,7 +1877,7 @@ export namespace BuildExecution {
         rendered.status !== 0
       ) {
         if (activeSeed !== undefined && emitDir !== undefined)
-          RuntimeIncrementalState.clearSeededOutputsKeepingBuildInfo(
+          runtimeState().clearSeededOutputsKeepingBuildInfo(
             emitDir,
             activeSeed.seededFiles,
           );
@@ -1876,7 +1886,7 @@ export namespace BuildExecution {
       const buildInfoFile =
         emitDir === undefined
           ? undefined
-          : path.join(emitDir, RuntimeIncrementalState.BUILD_INFO_FILENAME);
+          : path.join(emitDir, runtimeState().BUILD_INFO_FILENAME);
       const writtenOutputs = new Set<string>();
       for (const [name, text] of Object.entries(compiled.output)) {
         const output = path.resolve(execution.projectRoot, name);
@@ -1904,12 +1914,12 @@ export namespace BuildExecution {
                   execution.project.compilerOptions.composite,
                 )
               : undefined);
-        const verified = RuntimeIncrementalState.verifyCarriedOutputs({
+        const verified = runtimeState().verifyCarriedOutputs({
           emitDir,
           seed: activeSeed,
           listed,
           written: writtenOutputs,
-          predictOutputs: predictCompiledOutputs(
+          predictOutputs: externalEmit().predictCompiledOutputs(
             {
               compilerOptions: {
                 ...execution.project.compilerOptions,
@@ -1938,7 +1948,7 @@ export namespace BuildExecution {
     };
     const first = runOnce(useIncremental, seed);
     if (first.seedFailed && seed !== undefined && emitDir !== undefined) {
-      RuntimeIncrementalState.clearSeededFiles(emitDir, seed.seededFiles);
+      runtimeState().clearSeededFiles(emitDir, seed.seededFiles);
       return runOnce(useIncremental, undefined).result;
     }
     return first.result;
@@ -1994,7 +2004,7 @@ export namespace BuildExecution {
       options.runtimeIncrementalSeedCheckOnly?.();
     const runtimeBuildInfoFile =
       runtimeIncremental && runtimeEmitDir !== undefined
-        ? path.join(runtimeEmitDir, RuntimeIncrementalState.BUILD_INFO_FILENAME)
+        ? path.join(runtimeEmitDir, runtimeState().BUILD_INFO_FILENAME)
         : undefined;
     const incrementalArgs =
       options.watchBuildInfoFile !== undefined &&
@@ -2112,7 +2122,7 @@ export namespace BuildExecution {
       execution.tsgo.packageJson === "" ? undefined : execution.project;
     let result =
       options.forceEmitProvenance === true
-        ? runExternalEmitProvenance({
+        ? externalEmit().runExternalEmitProvenance({
             args,
             binary: execution.tsgo.binary,
             project,
@@ -2141,11 +2151,8 @@ export namespace BuildExecution {
       runtimeEmitDir !== undefined &&
       options.forceEmitProvenance === true
     ) {
-      RuntimeIncrementalState.clearSeededFiles(
-        runtimeEmitDir,
-        runtimeSeed.seededFiles,
-      );
-      result = runExternalEmitProvenance({
+      runtimeState().clearSeededFiles(runtimeEmitDir, runtimeSeed.seededFiles);
+      result = externalEmit().runExternalEmitProvenance({
         args,
         binary: execution.tsgo.binary,
         project,

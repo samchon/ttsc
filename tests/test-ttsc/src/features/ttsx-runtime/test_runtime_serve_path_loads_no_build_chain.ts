@@ -25,13 +25,13 @@ import { assert, path, workspaceRoot } from "../../internal/script-unit";
  * 2. Follow the build barrel the same way and find the same build modules there,
  *    so the walk can see them.
  * 3. Follow each compiler entry to the build without loading a native host. Check
- *    that the ttsc launcher also defers watch, prepare and cleanup.
+ *    that the ttsc launcher defers watch, prepare, cleanup and private emits.
  * 4. Follow the preload of every process: it reaches the hooks, but no compiler
  *    module, neither barrel and nothing a barrel hands out.
  *
  * @evidence contracts/testing.md#behavioral-verification The walk reads the maintained sources, whose static imports are what Node loads first.
  * @evidence contracts/testing.md#independent-expectations The build chain, the serving modules and the modules of a native host are named literally from the source tree. The preload is judged by a folder and by what the deferred barrels hand out, not by a list of its own modules.
- * @evidence contracts/testing.md#distinguishing-cases The serving barrel excludes build modules seen in the build barrel. The compiler and watch entries independently reach the plugin loader, cleanup and topology that a plain launch avoids. The preload excludes both barrels.
+ * @evidence contracts/testing.md#distinguishing-cases The compiler, watch and positional entries reach the plugin loader, cleanup, topology and bundle reader that a plain launch avoids. The preload excludes both barrels. The ordinary build unit exercises the deferred requests.
  * @evidence contracts/testing.md#execution-ownership The case only reads repository sources.
  */
 export function test_runtime_serve_path_loads_no_build_chain(): void {
@@ -114,12 +114,29 @@ export function test_runtime_serve_path_loads_no_build_chain(): void {
   assert.ok(compiler.has("plugin/internal/load/loadProjectPlugins.ts"));
   assert.ok(compiler.has(clean));
   assert.ok(loaded(watch).has(topology));
+  const positional = "compiler/internal/runSingleFileEmit.ts";
+  const bundle = "compiler/internal/build/RuntimeEmitBundle.ts";
+  assert.ok(loaded(positional).has(bundle));
+  assert.ok(build.has(bundle));
   const plain = loaded("launcher/ttsc.ts");
   assert.ok(plain.has("compiler/internal/build/runBuild.ts"));
   assert.deepEqual(
-    [prepare, clean, watch, topology, ...nativeHost].filter((module) =>
-      plain.has(module),
-    ),
+    [
+      prepare,
+      clean,
+      watch,
+      topology,
+      positional,
+      bundle,
+      "compiler/internal/build/RuntimeOutputDelivery.ts",
+      "compiler/internal/build/RuntimeIncrementalState.ts",
+      "compiler/internal/build/runExternalEmitProvenance.ts",
+      "compiler/internal/EmitOwnershipIndex.ts",
+      "launcher/internal/resolveSingleFileOutput.ts",
+      "plugin/internal/source/legacyGlobalCacheTargets.ts",
+      "internal/unpluginState.ts",
+      ...nativeHost,
+    ].filter((module) => plain.has(module)),
     [],
     "plain compiler loaded optional command modules",
   );
