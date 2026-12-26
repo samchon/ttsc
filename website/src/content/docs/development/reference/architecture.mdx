@@ -93,6 +93,8 @@ These effective Go build env values fold into the cache key when non-empty. `tts
 
 For an external SDK, ttsc reuses the GOROOT fingerprint when the selected paths and file metadata still match. Each file's modification and change times must precede a reference written on the same volume. This rule applies both in memory and in `<root>/identities`. Source and overlay digests and the Go executable's content hash also use this clock check.
 
+An environment record can skip listing an SDK folder when both folder timestamps precede the reference and the volume probe moved both timestamps. Otherwise ttsc checks the entry names and kinds again. Once those checks pass under a settled clock, the record can keep the folder stamp alone.
+
 The selected Go environment comes from one `go env` query that includes `GOVERSION`. Reusing that reading requires matching environment variables and unchanged launcher, Go environment, toolchain-selection and SDK observations. For SDK files without a later reference, ttsc rechecks the bytes.
 
 ```text

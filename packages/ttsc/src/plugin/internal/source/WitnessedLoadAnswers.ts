@@ -27,7 +27,8 @@ import { PluginLoadAnswers } from "./PluginLoadAnswers";
 export namespace WitnessedLoadAnswers {
   /**
    * The answer recorded for `identity` with its witness, when the witness still
-   * holds and `accept` takes the value.
+   * holds and `accept` takes the value. A validated SDK listing that has
+   * settled since publication can leave a shorter proof for later readers.
    *
    * @param store The opened store, or `undefined` for no persistence.
    * @param kind Answer family.
@@ -41,7 +42,7 @@ export namespace WitnessedLoadAnswers {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts A malformed or moved record returns undefined rather than a partial answer.
    * @evidence contracts/common.md#meaningful-documentation Native prose states both conditions of a served answer.
    * @evidence contracts/portability.md#os-neutral-implementation Validation uses the witness's native stat, link and variable observations.
-   * @evidence contracts/performance.md#efficient-algorithms One record parse and one stat per witnessed path not yet in the optional synchronous batch map, stopping at the first mismatch.
+   * @evidence contracts/performance.md#efficient-algorithms One record parse and shared validation stop on mismatch. Upgrading a verified directory listing adds one stamp check per fallback directory and at most one record rewrite.
    * @evidence contracts/performance.md#reuse-equivalent-work A still-holding answer replaces the reading it records; an optional caller-owned synchronous batch map shares current native witness readings across multiple answers validated together, dropped when the batch ends.
    * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources The returned witness belongs to the caller; nothing is retained.
    */
@@ -73,13 +74,20 @@ export namespace WitnessedLoadAnswers {
     // A writer emits one row per input. A duplicate would let the last
     // observation replace an earlier one before either was checked.
     if (record.size !== witness.length) return undefined;
-    return PluginBuildEnvironmentWitness.reusable(
-      record,
-      currentReadings,
-      store?.references,
+    if (
+      !PluginBuildEnvironmentWitness.reusable(
+        record,
+        currentReadings,
+        store?.references,
+      )
     )
-      ? { value, witness: record }
-      : undefined;
+      return undefined;
+    if (store && PluginBuildEnvironmentWitness.promoteListings(record, store))
+      PluginLoadAnswers.write(store, kind, identity, {
+        value,
+        witness: [...record],
+      });
+    return { value, witness: record };
   }
 
   /**

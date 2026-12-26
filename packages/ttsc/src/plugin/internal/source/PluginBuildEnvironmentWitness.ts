@@ -6,6 +6,7 @@ import { E2ETrace } from "../../../internal/E2ETrace";
 import { RuntimeFilesystem } from "../../../launcher/internal/runtime/RuntimeFilesystem";
 import { GoToolRuns } from "./GoToolRuns";
 import { PluginContentIdentities } from "./PluginContentIdentities";
+import { readPosixDirectoryEntries } from "./readPosixDirectoryEntries";
 import { windowsGoEnvironment } from "./windowsGoEnvironment";
 
 /**
@@ -21,10 +22,13 @@ import { windowsGoEnvironment } from "./windowsGoEnvironment";
  * modification time are restored.
  *
  * Executables and mutable SDK files without a settled device clock carry a
- * digest that validation reads again (#2197, #3337). Other inputs assume the
- * filesystem distinguishes contributing edits in the captured identity and
- * timestamps. A rewrite preserving all metadata on those inputs is outside
- * this proof. Native executable lookup variables are recorded at the
+ * digest that validation reads again (#2197, #3337). A mutable SDK directory
+ * needs a proven listing clock and settled stamps to omit its entries (#3371).
+ * Other inputs assume the filesystem distinguishes contributing edits in
+ * the captured identity and timestamps. A rewrite preserving all metadata
+ * on those inputs is outside this proof.
+ *
+ * Native executable lookup variables are recorded at the
  * lookup, because a shared worker can observe a transient parent value between
  * the request and final snapshots.
  *
@@ -58,6 +62,8 @@ export namespace PluginBuildEnvironmentWitness {
       return undefined;
     if (key.startsWith(CONTENT_PREFIX))
       return { file: key.slice(CONTENT_PREFIX.length), kind: "stat" };
+    if (key.startsWith(LISTING_PREFIX))
+      return { file: key.slice(LISTING_PREFIX.length), kind: "stat" };
     if (key.startsWith(DIRECTORY_PREFIX))
       return { file: key.slice(DIRECTORY_PREFIX.length), kind: "directory" };
     if (key.startsWith(LINK_PREFIX))
@@ -186,6 +192,147 @@ export namespace PluginBuildEnvironmentWitness {
   ): void {
     if (witness === undefined || witness.has(file)) return;
     witness.set(file, signature(file, observed));
+  }
+
+  /**
+   * Read the mutable SDK directory once for the walk and its witness.
+   * Without a settled directory stamp on a device that proved membership
+   * changes, compare the entry names and kinds again at validation (#3371).
+   *
+   * @evidence contracts/common.md#principled-implementation The pre-read stat protects the directory identity. A probe must have moved both directory clocks on this device before older stamps can stand for the listing.
+   * @evidence contracts/common.md#clear-and-simple-design The walk and the validator use one ordered directory reader and one representation of names and kinds.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing reference or unproven device requires the full listing. A failed read propagates to the walk.
+   * @evidence contracts/common.md#meaningful-documentation States the reuse condition and when validation enumerates the directory again.
+   * @evidence contracts/portability.md#os-neutral-implementation The store supplies device evidence. Raw POSIX names remain byte strings when Unicode cannot represent them.
+   * @evidence contracts/performance.md#efficient-algorithms Sorts one directory for deterministic traversal. Only an ambiguous POSIX listing needs a second byte query. Unsettled directories add one digest over those entries.
+   * @evidence contracts/performance.md#reuse-equivalent-work The captured proof uses the walk's own listing. Validation shares each current observation within the synchronous batch.
+   * @evidence contracts/performance.md#bound-retention-and-release-resources The caller owns the returned entries. The witness retains a fixed-size digest per unproved listing and no directory handle.
+   */
+  export function sdkEntries(
+    directory: string,
+    witness?: Record,
+    references?: ReadonlyMap<bigint, bigint>,
+    listings?: ReadonlySet<bigint>,
+  ): ReturnType<typeof readEntries> {
+    if (witness === undefined) return readEntries(directory);
+    const stat = directoryStat(directory);
+    const entries = readEntries(directory);
+    if (
+      references !== undefined &&
+      listings?.has(stat.dev) &&
+      PluginContentIdentities.separable(references, stat)
+    )
+      add(witness, directory, stat);
+    else {
+      const key = LISTING_PREFIX + directory;
+      if (!witness.has(key)) {
+        const observed = signature(directory, stat);
+        // A root or link may already have the same ordinary observation.
+        // The listing includes that stamp. Keep any earlier disagreement.
+        if (witness.get(directory) === observed) witness.delete(directory);
+        witness.set(key, listingSignature(observed, entries));
+      }
+    }
+    return entries;
+  }
+
+  function directoryStat(directory: string): fs.BigIntStats {
+    return fs.statSync(RuntimeFilesystem.rawRealpath(directory) ?? directory, {
+      bigint: true,
+    });
+  }
+
+  // A raw parent or an ambiguous name requires the byte listing. Node can
+  // also encounter ENOENT when it tries to classify a lossy string name.
+  function readEntries(
+    dir: string,
+  ): (
+    | fs.Dirent<string>
+    | ReturnType<typeof readPosixDirectoryEntries>[number]
+  )[] {
+    const posix = process.platform !== "win32";
+    const raw = posix ? RuntimeFilesystem.rawRealpath(dir) : undefined;
+    if (raw === undefined) {
+      try {
+        const entries = fs.readdirSync(dir, { withFileTypes: true });
+        if (!posix || !entries.some((entry) => entry.name.includes("\ufffd")))
+          return entries.sort((a, b) =>
+            a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+          );
+      } catch (error) {
+        if (!posix || (error as NodeJS.ErrnoException).code !== "ENOENT")
+          throw error;
+      }
+    }
+    return readPosixDirectoryEntries(raw ?? dir).sort((a, b) =>
+      Buffer.compare(a.name, b.name),
+    );
+  }
+
+  function listingSignature(
+    observed: string,
+    entries: ReturnType<typeof readEntries>,
+  ): string {
+    const hash = crypto.createHash("sha256");
+    for (const entry of entries) {
+      hash.update(
+        entry.isDirectory()
+          ? "d"
+          : entry.isFile()
+            ? "f"
+            : entry.isSymbolicLink()
+              ? "l"
+              : "o",
+      );
+      // Native filenames cannot contain NUL.
+      hash.update(entry.name);
+      hash.update("\0");
+    }
+    return observed + "\0" + hash.digest("hex");
+  }
+
+  /**
+   * Replace verified fallback listings with their now settled stamps.
+   * Call only after validating the record under this store's clock.
+   *
+   * @evidence contracts/common.md#principled-implementation Validation checked the entries after a stat that matches the recorded stamp. The same stamp must still hold and precede the current device reference.
+   * @evidence contracts/common.md#clear-and-simple-design The record owner can persist an upgrade without running the Go command again. The return value reports whether any row changed.
+   * @evidence contracts/common.md#prohibited-implementation-shortcuts A missing device proof, changed directory or conflicting ordinary row keeps the listing.
+   * @evidence contracts/common.md#meaningful-documentation States the validation precondition and upgrade rule.
+   * @evidence contracts/portability.md#os-neutral-implementation Native metadata including raw POSIX paths and the measured device capability decide eligibility.
+   * @evidence contracts/performance.md#efficient-algorithms A key scan adds a stat only for each retained fallback listing.
+   * @evidence contracts/performance.md#reuse-equivalent-work The prior validation already checked the entries. No second enumeration or byte read is required.
+   * @evidenceExclude contracts/performance.md#bound-retention-and-release-resources Updates the caller's record in place and owns no resource.
+   */
+  export function promoteListings(
+    witness: Record,
+    store: PluginContentIdentities.Store,
+  ): boolean {
+    let changed = false;
+    for (const key of witness.keys()) {
+      if (!key.startsWith(LISTING_PREFIX)) continue;
+      const directory = key.slice(LISTING_PREFIX.length);
+      try {
+        const stat = directoryStat(directory);
+        if (
+          !store.listings.has(stat.dev) ||
+          !PluginContentIdentities.separable(store.references, stat)
+        )
+          continue;
+        const current = signature(directory, stat);
+        if (
+          !witness.get(key)!.startsWith(current + "\0") ||
+          (witness.has(directory) && witness.get(directory) !== current)
+        )
+          continue;
+        witness.set(directory, current);
+        witness.delete(key);
+        changed = true;
+      } catch {
+        // The ordinary validation will recheck the listing on the next use.
+      }
+    }
+    return changed;
   }
 
   /**
@@ -406,7 +553,7 @@ export namespace PluginBuildEnvironmentWitness {
    * @evidence contracts/common.md#prohibited-implementation-shortcuts Every recorded dependency is inspected. Mutable SDK inputs are recorded individually; the packaged SDK reader explicitly relies on the installed package's versioned contents.
    * @evidence contracts/common.md#meaningful-documentation Native prose states the universal unchanged-metadata condition and tags remain separated from it.
    * @evidence contracts/portability.md#os-neutral-implementation Validation reads actual Node metadata using the same link-following semantics as capture.
-   * @evidence contracts/performance.md#efficient-algorithms Validation stops on mismatch. Windows aliases share one lazy name index per validation. Native path and value bytes contribute cost. Unsettled executables and SDK files require a byte read and digest per distinct path per batch.
+   * @evidence contracts/performance.md#efficient-algorithms Validation stops on mismatch. Windows aliases share one lazy name index per validation. Unsettled SDK directories need a sorted listing. Unsettled executables and SDK files require a byte read and digest per distinct path per batch.
    *
    * @evidence contracts/performance.md#reuse-equivalent-work One launch count check per supplied batch map prevents sharing across Go commands. Each witness compares its own expected state with the current observations.
    * @evidence contracts/performance.md#bound-retention-and-release-resources The weak key records one count per live batch. Only the caller retains the map and its observations.
@@ -717,6 +864,17 @@ export namespace PluginBuildEnvironmentWitness {
     file: string,
     read?: (name: string) => string | undefined,
   ): string {
+    if (file.startsWith(LISTING_PREFIX)) {
+      const dir = file.slice(LISTING_PREFIX.length);
+      try {
+        return listingSignature(
+          signature(dir, directoryStat(dir)),
+          readEntries(dir),
+        );
+      } catch {
+        return "missing";
+      }
+    }
     if (file.startsWith(CONTENT_PREFIX)) {
       try {
         return executableDigest(file.slice(CONTENT_PREFIX.length));
@@ -740,6 +898,7 @@ export namespace PluginBuildEnvironmentWitness {
   const UNWITNESSABLE = "unwitnessable";
   /** NUL cannot occur in a native pathname, so this qualification is disjoint. */
   const CONTENT_PREFIX = "\0executable-content:";
+  const LISTING_PREFIX = "\0sdk-listing:";
   const LINK_PREFIX = "\0link:";
   const DIRECTORY_PREFIX = "\0directory:";
   const ENVIRONMENT_PREFIX = "\0environment:";

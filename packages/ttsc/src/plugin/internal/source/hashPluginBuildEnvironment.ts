@@ -13,7 +13,6 @@ import { PluginContentIdentities } from "./PluginContentIdentities";
 import type { SourceBuildFilesystemOperations } from "./SourceBuildFilesystemOperations";
 import { createGoToolMemo } from "./createGoToolMemo";
 import { packagedGoRootIdentity } from "./packagedGoRootIdentity";
-import { readPosixDirectoryEntries } from "./readPosixDirectoryEntries";
 import { resolveGoCompiler } from "./resolveGoCompiler";
 
 /**
@@ -49,7 +48,8 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * @param witness Receives every path whose state the reading depends on and no
  *   variable carries: the Go tool, the Go environment file `go env -w` writes,
  *   the executables the C toolchain commands name, and GOROOT. A consumer that
- *   keeps the reading compares their metadata before reusing it.
+ *   keeps the reading compares their metadata before reusing it. SDK folders
+ *   without a settled membership stamp also require a fresh listing (#3371).
  * @param identities Record store that lets a new process prove the GOROOT
  *   corpus and executable bytes from their metadata (`PluginContentIdentities`,
  *   #1722); without it every process reads them.
@@ -61,7 +61,7 @@ import { resolveGoCompiler } from "./resolveGoCompiler";
  * @evidence contracts/common.md#meaningful-documentation Native documentation names the input classes and witness purpose; private comments explain context-sensitive compiler memoization and SDK exclusions without treating a passing check as proof.
  * @evidence contracts/portability.md#os-neutral-implementation Node path/stat/process APIs resolve native tool identities; platform-specific executable suffixes and environment lookup are isolated in GoToolResolution, and Go supplies its own effective build settings.
  * @evidence contracts/performance.md#efficient-algorithms A packaged SDK uses two small files and a fixed set of path observations. A mutable SDK walk resolves the root and link targets, inherits physical paths for ordinary descendants, sorts and observes its topology, and reads selected bytes on a miss. Only unsettled files need individual digests from those bytes for later validation. Compiler byte observations retry movement up to three times. Go environment queries and external command resolution add process, path and byte costs.
- * @evidence contracts/performance.md#reuse-equivalent-work Launcher and mutable SDK memos and records require matching complete signatures with both stamps older than a same-device reference. Environment witnesses retain byte checks for unsettled payloads. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
+ * @evidence contracts/performance.md#reuse-equivalent-work The aggregate memo always checks the selected population. Environment witnesses reuse the walk's entries on devices without a settled listing proof, and retain byte checks for unsettled files. The enclosing Go reading reuses GOVERSION and GOROOT under its complete toolchain selection witness.
  * @evidence contracts/performance.md#bound-retention-and-release-resources The process retains the latest compiler and SDK observations for up to 64 paths each. The single-file collector owns persisted records. SDK topology and individual file reads contribute transient bytes. The process owner manages command capture. The entry limit does not bound individual file or output sizes.
  */
 export function hashPluginBuildEnvironment(
@@ -641,6 +641,7 @@ function resolveGoRootCacheIdentity(
     realpath,
     filesystem.readRawFile !== undefined,
     rootPhysical,
+    identities?.listings,
   );
   if (!snapshot.complete)
     PluginBuildEnvironmentWitness.refuse(witness, resolved);
@@ -719,6 +720,7 @@ function collectGoRootIdentitySnapshot(
   realpath: (file: string) => string,
   canReadRawFiles: boolean,
   rootPhysical?: string,
+  listings?: ReadonlySet<bigint>,
 ): GoRootIdentitySnapshot {
   const out: string[] = [];
   let unsettled: Set<string> | undefined;
@@ -732,6 +734,8 @@ function collectGoRootIdentitySnapshot(
     witness,
     realpath,
     rootPhysical,
+    references,
+    listings,
   );
   if (out.some((file) => file.includes("\0"))) {
     const names = new Map(out.map((file) => [file, sdkRelative(root, file)]));
@@ -795,6 +799,8 @@ function walkGoRootIdentity(
   witness?: PluginBuildEnvironmentWitness.Record,
   realpath: (file: string) => string = RuntimeFilesystem.realpathWitness,
   rootPhysical?: string,
+  references?: ReadonlyMap<bigint, bigint>,
+  listings?: ReadonlySet<bigint>,
 ): void {
   // Go follows SDK junctions and file links. Observe the same target, including
   // link topology, rather than certifying an incomplete ordinary-file tree.
@@ -807,8 +813,7 @@ function walkGoRootIdentity(
   while (pending.length !== 0) {
     const { dir, physical: knownPhysical } = pending.pop()!;
     const relative = sdkRelative(root, dir);
-    PluginBuildEnvironmentWitness.add(witness, dir);
-    let entries: ReturnType<typeof sdkDirectoryEntries>;
+    let entries: ReturnType<typeof PluginBuildEnvironmentWitness.sdkEntries>;
     let physical: string;
     try {
       physical = knownPhysical ?? realpath(dir);
@@ -821,8 +826,14 @@ function walkGoRootIdentity(
       const key = JSON.stringify([physical, policy]);
       if (visited.has(key)) continue;
       visited.add(key);
-      entries = sdkDirectoryEntries(dir);
+      entries = PluginBuildEnvironmentWitness.sdkEntries(
+        dir,
+        witness,
+        references,
+        listings,
+      );
     } catch {
+      PluginBuildEnvironmentWitness.add(witness, dir);
       state.complete = false;
       continue;
     }
@@ -885,36 +896,6 @@ function walkGoRootIdentity(
       else if (regular && shouldHashGoRootPath(rel, false)) out.push(file);
     }
   }
-}
-
-/**
- * Read the common string listing once. A raw POSIX parent or an ambiguous name
- * requires the byte listing, including when an unknown Dirent kind makes Node
- * look up a lossy string name and report a missing entry.
- */
-function sdkDirectoryEntries(
-  dir: string,
-): (
-  | fs.Dirent<string>
-  | ReturnType<typeof readPosixDirectoryEntries>[number]
-)[] {
-  const posix = process.platform !== "win32";
-  const raw = posix ? RuntimeFilesystem.rawRealpath(dir) : undefined;
-  if (raw === undefined) {
-    try {
-      const entries = fs.readdirSync(dir, { withFileTypes: true });
-      if (!posix || !entries.some((entry) => entry.name.includes("\ufffd")))
-        return entries.sort((a, b) =>
-          a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-        );
-    } catch (error) {
-      if (!posix || (error as NodeJS.ErrnoException).code !== "ENOENT")
-        throw error;
-    }
-  }
-  return readPosixDirectoryEntries(raw ?? dir).sort((a, b) =>
-    Buffer.compare(a.name, b.name),
-  );
 }
 
 /** Append one native directory entry without replacing undecodable bytes. */
