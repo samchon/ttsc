@@ -1,6 +1,9 @@
+import { WatchSetupFailure } from "./WatchSetupFailure";
+
 /**
  * Release a registration that failed to open and rethrow the opening error. A
- * failed release leaves both errors visible in order.
+ * failed release leaves both errors visible in order and preserves an
+ * opening limit.
  *
  * @evidence contracts/common.md#principled-implementation Failure during setup still transfers cleanup to the opener.
  * @evidence contracts/common.md#clear-and-simple-design One release attempt precedes the rethrow.
@@ -15,7 +18,7 @@ export function abortWatch(error: unknown, release: () => void): never {
   try {
     release();
   } catch (failure) {
-    throw new AggregateError([error, failure], "ttsc: watch setup failed");
+    throw new WatchSetupFailure(error, failure);
   }
   throw error;
 }

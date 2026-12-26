@@ -1,3 +1,4 @@
+import { WatchSetupFailure } from "./WatchSetupFailure";
 import { abortWatch } from "./abortWatch";
 import { isWatchLimit } from "./isWatchLimit";
 import { visitWatchGroup } from "./visitWatchGroup";
@@ -23,6 +24,7 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * way and report it again (samchon/ttsc#2268). The report names the limit to
  * raise. Only this report supplies a query for all desired keys still missing.
  * Use it during the callback to account for skipped registrations (#3325).
+ * If cleanup fails too, report both failures without retrying (#3356).
  *
  * @param covers Whether the watcher under the first key also hears the place of
  *   the second; none does by default.
@@ -30,7 +32,7 @@ import { visitWatchGroup } from "./visitWatchGroup";
  * @returns `false` when a creation failed or `shouldContinue` stopped the pass.
  * @evidence contracts/common.md#principled-implementation An obsolete watcher is worth keeping only for the coverage a failed creation did not replace, and never at the price of a desired one. An exhausted limit is a property of the system and not of one path, so it ends the pass once nothing obsolete is left to give back.
  * @evidence contracts/common.md#clear-and-simple-design Creation and retirement are two explicit steps, and one function closes obsolete watchers for both of its reasons; one captured watcher identity qualifies later error removal.
- * @evidence contracts/common.md#prohibited-implementation-shortcuts Failed creation is reported instead of replacing the missing watcher with a fake success, and a limit is reported only when the desired set itself exceeds it.
+ * @evidence contracts/common.md#prohibited-implementation-shortcuts A successful release permits one retry. Failed cleanup keeps its cause and the native limit in the report.
  * @evidence contracts/common.md#meaningful-documentation Native paragraphs explain the order, what a failure retains, late failure, an exhausted limit and interruption following the documentation skill.
  * @evidence contracts/portability.md#os-neutral-implementation Native watcher construction is injected through one supported boundary while the shared reconciler preserves its error and close semantics.
  * @evidence contracts/performance.md#efficient-algorithms One desired-map pass and one live-map pass inspect D desired and L live entries, and at most one more live-map pass follows an exhausted limit. Each obsolete watcher is compared with the failed keys, of which there are normally none. Indexed key text, shouldContinue, create, error subscription and close callbacks contribute their own costs, including delegated native observation/lifecycle work. D/L and key text are uncapped here.
@@ -106,9 +108,9 @@ export function syncWatchers<T extends SynchronizedWatcher>(
         try {
           released = retire(() => false);
         } catch (failure) {
-          throw new AggregateError([error, failure], "ttsc: watch limit");
+          throw new WatchSetupFailure(error, failure);
         }
-        if (!released) throw error;
+        if (!released || error instanceof WatchSetupFailure) throw error;
         if (!shouldContinue() || !open(key, location)) return false;
       }
     } catch (error) {

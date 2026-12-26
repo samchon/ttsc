@@ -2,6 +2,7 @@ import fs from "node:fs";
 
 import type { DirectoryWatcher } from "./DirectoryWatcher";
 import type { FilesystemWatch } from "./FilesystemWatch";
+import { WatchSetupFailure } from "./WatchSetupFailure";
 import { isWatchLimit } from "./isWatchLimit";
 import { visitWatchGroup } from "./visitWatchGroup";
 
@@ -62,7 +63,7 @@ export class InotifyQueueGauge {
    * of the queue may have lost an event.
    *
    * A registration the kernel refuses for lack of watches is tried once more
-   * after the closed ones gave theirs back.
+   * after the closed ones gave theirs back. Failed cleanup ends recovery.
    *
    * @evidence contracts/common.md#principled-implementation Every callback is counted, a closed watch's too, because the count stands for the queue and not for the listeners.
    * @evidence contracts/common.md#clear-and-simple-design The returned handle keeps the two operations a watch owner uses.
@@ -88,11 +89,16 @@ export class InotifyQueueGauge {
     try {
       watcher = open();
     } catch (error) {
-      if (this.retired.length === 0 || !isWatchLimit(error)) throw error;
+      if (
+        this.retired.length === 0 ||
+        !isWatchLimit(error) ||
+        error instanceof WatchSetupFailure
+      )
+        throw error;
       try {
         this.release();
       } catch (failure) {
-        throw new AggregateError([error, failure], "ttsc: watch limit");
+        throw new WatchSetupFailure(error, failure);
       } finally {
         this.afterRead(() => this.announce());
       }
