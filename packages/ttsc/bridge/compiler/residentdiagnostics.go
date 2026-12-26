@@ -61,10 +61,10 @@ import (
 //     modules keeps its signature although they resolve to other files now. Such
 //     a file loses its recorded signature, and its importers are checked again.
 //     The private record distinguishes names that exchange targets while
-//     keeping the same reference set. A plain snapshot cannot prove their order.
-//   - A report on a relative import that lacks its extension suggests one, from
-//     the files that lie there, although no resolution changed. Such a result is
-//     dropped when modules resolved again.
+//     keeping the same reference set. It also records whether a TypeScript
+//     extension came from the import. A plain snapshot cannot prove either.
+//   - Advice on a missing extension or an untyped package can change with
+//     nearby files and package metadata. Drop it when modules resolve again.
 //   - A file renamed only in letter case keeps its path key and its text, but
 //     messages write its name. Such a rename starts over. Build information
 //     records the key alone, so WriteBuildInfo adds how each name was spelled.
@@ -378,10 +378,28 @@ func spellingOf(name tspath.RootedFilePath) uint64 {
 
 // A set of references cannot prove which of two names reached which target.
 // A path directive can also contribute the target of a module (#3225).
+// Even one import can supply an extension that a package export also names.
 func (r ProgramResolutions) ambiguous(file *innerast.SourceFile) bool {
   path := file.PathKey()
   names := len(r.modules[path]) + len(r.typeReferences[path])
-  return names > 1 || names == 1 && len(file.ReferencedFiles) != 0
+  if names > 1 || names == 1 && len(file.ReferencedFiles) != 0 {
+    return true
+  }
+  for name, resolved := range r.modules[path] {
+    return resolved != nil && resolved.ResolvedUsingTsExtension || maySupplyTsExtension(name.Name)
+  }
+  return false
+}
+
+// A wildcard can capture the extension before a suffix in the import.
+// Check both directions, including a new export that supplies it itself.
+func maySupplyTsExtension(name string) bool {
+  for _, extension := range tspath.SupportedTSExtensionsFlat {
+    if strings.Contains(name, extension) {
+      return true
+    }
+  }
+  return false
 }
 
 // One encoder reuses the widest name list and byte buffer for a snapshot.
@@ -412,7 +430,15 @@ func (e *bindingEncoder) digest(r ProgramResolutions, path tspath.PathKey) uint6
   slices.SortFunc(keys, order)
   data = binary.AppendUvarint(data, uint64(len(keys)))
   for _, name := range keys {
-    record(name, resolvedModuleOutcome(modules[name]))
+    outcome := resolvedModuleOutcome(modules[name])
+    record(name, outcome.target)
+    // An older record stored just the path even when the import supplied
+    // the extension. Reject it also when the new export supplies it.
+    if outcome.tsExtensionFromImport {
+      data = append(data, 1)
+    } else if maySupplyTsExtension(name.Name) {
+      data = append(data, 0)
+    }
   }
   keys = slices.AppendSeq(keys[:0], maps.Keys(directives))
   slices.SortFunc(keys, order)
@@ -1108,7 +1134,7 @@ func (s *ResidentDiagnostics) compare(ctx context.Context) {
   }
   snapshot := snapshotOf(s.wrapper)
   if s.suggestions {
-    snapshot.dropExtensionSuggestions(s.wrapper.GetProgram())
+    snapshot.dropResolutionSuggestions(s.wrapper.GetProgram())
     s.suggestions = false
   }
   files := s.wrapper.GetProgram().GetSourceFiles()
@@ -1453,17 +1479,21 @@ func (s incrementalSnapshot) dropUnprovenResults(ctx context.Context, program *P
   })
 }
 
-// dropExtensionSuggestions removes the stored results of files with an unresolved
-// relative import that names no extension. Under node16 and nodenext the checker
-// asks the disk which extension would have worked and writes it in the message,
-// so the text follows files that no resolution or reference names.
-func (s incrementalSnapshot) dropExtensionSuggestions(program *Program) {
+// dropResolutionSuggestions discards advice that can change without a new
+// target. The checker consults nearby files for a missing extension and
+// package metadata and hidden declarations for an untyped module (#3320).
+func (s incrementalSnapshot) dropResolutionSuggestions(program *Program) {
   for path, names := range program.GetResolvedModules() {
     for name, resolved := range names {
-      if resolvedModuleName(resolved) == "" && tspath.PathIsRelative(name.Name) && !tspath.HasExtension(name.Name) {
-        s.semanticDiagnostics.Delete(path)
-        break
+      if resolvedModuleName(resolved) == "" {
+        if !tspath.PathIsRelative(name.Name) || tspath.HasExtension(name.Name) {
+          continue
+        }
+      } else if tspath.ExtensionIsTs(resolved.Extension) || program.GetSourceFileForResolvedModule(resolved) != nil {
+        continue
       }
+      s.semanticDiagnostics.Delete(path)
+      break
     }
   }
 }

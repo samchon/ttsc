@@ -443,9 +443,9 @@ func (r ProgramResolutions) Shared(next ProgramResolutions) bool {
 }
 
 // Same reports whether the file filed under path asks for the same names in
-// next and each resolves to the same file name.
+// next and keeps each resolution's target and TypeScript extension origin.
 //
-// @evidence contracts/common.md#principled-implementation Name, resolution mode and resolved file name decide which file an import reaches.
+// @evidence contracts/common.md#principled-implementation Name and mode identify the lookup. The target alone cannot establish where a TypeScript extension came from.
 // @evidence contracts/common.md#clear-and-simple-design One helper compares both maps.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts A name missing on either side is a difference.
 // @evidence contracts/common.md#meaningful-documentation Native prose defines the comparison.
@@ -480,10 +480,10 @@ func (r ProgramResolutions) SameBindings(next ProgramResolutions, path tspath.Pa
 }
 
 // Agree reports whether each name the file filed under path asks for in both
-// generations resolves to the same file name. Names only one of them asks for
-// are not compared.
+// generations keeps its target and TypeScript extension origin. Names only one
+// of them asks for are not compared.
 //
-// @evidence contracts/common.md#principled-implementation A declaration text that names the same modules means the same thing only if those names still reach the same files.
+// @evidence contracts/common.md#principled-implementation Unchanged imports can reach another file or start supplying an extension themselves. Either can change a diagnostic.
 // @evidence contracts/common.md#clear-and-simple-design One helper compares both maps.
 // @evidence contracts/common.md#prohibited-implementation-shortcuts Unequal resolutions are never excused by an equal package name.
 // @evidence contracts/common.md#meaningful-documentation Native prose states which names are left out.
@@ -518,10 +518,10 @@ func (r ProgramResolutions) droppedTargets(next ProgramResolutions, program *Pro
   return dropped
 }
 
-func resolutionsAgree[T any](previous, next module.ModeAwareCache[T], name func(T) string, all bool) bool {
+func resolutionsAgree[T any, R comparable](previous, next module.ModeAwareCache[T], outcome func(T) R, all bool) bool {
   for key, before := range previous {
     after, kept := next[key]
-    if !kept && all || kept && name(before) != name(after) {
+    if !kept && all || kept && outcome(before) != outcome(after) {
       return false
     }
   }
@@ -535,14 +535,19 @@ func resolvedModuleName(resolved *module.ResolvedModule) string {
   return string(resolved.ResolvedFileName)
 }
 
-// resolvedModuleOutcome is the resolved file name, or what a failed resolution
-// still found, which the report names: declarations that `exports` hides, or a
-// file no content mapper includes.
-func resolvedModuleOutcome(resolved *module.ResolvedModule) string {
+// Keep the extension origin separate so comparing successful lookups needs
+// no temporary strings, even for imports with explicit extensions (#3320).
+type moduleOutcome struct {
+  target                string
+  tsExtensionFromImport bool
+}
+
+// Failed resolutions can still name hidden declarations or unmapped files.
+func resolvedModuleOutcome(resolved *module.ResolvedModule) moduleOutcome {
   if name := resolvedModuleName(resolved); name != "" || resolved == nil {
-    return name
+    return moduleOutcome{target: name, tsExtensionFromImport: resolved != nil && resolved.ResolvedUsingTsExtension}
   }
-  return "\x00" + string(resolved.AlternateResult) + "\x00" + string(resolved.UnclaimedContentMapperFile)
+  return moduleOutcome{target: "\x00" + string(resolved.AlternateResult) + "\x00" + string(resolved.UnclaimedContentMapperFile)}
 }
 
 func resolvedTypeReferenceName(resolved *module.ResolvedTypeReferenceDirective) string {
