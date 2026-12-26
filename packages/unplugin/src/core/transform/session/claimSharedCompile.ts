@@ -138,9 +138,9 @@ const MARKING = new Map<string, Promise<boolean>>();
  * lock without publishing, the next waiter takes the lock instead. A holder
  * whose process has died, or whose heartbeat a waiter missed for 15 seconds of
  * its own watching, can lose the lock to that waiter. No clocks of two hosts
- * are compared, and a waiter that slept has not watched. Waiting has no total
- * deadline or cancellation; progress still depends on native operations and
- * successful reclamation.
+ * are compared, and a waiter that slept has not watched. A changing holder
+ * has no deadline. If the lock cannot be inspected or reclaimed, the caller
+ * compiles locally without publishing (#3388). Native operations can block.
  *
  * The store outlives the processes that use it (samchon/ttsc#1483), so it
  * best-effort prunes itself: an adoption marks its publication used, and each
@@ -186,8 +186,8 @@ const MARKING = new Map<string, Promise<boolean>>();
  *   recorded environment read of an adopted publication must still match.
  * @param options.rejectedPublication Digest of the exact previously refuted
  *   payload; a replacement still requires the caller's full proof.
- * @param options.io Filesystem operations on manifests, payloads and the
- *   inventory of use markers.
+ * @param options.io Filesystem operations on manifests, payloads, lock
+ *   inspection and retirement, and the inventory of use markers.
  * @param options.pause Waits between two looks at a held lock; a timer by
  *   default.
  * @param options.now A steady clock in milliseconds, which measures how long a
@@ -222,8 +222,9 @@ const MARKING = new Map<string, Promise<boolean>>();
  *
  * @evidence contracts/performance.md#efficient-algorithms
  *   Each waiting iteration may reread and parse all manifest bytes, inspect
- *   envelope fields, probe lock metadata/token/process state and reclaim a
- *   subtree. Backoff intervals are capped, not iteration count or total time.
+ *   envelope fields, check both lock and owner kinds, read the token, probe
+ *   the process and reclaim a subtree. A move requires a second inspection.
+ *   Backoff intervals are capped, not iteration count or total time.
  *   Each valid read additionally hashes its serialized UTF-8 manifest in O(bytes)
  *   time for attempt-local refutation identity. This is not an input proof.
  *   Publishing writes the payloads the store lacks, and adoption confirms the
@@ -303,7 +304,9 @@ export async function claimSharedCompile(
     publications: options.limits?.publications ?? KEPT_STORE_PUBLICATIONS,
     bytes: options.limits?.bytes ?? KEPT_STORE_BYTES,
   };
-  const silent = watchSilence(options.now ?? (() => performance.now()));
+  const now = options.now ?? (() => performance.now());
+  let silent = watchSilence(now);
+  let released = false;
   let wait = 20;
   try {
     // A process's first claim brings the store within its budgets, so the
@@ -355,13 +358,23 @@ export async function claimSharedCompile(
         }
         return claim;
       }
-      const holder = await readHolder(lock);
-      if (
-        holder !== undefined &&
-        (silent(`${holder.beat}:${holder.token}`) || ended(holder)) &&
-        (await reclaim(lock, holder.token))
-      )
+      const holder = await readHolder(lock, io);
+      if (holder === "invalid") return undefined;
+      if (holder === undefined) {
+        // A release between mkdir and lstat gives the next claim a chance.
+        // A second conflict without any visible holder supplies no heartbeat
+        // to wait for. Never carry silence across a release (#3388).
+        if (released) return undefined;
+        released = true;
+        silent = watchSilence(now);
         continue;
+      }
+      released = false;
+      if (silent(`${holder.beat}:${holder.token}`) || ended(holder)) {
+        const result = await reclaim(lock, holder.token, io);
+        if (result === "retired") continue;
+        if (result === "refused") return undefined;
+      }
       await pause(wait);
       wait = Math.min(wait * 2, MAX_WAIT_MS);
     }
@@ -417,17 +430,30 @@ interface LockSign {
   token: string;
 }
 
-/** Read the signs of `lock`, or `undefined` once it is released. */
-async function readHolder(lock: string): Promise<LockSign | undefined> {
-  try {
-    const beat = (await fs.promises.stat(lock)).mtimeMs;
-    const token = await fs.promises
-      .readFile(path.join(lock, "owner"), "utf8")
-      .catch(() => "");
-    return { beat, token };
-  } catch {
-    return undefined;
-  }
+/** Only a concurrent removal makes a failed inspection an absence. */
+function missing(error: unknown): undefined {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+}
+
+/**
+ * A released lock disappears. A dangling link still blocks mkdir (#3388).
+ * Only a real directory may be reclaimed. Check the owner before opening it
+ * so a link or pipe cannot supply a token or block a waiter.
+ */
+async function readHolder(
+  lock: string,
+  io: SharedCompilePayloads.IO,
+): Promise<LockSign | "invalid" | undefined> {
+  const directory = await io.lstat(lock).catch(missing);
+  if (directory === undefined) return undefined;
+  if (!directory.isDirectory()) return "invalid";
+  const file = path.join(lock, "owner");
+  const owner = await io.lstat(file).catch(missing);
+  if (owner !== undefined && !owner.isFile()) return "invalid";
+  const beat = directory.mtimeMs;
+  if (owner === undefined) return { beat, token: "" };
+  const token = await io.readFile(file, "utf8").catch(missing);
+  return { beat, token: token ?? "" };
 }
 
 /** Whether the holder's process is certainly gone. */
@@ -457,8 +483,9 @@ function watchSilence(now: () => number): (sign: string) => boolean {
 }
 
 /**
- * Take an abandoned lock away from its holder, and only that holder's. Returns
- * whether the lock's path is free for the caller to try again at once.
+ * Take an abandoned lock away from its holder, and only that holder's.
+ * Retry immediately after retirement. Back off after a competing change.
+ * A refused move leaves the caller free to compile independently.
  *
  * Removing the path would remove whatever lock is there by then, and two
  * reclaimers that saw the same abandoned holder would each remove the other's
@@ -469,32 +496,33 @@ function watchSilence(now: () => number): (sign: string) => boolean {
  * which its own ownership checks then find, so it neither publishes nor removes
  * the lock that replaced it.
  */
-async function reclaim(lock: string, stale: string): Promise<boolean> {
+async function reclaim(
+  lock: string,
+  stale: string,
+  io: SharedCompilePayloads.IO,
+): Promise<"retired" | "changed" | "refused"> {
   const aside = `${lock}.${ProcessOwner.name()}.${crypto.randomUUID()}.retired`;
   try {
-    await fs.promises.rename(lock, aside);
+    await io.rename(lock, aside);
   } catch {
-    // Released, reclaimed by another waiter meanwhile, or refused.
-    return false;
+    const current = await readHolder(lock, io);
+    return current === "invalid" || current?.token === stale
+      ? "refused"
+      : "changed";
   }
-  let owner: string | undefined;
-  try {
-    owner = await fs.promises.readFile(path.join(aside, "owner"), "utf8");
-  } catch {
-    owner = "";
-  }
-  if (owner !== stale) {
+  const moved = await readHolder(aside, io).catch(() => undefined);
+  const known = moved !== undefined && moved !== "invalid";
+  if (!known || moved.token !== stale) {
     try {
-      await fs.promises.rename(aside, lock);
-      return false;
+      await io.rename(aside, lock);
+      return known ? "changed" : "refused";
     } catch {
-      // The path was locked again meanwhile; the moved lock is lost.
+      // A later prune can remove the retired path after this process ends.
+      return "refused";
     }
   }
-  await fs.promises
-    .rm(aside, { force: true, recursive: true })
-    .catch(() => undefined);
-  return true;
+  await io.rm(aside, { force: true, recursive: true }).catch(() => undefined);
+  return "retired";
 }
 
 /** Whether this claim's token still names the holder of `lock`. */
@@ -703,9 +731,6 @@ async function prunePublications(
 ): Promise<void> {
   // A concurrent removal leaves nothing to count. Any other inspection
   // failure must stop eviction before a live reader loses its files (#3276).
-  const missing = (error: unknown): undefined => {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-  };
   const entries = await io.readdir(store);
   const live = new Set<string>();
   const uses = path.join(store, USES);
@@ -844,11 +869,14 @@ async function prunePublications(
     const file = path.join(store, entry);
     if (entry.endsWith(".lock")) {
       if (file === ownLock) continue;
-      const holder = await readHolder(file);
-      if (holder === undefined) continue;
-      if (ended(holder) || Date.now() - holder.beat > LEFT_LOCK_MS)
-        await reclaim(file, holder.token);
-      else publishing = true;
+      const holder = await readHolder(file, io);
+      if (holder === undefined || holder === "invalid") continue;
+      if (
+        (ended(holder) || Date.now() - holder.beat > LEFT_LOCK_MS) &&
+        (await reclaim(file, holder.token, io)) === "retired"
+      )
+        continue;
+      publishing = true;
     } else if (
       entry.endsWith(".tmp") &&
       // A partial write outlives only a writer that died before renaming it,

@@ -250,6 +250,8 @@ The compiler's inputs never reach a host's own channels. Each host observes them
 
 ## Session
 
+After a publication miss, a worker compiles locally without publishing if the store refuses lock inspection or retirement (samchon/ttsc#3388). A link or file at the lock path also blocks acquisition. A competing release lets the worker retry. A lock directory can briefly lack an owner file while its holder starts.
+
 `session/claimSharedCompile.ts`: identity (project, options, plugins) plus state (`session/sharedCompileState.ts`: the walk's directories and hashes and the tsconfig signature) name a publication. The first worker takes the lock; the others adopt what it publishes, then prove the adopted envelope against their own disk (`adoptedExternalInputMismatch`). An adopted envelope that fails its proof fails for one of two reasons, recorded per result (`session/TtscAdoptionVerdict.ts`, `session/TRANSFORM_ADOPTED_RESULTS.ts`).
 
 When the publication itself does not hold on this disk (an external input moved since its publisher read it, or a graph proof or universal input fails here), the retry refuses that state's publication, which it would find unchanged, and compiles it under the lock instead; a retry whose project moved to another state adopts that state's publication like any other claim (`generation/transformProject.ts`). Refusing every publication after one failed adoption compiled, on a Turbopack pool, a state another worker had just published, and that compile was still running when the next edit landed.
