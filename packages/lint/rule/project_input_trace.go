@@ -218,14 +218,16 @@ func absoluteInput(name string) string {
 }
 
 func (t *ProjectInputTrace) record(operation tracedOperation, name string, answer tracedAnswer) {
-  // A path may alias the caller's larger buffer.
-  read := tracedRead{operation: operation, name: strings.Clone(name)}
+  read := tracedRead{operation: operation, name: name}
   t.mu.Lock()
   defer t.mu.Unlock()
   if prior, known := t.reads[read]; known {
     t.withdrawn = t.withdrawn || prior != answer
     return
   }
+  // Only a new question outlives this call. Its name may be a slice of
+  // the caller's larger buffer (#3212).
+  read.name = strings.Clone(name)
   t.reads[read] = answer
   t.order = append(t.order, read)
   t.touched = nil
